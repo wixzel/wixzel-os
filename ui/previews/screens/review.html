@@ -154,6 +154,25 @@ const FLOWS = [
     { file: "09-voice-doing", title: "Doing", note: "Says what it is doing." },
     { file: "10-voice-done", title: "Done", note: "A check, then it fades away." },
   ]},
+  { id: "settings", name: "Settings", about: "One window: a sidebar of pages on the left, the page on the right, all built from the same parts (groups of rows, drop-downs, choices, switches). The data is made up. v0 ships the core pages; the rest are designed now so the whole app hangs together.", screens: [
+    { file: "13-settings-00", title: "Wi-Fi & network", note: "The network you're on, other networks, and wired." },
+    { file: "13-settings-01", title: "Bluetooth", note: "Your devices and ones nearby to pair." },
+    { file: "13-settings-02", title: "Display", note: "Resolution, the size of everything, refresh rate, brightness and night light." },
+    { file: "13-settings-03", title: "Sound", note: "Output and input devices, volume, a live mic level, alert sounds." },
+    { file: "13-settings-04", title: "Appearance", note: "Light (the default), Dark or Automatic, the eight photo wallpapers, text size and reduce motion.", tag: "New: photo wallpapers" },
+    { file: "13-settings-05", title: "Voice", note: "The talk key, typing vs doing, clean-up, the mic, words to spell your way. The wake word is off by default." },
+    { file: "13-settings-06", title: "AI & agents", note: "Each agent's state (running, signed in, sign in, install), where AI runs (this device, cloud or both), the local and cloud models, and folders that never leave the device." },
+    { file: "13-settings-07", title: "Permissions", note: "What each agent can open, change and reach, with when it was last used. Turn anything off and it stops at once. Unused for 30 days turns itself off. A 15-minute admin session for system changes." },
+    { file: "13-settings-08", title: "Activity", note: "What each AI read, changed and sent, newest first, with Undo where a snapshot was kept." },
+    { file: "13-settings-09", title: "Context", note: "What Wixzel knows about you, where each item came from, who read it, when it expires. Edit or delete anything." },
+    { file: "13-settings-10", title: "Default apps", note: "Browser, terminal, editor, media and files." },
+    { file: "13-settings-11", title: "Updates", note: "Up to date, install tonight or on restart, early updates, and going back to the previous version." },
+    { file: "13-settings-12", title: "About", note: "Name and version, the device, storage, and the licences (Slint's credit lives here too)." },
+  ]},
+  { id: "wallpapers", name: "Wallpapers", about: "Eight dreamy landscape photos from Unsplash, each marked Free there and used under the Unsplash License (free for any use, including commercial; no credit required, though we credit them in design/wallpapers/CREDITS.md). Settings shows 320 px thumbnails so it stays light.", screens: [
+    { file: "14-wallpapers", ext: "jpg", single: true, title: "All eight on the desktop", note: "Pastel sea, Lilac peaks, Blue ridges, Golden fog / Haze valley, White sands, Dusk shore, Pink dune. Pastel sea is proposed as the default." },
+    { file: "14-wallpaper-windows", title: "With a window", note: "Light: Pastel sea. Dark: Blue ridges." },
+  ]},
   { id: "components", name: "Components", about: "The parts every screen is built from: buttons, fields, switches, sliders, lists and badges.", screens: [
     { file: "11-components", title: "Component sheet", note: "Wixzel UI's tokens and round corners (controls 10, cards 16, overlays 20)." },
   ]},
@@ -175,9 +194,9 @@ for (const f of FLOWS) {
     const pair = document.createElement("div"); pair.className = "pair" + (s.single ? " one" : "");
     const themes = s.single ? [null] : ["light", "dark"];
     for (const t of themes) {
-      const src = t ? `${s.file}-${t}.png` : `${s.file}.png`;
+      const src = t ? `${s.file}-${t}.png` : `${s.file}.${s.ext || "png"}`;
       const idx = all.length;
-      all.push({ title: `${f.name} · ${s.title}`, note: s.note, file: s.file, single: !!s.single, theme: t });
+      all.push({ title: `${f.name} · ${s.title}`, note: s.note, file: s.file, single: !!s.single, ext: s.ext, theme: t });
       const fig = document.createElement("figure");
       fig.className = "shot" + (t ? " t-" + t : "");
       fig.tabIndex = 0;
@@ -226,7 +245,7 @@ let cur = 0;
 function visible(i) { const m = document.body.dataset.mode; const s = all[i]; return !s.theme || m === "both" || s.theme === m; }
 function show(i) {
   cur = i; const s = all[i];
-  zimg.src = s.theme ? `${s.file}-${s.theme}.png` : `${s.file}.png`;
+  zimg.src = s.theme ? `${s.file}-${s.theme}.png` : `${s.file}.${s.ext || "png"}`;
   zimg.alt = s.title;
   ztitle.textContent = s.title + (s.theme ? (s.theme === "dark" ? " · Dark" : " · Light") : "");
   znote.textContent = s.note;

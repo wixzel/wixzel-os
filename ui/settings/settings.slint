@@ -1,0 +1,657 @@
+// Wixzel Settings: one window, a sidebar of pages, and pages built from the
+// same few parts (groups of rows, selects, segmented choices, switches).
+// Designs for review; the data is fake.
+//   slint-viewer -p ui --load-data '{"page":4}' ui/settings/settings.slint
+import {
+    Theme, Type, Radius, Control, Motion, Desktop, Icons, Label, Icon, Button, ButtonKind,
+    Switch, Slider, ProgressBar, Badge, Tone, StatusDot, Divider, Lockup, WixzelMark,
+} from "../components/wx.slint";
+import { WindowFrame } from "../shell/window-frame.slint";
+import { Wallpapers } from "../wallpapers/photos.slint";
+
+// ---------- Parts ----------
+
+// A group of rows on a tinted panel, with an optional heading above it.
+component Group inherits VerticalLayout {
+    in property <string> title;
+    in property <string> note;
+    spacing: 8px;
+    if title != "": HorizontalLayout {
+        padding-left: 4px;
+        Label { text: root.title; spec: Type.body-sm; font-weight: 700; horizontal-stretch: 1; }
+        if root.note != "": Label { text: root.note; spec: Type.caption; color: Theme.fg-subtle; }
+    }
+    Rectangle {
+        border-radius: Radius.lg;
+        background: Theme.card;
+        VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 4px;
+            @children
+        }
+    }
+}
+
+// One row: optional icon, title and subtitle, then the control (children).
+component Row inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> last;
+    in property <bool> muted;          // a quieter title (expired, off)
+    in property <color> icon-bg: Theme.bg-muted;
+    in property <color> icon-tint: Theme.fg;
+    min-height: subtitle != "" ? 58px : 48px;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 12px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: Radius.sm;
+                background: root.icon-bg;
+                Icon { source: root.icon; size: 18px; tint: root.icon-tint; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.title; spec: Type.body-sm; font-weight: 600; color: root.muted ? Theme.fg-subtle : Theme.fg; overflow: elide; }
+            if root.subtitle != "": Label { text: root.subtitle; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout { alignment: end; spacing: 8px; @children }
+        }
+    }
+    if !root.last: Rectangle {
+        x: root.icon.width > 0 ? 60px : 16px;
+        y: root.height - 1px;
+        width: root.width - self.x - 14px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+// Looks like a drop-down: the current value and a caret.
+component Select inherits Rectangle {
+    in property <string> value;
+    in property <length> w: 200px;
+    width: w;
+    height: Control.sm;
+    border-radius: Radius.md;
+    background: Theme.bg-muted;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        Label { text: root.value; spec: Type.body-sm; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        Rectangle { width: 14px; Icon { source: Icons.caret-down; size: 14px; tint: Theme.fg-muted; } }
+    }
+}
+
+// A choice between a few options; the chosen one is ink.
+component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected;
+    height: Control.sm;
+    width: seg.preferred-width;
+    border-radius: Radius.md;
+    background: Theme.bg-muted;
+    seg := HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for o[i] in root.options: Rectangle {
+            width: t.preferred-width + 24px;
+            border-radius: Radius.sm + 1px;
+            background: i == root.selected ? Theme.bg-inverse : transparent;
+            t := Label { text: o; spec: Type.caption; font-weight: 600; color: i == root.selected ? Theme.fg-inverse : Theme.fg-muted; }
+        }
+    }
+}
+
+component Keycap inherits Rectangle {
+    in property <string> text;
+    height: 24px;
+    width: k.preferred-width + 14px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    background: Theme.bg;
+    k := Label { text: root.text; spec: Type.caption; font-weight: 600; color: Theme.fg-muted; }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    height: 28px;
+    width: c.preferred-width + 20px;
+    border-radius: 14px;
+    background: Theme.bg-muted;
+    c := Label { text: root.text; spec: Type.caption; font-weight: 600; }
+}
+
+component Signal inherits Rectangle {
+    in property <int> bars: 3;
+    in property <bool> locked: true;
+    width: 40px;
+    HorizontalLayout {
+        alignment: end;
+        spacing: 6px;
+        if root.locked: Rectangle { width: 14px; Icon { source: Icons.lock-key; size: 14px; tint: Theme.fg-subtle; } }
+        Rectangle { width: 16px; Icon { source: root.bars >= 3 ? Icons.wifi-high : root.bars == 2 ? Icons.wifi-medium : Icons.wifi-low; size: 16px; } }
+    }
+}
+
+// The page heading.
+component Heading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 4px;
+    padding-bottom: 6px;
+    Label { text: root.title; spec: Type.heading-lg; }
+    if root.subtitle != "": Label { text: root.subtitle; spec: Type.body-md; color: Theme.fg-muted; wrap: word-wrap; }
+}
+
+// ---------- Sidebar ----------
+
+struct NavItem { icon: image, label: string, gap: bool }
+
+component Nav inherits Rectangle {
+    in property <int> page;
+    property <[NavItem]> items: [
+        { icon: Icons.wifi-high, label: "Wi-Fi & network", gap: false },
+        { icon: Icons.bluetooth, label: "Bluetooth", gap: false },
+        { icon: Icons.monitor, label: "Display", gap: false },
+        { icon: Icons.speaker-high, label: "Sound", gap: false },
+        { icon: Icons.palette, label: "Appearance", gap: true },
+        { icon: Icons.microphone, label: "Voice", gap: false },
+        { icon: Icons.robot, label: "AI & agents", gap: true },
+        { icon: Icons.shield-check, label: "Permissions", gap: false },
+        { icon: Icons.clock-counter-clockwise, label: "Activity", gap: false },
+        { icon: Icons.brain, label: "Context", gap: false },
+        { icon: Icons.app-window, label: "Default apps", gap: true },
+        { icon: Icons.arrows-clockwise, label: "Updates", gap: false },
+        { icon: Icons.info, label: "About", gap: false },
+    ];
+    width: 248px;
+    background: Theme.bg-subtle;
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 6px;
+        spacing: 2px;
+        alignment: start;
+        // Search
+        Rectangle {
+            height: Control.sm;
+            border-radius: Radius.md;
+            background: Theme.bg-muted;
+            HorizontalLayout {
+                padding-left: 10px;
+                spacing: 8px;
+                Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: Theme.fg-subtle; } }
+                Label { text: "Search settings"; spec: Type.body-sm; color: Theme.fg-subtle; vertical-alignment: center; }
+            }
+        }
+        Rectangle { height: 10px; }
+        // Account
+        Rectangle {
+            height: 54px;
+            border-radius: Radius.md;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: Theme.bg-inverse;
+                        Label { text: "A"; spec: Type.body-sm; font-weight: 700; color: Theme.fg-inverse; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Label { text: "Aqeel"; spec: Type.body-sm; font-weight: 700; }
+                    Label { text: "Account and password"; spec: Type.caption; color: Theme.fg-subtle; }
+                }
+            }
+        }
+        Rectangle { height: 6px; }
+        for it[i] in root.items: VerticalLayout {
+            if it.gap: Rectangle { height: 10px; }
+            Rectangle {
+                height: 34px;
+                border-radius: Radius.md;
+                background: i == root.page ? Theme.bg-inverse : transparent;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    spacing: 10px;
+                    Rectangle { width: 18px; Icon { source: it.icon; size: 18px; tint: i == root.page ? Theme.fg-inverse : Theme.fg-muted; } }
+                    Label { text: it.label; spec: Type.body-sm; font-weight: i == root.page ? 600 : 500; color: i == root.page ? Theme.fg-inverse : Theme.fg; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+// ---------- Pages ----------
+
+component WifiPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Wi-Fi & network"; }
+    Group {
+        Row { icon: Icons.wifi-high; title: "Wi-Fi"; subtitle: "Connected to Home-5G"; Switch { checked: true; } }
+        Row { icon: Icons.globe; title: "Home-5G"; subtitle: "Connected · strong signal · 192.168.1.24"; last: true; icon-bg: Theme.bg-inverse; icon-tint: Theme.fg-inverse;
+            Button { text: "Details"; kind: ButtonKind.secondary; size: Control.sm; }
+        }
+    }
+    Group {
+        title: "Other networks";
+        Row { title: "Kitchen-2.4"; Signal { bars: 2; } }
+        Row { title: "Aqeel's iPhone"; Signal { bars: 3; } }
+        Row { title: "Cafe Guest"; Signal { bars: 1; locked: false; } }
+        Row { title: "Join another network…"; last: true; Icon { source: Icons.plus; size: 16px; tint: Theme.fg-muted; } }
+    }
+    Group {
+        title: "Wired";
+        Row { icon: Icons.plugs-connected; title: "Ethernet"; subtitle: "Not connected"; last: true; muted: true; }
+    }
+}
+
+component BluetoothPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Bluetooth"; }
+    Group {
+        Row { icon: Icons.bluetooth; title: "Bluetooth"; subtitle: "Visible to nearby devices while this page is open"; last: true; Switch { checked: true; } }
+    }
+    Group {
+        title: "My devices";
+        Row { icon: Icons.keyboard; title: "Keychron K3"; subtitle: "Connected · battery 80%"; Badge { text: "Connected"; tone: Tone.success; } }
+        Row { icon: Icons.speaker-high; title: "WH-1000XM5"; subtitle: "Not connected"; last: true; Button { text: "Connect"; kind: ButtonKind.secondary; size: Control.sm; } }
+    }
+    Group {
+        title: "Nearby";
+        note: "Searching…";
+        Row { icon: Icons.desktop; title: "Living Room TV"; last: true; Button { text: "Pair"; kind: ButtonKind.secondary; size: Control.sm; } }
+    }
+}
+
+component DisplayPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Display"; }
+    // The display, drawn
+    Rectangle {
+        height: 150px;
+        border-radius: Radius.lg;
+        background: Theme.card;
+        Rectangle {
+            width: 200px;
+            height: 118px;
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: Theme.bg-inverse;
+            background: Theme.bg-muted;
+            VerticalLayout {
+                alignment: center;
+                Label { text: "Dell U2723"; spec: Type.caption; font-weight: 700; horizontal-alignment: center; }
+                Label { text: "27\" · HDMI 1"; spec: Type.caption; color: Theme.fg-subtle; horizontal-alignment: center; }
+            }
+        }
+    }
+    Group {
+        Row { title: "Resolution"; Select { value: "2560 × 1440 (best)"; } }
+        Row { title: "Size of everything"; subtitle: "Makes text, windows and the dock bigger"; Segmented { options: ["100%", "125%", "150%", "200%"]; selected: 1; } }
+        Row { title: "Refresh rate"; last: true; Select { value: "60 Hz"; w: 120px; } }
+    }
+    Group {
+        Row { icon: Icons.sun; title: "Brightness"; last: true; Slider { width: 260px; value: 0.7; } }
+    }
+    Group {
+        Row { icon: Icons.moon; title: "Night light"; subtitle: "Warmer colours from sunset to sunrise"; last: true; Switch { checked: true; } }
+    }
+}
+
+component SoundPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Sound"; }
+    Group {
+        title: "Output";
+        Row { title: "Play sound through"; Select { value: "Speakers (HDMI)"; w: 220px; } }
+        Row { icon: Icons.speaker-high; title: "Volume"; last: true; Slider { width: 260px; value: 0.6; } }
+    }
+    Group {
+        title: "Input";
+        Row { title: "Microphone"; Select { value: "USB microphone"; w: 220px; } }
+        Row { icon: Icons.microphone; title: "Input level"; subtitle: "Speak to test"; VerticalLayout { alignment: center; ProgressBar { width: 260px; value: 0.42; tint: Theme.success; } } }
+        Row { title: "Input volume"; last: true; Slider { width: 260px; value: 0.8; } }
+    }
+    Group {
+        Row { icon: Icons.bell; title: "Alert sounds"; subtitle: "When something needs you"; last: true; Switch { checked: true; } }
+    }
+}
+
+component ThemeCard inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> dark;
+    in property <bool> half;
+    in property <bool> chosen;
+    spacing: 8px;
+    Rectangle {
+        width: 150px;
+        height: 96px;
+        border-radius: Radius.md;
+        border-width: root.chosen ? 2px : 1px;
+        border-color: root.chosen ? Theme.accent-edge : Theme.border;
+        background: root.dark ? #0F0E0C : #F1F0ED;
+        clip: true;
+        if root.half: Rectangle { x: parent.width / 2; width: parent.width / 2; background: #0F0E0C; }
+        // a tiny window and dock
+        Rectangle { x: 16px; y: 14px; width: 118px; height: 54px; border-radius: 4px; background: root.dark ? #21201D : #FEFEFE; border-width: 1px; border-color: root.dark ? #2C2B27 : #DDDCD9; }
+        Rectangle { x: 50px; y: 76px; width: 50px; height: 10px; border-radius: 4px; background: root.dark ? #21201D : #FEFEFE; border-width: 1px; border-color: root.dark ? #2C2B27 : #DDDCD9; }
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.chosen: Rectangle { width: 14px; Icon { source: Icons.check-bold; size: 12px; } }
+        Label { text: root.label; spec: Type.caption; font-weight: root.chosen ? 700 : 500; }
+    }
+}
+
+component AppearancePage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Appearance"; }
+    Group {
+        title: "Theme";
+        Rectangle {
+            height: 150px;
+            HorizontalLayout {
+                padding-left: 16px;
+                spacing: 16px;
+                alignment: start;
+                VerticalLayout { alignment: center; ThemeCard { label: "Light"; chosen: true; } }
+                VerticalLayout { alignment: center; ThemeCard { label: "Dark"; dark: true; } }
+                VerticalLayout { alignment: center; ThemeCard { label: "Automatic"; half: true; } }
+            }
+        }
+    }
+    Group {
+        title: "Wallpaper";
+        note: "Pastel sea · or use your own picture…";
+        Rectangle {
+            height: 214px;
+            VerticalLayout {
+                padding-left: 16px;
+                padding-top: 16px;
+                spacing: 10px;
+                for r in [0, 1]: HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    for k in [0, 1, 2, 3]: Rectangle {
+                        width: 152px;
+                        height: 86px;
+                        border-radius: Radius.md;
+                        clip: true;
+                        Image { width: 100%; height: 100%; source: Wallpapers.photos[r * 4 + k].thumb; image-fit: cover; }
+                        Rectangle { border-radius: Radius.md; border-width: r * 4 + k == 0 ? 3px : 0px; border-color: Theme.accent-edge; }
+                    }
+                }
+            }
+        }
+    }
+    Group {
+        Row { title: "Text size"; subtitle: "Aa  · 15 px"; Slider { width: 260px; value: 0.4; } }
+        Row { title: "Reduce motion"; subtitle: "Fewer animations"; last: true; Switch { checked: false; } }
+    }
+}
+
+component VoicePage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Voice"; subtitle: "Talk to type into any app, or say what you want done."; }
+    Group {
+        Row { icon: Icons.microphone; title: "Start talking"; subtitle: "Press and hold, or press once to start and again to stop"; HorizontalLayout { spacing: 4px; Keycap { text: "Super"; } Keycap { text: "V"; } } Button { text: "Change"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { title: "When a text box is focused"; subtitle: "What you say is typed there"; Segmented { options: ["Type it", "Do it"]; selected: 0; } }
+        Row { title: "Clean up what I say"; subtitle: "Removes ums, fixes punctuation, on this device"; Switch { checked: true; } }
+        Row { title: "Microphone"; last: true; Select { value: "USB microphone"; w: 200px; } }
+    }
+    Group {
+        title: "Words to know";
+        note: "Names and terms it should spell your way";
+        Rectangle {
+            height: 64px;
+            HorizontalLayout {
+                padding-left: 16px;
+                spacing: 8px;
+                alignment: start;
+                for w in ["Wixzel", "Hyprland", "Aqeel", "Slint", "capd"]: VerticalLayout { alignment: center; Chip { text: w; } }
+                VerticalLayout { alignment: center; Rectangle { width: 30px; height: 28px; border-radius: 14px; border-width: 1px; border-color: Theme.border-strong; Icon { source: Icons.plus; size: 14px; tint: Theme.fg-muted; } } }
+            }
+        }
+    }
+    Group {
+        Row { title: "Wake word"; subtitle: "Listen for \"Hey Wixzel\" all the time. Off by default."; last: true; Switch { checked: false; } }
+    }
+}
+
+component AgentRow inherits Row {
+    in property <string> state;     // "running", "ready", "signin", "install"
+    if root.state == "running": Badge { text: "Running"; tone: Tone.success; }
+    if root.state == "ready": Badge { text: "Signed in"; tone: Tone.neutral; }
+    if root.state == "signin": Button { text: "Sign in"; kind: ButtonKind.secondary; size: Control.sm; }
+    if root.state == "install": Button { text: "Install"; kind: ButtonKind.secondary; size: Control.sm; icon: Icons.download-simple; }
+    if root.state != "install": Rectangle { width: 16px; Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; } }
+}
+
+component AgentsPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "AI & agents"; }
+    Group {
+        title: "Agents";
+        AgentRow { icon: Icons.robot; title: "Claude Code"; subtitle: "Anthropic · signed in · tidying ~/Downloads"; state: "running"; icon-bg: Theme.bg-inverse; icon-tint: Theme.fg-inverse; }
+        AgentRow { icon: Icons.robot; title: "Codex"; subtitle: "OpenAI · installed"; state: "signin"; }
+        AgentRow { icon: Icons.robot; title: "Gemini CLI"; subtitle: "Google · signed in"; state: "ready"; }
+        AgentRow { icon: Icons.robot; title: "OpenCode"; subtitle: "Open source · works with any model"; state: "install"; last: true; }
+    }
+    Group {
+        title: "Where AI runs";
+        Row { title: "For your requests"; subtitle: "Ask bar, voice and the terminal's help"; Segmented { options: ["On this device", "Cloud", "Both"]; selected: 2; } }
+        Row { icon: Icons.cpu; title: "Gemma 4 E2B"; subtitle: "Local model · 3.2 GB · ready"; Button { text: "Change"; kind: ButtonKind.secondary; size: Control.sm; } }
+        Row { icon: Icons.cloud; title: "Cloud model"; subtitle: "Claude · your Anthropic account"; last: true; Button { text: "Manage"; kind: ButtonKind.secondary; size: Control.sm; } }
+    }
+    Group {
+        Row { title: "Keep these on this device"; subtitle: "Never sent to the cloud, whatever is asked"; last: true; HorizontalLayout { spacing: 6px; Chip { text: "Documents"; } Chip { text: "Photos"; } } Rectangle { width: 16px; Icon { source: Icons.plus; size: 14px; tint: Theme.fg-muted; } } }
+    }
+}
+
+component PermissionsPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Permissions"; subtitle: "What each agent can open, change and reach. Turn anything off and it stops at once."; }
+    HorizontalLayout {
+        alignment: start;
+        Segmented { options: ["By agent", "By folder or site"]; selected: 0; }
+    }
+    Group {
+        title: "Claude Code";
+        note: "4 allowed";
+        Row { icon: Icons.folder; title: "Documents"; subtitle: "Open and change · used 2 minutes ago"; Button { text: "Turn off"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { icon: Icons.folder; title: "Downloads"; subtitle: "Open and change · used now"; Button { text: "Turn off"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { icon: Icons.globe; title: "github.com"; subtitle: "Reach the internet · used yesterday"; Button { text: "Turn off"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { icon: Icons.app-window; title: "Install apps"; subtitle: "Asks every time"; last: true; Select { value: "Ask every time"; w: 160px; } }
+    }
+    Group {
+        title: "Not used for 30 days";
+        note: "Turned off for you";
+        Row { icon: Icons.folder; title: "Pictures"; subtitle: "Open only · last used 2 Oct"; muted: true; last: true; Button { text: "Turn back on"; kind: ButtonKind.secondary; size: Control.sm; } }
+    }
+    Group {
+        Row { icon: Icons.key; title: "Admin session"; subtitle: "Lets an agent change system settings for 15 minutes"; last: true; Button { text: "Start"; kind: ButtonKind.secondary; size: Control.sm; } }
+    }
+}
+
+struct Event { time: string, agent: string, text: string, kind: int }  // kind 0 read, 1 change, 2 sent, 3 stopped
+
+component ActivityPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Activity"; subtitle: "What each AI read, changed and sent, newest first."; }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        Select { value: "All agents"; w: 160px; }
+        Select { value: "Today"; w: 120px; }
+    }
+    Group {
+        title: "Today";
+        for e[i] in [
+            { time: "11:41", agent: "Claude Code", text: "Moved 6 PDFs from Downloads to Documents/invoices", kind: 1 },
+            { time: "11:40", agent: "Claude Code", text: "Read the list of files in Downloads", kind: 0 },
+            { time: "11:12", agent: "Wixzel", text: "Answered \"what's using my disk?\" on this device", kind: 0 },
+            { time: "10:58", agent: "Claude Code", text: "Sent code to github.com (git push)", kind: 2 },
+            { time: "10:31", agent: "Codex", text: "Wasn't allowed to read ~/.ssh, so it was stopped", kind: 3 },
+        ]: Row {
+            icon: e.kind == 1 ? Icons.folder : e.kind == 2 ? Icons.globe : e.kind == 3 ? Icons.lock-key : Icons.eye;
+            icon-bg: e.kind == 3 ? Theme.danger-subtle : Theme.bg-muted;
+            icon-tint: e.kind == 3 ? Theme.danger-ink : Theme.fg;
+            title: e.text;
+            subtitle: e.agent + " · " + e.time;
+            last: i == 4;
+            if e.kind == 1: Button { text: "Undo"; kind: ButtonKind.ghost; size: Control.sm; icon: Icons.arrow-counter-clockwise; }
+        }
+    }
+}
+
+component ContextPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Context"; subtitle: "What Wixzel knows about you, where it came from, and who has read it. Delete anything."; }
+    Group {
+        title: "About you";
+        Row { title: "Name: Aqeel"; subtitle: "You entered it · read by Claude Code"; Button { text: "Edit"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { title: "Works in TypeScript and Rust"; subtitle: "Learned from your projects · read by Claude Code, Codex"; Button { text: "Delete"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { title: "Prefers short answers"; subtitle: "You said so on 20 Nov · expires Jun 2027"; last: true; Button { text: "Delete"; kind: ButtonKind.ghost; size: Control.sm; } }
+    }
+    Group {
+        title: "Projects";
+        Row { icon: Icons.folder; title: "ai-native-os"; subtitle: "~/Aqeel/ai-native-os · read by Claude Code"; Button { text: "Delete"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { icon: Icons.folder; title: "Invoices"; subtitle: "~/Documents/invoices · added today"; last: true; Button { text: "Delete"; kind: ButtonKind.ghost; size: Control.sm; } }
+    }
+    HorizontalLayout { alignment: start; Button { text: "Add something"; kind: ButtonKind.secondary; icon: Icons.plus; } }
+}
+
+component DefaultsPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Default apps"; subtitle: "What opens your links and files."; }
+    Group {
+        Row { icon: Icons.globe; title: "Web browser"; Select { value: "Firefox"; } }
+        Row { icon: Icons.terminal-window; title: "Terminal"; Select { value: "Terminal"; } }
+        Row { icon: Icons.app-window; title: "Code editor"; Select { value: "Zed"; } }
+        Row { icon: Icons.play; title: "Music and video"; Select { value: "Celluloid"; } }
+        Row { icon: Icons.folder; title: "Files"; last: true; Select { value: "Files"; } }
+    }
+}
+
+component UpdatesPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Updates"; }
+    Rectangle {
+        height: 96px;
+        border-radius: Radius.lg;
+        background: Theme.card;
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 16px;
+            VerticalLayout { alignment: center; Rectangle { width: 44px; height: 44px; border-radius: 22px; background: Theme.success-subtle; Icon { source: Icons.check-bold; size: 20px; tint: Theme.success-ink; } } }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: "Wixzel OS is up to date"; spec: Type.heading-sm; }
+                Label { text: "Version 0.1.0 · checked 10 minutes ago"; spec: Type.body-sm; color: Theme.fg-muted; }
+            }
+            VerticalLayout { alignment: center; Button { text: "Check now"; kind: ButtonKind.secondary; } }
+        }
+    }
+    Group {
+        Row { title: "Install updates"; subtitle: "They download in the background and install when you restart"; Segmented { options: ["Tonight", "When I restart"]; selected: 0; } }
+        Row { title: "Get updates early"; subtitle: "Beta versions, a week before everyone"; Switch { checked: false; } }
+        Row { title: "Not on metered or low battery"; last: true; Switch { checked: true; } }
+    }
+    Group {
+        title: "Go back";
+        Row { icon: Icons.arrow-counter-clockwise; title: "Return to version 0.0.9"; subtitle: "The version before this one, kept in case you need it. Your files stay."; last: true; Button { text: "Go back"; kind: ButtonKind.secondary; size: Control.sm; } }
+    }
+}
+
+component AboutPage inherits VerticalLayout {
+    spacing: 22px;
+    Rectangle {
+        height: 150px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 10px;
+            HorizontalLayout { alignment: center; Lockup { cap: 26px; light-ink: Theme.dark; } }
+            Label { text: "Version 0.1.0 · 27 November 2026"; spec: Type.body-sm; color: Theme.fg-muted; horizontal-alignment: center; }
+        }
+    }
+    Group {
+        Row { title: "Device"; Label { text: "Raspberry Pi 5 · 8 GB"; spec: Type.body-sm; color: Theme.fg-muted; } }
+        Row { title: "Processor"; Label { text: "Arm Cortex-A76, 4 cores"; spec: Type.body-sm; color: Theme.fg-muted; } }
+        Row { title: "Name on the network"; Label { text: "wixzel"; spec: Type.body-sm; color: Theme.fg-muted; } Button { text: "Rename"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row {
+            title: "Storage";
+            subtitle: "6.1 GB of 58 GB used";
+            last: true;
+            VerticalLayout { alignment: center; ProgressBar { width: 220px; value: 0.11; } }
+        }
+    }
+    Group {
+        Row { title: "Licences and source code"; subtitle: "Every open-source part of Wixzel OS"; Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; } }
+        Row { title: "Made with Slint"; subtitle: "The toolkit Wixzel's interface is built with"; last: true; Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; } }
+    }
+}
+
+// ---------- The window ----------
+
+export component Settings inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> page: 0;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    background: Theme.bg-subtle;
+    WindowFrame {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        title: "Settings";
+        maximized: true;
+        HorizontalLayout {
+            Nav { page: root.page; }
+            Rectangle {
+                background: Theme.bg;
+                clip: true;
+                HorizontalLayout {
+                    alignment: center;
+                    VerticalLayout {
+                        width: min(680px, root.width - 248px - 64px);
+                        padding-top: 28px;
+                        alignment: start;
+                        if root.page == 0: WifiPage { }
+                        if root.page == 1: BluetoothPage { }
+                        if root.page == 2: DisplayPage { }
+                        if root.page == 3: SoundPage { }
+                        if root.page == 4: AppearancePage { }
+                        if root.page == 5: VoicePage { }
+                        if root.page == 6: AgentsPage { }
+                        if root.page == 7: PermissionsPage { }
+                        if root.page == 8: ActivityPage { }
+                        if root.page == 9: ContextPage { }
+                        if root.page == 10: DefaultsPage { }
+                        if root.page == 11: UpdatesPage { }
+                        if root.page == 12: AboutPage { }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,16 @@
+// The photo wallpapers that ship with Wixzel OS (design/wallpapers/CREDITS.md).
+// Settings shows the small thumbs; the desktop draws the full picture.
+export struct Photo { name: string, thumb: image, full: image }
+
+export global Wallpapers {
+    out property <[Photo]> photos: [
+        { name: "Pastel sea", thumb: @image-url("../../design/wallpapers/thumbs/pastel-sea.jpg"), full: @image-url("../../design/wallpapers/pastel-sea.jpg") },
+        { name: "Lilac peaks", thumb: @image-url("../../design/wallpapers/thumbs/lilac-peaks.jpg"), full: @image-url("../../design/wallpapers/lilac-peaks.jpg") },
+        { name: "Blue ridges", thumb: @image-url("../../design/wallpapers/thumbs/blue-ridges.jpg"), full: @image-url("../../design/wallpapers/blue-ridges.jpg") },
+        { name: "Golden fog", thumb: @image-url("../../design/wallpapers/thumbs/golden-fog.jpg"), full: @image-url("../../design/wallpapers/golden-fog.jpg") },
+        { name: "Haze valley", thumb: @image-url("../../design/wallpapers/thumbs/haze-valley.jpg"), full: @image-url("../../design/wallpapers/haze-valley.jpg") },
+        { name: "White sands", thumb: @image-url("../../design/wallpapers/thumbs/white-sands.jpg"), full: @image-url("../../design/wallpapers/white-sands.jpg") },
+        { name: "Dusk shore", thumb: @image-url("../../design/wallpapers/thumbs/dusk-shore.jpg"), full: @image-url("../../design/wallpapers/dusk-shore.jpg") },
+        { name: "Pink dune", thumb: @image-url("../../design/wallpapers/thumbs/pink-dune.jpg"), full: @image-url("../../design/wallpapers/pink-dune.jpg") },
+    ];
+}
