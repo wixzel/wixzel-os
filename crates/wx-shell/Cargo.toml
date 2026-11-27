@@ -1,0 +1,19 @@
+[package]
+name = "wx-shell"
+description = "The Wixzel OS desktop shell: top bar, ask bar and voice overlay as Wayland layer-shell surfaces"
+version.workspace = true
+edition.workspace = true
+# Slint is used under GPLv3 for the shell binaries (ADR-0006, m4-toolkit.md).
+license = "GPL-3.0-only"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+serde_json.workspace = true
+
+[build-dependencies]
+slint-build = "1.19"

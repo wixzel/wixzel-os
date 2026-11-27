@@ -1,0 +1,80 @@
+// Wixzel OS logo directions, each in light and dark:
+//   slint-viewer -p ui ui/previews/logo.slint
+import { WixzelMark, OsTile, OsPanel, Lockup, Label, Type } from "../components/wx.slint";
+
+component Side inherits Rectangle {
+    in property <bool> dark;
+    in property <int> kind;   // 0 mark, 1 tile, 2 panel
+    property <color> ink: dark ? #F4F3F2 : #191815;
+    property <color> paper: dark ? #0F0E0C : #FCFCFB;
+    property <color> soft: dark ? #9C9B97 : #676661;
+    background: paper;
+    border-radius: 16px;
+    VerticalLayout {
+        padding: 36px;
+        spacing: 34px;
+        alignment: center;
+        // The icon alone, large.
+        HorizontalLayout {
+            alignment: center;
+            if kind == 0: WixzelMark { size: 120px; ink: root.ink; }
+            if kind == 1: OsTile { size: 132px; fill: root.ink; ink: root.paper; }
+            if kind == 2: OsPanel { size: 132px; fill: root.ink; ink: root.paper; }
+        }
+        // The horizontal lockup, as the text logos are set.
+        HorizontalLayout {
+            alignment: center;
+            spacing: 14px;
+            VerticalLayout {
+                alignment: center;
+                if kind == 0: WixzelMark { size: 40px; ink: root.ink; }
+                if kind == 1: OsTile { size: 44px; fill: root.ink; ink: root.paper; }
+                if kind == 2: OsPanel { size: 48px; fill: root.ink; ink: root.paper; }
+            }
+            Lockup { size: 42px; ink: root.ink; product-ink: root.soft; }
+        }
+        // Small: as it sits in the top bar.
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                if kind == 0: WixzelMark { size: 16px; ink: root.ink; }
+                if kind == 1: OsTile { size: 20px; fill: root.ink; ink: root.paper; }
+                if kind == 2: OsPanel { size: 20px; fill: root.ink; ink: root.paper; }
+            }
+            Lockup { size: 15px; ink: root.ink; product-ink: root.soft; }
+        }
+    }
+}
+
+component Direction inherits VerticalLayout {
+    in property <string> title;
+    in property <string> note;
+    in property <int> kind;
+    spacing: 12px;
+    HorizontalLayout {
+        spacing: 12px;
+        Label { text: title; spec: Type.heading-md; color: #191815; }
+        Label { text: note; spec: Type.body-sm; color: #676661; horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        spacing: 16px;
+        height: 400px;
+        Side { kind: kind; dark: false; border-width: 1px; border-color: #DDDCD9; }
+        Side { kind: kind; dark: true; }
+    }
+}
+
+export component LogoDirections inherits Window {
+    in property <int> only: -1;
+    preferred-width: 1200px;
+    background: #F1F0ED;
+    VerticalLayout {
+        padding: 32px;
+        spacing: 36px;
+        if only < 0 || only == 0: Direction { kind: 0; title: "A · The mark"; note: "The Wixzel mark as it is, with \"OS\" set like Accounts and Labs."; }
+        if only < 0 || only == 1: Direction { kind: 1; title: "B · OS tile"; note: "The mark reversed out of an ink tile: an icon that reads as the system."; }
+        if only < 0 || only == 2: Direction { kind: 2; title: "C · Product panel"; note: "The Wixzel product panel (like Labs) with a window drawn out of it."; }
+    }
+}
