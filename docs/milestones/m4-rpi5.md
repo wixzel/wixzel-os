@@ -1,6 +1,6 @@
 # M4 · Raspberry Pi 5 image (arm64-rpi5)
 
-> **Status:** built and checked in CI, 2026-11-27 (branch `m4-images`); **booted on a Raspberry Pi 5 (8 GB) the same day**; the fixes for what that found are in CI, and the build with all of them is not yet on hardware. Scope is [m4.md §K](m4.md#k-images-updates-and-ci): the `arm64-rpi5` variant "starts as a `mkosi` image if `bootc` doesn't work with the Pi's firmware boot yet" (architecture §4.13). It's a plain, non-atomic disk image for an SD card or NVMe: no image updates or rollback yet, and no desktop (no compositor or Wixzel shell; Hyprland is being packaged separately).
+> **Status:** built and checked in CI, 2026-11-27 (branch `m4-images`); **booted on a Raspberry Pi 5 (8 GB) the same day**, twice: first a console-only build, then a build with all the fixes from the first boot and a desktop (Hyprland), which drew its first frame on the Pi. The fixes from the second boot (below) are in CI, not yet on hardware. Scope is [m4.md §K](m4.md#k-images-updates-and-ci): the `arm64-rpi5` variant "starts as a `mkosi` image if `bootc` doesn't work with the Pi's firmware boot yet" (architecture §4.13). It's a plain, non-atomic disk image for an SD card or NVMe: no image updates or rollback yet. The desktop is stock Hyprland 0.57.2 (our `wx-hyprland` RPM, built by `.github/workflows/hyprland.yml`) with the `foot` terminal, started on login at the screen; no Wixzel shell yet.
 
 ## What's in it
 
@@ -51,7 +51,7 @@ Raspberry Pi 5, 8 GB, bootloader 2025/03/03, 128 GB SD card, HDMI and Ethernet. 
 | GPU | `card0`, `card1`, `renderD128` (vc4 display, v3d 3D) |
 | Temperature at idle | 52 °C |
 | Ethernet | address by DHCP; DNS and the internet work |
-| Wi-Fi | **no `wlan0`**: fixed in the image, not yet checked on the Pi |
+| Wi-Fi | **no wireless device** (firmware); fixed, see the second boot |
 | Bluetooth | firmware missing (`BCM4345C0*.hcd`); not fixed yet |
 
 **Found on the Pi, fixed in the image (each now checked in CI):**
@@ -64,7 +64,29 @@ Raspberry Pi 5, 8 GB, bootloader 2025/03/03, 128 GB SD card, HDMI and Ethernet. 
 
 Earlier, from CI's container boot: presets re-enabled sshd and left nftables and `capd` off; `pam_systemd` was missing.
 
-**Not checked yet on hardware:** the build with all six fixes (Wi-Fi, the new prompt, growing the root); a power cut after first boot (the `bootc` image loses first-boot writes, [m4-images.md](m4-images.md)); NVMe; the display at 60 fps (needs the compositor).
+## Second boot on the Pi 5: the desktop (2026-11-27)
+
+Same Pi, image from run 46037605884 (commit c455205; the same image as the all-green run 46039048800, which changed only CI's checks). It has all six fixes above, the `wixzel-os` hostname, the `wx do` work-folder fix, `wixzel-selftest`, and the desktop.
+
+| | Result |
+|---|---|
+| Account prompt | two questions, then login; worked first time |
+| Hostname | `wixzel-os` |
+| Desktop | **Hyprland starts on login at the screen and draws on the Pi's GPU**, with a `foot` terminal open (first frame anywhere) |
+| Memory used, Hyprland and one `foot` window | **350 MB** of 8058 MB (7708 MB available, swap unused): about 111 MB over the console's 239 MB; budget ≤ 400 MB |
+| Root file system | grew to fill the card (118 GB) |
+| Wi-Fi | **the device now exists** (named `wld0`, not `wlan0`); not yet connected to a network |
+| `wixzel-selftest` | 22 ok, 1 fail (its own bug: it looked for `wlan0`). Passed: no failed units, firewall on, sshd off, `sudo`, GPU, DNS and internet, `capd` and `wxctl`, `wx ps`/`requests`/`log`/`timeline`/`undo`, and a real sandboxed agent run: it wrote in its project, couldn't read `~/.ssh`, couldn't write to the home folder, couldn't reach the internet |
+| Boot | 1.1 s kernel + 25.7 s userspace, but on the first boot, which includes waiting at the account prompt; a later boot isn't measured yet |
+| Temperature | 56 °C with the desktop |
+
+**Found on the second boot, fixed in the image:**
+7. Hyprland showed a "hyprland-guiutils is not installed" banner and its slogan on the wallpaper. New users' config now turns off the guiutils check, the splash, the logo wallpaper, update news and the donation nag (`check.sh` checks it; Hyprland's `--verify-config` accepts it and rejects unknown keys).
+8. `wixzel-selftest` looked for `wlan0`; it now finds any wireless device.
+
+Also fixed before this boot, found by CI or in the VM: `wx do` refused its own work folder (it was inside the protected `~/.local/share/wixzel`; now `~/.cache/wixzel/orchestrator`); the build needed `xz` to unpack firmware; Hyprland's config check in CI ran as root, which Hyprland refuses.
+
+**Not checked yet on hardware:** a Wi-Fi connection; boot time without the account prompt; a power cut after first boot (the `bootc` image loses first-boot writes, [m4-images.md](m4-images.md)); NVMe; the display at 60 fps (needs the compositor).
 
 ## Security note: the Pi's kernel has no SELinux or Landlock
 
@@ -87,12 +109,13 @@ Then either:
 
 ## What to look for
 
-- **Screen (HDMI 0, next to the power socket):** the Pi's bootloader screen, then very little (quiet boot), then the first-boot prompts: locale and time zone, then "Welcome to Wixzel OS. Create your account." Then a text login. No desktop yet.
+- **Screen (HDMI 0, next to the power socket):** the Pi's bootloader screen, then very little (quiet boot), then "Welcome to Wixzel OS. Create your account." (a user name and the password twice), then a text login. Logging in there starts the desktop with a terminal open; Super+Enter opens another, Super+C closes one, Super+M leaves. Ctrl+Alt+F2 is a plain text login. `touch ~/.config/wixzel/no-desktop` stops the desktop starting.
 - **Serial** (the Pi 5's 3-pin UART connector, 115200 baud): kernel and systemd messages go there too (`console=ttyAMA10`). The first-boot prompts are on the screen only.
 - **If nothing appears after the bootloader screen:** the bootloader didn't find or didn't load the kernel. A photo of the bootloader's diagnostic screen says why.
 - **If the kernel starts but stops at "Waiting for root device":** the root partition wasn't found (GPT or `PARTUUID`).
-- **Network:** Ethernet should work with no setup. Wi-Fi: `sudo nmcli device wifi connect "SSID" --ask`. If `nmcli device` shows no `wlan0`, the Wi-Fi firmware is missing (`dmesg | grep brcmfmac`).
-- **Worth noting once logged in:** `free -m` (idle memory), `systemd-analyze` (boot time), `systemctl --failed`, `getconf PAGESIZE` (should be 16384).
+- **Network:** Ethernet should work with no setup. Wi-Fi: `sudo nmcli device wifi connect "SSID" --ask`. The Wi-Fi device is `wld0`; if `nmcli device` shows no wifi device, the firmware didn't load (`dmesg | grep brcmfmac`).
+- **Worth noting once logged in:** `wixzel-selftest` checks most of it in one go; also `free -m` (memory), `systemd-analyze` (boot time).
+- **If the desktop doesn't start:** you're back at the text prompt with a note; the log is `$XDG_RUNTIME_DIR/hypr/*/hyprland.log` (`~/.cache/hyprland/` after a crash).
 
 ## Files
 
