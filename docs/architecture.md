@@ -325,7 +325,7 @@ Push-to-talk key (seen only by the compositor)
 
 #### Toolkit
 
-Decided by a spike, in [ADR-0006](decisions/0006-ui-toolkit.md) (proposed): build the same approval panel in **Slint** (Rust) and **Flutter** (which already has the `wixzel_ui` package), then compare memory, start-up time, animation smoothness, closeness to Wixzel, layer-shell support, accessibility and input-method support. **iced** is the fallback, since COSMIC proves it can carry a whole desktop.
+**Slint** (Rust), in [ADR-0006](decisions/0006-ui-toolkit.md) (accepted): a small runtime for the Pi's memory budget, and the same language as the rest of the system layer. It was chosen over Flutter (which has the `wixzel_ui` package) without building both; a feasibility check in M4 §A tests layer-shell support, accessibility, input methods, memory and 60 fps on the Pi 5. **iced** is the fallback, since COSMIC proves it can carry a whole desktop.
 
 #### Acceptance: the screenshot test
 
@@ -693,12 +693,12 @@ The voice engine doesn't depend on the shell, so it starts in M1.
 4. Speech-to-text engine: benchmark candidates on the dev VM and real hardware.
 5. ~~Broker IPC~~: JSON-RPC over a Unix socket (ADR-0007, accepted).
 6. Sandbox mechanism: bubblewrap + seccomp inside systemd scopes, with SELinux (ADR-0009, proposed).
-7. UI toolkit: Slint vs Flutter, settled by a spike (ADR-0006, proposed).
+7. ~~UI toolkit~~: Slint (ADR-0006, accepted).
 8. How agents are launched so their identity is reliable (wrapper command, desktop integration, or both). Settled by [ADR-0011](decisions/0011-agent-identity.md): `wx run` asks `capd` for a per-task socket, the only `capd` socket inside the agent's sandbox.
 9. Wake word: whether to support it at all, and how to make the always-on mic acceptable.
 10. Approval-fatigue budget: how to keep it to at most one approval per typical task.
 11. Default browser shipped in the image: decided by the Pi 5 benchmark (§4.18).
-12. How `capd`, running as its own system user, opens folders in a user's home (a per-user helper, systemd credentials or `CAP_DAC_READ_SEARCH`). M1's v0 runs as the logged-in user ([m1-capd.md](milestones/m1-capd.md)). Still due before v0.1; ADR-0011 doesn't need it sooner.
+12. ~~How `capd`, running as its own system user, opens folders in a user's home~~: settled by [ADR-0011](decisions/0011-agent-identity.md). `capd` runs as a service of each user, in the user's own systemd manager, with task sockets under `$XDG_RUNTIME_DIR`; it needs no system user, so it opens the user's folders with the user's own rights. A separate system user would protect against nothing more (ADR-0011, alternatives).
 
 ## 8. Deferred
 

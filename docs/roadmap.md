@@ -102,10 +102,10 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 
 **Goal:** a bootable Wixzel OS people can try in a VM, on a Surface Laptop 2 and on a Raspberry Pi 5. It looks and feels like Wixzel OS, though the compositor is still Hyprland. Spec: [milestones/m4.md](milestones/m4.md).
 
-**Two tracks:** a code track (the UI, the images, updates, built and tested in the VM and CI) that runs in parallel sessions and takes days, and a hardware track (the toolkit's frame timing, booting the Surface and the Pi 5, the budgets, the browser benchmark, a full working day) that runs on Aqeel's time with the devices. The toolkit gets a provisional pick from a VM spike so the UI isn't blocked; the Pi measurements confirm or reverse it.
+**Two tracks:** a code track (the UI, the images, updates, built and tested in the VM and CI) that runs in parallel sessions and takes days, and a hardware track (the toolkit's frame timing, booting the Surface and the Pi 5, the budgets, the browser benchmark, a full working day) that runs on Aqeel's time with the devices. The toolkit is Slint (ADR-0006, accepted); a VM check and the Pi measurements confirm it fits.
 
 **UI** (on Hyprland, layer-shell):
-- Toolkit spike: Slint vs Flutter on the Pi 5 and the Surface; decide ADR-0006
+- Toolkit: Slint (ADR-0006, accepted 2026-11-27); feasibility check in the VM, frame timing on the Pi 5 and the Surface
 - Design tokens (`design/tokens.json`), including motion
 - Shell: launcher and intent bar, dock or bar, notifications, control centre, lock screen
 - Approval panel and permission prompts (architecture §4.6, §4.16)
@@ -124,7 +124,7 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 - Browser choice: Chromium, Firefox or Zen, with the default picked by the Pi 5 benchmark
 
 **Done when:** v0.1 boots on all three targets; the Pi 5 budgets hold (idle ≤ 400 MB, 60 fps at 1080p, boot ≤ 20 s from SD); Aqeel uses it for a full working day on the Surface.
-**Decisions due:** accept ADR-0005 (base) after the bootc and Pi boot validation; accept ADR-0006.
+**Decisions due:** accept ADR-0005 (base) after the bootc and Pi boot validation. (ADR-0006 accepted early: Slint.)
 **Release:** v0.1 developer preview. The repo goes public around here, if Aqeel decides so.
 **Content:** the first-boot walkthrough video; "Wixzel OS on a Raspberry Pi 5".
 

@@ -11,7 +11,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0003](0003-rust-for-trusted-services.md) | Rust for trusted system services | Accepted |
 | [0004](0004-mcp-at-the-agent-edge.md) | MCP as the protocol agents use to reach the OS | Accepted |
 | [0005](0005-base-distribution.md) | Fedora Atomic as the base distribution | Proposed |
-| [0006](0006-ui-toolkit.md) | UI toolkit for the shell and system surfaces (Slint vs Flutter spike) | Proposed |
+| [0006](0006-ui-toolkit.md) | UI toolkit for the shell and system surfaces: Slint | Accepted |
 | [0007](0007-broker-ipc.md) | JSON-RPC over a Unix socket for broker IPC | Accepted |
 | [0008](0008-licence.md) | Apache-2.0 licence for our own code | Accepted |
 | [0009](0009-agent-sandbox.md) | Agent sandbox: bubblewrap and seccomp inside systemd scopes | Proposed |
@@ -19,6 +19,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0011](0011-agent-identity.md) | Agent identity: each agent reaches `capd` through its own socket | Accepted |
 | [0012](0012-agents-and-root.md) | Agents and root: approved, fenced steps, never unfenced root | Accepted |
 | [0013](0013-context-store.md) | The context store lives in `capd`, encrypted with a key in a protected file | Accepted |
+| [0014](0014-shell-processes-and-events.md) | One shell process, a separate approval panel, and an event stream from `capd` | Proposed |
 
 ## Template
 

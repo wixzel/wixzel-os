@@ -1,0 +1,64 @@
+# M4 §A: toolkit spike and before-starting checks
+
+> **Status:** before-starting checks done 2026-11-27; toolkit decided: **Slint** (Aqeel, 2026-11-27, ADR-0006 accepted). The Slint feasibility check (stage 1, in the VM) is next. Spec: [m4.md §A](m4.md#a-design-tokens-and-the-toolkit-spike), [ADR-0006](../decisions/0006-ui-toolkit.md).
+
+## Slint's licence for an OS shell
+
+Slint is offered under GPLv3, a royalty-free licence (v2.0) and a commercial licence. What the royalty-free text says (read 2026-11-27, `LicenseRef-Slint-Royalty-free-2.0` in Slint's repository):
+
+- It covers **Desktop Applications**: "a computer program that is designed to run on a general-purpose computer (PC or notebook), typically installed and executed locally on the computer's operating system". A shell that *is* part of the operating system isn't clearly inside that wording. **Unclear.**
+- It excludes **Embedded Systems**, "a computer system designed to perform a specific task within a larger mechanical or electrical system". A Pi 5 running a general-purpose desktop OS isn't that, but the Pi is the kind of device the exclusion is usually read against. **Probably fine; worth confirming.**
+- **Attribution:** show the `AboutSlint` widget in an About screen, or the "Made with Slint" badge on the download page. About → Legal (M4 §E) can carry it.
+- It doesn't permit distributing an application that **exposes Slint's APIs**. AI-built apps (architecture §4.17) draw declarative UI specs through a trusted renderer; if that renderer is Slint and the spec language maps onto Slint's, that could count as exposing them. **Matters in M6, not M4.**
+
+**What it means for us:**
+- If the royalty-free licence doesn't apply, the **GPLv3** option does. Our own source stays Apache-2.0 (ADR-0008; Apache-2.0 code may be combined into a GPLv3 work), but the shell *binaries* we ship are GPLv3 as a whole, with source offered under About → Legal. ADR-0008 already names this as the fallback. It's acceptable for the OS; it would matter only to someone who wants to ship our shell closed.
+- **Slint's FAQ on embedded royalties** (seen by Aqeel, 2026-11-27): no embedded royalties are needed "for non-commercial, personal, or open source projects"; commercial projects pay a one-time fee per device. So even if the Pi 5 counted as an embedded system, an open-source Wixzel OS owes nothing. Two conditions follow: the project has to actually be open source when it ships (the repo is private today; the roadmap opens it around v0.1), and if Wixzel OS is ever sold preinstalled on devices, that is a commercial project and the per-device fee would apply. The open-source route is most likely Slint under GPLv3, which is the fallback above.
+- **Not a blocker for stage 1.** Before accepting ADR-0006 with Slint, Aqeel should ask Slint (info@slint.dev) whether an OS shell on PCs and the Pi 5 is a Desktop Application under the royalty-free licence. That's an outside message, so it's his to send.
+
+## The compositor: Hyprland isn't in Fedora
+
+Fedora 44 doesn't package Hyprland (checked in the dev VM, 2026-11-27). Third-party COPR repositories do (`solopasha/hyprland`, reported abandoned; forks such as `lionheartp/Hyprland`; others), and Hyprland's own build pulls a family of libraries (aquamarine, hyprutils, hyprlang, hyprcursor, hyprgraphics, hyprwayland-scanner) whose versions COPRs have trouble keeping in step.
+
+Fedora 44 does package **Sway** 1.11, **niri** 26.04, **labwc** 0.9.6, **Wayfire** 0.10.1, **cage** and **Weston**.
+
+This doesn't block stage 1: the spike only needs `wlr-layer-shell`, which Sway, niri, labwc and Wayfire all support. It does need a decision before §B and §K (what the image ships), because putting a COPR's binaries in a signed OS image means trusting whoever builds that COPR. The options, for Aqeel:
+
+| Option | For | Against |
+|---|---|---|
+| Build Hyprland and its libraries ourselves in CI, from pinned, hash-checked sources, into our own RPMs | Keeps the architecture as written; we control what ships | A C++ build family to maintain on two architectures until M5 replaces it |
+| Ship a COPR's packages | Fastest | A third party's builds inside a signed OS image; a supply-chain hole in an OS whose point is trust |
+| Use a compositor Fedora packages (niri or Wayfire) for M4 | Fedora-built, signed and updated with the base; niri is Rust | Changes architecture §4.10's choice; each must be checked for rounded corners, blur and animations (the reasons Hyprland was picked), and Sway's tiling look was ruled out as a tell |
+
+M4's compositor is temporary either way: M5 replaces it with our own Smithay compositor.
+
+**Decision (Aqeel, 2026-11-27): build Hyprland ourselves in CI.** How:
+
+- **Pinned sources, checked by hash before anything is built** (`packaging/hyprland/sources`): Hyprland's own full source tarball (its release asset, which carries the `udis86` and `tracy` subprojects), aquamarine, hyprutils, hyprlang, hyprcursor, hyprgraphics, hyprwayland-scanner and hyprland-protocols at their release tags, glaze at the tag Hyprland names (otherwise Hyprland's CMake fetches it from git at build time, unpinned), and Lua. Where upstream publishes a checksum (Lua's download page, GitHub's digest for Hyprland's release asset) it's checked against ours; for tag archives the hash is the one we took on the day we pinned it.
+- **Two dependencies Fedora 44 doesn't meet:** Hyprland 0.57 needs **Lua 5.5** (Fedora 44 has 5.4.8) and **glaze** (not packaged). Both are built privately into the bundle: Lua as a static library, glaze as headers. The system's Lua is untouched.
+- **One self-contained package, `wx-hyprland`,** installed under a private prefix (`/usr/lib/wixzel/hyprland`) with the libraries found by `RPATH`, and `Hyprland` and `hyprctl` linked into `/usr/bin`. Nothing it installs can clash with, or be replaced by, a Fedora package of the same libraries, and the whole set updates together with the image.
+- **Everything else from Fedora:** Wayland, wayland-protocols, libinput, libxkbcommon, Mesa, libdrm, libseat, Pango, Cairo and the rest come from Fedora's signed repositories.
+- **Built in its own CI workflow** (`.github/workflows/hyprland.yml`), on x86-64 and arm64, only when `packaging/hyprland/` changes, because the build is far heavier than the rest of the workspace. Its output is the RPM the image build (§K) installs.
+- **Updates** are a change to the pinned versions and hashes, reviewed like code.
+
+**First build (2026-11-27, in the dev VM, arm64):** Hyprland 0.57.2 and its libraries build from the pinned sources into `wx-hyprland-0.57.2-1.fc44.aarch64.rpm` (63 MB). What it took and what was checked:
+
+- Fedora 44's `libinput` links the system's **Lua 5.4**, so Hyprland's process holds both Lua versions. Hyprland links with `--export-dynamic`, which would let `libinput` bind to our Lua 5.5 functions and crash when it runs Lua. Our Lua is built with hidden symbols, and the build refuses a `Hyprland` that exports any `lua_` symbol (checked: none).
+- The package's `Requires` are generated by RPM from what the binaries link, minus our private libraries, which it neither requires nor provides; it adds `hwdata`, `xkeyboard-config` and `mesa-dri-drivers` by hand. The private libraries are found by `RUNPATH`.
+- `Hyprland --version` runs, and it loads its Lua config. **It hasn't drawn a frame yet:** the VM has no GPU, aquamarine needs a GPU device to allocate buffers, and headless Sway with the software renderer doesn't offer the protocols aquamarine's nested Wayland backend needs. So the first real start is on hardware (the Pi 5, or the Surface), or in CI with a virtual GPU later.
+
+## Testing the UI headless
+
+Sway 1.11 from Fedora runs in the dev VM with its headless backend and the software renderer (`WLR_BACKENDS=headless`, `WLR_RENDERER=pixman`), at 1920×1080, and `grim` takes screenshots of it (checked 2026-11-27). So the spike and the shell's screenshot tests can run in the VM and in CI's Fedora container without a GPU, on a wlroots compositor with the same layer-shell protocol. Frame timing measured this way means nothing; that's stage 2, on hardware.
+
+## Stage 1 (next): Slint feasibility
+
+Flutter isn't built: Aqeel chose Slint on memory, language and licence (ADR-0006). The approval panel in Slint, reading `design/tokens.json`, as a layer-shell surface on headless Sway in the VM, then on `wx-hyprland`. Checked, in order of risk:
+
+1. **Layer-shell.** Slint has none built in. Try a maintained community crate first; otherwise a small window backend of our own on Slint's platform API (`smithay-client-toolkit` for the layer surface, Slint's renderer on top). Done when the panel anchors, takes keyboard focus exclusively and blocks input below it.
+2. **Accessibility.** The panel's AT-SPI tree, read with a screen-reader tool, names every control and the action text.
+3. **Input methods.** Text entry through `zwp_text_input_v3`, which voice dictation (§4.9) needs.
+4. **Memory and start-up.** Resident memory with the panel shown, and launch to first frame (software rendering in the VM, so a ceiling, not the Pi figure).
+5. **Fidelity.** Screenshots next to the Wixzel reference.
+
+Results go here. A blocker that can't be worked around goes to a new ADR (iced first, Flutter second).
