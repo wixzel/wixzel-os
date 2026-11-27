@@ -1,6 +1,6 @@
 # M4 · Raspberry Pi 5 image (arm64-rpi5)
 
-> **Status:** built and checked in CI, 2026-11-27 (branch `m4-images`); **booted on a Raspberry Pi 5 (8 GB) the same day**, twice: first a console-only build, then a build with all the fixes from the first boot and a desktop (Hyprland), which drew its first frame on the Pi. The fixes from the second boot (below) are in CI, not yet on hardware. Scope is [m4.md §K](m4.md#k-images-updates-and-ci): the `arm64-rpi5` variant "starts as a `mkosi` image if `bootc` doesn't work with the Pi's firmware boot yet" (architecture §4.13). It's a plain, non-atomic disk image for an SD card or NVMe: no image updates or rollback yet. The desktop is stock Hyprland 0.57.2 (our `wx-hyprland` RPM, built by `.github/workflows/hyprland.yml`) with the `foot` terminal, started on login at the screen; no Wixzel shell yet.
+> **Status:** built and checked in CI, 2026-11-27 (branch `m4-images`); **booted on a Raspberry Pi 5 (8 GB) the same day**, twice: first a console-only build, then a build with all the fixes from the first boot and a desktop (Hyprland), which drew its first frame on the Pi. The fixes from the second boot (below) are in CI, not yet on hardware. Scope is [m4.md §K](m4.md#k-images-updates-and-ci): the `arm64-rpi5` variant "starts as a `mkosi` image if `bootc` doesn't work with the Pi's firmware boot yet" (architecture §4.13). It's a plain, non-atomic disk image for an SD card or NVMe: no image updates or rollback yet. The desktop is stock Hyprland 0.57.2 (our `wx-hyprland` RPM, built by `.github/workflows/hyprland.yml`) with the `foot` terminal, started on login at the screen. On `m4-desktop` the image also starts the Wixzel shell (wallpaper, desktop, dock, Home), [below](#the-wixzel-desktop-in-the-image-wired-2026-11-28-branch-m4-desktop); that build is not yet in CI or on the Pi.
 
 ## What's in it
 
@@ -88,6 +88,23 @@ Also fixed before this boot, found by CI or in the VM: `wx do` refused its own w
 
 **Not checked yet on hardware:** a Wi-Fi connection; boot time without the account prompt; a power cut after first boot (the `bootc` image loses first-boot writes, [m4-images.md](m4-images.md)); NVMe; the display at 60 fps (needs the compositor).
 
+## The Wixzel desktop in the image (wired 2026-11-28, branch `m4-desktop`)
+
+Built and checked locally; **not yet built in CI or booted on the Pi.** New users' Hyprland config (`/etc/skel/.config/hypr/hyprland.lua`) ends with `/usr/share/wixzel/hypr/desktop.lua` and the light Hyprland theme from `design/generated`. At login Hyprland starts:
+
+| What | How |
+|---|---|
+| Wallpaper | `swaybg` with `/usr/share/backgrounds/wixzel/pastel-sea.jpg` (all eight wallpapers and their credits are in that folder) |
+| Desktop surface | `wx-shell desktop`: apps, `~/Desktop`, the right-click menu, Move to Trash with Undo |
+| Dock | `wx-shell`: the Wixzel mark opens Home; right-click it for the quick menu |
+| Super (tap and let go) | `wx-shell home`, again to close |
+| Super+Space | `wx-shell ask` |
+| Super+Enter | a `foot` terminal (no terminal opens at login any more) |
+
+Also installed: the Wixzel pointer and icon themes (`/usr/share/icons/Wixzel`, `Wixzel-Dark`, the default pointer theme through `/usr/share/icons/default/index.theme`, GTK's `settings.ini`), JetBrains Mono in `/usr/share/fonts/wixzel`, and the light `foot` theme in new users' `~/.config/foot/foot.ini`. Home and the ask bar have no Hyprland open animation (layer rules), since they draw their own. Hyprland 0.57's `--verify-config` accepts the whole config (in the VM). `check.sh` checks `wx-shell`, `swaybg`, the themes, the wallpaper, the font and that the shell starts.
+
+Not done yet: the dark theme at login, switching theme live, the boot screen, title bars (the hyprbars patch), and memory on the Pi with the shell running (budget ≤ 400 MB; on the VM's debug build the dock is 20 MB, the desktop 38 MB and Home 38 MB while open).
+
 ## Security note: the Pi's kernel has no SELinux or Landlock
 
 Raspberry Pi's kernel is built without SELinux and without Landlock (`# CONFIG_SECURITY_SELINUX is not set`, `# CONFIG_SECURITY_LANDLOCK is not set`; AppArmor is built in, with no LSMs enabled by default). So on this image the agent sandbox (ADR-0009) has its namespaces, seccomp and the egress filter, but **not** the `wixzel_agent` SELinux domain. That is weaker than on the VM and the Surface, and it has to be fixed before the Pi counts as a v0.1 target: either our own build of Raspberry Pi's kernel with SELinux turned on, or Fedora's kernel once it supports the Pi 5's RP1 chip (ADR-0005's open question). Until then, don't treat agent isolation on the Pi as equal to the other targets.
@@ -109,7 +126,7 @@ Then either:
 
 ## What to look for
 
-- **Screen (HDMI 0, next to the power socket):** the Pi's bootloader screen, then very little (quiet boot), then "Welcome to Wixzel OS. Create your account." (a user name and the password twice), then a text login. Logging in there starts the desktop with a terminal open; Super+Enter opens another, Super+C closes one, Super+M leaves. Ctrl+Alt+F2 is a plain text login. `touch ~/.config/wixzel/no-desktop` stops the desktop starting.
+- **Screen (HDMI 0, next to the power socket):** the Pi's bootloader screen, then very little (quiet boot), then "Welcome to Wixzel OS. Create your account." (a user name and the password twice), then a text login. Logging in there starts the desktop (on `m4-desktop` builds: wallpaper, desktop and dock; on earlier builds a terminal); Super+Enter opens a terminal, Super opens Home, Super+C closes one, Super+M leaves. Ctrl+Alt+F2 is a plain text login. `touch ~/.config/wixzel/no-desktop` stops the desktop starting.
 - **Serial** (the Pi 5's 3-pin UART connector, 115200 baud): kernel and systemd messages go there too (`console=ttyAMA10`). The first-boot prompts are on the screen only.
 - **If nothing appears after the bootloader screen:** the bootloader didn't find or didn't load the kernel. A photo of the bootloader's diagnostic screen says why.
 - **If the kernel starts but stops at "Waiting for root device":** the root partition wasn't found (GPT or `PARTUUID`).
@@ -126,6 +143,6 @@ Then either:
 | `image/rpi5/mkosi.postinst.chroot` | The trims and units, in the image |
 | `image/rpi5/firmware` | The pinned Raspberry Pi firmware release and its SHA-256 |
 | `image/rpi5/config.txt` | The Pi firmware's settings |
-| `image/rpi5/rootfs/` | fstab, the first-boot grow, the first-user prompt |
+| `image/rpi5/rootfs/` | fstab, the first-boot grow, the first-user prompt, the desktop's Hyprland part (`usr/share/wixzel/hypr/desktop.lua`) |
 | `image/rpi5/build.sh` | RPM, firmware, mkosi |
 | `image/rpi5/check.sh`, `boot-check.sh` | The checks above |

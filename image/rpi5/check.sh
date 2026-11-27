@@ -91,7 +91,7 @@ for f in cypress/cyfmac43455-sdio.bin brcm/brcmfmac43455-sdio.bin brcm/brcmfmac4
   [ -e "$r/usr/lib/firmware/$f" ] && ok "Wi-Fi firmware $f" || no "Wi-Fi firmware $f is missing"
 done
 # The desktop.
-for f in usr/bin/Hyprland usr/bin/start-hyprland usr/bin/foot etc/profile.d/wixzel-desktop.sh; do
+for f in usr/bin/Hyprland usr/bin/start-hyprland usr/bin/foot usr/bin/wx-shell usr/bin/swaybg etc/profile.d/wixzel-desktop.sh; do
   # Resolve links inside the image (wx-hyprland's /usr/bin entries are absolute links).
   p=$r/$f
   [ -L "$p" ] && { t=$(readlink "$p"); case $t in /*) p=$r$t ;; *) p=${p%/*}/$t ;; esac; }
@@ -103,6 +103,14 @@ grep -q '^local terminal *= *"foot"' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/
 grep -q 'disable_hyprland_guiutils_check *= *true' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && ok "desktop: no Hyprland branding or nags" || no "desktop: Hyprland's branding and nags are on"
 ls "$r"/usr/share/fonts/google-noto*/ >/dev/null 2>&1 && ok "desktop: fonts" || no "desktop: no fonts"
+grep -q "wx-shell desktop" "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: the Wixzel shell starts with Hyprland" || no "desktop: the Wixzel shell doesn't start"
+for f in icons/Wixzel/index.theme icons/Wixzel/cursors/default icons/Wixzel-Dark/index.theme \
+  backgrounds/wixzel/pastel-sea.jpg fonts/wixzel/JetBrainsMono-Regular.ttf wixzel/hypr/desktop.lua; do
+  [ -e "$r/usr/share/$f" ] && ok "desktop: /usr/share/$f" || no "desktop: /usr/share/$f is missing"
+done
+grep -q "Inherits=Wixzel" "$r/usr/share/icons/default/index.theme" 2>/dev/null \
+  && ok "desktop: Wixzel pointers by default" || no "desktop: not the Wixzel pointers"
 for c in clear reset awk which tar nano less sudo wixzel-selftest; do
   [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
 done

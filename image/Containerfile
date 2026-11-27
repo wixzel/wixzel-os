@@ -8,7 +8,7 @@ ARG FEDORA=44
 
 # Stage 1: our services, compiled and packaged as one RPM.
 FROM registry.fedoraproject.org/fedora:${FEDORA} AS build
-RUN dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ bzip2 curl rpm-build systemd-rpm-macros \
+RUN dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ bzip2 curl rpm-build systemd-rpm-macros libxkbcommon-devel \
  && dnf clean all \
  && curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
 ENV PATH=/root/.cargo/bin:$PATH

@@ -17,12 +17,13 @@ Requires:       bubblewrap
 %description
 capd, the capability broker, with its providers and their manifests; os-mcp,
 the MCP bridge for agents; wx and wxctl; wx-sandbox; wx-sys; the orchestrator,
-the AI model service and the voice engine.
+the AI model service and the voice engine; wx-shell, the desktop, with its
+icon and pointer themes, wallpapers and generated themes.
 
 %install
 # Every program in one folder: wx finds wx-orchestrator, wx-sys and os-mcp
 # beside itself.
-for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice; do
+for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice wx-shell; do
   install -Dm755 %{wx_bin}/$b %{buildroot}%{_bindir}/$b
 done
 mkdir -p %{buildroot}%{_libexecdir}/wixzel/providers %{buildroot}%{_datadir}/wixzel/manifests
@@ -43,8 +44,24 @@ for m in %{wx_src}/providers/manifests/*.json; do
 done
 for m in %{wx_src}/crates/wx-sys/manifests/*.json; do pin "$m" %{_bindir}; done
 install -Dm644 %{wx_src}/image/wixzel-capd.service %{buildroot}%{_userunitdir}/wixzel-capd.service
+%{_datadir}/icons/Wixzel
+%{_datadir}/icons/Wixzel-Dark
+%{_datadir}/backgrounds/wixzel
+%{_datadir}/fonts/wixzel
 install -Dm644 %{wx_src}/image/policy.json %{buildroot}%{_datadir}/wixzel/policy.json
 install -Dm644 %{wx_src}/LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
+# The desktop's look (m4-gui-checklist.md): the pointer theme with the icon
+# theme over it (its index.theme wins), the dark icons, the wallpapers, the
+# themes generated from the tokens, and the terminal's font.
+mkdir -p %{buildroot}%{_datadir}/icons %{buildroot}%{_datadir}/backgrounds/wixzel %{buildroot}%{_datadir}/wixzel/theme
+cp -r %{wx_src}/design/cursors/Wixzel %{buildroot}%{_datadir}/icons/Wixzel
+cp -r %{wx_src}/design/icons/Wixzel/. %{buildroot}%{_datadir}/icons/Wixzel/
+cp -r %{wx_src}/design/icons/Wixzel-Dark %{buildroot}%{_datadir}/icons/Wixzel-Dark
+cp %{wx_src}/design/wallpapers/*.jpg %{wx_src}/design/wallpapers/CREDITS.md %{buildroot}%{_datadir}/backgrounds/wixzel/
+cp -r %{wx_src}/design/wallpapers/thumbs %{buildroot}%{_datadir}/backgrounds/wixzel/thumbs
+cp %{wx_src}/design/generated/* %{buildroot}%{_datadir}/wixzel/theme/
+install -Dm644 %{wx_src}/design/fonts/JetBrainsMono-Regular.ttf %{buildroot}%{_datadir}/fonts/wixzel/JetBrainsMono-Regular.ttf
+install -Dm644 %{wx_src}/design/fonts/OFL-JetBrainsMono.txt %{buildroot}%{_datadir}/fonts/wixzel/OFL-JetBrainsMono.txt
 mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
 cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 
@@ -54,3 +71,7 @@ cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 %{_libexecdir}/wixzel
 %{_datadir}/wixzel
 %{_userunitdir}/wixzel-capd.service
+%{_datadir}/icons/Wixzel
+%{_datadir}/icons/Wixzel-Dark
+%{_datadir}/backgrounds/wixzel
+%{_datadir}/fonts/wixzel
