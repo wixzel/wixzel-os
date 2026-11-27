@@ -2,7 +2,7 @@
 
 A Linux-based desktop operating system where you speak or type what you want, AI agents can safely act on it, and your data belongs to you, because the system, not the AI, decides what each agent may touch.
 
-**Status:** phase 0, design. No code yet. Private.
+**Status:** phase 1, M1 first demos. Dev VM and Cargo workspace ready. Private.
 
 ## Docs
 

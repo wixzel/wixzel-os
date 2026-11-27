@@ -8,7 +8,7 @@
 
 | Phase | Milestone | Release | Rough time | Running total |
 |---|---|---|---|---|
-| 0 | M0 Foundations | | done, apart from the VM | |
+| 0 | M0 Foundations | | done | |
 | 1 | M1 First demos | | 2–4 weeks | ~1 month |
 | 2 | M2 Safe agents | | 3–5 weeks | ~2 months |
 | 3 | M3 Context and permissions | | 3–4 weeks | ~3 months |
@@ -36,8 +36,8 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 - [x] Private repo `wixzel/wixzel-os`, Apache-2.0
 - [x] Core thesis confirmed
 - [x] 50 GB free on the Mac
-- [ ] Headless Fedora ARM64 VM in Lima (Rust, bubblewrap, SELinux enforcing)
-- [ ] Cargo workspace and CI skeleton
+- [x] Headless Fedora ARM64 VM in Lima (Rust, bubblewrap, SELinux enforcing)
+- [x] Cargo workspace and CI skeleton
 
 ## Phase 1: M1 First demos
 

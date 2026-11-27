@@ -1,0 +1,55 @@
+# Wixzel OS development VM: headless Fedora (ARM64) in Lima.
+# Create:  limactl create --name=wixzel-dev dev/lima/wixzel-dev.yaml && limactl start wixzel-dev
+# Shell:   limactl shell wixzel-dev
+#
+# Only this repository is shared with the VM. The Mac's home folder is NOT
+# mounted, so nothing in the VM (including the attack demo) can reach the
+# Mac's real ~/.ssh or other files.
+
+minimumLimaVersion: 2.0.0
+
+base:
+- template:_images/fedora-44
+
+# Pinned to Fedora's primary server: the default redirect can land on a
+# mirror that refuses downloads. Same image and checksum as Lima's template.
+images:
+- location: "https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/aarch64/images/Fedora-Cloud-Base-Generic-44-1.7.aarch64.qcow2"
+  arch: "aarch64"
+  digest: "sha256:55c60a3b80d3616a08705afd0459e75fe9f03c54aba7a46e4002a41a72fa0d5b"
+
+vmType: vz
+cpus: 4
+memory: 3GiB
+disk: 40GiB
+
+# SSH over a forwarded TCP port: the vsock forwarder fails on this Mac.
+ssh:
+  overVsock: false
+
+mountType: virtiofs
+mounts:
+- location: "~/Aqeel/ai-native-os"
+  mountPoint: "/work/wixzel-os"
+  writable: true
+
+containerd:
+  system: false
+  user: false
+
+provision:
+- mode: system
+  script: |
+    #!/bin/sh
+    set -eu
+    dnf install -y --setopt=install_weak_deps=False \
+      bubblewrap gcc clang git pkgconf-pkg-config jq \
+      policycoreutils selinux-policy-devel libseccomp-devel
+- mode: user
+  script: |
+    #!/bin/sh
+    set -eu
+    if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+      curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
+        --component rustfmt --component clippy
+    fi
