@@ -97,7 +97,7 @@ M1 found that decoder hotwords (Parakeet's beam search with a boost) fix some na
 | `parakeet-110m` | 23.8% | 21.8% | 0.0% | 0.0% |
 | `parakeet-0.6b` | 15.0% | 12.9% | 0.0% | 0.0% |
 
-The CI test (`crates/voice/tests/names.rs`, Moonshine tiny) splits the names set: on the 16 sentences with names, **43.1% → 38.5%**; on the 4 without, 5.3% → 5.3% (no false replacements). Earlier in tuning, a lowercase "weather" became the never-said name "Weatherby" on Parakeet 110M; the capital-letter rule was added for that, and the distractor names now change nothing.
+The CI test (`crates/voice/tests/names.rs`, Moonshine tiny) splits the names set: on the 16 sentences with names, **43.1% → 38.5%**; on the 4 without, 5.3% → 5.3% (no false replacements). **Confirmed on x86-64** (M4 §K, 2026-11-27): with the stored audio, GitHub CI (x86-64, `fedora:44`) gives the same numbers to the decimal, 43.1% → 38.5% and 5.3% → 5.3%; the earlier CI failures (49.5% → 49.5%, "you paragraph") came from CI synthesizing its own audio. Earlier in tuning, a lowercase "weather" became the never-said name "Weatherby" on Parakeet 110M; the capital-letter rule was added for that, and the distractor names now change nothing.
 
 **With Parakeet's decoder bias (hotwords, boost 1.5) on the same names:**
 
