@@ -84,6 +84,7 @@ impl Setup {
                 c.env(k, v);
             }
         }
+        c.env("WX_CONTAINER_BASES", test_bases());
         c
     }
 
@@ -846,4 +847,120 @@ fn trust_can_be_given_and_taken_back_ahead_of_time() {
             .success()
     );
     assert!(!untrusted(&s));
+}
+
+/// One dev container base for every test, on the build folder's disk (a
+/// reflink on btrfs), not in each test's temporary home.
+fn test_bases() -> PathBuf {
+    let exe = PathBuf::from(WX);
+    exe.ancestors().nth(2).unwrap().join("wx-test-bases")
+}
+
+#[test]
+fn the_dev_container_keeps_system_changes_private_and_persistent() {
+    let s = Setup::new();
+    let other = s.home.join("code/other");
+    std::fs::create_dir_all(&other).unwrap();
+    let dev = |project: &Path, script: &str| {
+        let out = s
+            .wx_at(
+                false,
+                &["--trust", "--dev-container"],
+                "demo",
+                project,
+                &["/bin/sh", "-c", script],
+            )
+            .output()
+            .unwrap();
+        text(&out)
+    };
+    let said = dev(
+        &s.project,
+        "id -u; touch /usr/bin/wx-made && echo built > /etc/wx-made && mkdir -p /var/lib/wx && echo MADE",
+    );
+    assert!(
+        said.starts_with("0\n") || said.contains("\n0\n"),
+        "root in its namespace: {said}"
+    );
+    assert!(said.contains("MADE"), "{said}");
+    // The host is untouched.
+    assert!(!Path::new("/usr/bin/wx-made").exists());
+    assert!(!Path::new("/etc/wx-made").exists());
+    // It's still there next time, in this project only.
+    let check = "test -e /usr/bin/wx-made && cat /etc/wx-made || echo ABSENT";
+    assert!(dev(&s.project, check).contains("built"));
+    assert!(dev(&other, check).contains("ABSENT"));
+    // Root inside gains nothing outside: no new privileges, one uid mapped
+    // (to the user's), and capd still sees the agent.
+    let said = dev(
+        &s.project,
+        "grep NoNewPrivs /proc/self/status; cat /proc/self/uid_map",
+    );
+    assert!(said.contains("NoNewPrivs:\t1"), "{said}");
+    // One uid mapped, the namespace's root (bubblewrap nests a namespace for
+    // --disable-userns, so the outer side reads 0 from in here too).
+    let map: Vec<&str> = said
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .find(|f| f.len() == 3 && f.iter().all(|n| n.parse::<u64>().is_ok()))
+        .unwrap_or_else(|| panic!("no uid map: {said}"));
+    assert_eq!(
+        (map[0], map[2]),
+        ("0", "1"),
+        "only one uid is mapped: {said}"
+    );
+    let said = text(
+        &s.wx_with(
+            false,
+            &["--trust", "--dev-container"],
+            "demo",
+            &[ROGUE, "whoami"],
+        )
+        .output()
+        .unwrap(),
+    );
+    assert!(said.contains("hello \"agent/demo\""), "{said}");
+    // wx reset throws it away.
+    let project = s.project.display().to_string();
+    let out = s.user(&["reset", "demo", &project]);
+    assert!(
+        text(&out).contains("removed demo's dev container"),
+        "{}",
+        text(&out)
+    );
+    assert!(dev(&s.project, check).contains("ABSENT"));
+}
+
+/// Installs a real package from Fedora's mirrors, so it needs the network:
+/// set WX_ONLINE_TESTS=1 (the dev VM does).
+#[test]
+fn dnf_install_works_and_stays_in_the_agents_container() {
+    if std::env::var_os("WX_ONLINE_TESTS").is_none() || !Path::new("/usr/bin/dnf5").exists() {
+        eprintln!("SKIPPED: needs WX_ONLINE_TESTS=1 and dnf5 (network)");
+        return;
+    }
+    let s = Setup::new();
+    assert!(s.user(&["level", "demo", "full"]).status.success());
+    let dev = |script: &str| {
+        let out = s
+            .wx_with(
+                false,
+                &["--trust", "--dev-container"],
+                "demo",
+                &["/bin/sh", "-c", script],
+            )
+            .output()
+            .unwrap();
+        text(&out)
+    };
+    let said = dev("dnf5 install -y -q cowsay >/dev/null 2>&1; cowsay installed");
+    assert!(said.contains("installed"), "{said}");
+    assert!(
+        dev("cowsay again").contains("again"),
+        "it should still be installed"
+    );
+    assert!(
+        !Path::new("/usr/bin/cowsay").exists(),
+        "the host got the package"
+    );
 }

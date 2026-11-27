@@ -27,6 +27,7 @@ commands:
                  --log FILE  --trust (trust the project without asking)
                  --net-wait MS (how long a new host waits for you; default 10000)
                  --no-caps (no systemd scope; tests and containers)
+                 --dev-container (its own /usr, /etc and /var; on in shipped profiles)
         options: --os-mcp PATH (default: next to wx, then /usr/libexec/wixzel)
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
@@ -40,6 +41,8 @@ commands:
   permissions [AGENT]   remembered answers
   revoke AGENT HOST [--project DIR]  forget one
   level AGENT [PROJECT] strict|balanced|full
+  reset AGENT [PROJECT] forget the agent's home layer (logs it out), or only
+                        its dev container for PROJECT
   trust PROJECT [--agent NAME], untrust PROJECT [--agent NAME]
   stop AGENT | --all
         freeze the agent's processes at once, then kill them";
@@ -70,6 +73,7 @@ pub fn cli_main() -> ExitCode {
         Some("permissions") => permissions(&args[1..]),
         Some("revoke") => revoke(&args[1..]),
         Some("level") => set_level(&args[1..]),
+        Some("reset") => reset(&args[1..]),
         Some("trust") => trust_cmd(&args[1..], true),
         Some("untrust") => trust_cmd(&args[1..], false),
         // Inside the sandbox: the egress relay in front of the agent.
@@ -140,6 +144,8 @@ impl Level {
 #[derive(Debug)]
 pub struct Profile {
     pub name: String,
+    /// Whether the agent gets its own dev container.
+    pub dev_container: bool,
     /// The default level; a profile can't default to Full access.
     pub level: Level,
     pub command: Vec<String>,
@@ -221,6 +227,7 @@ impl Profile {
         };
         Ok(Profile {
             name: v["name"].as_str().ok_or("name is missing")?.to_owned(),
+            dev_container: v["dev_container"].as_bool().unwrap_or(false),
             level,
             command: strings("command")?,
             mcp,
@@ -237,6 +244,7 @@ impl Profile {
     fn strict(name: &str) -> Profile {
         Profile {
             name: name.to_owned(),
+            dev_container: false,
             level: Level::Strict,
             command: Vec::new(),
             mcp: Mcp::None,
@@ -309,6 +317,7 @@ fn run(args: &[String]) -> Result<i32> {
     let mut trust = false;
     let mut net_wait: u64 = 10_000;
     let mut os_mcp = None;
+    let mut dev_container = false;
     let mut positional = Vec::new();
     let mut command = Vec::new();
     let mut it = args.iter();
@@ -326,6 +335,7 @@ fn run(args: &[String]) -> Result<i32> {
             "--log" => log = Some(PathBuf::from(value()?)),
             "--no-caps" => caps = false,
             "--trust" => trust = true,
+            "--dev-container" => dev_container = true,
             "--os-mcp" => os_mcp = Some(PathBuf::from(value()?)),
             "--net-wait" => {
                 net_wait = value()?
@@ -415,6 +425,21 @@ fn run(args: &[String]) -> Result<i32> {
     .check()?;
     config.extra_env.push(("WX_TASK".into(), task.clone()));
     config.exec_label = wx_sandbox::agent_label();
+    let label = config.exec_label.as_ref().map(|_| "user_home_t");
+    if dev_container || profile.dev_container {
+        // Where bases live can be moved (tests share one); they're copies
+        // of the host's system folders, nothing private.
+        let bases = std::env::var_os("WX_CONTAINER_BASES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| layers.join("base"));
+        let base = wx_sandbox::container::prepare_base(&bases, label)?;
+        let c = wx_sandbox::container::DevContainer {
+            base,
+            dir: wx_sandbox::container::container_dir(&layers, &agent, &config.project),
+        };
+        c.prepare(&config.project, label)?;
+        config.dev_container = Some(c);
+    }
     if config.exec_label.is_some()
         && let Some(layer) = &config.home_layer
     {
@@ -591,6 +616,42 @@ fn balanced_hosts(settings: &Path, profile_dirs: &[PathBuf]) -> Vec<String> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(str::to_owned)
         .collect()
+}
+
+fn reset(args: &[String]) -> Result<i32> {
+    use wx_sandbox::container::{container_dir, remove_tree};
+    let layers = home()?.join(wx_sandbox::LAYERS);
+    let (agent, target) = match args {
+        [a] => (a, None),
+        [a, p] => (a, Some(PathBuf::from(canonical(p)?))),
+        _ => return Err("usage: wx reset AGENT [PROJECT]".into()),
+    };
+    if !capd::identity::valid_agent_name(agent) {
+        return Err(format!("{agent:?} isn't an agent name"));
+    }
+    let (path, what) = match &target {
+        None => (
+            layers.join("agents").join(agent),
+            format!("{agent}'s home layer"),
+        ),
+        Some(p) => (
+            container_dir(&layers, agent, p),
+            format!("{agent}'s dev container for {}", p.display()),
+        ),
+    };
+    if !path.exists() {
+        println!("{what} doesn't exist");
+        return Ok(0);
+    }
+    if !agent_units(&format!("wx-agent-{agent}-*"))
+        .unwrap_or_default()
+        .is_empty()
+    {
+        return Err(format!("{agent} is running; wx stop {agent} first"));
+    }
+    remove_tree(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("removed {what}");
+    Ok(0)
 }
 
 fn set_level(args: &[String]) -> Result<i32> {

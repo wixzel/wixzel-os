@@ -44,6 +44,9 @@ allow wx_agent_t unconfined_t:fifo_file rw_fifo_file_perms;
 allow wx_agent_t unconfined_t:unix_stream_socket { connectto rw_socket_perms };
 
 # Itself: its processes, /proc entries and sockets.
+# Root of its own user namespace in the dev container: these capabilities
+# reach only what the namespace maps, the user's own files.
+allow wx_agent_t self:cap_userns { chown dac_override fowner fsetid setuid setgid setfcap };
 allow wx_agent_t self:process { fork sigchld sigkill sigstop signull signal getsched setsched getsession getpgid setpgid getcap setcap getattr setrlimit execmem execstack ptrace };
 allow wx_agent_t self:dir list_dir_perms;
 allow wx_agent_t self:file rw_file_perms;

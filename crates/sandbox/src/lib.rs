@@ -4,6 +4,7 @@
 //! way out. Design notes: docs/milestones/m1-attack.md and m2-launcher.md;
 //! mechanism: ADR-0009.
 
+pub mod container;
 pub mod egress;
 pub mod protected;
 pub mod seccomp;
@@ -77,6 +78,9 @@ pub struct Config {
     /// Read-only files shown inside the sandbox: (outside, inside). The
     /// inside paths must be under `/run/wx`.
     pub binds: Vec<(PathBuf, PathBuf)>,
+    /// The agent's own dev container; without one, `/usr` and `/etc` are
+    /// the host's, read-only.
+    pub dev_container: Option<container::DevContainer>,
     /// The SELinux label the agent runs with (see `agent_label`).
     pub exec_label: Option<String>,
     /// A program and its arguments run in front of bubblewrap, such as
@@ -203,9 +207,15 @@ impl Config {
             "--new-session",
             "--cap-drop",
             "ALL",
-            "--ro-bind",
-            "/usr",
-            "/usr",
+        ]);
+        match &self.dev_container {
+            Some(c) => a.extend(c.bwrap_args()),
+            None => a.extend(
+                ["--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc"].map(String::from),
+            ),
+        }
+        let mut push = |items: &[&str]| a.extend(items.iter().map(|s| (*s).to_owned()));
+        push(&[
             "--symlink",
             "usr/lib",
             "/lib",
@@ -218,9 +228,6 @@ impl Config {
             "--symlink",
             "usr/sbin",
             "/sbin",
-            "--ro-bind",
-            "/etc",
-            "/etc",
             "--proc",
             "/proc",
             "--dev",

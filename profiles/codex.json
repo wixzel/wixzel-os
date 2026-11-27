@@ -13,6 +13,7 @@
     "kind": "toml",
     "file": ".codex/config.toml"
   },
+  "dev_container": true,
   "env": {},
   "limits": {
     "memory_mb": 4096,
