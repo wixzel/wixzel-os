@@ -49,7 +49,7 @@ for d in /sys/class/net/*; do
   note "network $n: $(cat "$d/operstate") ${a:-no address}"
 done
 if [ -e /proc/device-tree/model ] && grep -q "Raspberry Pi 5" /proc/device-tree/model 2>/dev/null; then
-  check "Wi-Fi device (wlan0) exists" test -e /sys/class/net/wlan0
+  check "Wi-Fi device exists" sh -c 'ls -d /sys/class/net/*/wireless >/dev/null 2>&1'
   check "GPU (vc4, v3d) is up" test -e /dev/dri/renderD128
   note "temperature $(($(cat /sys/class/thermal/thermal_zone0/temp) / 1000)) C"
 fi

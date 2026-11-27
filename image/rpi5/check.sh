@@ -100,6 +100,8 @@ for f in usr/bin/Hyprland usr/bin/start-hyprland usr/bin/foot etc/profile.d/wixz
 done
 grep -q '^local terminal *= *"foot"' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && ok "desktop: new users get a Hyprland config with foot" || no "desktop: no default Hyprland config"
+grep -q 'disable_hyprland_guiutils_check *= *true' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: no Hyprland branding or nags" || no "desktop: Hyprland's branding and nags are on"
 ls "$r"/usr/share/fonts/google-noto*/ >/dev/null 2>&1 && ok "desktop: fonts" || no "desktop: no fonts"
 for c in clear reset awk which tar nano less sudo wixzel-selftest; do
   [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
