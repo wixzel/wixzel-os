@@ -64,7 +64,7 @@ These words have several meanings in OS literature. In this project they mean on
 
 ### 4.1 Base system
 
-Fedora Atomic / `bootc` image-based system with rollback, SELinux enforcing, systemd, Wayland, PipeWire. Proposed in [ADR-0005](decisions/0005-base-distribution.md). ARM64 first (development VM, later Asahi on Apple Silicon), x86-64 later. The base is invisible to users: Fedora branding is removed and nothing in the UI names the distribution (§4.10).
+Fedora Atomic / `bootc` image-based system with rollback, SELinux enforcing, systemd, Wayland, PipeWire. Proposed in [ADR-0005](decisions/0005-base-distribution.md). Targets: ARM64 (development VM, Raspberry Pi 5, later Asahi on Apple Silicon) and x86-64 (Surface Laptop 2 as the main laptop test machine). See §4.14. The base is invisible to users: Fedora branding is removed and nothing in the UI names the distribution (§4.10).
 
 ### 4.2 Capability broker (`capd`)
 
@@ -292,7 +292,69 @@ Show screenshots of boot, login, desktop, Settings and an approval prompt to peo
 
 ### 4.13 Packaging and updates
 
-Image-based updates with rollback (`bootc`). Our services ship as RPM packages in the image. Development builds run in the ARM64 VM; x86-64 images are built on cloud CI.
+Image-based updates with rollback (`bootc`). Our services ship as RPM packages in the image. Development builds run in the ARM64 VM; images for every target are built on cloud CI.
+
+Three image variants share one userspace:
+
+| Variant | Boots on | Notes |
+|---|---|---|
+| `x86-64` | PCs, Surface Laptop 2 (with the `linux-surface` kernel) | UEFI, Secure Boot |
+| `arm64-generic` | VMs, later Apple Silicon via Asahi | UEFI |
+| `arm64-rpi5` | Raspberry Pi 5 | Pi firmware boot: `config.txt`, Pi kernel and device tree on a FAT boot partition. May start as a non-atomic `mkosi` image until image updates work with the Pi boot flow |
+
+### 4.14 Hardware targets and performance
+
+**Raspberry Pi 5 is a supported target and the performance floor.** Wixzel OS must run on it with no performance problems, so every budget is measured on the Pi 5 first. If it's smooth there, it's smooth everywhere else.
+
+**Minimum Pi 5 setup:** 4 GB RAM (8 GB recommended for local AI), the official active cooler, the official 27 W power supply. SD cards work; an NVMe SSD is recommended for full speed.
+
+**Budgets, measured on the Pi 5:**
+
+| What | Budget |
+|---|---|
+| Idle RAM (no AI model loaded) | ≤ 400 MB |
+| Boot to desktop (from NVMe) | ≤ 10 s |
+| Shell and compositor animations at 1080p | 60 fps, no dropped frames |
+| App launcher open | ≤ 100 ms |
+| Approval panel appears | ≤ 100 ms |
+| Dictation: key release to text | ≤ 0.7 s (≤ 0.5 s on faster hardware) |
+| Broker overhead per call | ≤ 1 ms |
+
+**Adaptive effects.** The compositor detects the GPU at start-up and picks an effects tier. Heavy effects such as large blur radii are cheaper or replaced on weaker GPUs, so the look stays consistent and frames are never dropped. Motion timings stay the same on every tier.
+
+**Local AI on the Pi.** The Pi's CPU runs speech-to-text well (Moonshine or Parakeet) and a small model (about 1B) for system jobs such as text cleanup and routing. Larger models are slow there, so first-boot setup recommends cloud or "both" on a Pi and says so plainly.
+
+**Pi 5 caveats to verify:**
+- The Pi 5's default kernel uses 16 KB memory pages, which some software doesn't support (some browsers' memory allocators, Android under Waydroid). Test with it, and fall back to the 4 KB kernel if needed.
+- Upstream kernel support for the Pi 5's RP1 I/O chip; this decides whether the Pi image can use Fedora's kernel or needs Raspberry Pi's own.
+
+### 4.15 AI guardrails
+
+**Rule:** guardrails are enforced by the system, never by asking the AI to behave. Model-side safety (a provider's policies, a classifier) is an extra layer and is never relied on alone. Every place AI touches the system has a guardrail:
+
+| Where AI touches the system | Risk | Guardrail | Enforced by |
+|---|---|---|---|
+| Agent starts | Full user rights | Zero authority, sandbox per agent (files, network, processes, system calls) | Sandbox, §4.4 |
+| Agent calls a capability | Overreach | Schema validation, default-deny policy, task-scoped grants that expire | `capd`, §4.2 |
+| Consequential action | Mistakes, manipulation | Effect classes, one plan approval on a trusted surface, voice can't approve | `capd` + compositor, §4.6 |
+| Untrusted content | Prompt injection | Provenance labels, sinks, plans as data, quarantined reader model | `capd` + orchestrator, §4.5 |
+| Data leaving the machine | Exfiltration, leaks to cloud | Network egress allowlist per agent; secrets (keys, tokens, SSH keys) detected in outbound prompts and blocked or asked about; "sensitive → local only" routing | Sandbox + AI model service |
+| User context | Oversharing | Per-item readers, sensitivity, expiry; sensitive items never sent to cloud models without consent | Context store, §4.7 |
+| Model output | Hallucinated or harmful commands | Output is never executed directly. Commands from voice or the intent bar are shown before running, and structured output is validated against schemas | Shell + `capd` |
+| Destructive local writes | Lost work | Snapshot before deleting or overwriting outside the project, so it can be undone | `capd` + filesystem snapshots |
+| Runaway agents | Loops, cost, slowdowns | Per-task limits on actions, time, tokens and cloud spend; loop detection (the same failing call repeated); CPU and memory caps per agent | `capd` + cgroups |
+| Guardrails themselves | An agent disabling them | Agents can't change policy, permissions, settings, the audit log or installed providers. Those change only through Settings on a trusted surface | `capd` + SELinux |
+| Hardware | Physical effects | `hardware_actuation` always asks; adapters enforce safe limits | Hardware adapters, §8 |
+| Generated software (later) | Unsafe code | Declarative UI drawn by a trusted renderer first; generated code reviewed; never kernel or firmware | §8 |
+| Voice | Spoofed or overheard speech | Push-to-talk, wake word off by default, destructive voice commands need confirmation | Voice service, §4.9 |
+| Content safety | Harmful output from the OS assistant | Cloud providers' safety policies; local models chosen for safety tuning; parental controls possible later | AI model service |
+
+**Visible and stoppable:**
+- An **agent activity indicator** shows which agent is acting right now.
+- A **stop-all-agents** control on the trusted surface (also a hotkey) freezes every agent's sandbox instantly.
+- The **activity timeline** in Settings shows what each AI did, read and sent, from the audit log.
+
+**Tested, not assumed:** the attack suite (prompt injection, exfiltration, guardrail tampering, runaway loops) runs in CI on every change. A guardrail without a test that tries to break it doesn't count as done.
 
 ## 5. End-to-end example
 

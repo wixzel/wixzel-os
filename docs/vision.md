@@ -48,6 +48,8 @@ What Omarchy does not do is constrain agents. Its launchers start agents in thei
 
 ## Core features (v1 horizon)
 
+- **Guardrails wherever AI touches the system:** sandboxing, approvals, prompt-injection defences, leak prevention, undo, spending and loop limits, a stop-all-agents control, and an activity timeline. All enforced by the system, never left to the AI ([architecture §4.15](architecture.md#415-ai-guardrails)).
+- **Runs well on modest hardware:** a Raspberry Pi 5 is a supported target, as are PCs and laptops.
 - **Its own face:** a fully custom interface inspired by Wixzel UI, from boot animation and login to the desktop, dialogs and recovery screen. Nobody should be able to tell it's built on Linux from the UI alone.
 - **Voice as a primary input:** a system voice service with push-to-talk anywhere. It offers dictation into any app with AI cleanup, spoken commands and intents, local speech recognition by default, and a personal vocabulary drawn from user context. AI is moving people from keyboard and command line to voice, and this OS is designed for that from the start.
 - **AI-first setup:** first boot offers local AI, cloud AI or both, with the hardware checked and a model recommended.
@@ -74,7 +76,7 @@ What Omarchy does not do is constrain agents. Its launchers start agents in thei
 10. **Reuse before rebuild.** Reuse the kernel, drivers and plumbing; own the layers that define the experience.
 11. **Honest claims.** Distinguish what is proven, proposed and hoped for; expose only device features that can be verified.
 12. **One design, everywhere.** Every screen the system draws comes from one design language and one set of design tokens. We hide the base's look, never its licences.
-13. **Fast and light.** Rust for system services, `sh` for glue, no Python or Node in the system layer. Speed and memory are measured against budgets every phase: idle RAM ≤ 400 MB with no AI model loaded, boot to desktop ≤ 5 s in the VM, and ≤ 1 ms of broker overhead per call.
+13. **Fast and light.** Rust for system services, `sh` for glue, no Python or Node in the system layer. Speed and memory are measured against budgets every phase, on the **Raspberry Pi 5** as the performance floor: idle RAM ≤ 400 MB with no AI model loaded, 60 fps animations at 1080p, ≤ 1 ms of broker overhead per call ([architecture §4.14](architecture.md#414-hardware-targets-and-performance)).
 14. **Designed for people, respectful of the command line.** Every everyday task has a well-designed graphical way to do it, and UI/UX comes first. The terminal is a full, well-made app for those who prefer it, and nothing important is CLI-only.
 
 ## What it is not (for now)

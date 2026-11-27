@@ -14,13 +14,13 @@ It also has to meet the speed and memory budgets (vision principle 13) and run a
 - **iced (Rust), fallback:** Elm-style and MIT-licensed. COSMIC proves it can carry a whole desktop, but it gives less control over polished motion.
 
 ## Spike
-Build the same approval panel (§4.6) in Slint and in Flutter, both reading `design/tokens.json`, and measure in the ARM64 VM:
+Build the same approval panel (§4.6) in Slint and in Flutter, both reading `design/tokens.json`, and measure on the **Raspberry Pi 5** (the performance floor, architecture §4.14) and the Surface Laptop 2. The VM is only for development, since its GPU doesn't reflect real smoothness:
 
 | Criterion | How we measure |
 |---|---|
 | Memory | RSS (resident memory) at idle with the panel shown |
 | Start-up | Time from launch to first frame |
-| Smoothness | Frame times during open/close animations |
+| Smoothness | Frame times during open/close animations at 1080p; must hold 60 fps on the Pi 5 |
 | Fidelity | Side-by-side with the Wixzel reference designs |
 | Layer-shell | Runs as a layer-shell surface on Hyprland (check plugin/crate maturity) |
 | Accessibility | Screen reader (AT-SPI) support |

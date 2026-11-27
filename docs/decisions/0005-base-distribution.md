@@ -26,3 +26,5 @@ Omarchy (on Arch) already has a large audience that wants an AI-heavy Linux desk
 - Build and boot a minimal `bootc` image in the ARM64 VM.
 - Confirm our services package cleanly as RPMs.
 - Check whether this Mac model is supported by Asahi.
+- Raspberry Pi 5 is a supported target (architecture §4.14). Check upstream kernel support for its RP1 I/O chip, whether Fedora's kernel can be used or Raspberry Pi's is needed, and how image updates work with the Pi's firmware boot.
+- Surface Laptop 2: boot Fedora with the `linux-surface` kernel and check Wi-Fi, touch and suspend.
