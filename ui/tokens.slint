@@ -33,7 +33,7 @@ export global Theme {
     out property <color> info-subtle: dark ? #14203A : #E9EFFD;
     out property <color> overlay: dark ? #010101A0 : #12120F6B;
     out property <color> rim: dark ? #FFFFFF21 : #18160A2B;
-    out property <color> shadow: dark ? #000000A6 : #18160A2E;
+    out property <color> shadow: dark ? #00000066 : #18160A17;
     out property <color> success: dark ? #22C55E : #15803D;
     out property <color> success-fg: dark ? #0E0E0D : #FFFFFF;
     out property <color> success-ink: dark ? #4ADE80 : #166534;
@@ -92,6 +92,18 @@ export global Type {
     out property <TextSpec> heading-sm: { size: 17px, line: 24px, tracking: -0.204px, weight: 700 };
     out property <TextSpec> heading-xl: { size: 30px, line: 38px, tracking: -0.72px, weight: 700 };
     out property <TextSpec> overline: { size: 12px, line: 16px, tracking: 0.72px, weight: 600 };
+}
+
+// Shadows: blur and y offset per level, coloured Theme.shadow.
+export global Elevation {
+    out property <length> lg-blur: 12px;
+    out property <length> lg-y: 4px;
+    out property <length> md-blur: 6px;
+    out property <length> md-y: 2px;
+    out property <length> sm-blur: 2px;
+    out property <length> sm-y: 1px;
+    out property <length> xl-blur: 16px;
+    out property <length> xl-y: 6px;
 }
 
 export global Motion {

@@ -1,7 +1,7 @@
 // The Wixzel title bar on every window: the app's name on the left, and
 // minimise, maximise and close on the right. Hyprland draws it in v0 (the
 // hyprbars plugin, themed from the tokens); this is the design it follows.
-import { Theme, Type, Radius, Desktop, Motion, Icons, Label, Icon } from "../components/wx.slint";
+import { Elevation, Theme, Type, Radius, Desktop, Motion, Icons, Label, Icon } from "../components/wx.slint";
 
 component WinButton inherits Rectangle {
     in property <image> icon;
@@ -70,8 +70,8 @@ export component WindowFrame inherits Rectangle {
     border-width: root.maximized ? 0 : Desktop.window-border;
     border-color: root.focused ? Theme.border-strong : Theme.border;
     background: Theme.bg;
-    drop-shadow-blur: root.maximized ? 0 : 24px;
-    drop-shadow-offset-y: root.maximized ? 0 : 5px;
+    drop-shadow-blur: root.maximized ? 0 : Elevation.md-blur;
+    drop-shadow-offset-y: root.maximized ? 0 : Elevation.md-y;
     drop-shadow-color: root.maximized ? transparent : Theme.shadow;
     clip: true;
     VerticalLayout {

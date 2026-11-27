@@ -1,6 +1,6 @@
 // The basic voice overlay: a pill at the bottom of the screen that shows
 // you're being heard, the words so far, then "doing it".
-import { Theme, Type, Radius, Motion, Icons, Label, Icon, Spinner } from "../components/wx.slint";
+import { Elevation, Theme, Type, Radius, Motion, Icons, Label, Icon, Spinner } from "../components/wx.slint";
 
 export enum VoicePhase { listening, thinking, doing, done }
 
@@ -34,8 +34,8 @@ export component VoiceOverlay inherits Rectangle {
     height: 60px;
     border-radius: 30px;
     background: Theme.bg-inverse;
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 10px;
+    drop-shadow-blur: Elevation.md-blur;
+    drop-shadow-offset-y: Elevation.md-y;
     drop-shadow-color: Theme.shadow;
     opacity: open ? 1 : 0;
     transform-scale: open ? 1 : 0.96;

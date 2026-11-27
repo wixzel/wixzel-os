@@ -140,6 +140,16 @@ fn slint(t: &Value) -> Result<String, String> {
     }
     writeln!(s, "}}\n").unwrap();
 
+    writeln!(s, "// Shadows: blur and y offset per level, coloured Theme.shadow.").unwrap();
+    writeln!(s, "export global Elevation {{").unwrap();
+    for (k, _) in entries(obj(t, "elevation")?) {
+        let blur = num(t, &format!("elevation.{k}.blur"))?;
+        let y = num(t, &format!("elevation.{k}.y"))?;
+        writeln!(s, "    out property <length> {k}-blur: {}px;", fmt_num(blur)).unwrap();
+        writeln!(s, "    out property <length> {k}-y: {}px;", fmt_num(y)).unwrap();
+    }
+    writeln!(s, "}}\n").unwrap();
+
     writeln!(s, "export global Motion {{").unwrap();
     for (k, v) in entries(obj(t, "motion.duration")?) {
         let x = v.as_f64().ok_or_else(|| format!("tokens: motion.duration.{k}"))?;

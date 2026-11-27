@@ -1,7 +1,7 @@
 // The ask bar (Super+Space): one field to type what you want. Typing
 // filters apps; Enter on anything else runs it as a request (`wx do`),
 // and the answer, the steps being run and the result show inline.
-import { Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Spinner, Button, ButtonKind, Badge, Tone, ListRow, Divider, SectionHeader } from "../components/wx.slint";
+import { Elevation, Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Spinner, Button, ButtonKind, Badge, Tone, ListRow, Divider, SectionHeader } from "../components/wx.slint";
 
 export enum AskPhase { suggest, running, done, failed }
 
@@ -60,9 +60,9 @@ export component AskBar inherits Rectangle {
     border-radius: Radius.xl;
     background: Theme.surface-overlay;
     border-width: 1px;
-    border-color: Theme.dark ? Theme.border : transparent;
-    drop-shadow-blur: 44px;
-    drop-shadow-offset-y: 20px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.lg-blur;
+    drop-shadow-offset-y: Elevation.lg-y;
     drop-shadow-color: Theme.shadow;
     clip: true;
     // Arrives like a Wixzel overlay: settles in from 98% as it fades up.

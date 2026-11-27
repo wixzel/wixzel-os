@@ -1,4 +1,4 @@
-import { Theme, Radius, Control, Type, Motion } from "../tokens.slint";
+import { Theme, Radius, Control, Type, Motion, Elevation } from "../tokens.slint";
 import { Label, Icon, FocusEdge } from "base.slint";
 import { Icons } from "../icons.slint";
 
@@ -122,9 +122,9 @@ export component Switch {
             x: checked ? parent.width - self.width - 2px : 2px;
             border-radius: 10px;
             background: checked ? Theme.accent-fg : Theme.surface;
-            drop-shadow-blur: 3px;
-            drop-shadow-offset-y: 1px;
-            drop-shadow-color: #00000033;
+            drop-shadow-blur: Elevation.sm-blur;
+            drop-shadow-offset-y: Elevation.sm-y;
+            drop-shadow-color: Theme.shadow;
             animate x, width { duration: Motion.base; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
             animate background { duration: Motion.fast; }
         }
@@ -186,9 +186,9 @@ export component Slider {
                 background: Theme.surface;
                 border-width: 1px;
                 border-color: Theme.rim;
-                drop-shadow-blur: 3px;
-                drop-shadow-offset-y: 1px;
-                drop-shadow-color: #00000033;
+                drop-shadow-blur: Elevation.sm-blur;
+                drop-shadow-offset-y: Elevation.sm-y;
+                drop-shadow-color: Theme.shadow;
                 animate width { duration: Motion.base; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
             }
             touch := TouchArea {

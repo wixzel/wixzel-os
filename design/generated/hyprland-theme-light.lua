@@ -15,10 +15,10 @@ hl.config({
         rounding_power = 4,
         shadow = {
             enabled      = true,
-            range        = 24,
+            range        = 12,
             render_power = 3,
-            offset       = "0 5",
-            color        = "rgba(18160a2e)",
+            offset       = "0 2",
+            color        = "rgba(18160a17)",
         },
         -- No glass in Wixzel UI, and blur costs the Pi's GPU.
         blur = { enabled = false },

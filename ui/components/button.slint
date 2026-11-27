@@ -1,4 +1,4 @@
-import { Theme, Radius, Control, Type, Motion } from "../tokens.slint";
+import { Theme, Radius, Control, Type, Motion, Elevation } from "../tokens.slint";
 import { Label, Icon, FocusEdge, Spinner } from "base.slint";
 
 export { Spinner }
@@ -53,9 +53,9 @@ export component Button {
         background: !enabled ? Theme.bg-muted : touch.has-hover ? hover : base;
         border-width: filled || kind == ButtonKind.secondary ? 1px : 0px;
         border-color: filled ? base.darker(28%) : Theme.rim;
-        drop-shadow-blur: kind == ButtonKind.secondary && enabled ? 3px : 0px;
-        drop-shadow-offset-y: 1px;
-        drop-shadow-color: Theme.shadow.with-alpha(0.25);
+        drop-shadow-blur: kind == ButtonKind.secondary && enabled ? Elevation.sm-blur : 0px;
+        drop-shadow-offset-y: Elevation.sm-y;
+        drop-shadow-color: Theme.shadow;
         transform-scale: touch.pressed ? Motion.press-scale : 1;
         opacity: enabled ? 1 : 0.6;
         animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
