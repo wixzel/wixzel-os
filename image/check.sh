@@ -10,7 +10,7 @@ check() { what=$1; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else no "$wh
 
 . /usr/lib/os-release
 [ "$NAME" = "Wixzel OS" ] && ok "os-release says Wixzel OS" || no "os-release says $NAME"
-check "the default hostname is wixzel" grep -qx DEFAULT_HOSTNAME=wixzel /usr/lib/os-release
+check "the default hostname is wixzel-os" grep -qx DEFAULT_HOSTNAME=wixzel-os /usr/lib/os-release
 for p in firewalld tuned abrt PackageKit gnome-software fedora-logos; do
   if rpm -q --quiet "$p"; then no "$p is installed"; else ok "$p is not installed"; fi
 done
