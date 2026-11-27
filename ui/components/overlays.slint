@@ -1,0 +1,226 @@
+// Dialogs, popovers and toasts: direction A (card), picked by Aqeel 2026-11-28.
+//
+// Wixzel prefers undo to asking first: most actions just happen and show a
+// Toast with Undo. A Dialog is only for what can't be undone.
+//
+// All three share the context menu's floating surface: surface-overlay, a
+// 1px rim and the xl shadow, opening with a short fade and scale.
+import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon } from "wx.slint";
+import { Button, ButtonKind } from "button.slint";
+
+// The floating surface, animated in and out by `shown`.
+component Card inherits Rectangle {
+    in property <bool> shown;
+    in property <length> radius: Radius.lg;
+    in property <length> origin-x: self.width / 2;
+    in property <length> origin-y: self.height / 2;
+    border-radius: radius;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.rim;
+    drop-shadow-blur: Elevation.xl-blur * 2;
+    drop-shadow-offset-y: Elevation.xl-y * 1.5;
+    drop-shadow-color: Theme.shadow;
+    opacity: shown ? 1 : 0;
+    transform-origin: { x: origin-x, y: origin-y };
+    transform-scale: shown ? 1 : 0.96;
+    animate opacity { duration: shown ? Motion.base : Motion.fast; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    animate transform-scale { duration: shown ? Motion.slow : Motion.fast; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    visible: self.opacity > 0.01;
+    TouchArea { }   // clicks on the card never count as "outside"
+    @children
+}
+
+// A centred card over a dimmed surface. Place it over the whole surface
+// (screen or window) and set `open`. Esc and a click outside cancel; Enter
+// confirms unless the action is destructive (then Enter does nothing, so a
+// held key can't delete anything).
+//   Dialog { title: "Empty the Trash?"; body: "12 items will be deleted for good.";
+//            confirm-text: "Empty Trash"; destructive: true; confirmed => {...} }
+export component Dialog inherits Rectangle {
+    in-out property <bool> open;
+    in property <string> title;
+    in property <string> body;
+    in property <string> confirm-text: "OK";
+    in property <string> cancel-text: "Cancel";   // "" hides it
+    in property <bool> destructive;
+    in property <length> card-width: 400px;
+    callback confirmed();
+    callback cancelled();
+
+    public function show() { root.open = true; keys.focus(); }
+    function cancel() { if root.open { root.open = false; root.cancelled(); } }
+    function confirm() { if root.open { root.open = false; root.confirmed(); } }
+
+    changed open => { if self.open { keys.focus(); } }
+
+    scrim := Rectangle {
+        background: Theme.overlay;
+        opacity: root.open ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: root.open ? Motion.base : Motion.fast; }
+        TouchArea { enabled: root.open; clicked => { root.cancel(); } }
+    }
+
+    keys := FocusScope {
+        enabled: root.open;
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cancel(); return accept; }
+            if e.text == Key.Return && !root.destructive { root.confirm(); return accept; }
+            reject
+        }
+        Card {
+            shown: root.open;
+            radius: Radius.xl;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2 - root.height * 0.04;
+            width: min(root.card-width, root.width - 32px);
+            height: content.preferred-height;
+            accessible-role: groupbox;
+            accessible-label: root.title;
+            content := VerticalLayout {
+                padding: 24px;
+                spacing: 8px;
+                Label { text: root.title; spec: Type.heading-md; wrap: word-wrap; }
+                if root.body != "": Label { text: root.body; spec: Type.body-sm; color: Theme.fg-muted; wrap: word-wrap; }
+                @children
+                Rectangle { height: 12px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    if root.cancel-text != "": Button { text: root.cancel-text; kind: ButtonKind.ghost; clicked => { root.cancel(); } }
+                    Button {
+                        text: root.confirm-text;
+                        kind: root.destructive ? ButtonKind.destructive : ButtonKind.primary;
+                        clicked => { root.confirm(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A card that opens from a trigger (a dock icon, a button). Place it over
+// the whole surface; give it the trigger's box. It opens above the trigger,
+// right edges lined up, and flips below or slides sideways to stay on the
+// surface. Esc and a click outside close it.
+//   Popover { title: "Sound"; trigger-x: ..; trigger-y: ..; trigger-width: ..; trigger-height: ..;
+//             open: ...; SoundControls { } }
+export component Popover inherits Rectangle {
+    in-out property <bool> open;
+    in property <string> title;          // "" for none
+    in property <length> trigger-x;
+    in property <length> trigger-y;
+    in property <length> trigger-width;
+    in property <length> trigger-height;
+    in property <length> card-width: 280px;
+    in property <length> gap: 10px;
+    in property <length> edge: 8px;
+    callback closed();
+
+    public function show() { root.open = true; keys.focus(); }
+    public function close() { if root.open { root.open = false; root.closed(); } }
+
+    changed open => { if self.open { keys.focus(); } }
+
+    property <length> cw: min(card-width, root.width - 2 * edge);
+    property <length> ch: content.preferred-height;
+    property <bool> below: trigger-y - gap - ch < edge;
+    property <length> cx: clamp(trigger-x + trigger-width - cw, edge, root.width - cw - edge);
+    property <length> cy: below ? min(trigger-y + trigger-height + gap, root.height - ch - edge) : trigger-y - gap - ch;
+
+    if root.open: TouchArea { clicked => { root.close(); } }
+
+    keys := FocusScope {
+        enabled: root.open;
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.close(); return accept; }
+            reject
+        }
+        Card {
+            shown: root.open;
+            x: root.cx;
+            y: root.cy;
+            width: root.cw;
+            height: root.ch;
+            // Grow from the corner nearest the trigger.
+            origin-x: root.trigger-x + root.trigger-width / 2 - root.cx;
+            origin-y: root.below ? 0 : self.height;
+            accessible-role: groupbox;
+            accessible-label: root.title;
+            content := VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                if root.title != "": Label { text: root.title; spec: Type.heading-sm; }
+                @children
+            }
+        }
+    }
+}
+
+// A short message after something happened, usually with Undo. It doesn't
+// take focus and goes by itself after `duration` (the pointer resting on it
+// holds it). The host places it, normally centred just above the dock.
+//   Toast { text: "Moved 3 files to the Trash"; action-text: "Undo"; acted => {...} }
+export component Toast inherits Rectangle {
+    in-out property <bool> open;
+    in property <string> text;
+    in property <string> action-text;    // "" for none
+    in property <duration> duration: 5s;
+    callback acted();
+    callback dismissed();
+
+    public function show() { root.open = true; timer.running = false; timer.running = true; }
+
+    height: 44px;
+    width: row.preferred-width;
+    border-radius: Radius.full;
+    background: Theme.bg-inverse;
+    drop-shadow-blur: Elevation.lg-blur;
+    drop-shadow-offset-y: Elevation.lg-y;
+    drop-shadow-color: Theme.shadow;
+    opacity: open ? 1 : 0;
+    transform-scale: open ? 1 : 0.96;
+    animate opacity { duration: open ? Motion.base : Motion.slow; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    animate transform-scale { duration: open ? Motion.slow : Motion.slow; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    visible: self.opacity > 0.01;
+    accessible-role: AccessibleRole.text;
+    accessible-label: text;
+
+    changed open => { if self.open { timer.running = false; timer.running = true; } }
+
+    timer := Timer {
+        interval: root.duration;
+        running: false;
+        triggered => {
+            self.running = false;
+            if hold.has-hover { self.running = true; return; }
+            if root.open { root.open = false; root.dismissed(); }
+        }
+    }
+    hold := TouchArea { }
+
+    row := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: root.action-text != "" ? 6px : 18px;
+        spacing: 14px;
+        Label { text: root.text; spec: Type.body-sm; font-weight: 500; color: Theme.fg-inverse; }
+        if root.action-text != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 32px;
+                width: act.preferred-width + 24px;
+                border-radius: Radius.full;
+                background: Theme.fg-inverse.with-alpha(ta.pressed ? 0.24 : ta.has-hover ? 0.18 : 0.12);
+                animate background { duration: Motion.instant; }
+                transform-scale: ta.pressed ? Motion.press-scale : 1;
+                animate transform-scale { duration: Motion.instant; }
+                accessible-role: button;
+                accessible-label: root.action-text;
+                accessible-action-default => { root.open = false; root.acted(); }
+                act := Label { text: root.action-text; spec: Type.body-sm; font-weight: 700; color: Theme.fg-inverse; }
+                ta := TouchArea { clicked => { root.open = false; root.acted(); } }
+            }
+        }
+    }
+}
