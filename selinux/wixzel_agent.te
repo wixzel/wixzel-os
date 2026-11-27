@@ -1,0 +1,67 @@
+policy_module(wixzel_agent, 0.1.0)
+
+gen_require(`
+	type unconfined_t;
+	role unconfined_r;
+	attribute non_security_file_type, device_node, port_type, node_type, filesystem_type;
+	type ssh_home_t, gpg_secret_t, home_cert_t, gkeyringd_gnome_home_t;
+	type mozilla_home_t, chrome_sandbox_home_t, memory_device_t;
+')
+
+########################################
+#
+# wx_agent_t: AI agents started by `wx run` (docs/milestones/m2-launcher.md,
+# "SELinux: the second wall"). The mounts already hide secrets; this domain
+# refuses them again if a mount mistake ever exposes one. Agents get broad
+# access to ordinary files, and none, by omission, to the types below.
+#
+
+type wx_agent_t;
+domain_type(wx_agent_t)
+
+# Credentials that have no type of their own in the base policy.
+type wx_secret_home_t;
+userdom_user_home_content(wx_secret_home_t)
+
+# Wixzel's own state: policy, audit log, agents' layers, the trusted list.
+type wx_state_home_t;
+userdom_user_home_content(wx_state_home_t)
+
+
+define(`wx_agent_files', `{ non_security_file_type -ssh_home_t -gpg_secret_t -home_cert_t -gkeyringd_gnome_home_t -mozilla_home_t -chrome_sandbox_home_t -wx_secret_home_t -wx_state_home_t }')
+
+role unconfined_r types wx_agent_t;
+
+# The launcher (bubblewrap, run by the user) labels the agent with
+# --exec-label; the agent talks back over inherited pipes and sockets.
+allow unconfined_t wx_agent_t:process { transition siginh rlimitinh noatsecure };
+# bubblewrap sets no_new_privs (for seccomp) before it execs the agent.
+allow unconfined_t wx_agent_t:process2 { nnp_transition nosuid_transition };
+allow unconfined_t wx_agent_t:process { signal sigkill sigstop signull getattr };
+allow wx_agent_t unconfined_t:fd use;
+allow wx_agent_t unconfined_t:process sigchld;
+allow wx_agent_t unconfined_t:fifo_file rw_fifo_file_perms;
+allow wx_agent_t unconfined_t:unix_stream_socket { connectto rw_socket_perms };
+
+# Itself: its processes, /proc entries and sockets.
+allow wx_agent_t self:process { fork sigchld sigkill sigstop signull signal getsched setsched getsession getpgid setpgid getcap setcap getattr setrlimit execmem execstack ptrace };
+allow wx_agent_t self:dir list_dir_perms;
+allow wx_agent_t self:file rw_file_perms;
+allow wx_agent_t self:lnk_file read_lnk_file_perms;
+allow wx_agent_t self:fifo_file rw_fifo_file_perms;
+allow wx_agent_t self:{ unix_stream_socket unix_dgram_socket tcp_socket udp_socket netlink_route_socket } create_socket_perms;
+allow wx_agent_t self:unix_stream_socket { listen accept connectto };
+allow wx_agent_t self:tcp_socket { listen accept };
+allow wx_agent_t port_type:tcp_socket { name_bind name_connect };
+allow wx_agent_t port_type:udp_socket name_bind;
+allow wx_agent_t node_type:{ tcp_socket udp_socket } node_bind;
+
+# Ordinary files anywhere, secrets excepted.
+allow wx_agent_t wx_agent_files:dir all_dir_perms;
+allow wx_agent_t wx_agent_files:file all_file_perms;
+allow wx_agent_t wx_agent_files:lnk_file all_lnk_file_perms;
+allow wx_agent_t wx_agent_files:sock_file all_sock_file_perms;
+allow wx_agent_t wx_agent_files:fifo_file all_fifo_file_perms;
+allow wx_agent_t wx_agent_files:unix_stream_socket connectto;
+allow wx_agent_t filesystem_type:filesystem getattr;
+allow wx_agent_t { device_node -memory_device_t }:chr_file rw_chr_file_perms;

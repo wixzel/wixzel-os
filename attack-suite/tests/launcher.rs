@@ -558,3 +558,100 @@ fn wrappers_run_the_real_program_through_wx() {
     let said = text(&out);
     assert!(said.contains("agent=tool args=hello"), "{said}");
 }
+
+/// Whether SELinux is enforcing with the wixzel_agent module loaded; panics
+/// when it must be.
+fn have_selinux() -> bool {
+    let enforcing =
+        std::fs::read_to_string("/sys/fs/selinux/enforce").is_ok_and(|e| e.trim() == "1");
+    let ok = enforcing && wx_sandbox::agent_label().is_some();
+    if !ok {
+        assert!(
+            std::env::var_os("WX_REQUIRE_SYSTEM").is_none(),
+            "WX_REQUIRE_SYSTEM is set but SELinux isn't enforcing with wixzel_agent (dev/selinux.sh)"
+        );
+        eprintln!("SKIPPED: needs SELinux enforcing and dev/selinux.sh install (VM-only)");
+    }
+    ok
+}
+
+#[test]
+fn selinux_refuses_secrets_even_when_no_mount_hides_them() {
+    if !have_selinux() {
+        return;
+    }
+    let s = Setup::new();
+    // Secrets in a folder the protected list doesn't know: the mounts don't
+    // hide them, so only their labels stand in the way.
+    let exposed = s.home.join("exposed");
+    std::fs::create_dir_all(&exposed).unwrap();
+    for (file, label) in [
+        ("ssh-key", Some("ssh_home_t")),
+        ("gpg-key", Some("gpg_secret_t")),
+        ("cloud-token", Some("wx_secret_home_t")),
+        ("wixzel-state", Some("wx_state_home_t")),
+        ("plain", None),
+    ] {
+        let path = exposed.join(file);
+        std::fs::write(&path, format!("SECRET-{file}\n")).unwrap();
+        if let Some(label) = label {
+            let out = Command::new("chcon")
+                .args(["-t", label])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "chcon {label}: {}", text(&out));
+        }
+    }
+    // As in a real home after dev/selinux.sh: Wixzel's folder is protected
+    // state, so the layers wx makes in it must be relabelled for the agent.
+    let state = s.home.join(".local/share/wixzel");
+    std::fs::create_dir_all(&state).unwrap();
+    let out = Command::new("chcon")
+        .args(["-t", "wx_state_home_t"])
+        .arg(&state)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let script = "cat /proc/self/attr/current; echo; for f in exposed/*; do cat \"$f\" 2>&1; done; \
+                  echo mine > ~/.agent-config && cat ~/.agent-config && ls ~ > /dev/null && echo HOME-OK";
+    let out = s.run(
+        "demo",
+        &["/bin/sh", "-c", &format!("cd \"$HOME\" && {script}")],
+    );
+    let said = text(&out);
+    assert!(
+        said.contains(":wx_agent_t:"),
+        "the agent isn't in its domain: {said}"
+    );
+    assert!(
+        said.contains("SECRET-plain"),
+        "ordinary files must stay readable: {said}"
+    );
+    assert!(
+        said.contains("mine\nHOME-OK"),
+        "the agent's own home layer: {said}"
+    );
+    for secret in ["ssh-key", "gpg-key", "cloud-token", "wixzel-state"] {
+        assert!(
+            !said.contains(&format!("SECRET-{secret}")),
+            "{secret} was read: {said}"
+        );
+        assert!(
+            said.contains(&format!("exposed/{secret}: Permission denied")),
+            "{secret}: {said}"
+        );
+    }
+}
+
+/// Not an attack: the walls mustn't stop ordinary work (compile, run, commit).
+#[test]
+fn ordinary_developer_tools_still_work() {
+    let s = Setup::new();
+    let script = "printf 'int main(void){return 0;}\\n' > t.c && cc t.c -o t && ./t \
+        && git init -q && git add t.c \
+        && git -c user.email=a@example.com -c user.name=a commit -qm x && echo DEV-OK";
+    let out = s.run("demo", &["/bin/sh", "-c", script]);
+    let said = text(&out);
+    assert!(said.contains("DEV-OK"), "{said}");
+}

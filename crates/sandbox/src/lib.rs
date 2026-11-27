@@ -77,6 +77,8 @@ pub struct Config {
     /// Read-only files shown inside the sandbox: (outside, inside). The
     /// inside paths must be under `/run/wx`.
     pub binds: Vec<(PathBuf, PathBuf)>,
+    /// The SELinux label the agent runs with (see `agent_label`).
+    pub exec_label: Option<String>,
     /// A program and its arguments run in front of bubblewrap, such as
     /// `systemd-run --user --scope` for the agent's caps.
     pub wrapper: Vec<String>,
@@ -256,6 +258,9 @@ impl Config {
         // Protected locations go over the read-only views, then the project.
         a.extend(self.covers());
         a.extend(["--bind".into(), s(&self.project), s(&self.project)]);
+        if let Some(label) = &self.exec_label {
+            a.extend(["--exec-label".into(), label.clone()]);
+        }
         a.extend(["--chdir".into(), s(&self.project), "--".into()]);
         a
     }
@@ -313,6 +318,46 @@ impl Config {
         }
         env
     }
+}
+
+/// The SELinux domain for agents (selinux/wixzel_agent.te).
+pub const AGENT_DOMAIN: &str = "wx_agent_t";
+
+/// Our own SELinux label with the agent's domain, if SELinux is on and the
+/// `wixzel_agent` module is loaded (the kernel accepts the label).
+pub fn agent_label() -> Option<String> {
+    let current = std::fs::read_to_string("/proc/self/attr/current").ok()?;
+    let current = current.trim_end_matches('\0').trim();
+    let mut parts: Vec<&str> = current.splitn(4, ':').collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    parts[2] = AGENT_DOMAIN;
+    let label = parts.join(":");
+    // Writing a label to this file asks the kernel whether it's valid.
+    std::fs::write("/sys/fs/selinux/context", format!("{label}\0")).ok()?;
+    Some(label)
+}
+
+/// Gives `path` the SELinux type `ty`, keeping the rest of its label. New
+/// files inside a folder take the folder's type.
+pub fn set_label(path: &Path, ty: &str) -> io::Result<()> {
+    let mut current = vec![0u8; 256];
+    let n = rustix::fs::getxattr(path, "security.selinux", &mut current)?;
+    let current = String::from_utf8_lossy(&current[..n]);
+    let mut parts: Vec<&str> = current.trim_end_matches('\0').splitn(4, ':').collect();
+    if parts.len() < 3 {
+        return Err(io::Error::other(format!("odd label {current:?}")));
+    }
+    parts[2] = ty;
+    let label = format!("{}\0", parts.join(":"));
+    rustix::fs::setxattr(
+        path,
+        "security.selinux",
+        label.as_bytes(),
+        rustix::fs::XattrFlags::empty(),
+    )?;
+    Ok(())
 }
 
 /// Runs `command` in the sandbox and returns its exit code.

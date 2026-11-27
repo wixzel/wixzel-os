@@ -39,6 +39,7 @@ crates/os-mcp/      MCP bridge for agents (v0: stdio, tools only)
 crates/sandbox/     agent sandbox library and egress filter; wx-sandbox CLI (providers use capd/src/sandbox.rs)
 crates/wx/          wx: run, ps and stop agents (M2 launcher)
 profiles/           one profile per known agent
+selinux/            wixzel_agent policy module (dev/selinux.sh loads it in the VM)
 crates/voice/       voice dictation engine and benchmark (M1 prototype)
 providers/          capability providers
 attack-suite/       adversarial tests, run in CI

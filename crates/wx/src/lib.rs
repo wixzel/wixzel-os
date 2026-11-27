@@ -355,6 +355,22 @@ fn run(args: &[String]) -> Result<i32> {
     }
     .check()?;
     config.extra_env.push(("WX_TASK".into(), task.clone()));
+    config.exec_label = wx_sandbox::agent_label();
+    if config.exec_label.is_some()
+        && let Some(layer) = &config.home_layer
+    {
+        // Layers sit in Wixzel's own folder, which agents can't read; the
+        // agent's own layer is ordinary home content to it.
+        for dir in [layer.clone(), layer.join("home"), layer.join("work")] {
+            wx_sandbox::set_label(&dir, "user_home_t")
+                .map_err(|e| format!("can't label {}: {e}", dir.display()))?;
+        }
+    }
+    if config.exec_label.is_none() && Path::new("/sys/fs/selinux/enforce").exists() {
+        eprintln!(
+            "wx: the wixzel_agent SELinux module isn't loaded; {agent} runs without that wall"
+        );
+    }
 
     // os-mcp, and the agent told where it is.
     let run_dir = layers.join("run").join(&task);
