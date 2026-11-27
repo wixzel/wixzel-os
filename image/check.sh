@@ -16,10 +16,12 @@ done
 check "generic-logos replaces fedora-logos" rpm -q generic-logos
 check "our services are an RPM" rpm -q wixzel-os
 for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice; do
-  # Starts and finds its libraries: --version, or a usage error (exit 1 or 2).
+  # Starts and finds its libraries: --version, or its own usage error. Not:
+  # timed out (124), can't run (126), not found or a missing library (127),
+  # or killed by a signal (128 and up).
   timeout 5 /usr/bin/$b --version </dev/null >/dev/null 2>&1
   code=$?
-  [ $code -le 2 ] && ok "$b starts" || no "$b exits with $code"
+  case $code in 124|126|127) no "$b exits with $code" ;; *) [ $code -lt 128 ] && ok "$b starts" || no "$b died with $code" ;; esac
 done
 check "capd prints its version" /usr/bin/capd --version
 n=$(ls /usr/share/wixzel/manifests/*.json | wc -l)

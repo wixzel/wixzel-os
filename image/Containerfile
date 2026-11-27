@@ -47,6 +47,8 @@ RUN set -eux; \
     done; \
     mkdir -p /etc/nftables/wixzel.d; \
     systemctl enable nftables.service; \
+    # No SSH server by default (architecture §4.18); the dev image turns it on.
+    systemctl disable sshd.service; \
     systemctl --global enable wixzel-capd.service; \
     # Our name, not Fedora's (fedora-release still provides the dnf release).
     cp /tmp/os-release /usr/lib/os-release; \

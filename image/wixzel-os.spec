@@ -2,6 +2,9 @@
 # (image/Containerfile). Defines: wx_version, wx_bin (the binaries), wx_src
 # (the repository, for manifests and units).
 %global debug_package %{nil}
+# No post-install rewriting (stripping, build-id fixes): the manifests pin
+# each provider's SHA-256 as installed, and cargo already stripped them.
+%global __os_install_post %{nil}
 
 Name:           wixzel-os
 Version:        %{wx_version}
