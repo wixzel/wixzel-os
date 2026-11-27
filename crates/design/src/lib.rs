@@ -84,7 +84,12 @@ fn slint(t: &Value) -> Result<String, String> {
 
     writeln!(s, "export global Theme {{").unwrap();
     writeln!(s, "    // Switch live: every colour below follows it.").unwrap();
-    writeln!(s, "    in-out property <bool> dark: true;").unwrap();
+    let dark_default = match t.get("default-theme").and_then(Value::as_str) {
+        Some("light") => false,
+        Some("dark") => true,
+        other => return Err(format!("tokens: default-theme must be \"light\" or \"dark\", not {other:?}")),
+    };
+    writeln!(s, "    in-out property <bool> dark: {dark_default};").unwrap();
     for (k, lv) in entries(light) {
         let dv = dark.get(k).ok_or_else(|| format!("tokens: color.dark lacks {k}"))?;
         let (l, d) = (hex(lv, k)?, hex(dv, k)?);
@@ -297,6 +302,16 @@ mod tests {
         assert!(generate(&t).is_err());
         let mut t = load(&repo_root()).unwrap();
         t["color"]["dark"].as_object_mut().unwrap().remove("fg");
+        assert!(generate(&t).is_err());
+    }
+
+    #[test]
+    fn light_is_the_default_theme() {
+        let t = load(&repo_root()).unwrap();
+        let out = generate(&t).unwrap();
+        assert!(out[0].text.contains("in-out property <bool> dark: false;"));
+        let mut t = t;
+        t["default-theme"] = Value::from("dim");
         assert!(generate(&t).is_err());
     }
 

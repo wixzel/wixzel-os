@@ -16,7 +16,7 @@ Everything else is built from these.
 | ✓ | Item | What it is | Stage |
 |---|---|---|---|
 | ☐ | Design tokens | One file for colour, type, radius, spacing, elevation, blur and motion. It is taken from wixzel-ui and feeds Slint and the Hyprland borders. | v0 |
-| ☐ | Light and dark themes | Both from the same tokens, switchable live. | v0 |
+| ☐ | Light and dark themes | Both from the same tokens, switchable live. **Light is the default** (Aqeel, 2026-11-27); the boot screen stays black to match the firmware. | v0 |
 | ☐ | Typography | Wixzel font, type scale, weights and number style. | v0 |
 | ☐ | Icon set | Wixzel icons for system, status and apps, never Adwaita. | v0 (status icons), v1 (all) |
 | ☐ | Motion | Durations, easing, and how panels open and close. | v0 |
@@ -70,8 +70,8 @@ Reused everywhere. All of them appear in the gallery window.
 | ☐ | Power menu | Lock, sleep, restart, shut down | v1 |
 | ☐ | Lock screen | | v1 |
 | ☐ | Login screen (greetd) | Replaces the tty1 login | v1 |
-| ☐ | **Boot animation** | Silent boot: no kernel text and no rainbow screen, only a Wixzel logo animation from power-on until the welcome screen or desktop | v0 |
-| ☐ | Shutdown/restart animation | Matches the boot animation | v1 |
+| ☐ | **Boot screen** | Silent boot: no kernel text and no rainbow screen, only the static Wixzel mark, centred on black, from power-on until the welcome screen or desktop. No animation (Aqeel, 2026-11-27). | v0 |
+| ☐ | Shutdown/restart screen | Matches the boot screen | v1 |
 | ☐ | Screenshot tool | Region, window or screen | Later |
 | ☐ | Clipboard history | | Later |
 
@@ -92,7 +92,7 @@ The parts that make Wixzel OS AI-first.
 
 ## 5. Welcome setup (first boot)
 
-A full-screen Wixzel flow that runs once, right after the boot animation. It replaces today's text account prompt on the console. Each screen can be skipped and done later in Settings, apart from the account screen.
+A full-screen Wixzel flow that runs once, right after the boot screen. It replaces today's text account prompt on the console. Each screen can be skipped and done later in Settings, apart from the account screen.
 
 | ✓ | Screen | What's in it | Stage |
 |---|---|---|---|
@@ -126,7 +126,7 @@ Each app is its own project, reusing the same components.
 ## v0 at a glance
 
 This is what the next Pi image shows:
-- the boot animation
+- the boot screen
 - the welcome setup: hello, language, Wi-Fi, account, AI agents, ready
 - tokens and themes
 - the basic components above marked v0, plus the gallery

@@ -81,7 +81,7 @@ footer { color: var(--fg-subtle); font-size: 13px; padding-block: 40px; }
 <header class="top wrap">
   <h1>Wixzel OS screens</h1>
   <p class="lede">Every screen of the v0 desktop, for your approval before any of it is built. Tap a screen to see it full size; use the arrows to step through.</p>
-  <div class="meta">Branch m4-desktop · commit 792d7f5 · 27 Nov 2026 · rendered from the Slint sources</div>
+  <div class="meta">Branch m4-desktop · 27 Nov 2026 · rendered from the Slint sources · light is the default theme</div>
 </header>
 
 <nav class="bar" aria-label="Flows and theme">
@@ -89,8 +89,8 @@ footer { color: var(--fg-subtle); font-size: 13px; padding-block: 40px; }
     <div class="flows" id="flows"></div>
     <div class="seg" role="group" aria-label="Theme">
       <button type="button" id="m-both" data-mode="both" aria-pressed="true">Both</button>
-      <button type="button" id="m-dark" data-mode="dark" aria-pressed="false">Dark</button>
       <button type="button" id="m-light" data-mode="light" aria-pressed="false">Light</button>
+      <button type="button" id="m-dark" data-mode="dark" aria-pressed="false">Dark</button>
     </div>
   </div>
 </nav>
@@ -112,8 +112,8 @@ footer { color: var(--fg-subtle); font-size: 13px; padding-block: 40px; }
 
 <script>
 const FLOWS = [
-  { id: "boot", name: "Boot", about: "From power on to the first screen. Firmware splash and kernel text are hidden.", screens: [
-    { file: "00-boot", single: true, title: "Boot animation", note: "Black, then the Wixzel mark assembles from its two pieces in about 1.2 s and rests, breathing slightly, until the system is ready. No text and no progress bar." },
+  { id: "boot", name: "Boot", about: "From power-on to the first screen. The firmware splash and kernel text are hidden.", screens: [
+    { file: "00-boot", single: true, title: "Boot screen", note: "The static Wixzel mark, centred on black, from power-on until the welcome or the desktop is ready. No animation, text or progress bar. Black matches the firmware, so nothing flashes before it." },
   ]},
   { id: "welcome", name: "Welcome", about: "First boot only. It creates your account and replaces the console prompt. Enter goes forward, Esc goes back.", numbered: true, screens: [
     { file: "01-welcome-0", title: "Hello", note: "The greeting cycles through eight languages. One button to start." },
@@ -157,7 +157,7 @@ for (const f of FLOWS) {
     const step = f.numbered ? `Step ${i + 1} of ${f.screens.length}` : f.name;
     row.innerHTML = `<div class="info"><div class="step">${step}</div><h3>${s.title}</h3><p>${s.note}</p>${s.tag ? `<span class="new">${s.tag}</span>` : ""}</div>`;
     const pair = document.createElement("div"); pair.className = "pair" + (s.single ? " one" : "");
-    const themes = s.single ? [null] : ["dark", "light"];
+    const themes = s.single ? [null] : ["light", "dark"];
     for (const t of themes) {
       const src = t ? `${s.file}-${t}.png` : `${s.file}.png`;
       const idx = all.length;
@@ -167,7 +167,7 @@ for (const f of FLOWS) {
       fig.tabIndex = 0;
       fig.setAttribute("role", "button");
       fig.setAttribute("aria-label", `${s.title}${t ? ", " + t : ""}: open full size`);
-      fig.innerHTML = `<img src="${src}" alt="${s.title}${t ? " (" + t + ")" : ""}" loading="lazy"><figcaption>${t ? (t === "dark" ? "Dark" : "Light") : "Storyboard"}</figcaption>`;
+      fig.innerHTML = `<img src="${src}" alt="${s.title}${t ? " (" + t + ")" : ""}" loading="lazy"><figcaption>${t ? (t === "dark" ? "Dark" : "Light (default)") : "1280 × 800"}</figcaption>`;
       fig.addEventListener("click", () => openZoom(idx));
       fig.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openZoom(idx); } });
       pair.append(fig);
