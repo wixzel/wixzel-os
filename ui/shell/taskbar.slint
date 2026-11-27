@@ -1,0 +1,300 @@
+// The bottom bar (Aqeel, 2026-11-28: moved from the top, made a taskbar/dock).
+// Four directions for review, all from the same parts:
+//   0 Taskbar        full width, apps in the middle
+//   1 Dock + islands three floating pieces: workspaces, apps, status
+//   2 One dock       everything in one floating pill
+//   3 Ask-first      full width, a wide ask field in the middle
+import { Elevation, Theme, Type, Radius, Motion, Icons, Label, Icon, WixzelMark, StatusDot, Tone } from "../components/wx.slint";
+import { BarState } from "top-bar.slint";
+
+export struct AppItem {
+    icon: image,
+    name: string,
+    running: bool,
+    focused: bool,
+    ink: bool,          // the app's tile is drawn in ink (Terminal)
+}
+
+// An app's tile with its running mark underneath.
+component AppTile inherits Rectangle {
+    in property <AppItem> app;
+    in property <length> size: 36px;
+    in property <bool> hover;
+    width: size + 8px;
+    height: size + 10px;
+    Rectangle {
+        y: 0;
+        width: root.size;
+        height: root.size;
+        border-radius: root.size * 0.26;
+        background: root.app.ink ? Theme.bg-inverse : Theme.bg-muted;
+        border-width: root.app.ink ? 0 : 1px;
+        border-color: Theme.border;
+        transform-scale: root.hover ? 1.06 : 1;
+        Icon { source: root.app.icon; size: root.size * 0.56; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+    }
+    // Running: a dot. Focused: a short bar.
+    if root.app.running: Rectangle {
+        y: root.size + 4px;
+        width: root.app.focused ? 14px : 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.app.focused ? Theme.fg : Theme.fg-subtle;
+    }
+}
+
+component Workspaces inherits HorizontalLayout {
+    in property <BarState> state;
+    spacing: 4px;
+    for w in state.workspaces: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: Radius.sm;
+            background: w == state.active ? Theme.bg-inverse : transparent;
+            Label { text: w; spec: Type.caption; font-weight: 700; color: w == state.active ? Theme.fg-inverse : Theme.fg-muted; }
+        }
+    }
+}
+
+component Status inherits HorizontalLayout {
+    in property <BarState> state;
+    spacing: 12px;
+    alignment: center;
+    if state.mic-live: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 22px;
+            height: 18px;
+            border-radius: Radius.sm;
+            background: Theme.danger;
+            Icon { source: Icons.microphone; size: 12px; tint: Theme.danger-fg; }
+        }
+    }
+    Rectangle { width: 16px; Icon { size: 16px; source: state.wifi >= 3 ? Icons.wifi-high : state.wifi == 2 ? Icons.wifi-medium : Icons.wifi-low; } }
+    Rectangle { width: 16px; Icon { size: 16px; source: state.volume > 0.5 ? Icons.speaker-high : Icons.speaker-low; } }
+    if state.battery >= 0: HorizontalLayout {
+        spacing: 4px;
+        Rectangle { width: 17px; Icon { size: 17px; source: state.battery > 0.66 ? Icons.battery-high : Icons.battery-medium; } }
+        Label { text: round(state.battery * 100) + "%"; spec: Type.caption; font-weight: 600; vertical-alignment: center; }
+    }
+}
+
+component Clock inherits VerticalLayout {
+    in property <BarState> state;
+    in property <bool> stacked;
+    alignment: center;
+    if stacked: Label { text: state.clock; spec: Type.caption; font-weight: 700; horizontal-alignment: right; }
+    if stacked: Label { text: state.date; spec: Type.caption; color: Theme.fg-muted; horizontal-alignment: right; }
+    if !stacked: HorizontalLayout {
+        spacing: 8px;
+        Label { text: state.date; spec: Type.body-sm; font-weight: 500; color: Theme.fg-muted; }
+        Label { text: state.clock; spec: Type.body-sm; font-weight: 700; }
+    }
+}
+
+component AgentsChip inherits HorizontalLayout {
+    in property <BarState> state;
+    spacing: 6px;
+    alignment: center;
+    if state.agents-busy > 0: Rectangle { width: 7px; StatusDot { tone: Tone.success; size: 7px; } }
+    if state.agents-busy > 0: Label { text: state.agents-busy == 1 ? "1 agent" : state.agents-busy + " agents"; spec: Type.caption; font-weight: 600; color: Theme.fg-muted; vertical-alignment: center; }
+}
+
+component AskButton inherits Rectangle {
+    in property <bool> compact;
+    height: 30px;
+    width: row.preferred-width + 22px;
+    border-radius: Radius.md;
+    background: Theme.bg-muted;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+        Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: Theme.fg; } }
+        Label { text: "Ask"; spec: Type.caption; font-weight: 600; vertical-alignment: center; }
+        if !root.compact: Label { text: "Super Space"; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
+    }
+}
+
+// A wide field that reads as "type here" (direction 3).
+component AskField inherits Rectangle {
+    height: 34px;
+    border-radius: Radius.md;
+    background: Theme.bg-muted;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 9px;
+        Rectangle { width: 16px; Icon { source: Icons.magnifying-glass; size: 16px; tint: Theme.fg-muted; } }
+        Label { text: "Ask anything, or say what to do"; spec: Type.body-sm; color: Theme.fg-subtle; vertical-alignment: center; horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 20px;
+                width: k.preferred-width + 12px;
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                k := Label { text: "Super Space"; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; }
+            }
+        }
+    }
+}
+
+component Divider inherits Rectangle {
+    width: 1px;
+    height: 24px;
+    background: Theme.border;
+}
+
+// A floating piece (directions 1 and 2).
+component Island inherits Rectangle {
+    height: 56px;
+    border-radius: Radius.lg;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.md-blur;
+    drop-shadow-offset-y: Elevation.md-y;
+    drop-shadow-color: Theme.shadow;
+}
+
+export component Taskbar inherits Rectangle {
+    in property <int> style: 0;
+    in property <BarState> state;
+    in property <[AppItem]> apps;
+    // Height the bar takes from the screen (windows stop above it).
+    out property <length> reserve: style == 0 ? 52px : style == 3 ? 56px : 72px;
+    height: reserve;
+
+    // 0 · Taskbar
+    if style == 0: Rectangle {
+        background: Theme.bg;
+        Rectangle { y: 0; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                horizontal-stretch: 1;
+                Rectangle { width: 22px; WixzelMark { size: 18px; ink: Theme.fg; } }
+                Divider { y: (parent.height - self.height) / 2; }
+                Workspaces { state: root.state; }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 2px;
+                for a in root.apps: VerticalLayout { alignment: end; padding-bottom: 0px; AppTile { app: a; size: 34px; } }
+            }
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: end;
+                horizontal-stretch: 1;
+                AgentsChip { state: root.state; }
+                VerticalLayout { alignment: center; AskButton { } }
+                Status { state: root.state; }
+                Clock { state: root.state; stacked: true; }
+            }
+        }
+    }
+
+    // 1 · Dock + islands
+    if style == 1: Rectangle {
+        Island {
+            x: 12px;
+            y: root.height - self.height - 12px;
+            width: ws.preferred-width + 28px;
+            ws := HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 10px;
+                Rectangle { width: 22px; WixzelMark { size: 18px; ink: Theme.fg; } }
+                Divider { y: (parent.height - self.height) / 2; }
+                Workspaces { state: root.state; }
+            }
+        }
+        Island {
+            x: (root.width - self.width) / 2;
+            y: root.height - self.height - 12px;
+            width: dk.preferred-width;
+            dk := HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 10px;
+                spacing: 2px;
+                for a in root.apps: VerticalLayout { alignment: end; padding-bottom: 0px; AppTile { app: a; size: 38px; } }
+                Rectangle { width: 10px; }
+                Divider { y: (parent.height - self.height) / 2; }
+                Rectangle { width: 10px; }
+                VerticalLayout { alignment: center; AskButton { compact: true; } }
+            }
+        }
+        Island {
+            x: root.width - self.width - 12px;
+            y: root.height - self.height - 12px;
+            width: st.preferred-width;
+            st := HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
+                AgentsChip { state: root.state; }
+                Status { state: root.state; }
+                Clock { state: root.state; stacked: true; }
+            }
+        }
+    }
+
+    // 2 · One dock
+    if style == 2: Island {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 12px;
+        width: one.preferred-width;
+        one := HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 16px;
+            spacing: 2px;
+            Rectangle { width: 22px; WixzelMark { size: 18px; ink: Theme.fg; } }
+            Rectangle { width: 12px; }
+            for a in root.apps: VerticalLayout { alignment: end; AppTile { app: a; size: 38px; } }
+            Rectangle { width: 10px; }
+            Divider { y: (parent.height - self.height) / 2; }
+            Rectangle { width: 10px; }
+            VerticalLayout { alignment: center; AskButton { compact: true; } }
+            Rectangle { width: 14px; }
+            Status { state: root.state; }
+            Rectangle { width: 14px; }
+            Clock { state: root.state; stacked: true; }
+        }
+    }
+
+    // 3 · Ask-first
+    if style == 3: Rectangle {
+        background: Theme.bg;
+        Rectangle { y: 0; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 2px;
+                alignment: start;
+                horizontal-stretch: 1;
+                Rectangle { width: 22px; WixzelMark { size: 18px; ink: Theme.fg; } }
+                Rectangle { width: 10px; }
+                for a in root.apps: VerticalLayout { alignment: end; AppTile { app: a; size: 34px; } }
+            }
+            VerticalLayout { alignment: center; AskField { width: 460px; } }
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: end;
+                horizontal-stretch: 1;
+                Workspaces { state: root.state; }
+                Divider { y: (parent.height - self.height) / 2; }
+                Status { state: root.state; }
+                Clock { state: root.state; stacked: true; }
+            }
+        }
+    }
+}

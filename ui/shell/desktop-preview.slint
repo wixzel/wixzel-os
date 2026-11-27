@@ -2,7 +2,7 @@
 // Wixzel window frame (Hyprland draws the real one), the ask bar and voice.
 //   slint-viewer --auto-reload ui/shell/desktop-preview.slint
 import { Theme, Type, Desktop, Radius, Icons, Label } from "../components/wx.slint";
-import { TopBar } from "top-bar.slint";
+import { Taskbar, AppItem } from "taskbar.slint";
 import { AskBar, AskPhase } from "ask-bar.slint";
 import { VoiceOverlay, VoicePhase } from "voice-overlay.slint";
 import { Wallpaper } from "wallpaper.slint";
@@ -38,13 +38,15 @@ export component DesktopPreview inherits Window {
     in property <int> windows: 2;   // 0: the empty desktop you land on
     in property <int> ask: 2;       // -1 closed; 0 suggestions, 1 running, 2 done
     in property <int> voice: 0;     // -1 hidden; 0 listening, 1 thinking, 2 doing, 3 done
+    in property <int> bar: 0;       // bottom-bar direction, see taskbar.slint
     property <bool> ask-open: ask >= 0;
+    property <length> bottom: tb.reserve;
     preferred-width: 1600px;
     preferred-height: 900px;
     Wallpaper { }
     if windows == 0: VerticalLayout {
-        y: Desktop.bar-height;
-        height: root.height - Desktop.bar-height;
+        y: 0;
+        height: root.height - root.bottom;
         alignment: center;
         spacing: 10px;
         Label { text: "Press Super Space and say what you want"; spec: Type.heading-sm; color: Theme.fg-muted; horizontal-alignment: center; }
@@ -52,19 +54,35 @@ export component DesktopPreview inherits Window {
     }
     if windows >= 1: FakeTerminal {
         x: Desktop.window-gap-outer;
-        y: Desktop.bar-height + Desktop.window-gap-outer - 4px;
+        y: Desktop.window-gap-outer;
         width: windows == 1 ? root.width - 2 * Desktop.window-gap-outer : root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
-        height: root.height - self.y - Desktop.window-gap-outer;
+        height: root.height - self.y - root.bottom - (root.bar == 0 || root.bar == 3 ? Desktop.window-gap-outer : 0);
     }
     if windows >= 2: FakeTerminal {
         x: root.width / 2 + Desktop.window-gap-inner / 2;
-        y: Desktop.bar-height + Desktop.window-gap-outer - 4px;
+        y: Desktop.window-gap-outer;
         width: root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
-        height: root.height - self.y - Desktop.window-gap-outer;
+        height: root.height - self.y - root.bottom - (root.bar == 0 || root.bar == 3 ? Desktop.window-gap-outer : 0);
         focused: false;
         title: "Terminal — ~/Documents";
     }
-    TopBar { x: 0; y: 0; width: root.width; }
+    tb := Taskbar {
+        x: 0;
+        y: root.height - self.height;
+        width: root.width;
+        style: root.bar;
+        state: {
+            clock: "11:42", date: "Fri 27 Nov", workspaces: [1, 2, 3], active: 1,
+            wifi: 3, wifi-name: "Home-5G", volume: 0.6, muted: false,
+            battery: -1, charging: false, mic-live: root.voice == 0, agents-busy: 1,
+        };
+        apps: [
+            { icon: Icons.terminal-window, name: "Terminal", running: root.windows > 0, focused: root.windows > 0 && !root.ask-open, ink: true },
+            { icon: Icons.folder, name: "Files", running: false, focused: false, ink: false },
+            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+        ];
+    }
     if ask-open: Rectangle {
         background: Theme.dark ? Theme.overlay.with-alpha(0.25) : #12120F14;
     }
@@ -101,7 +119,7 @@ export component DesktopPreview inherits Window {
     }
     if voice >= 0: VoiceOverlay {
         x: (root.width - self.width) / 2;
-        y: root.height - self.height - 40px;
+        y: root.height - self.height - root.bottom - 24px;
         transcript: voice == 0 ? "open the terminal and show me disk usage" : "";
         phase: voice == 0 ? VoicePhase.listening : voice == 1 ? VoicePhase.thinking : voice == 2 ? VoicePhase.doing : VoicePhase.done;
         status-text: voice == 1 ? "Working out what to do" : voice == 2 ? "Opening Terminal" : voice == 3 ? "Done" : "";
