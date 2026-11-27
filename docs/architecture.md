@@ -669,20 +669,20 @@ For everyday tasks, MCP tools are preferred over generated shell commands: `fs.c
 
 ## 6. Build plan
 
-Rough part-time estimates. Each phase ships something real before the next starts.
+The full phase-by-phase plan, with milestones, done-when criteria and estimates, is in [roadmap.md](roadmap.md). In short (Claude writes the code; Aqeel steers and tests):
 
-| Phase | Build | Result | Rough time |
+| Phase | Milestone | Result | Rough time |
 |---|---|---|---|
-| 0 | Free disk, set up the VM, these docs, first ADRs | Plan + dev environment | 1–2 weeks |
-| 1 | `capd` v0: manifests, sandboxed providers, policy, audit | Two clients, two capabilities, enforced rules | 1–2 months |
-| 2 | `os-mcp`, orchestrator v0, command-line approval, AI model service, attack suite vs stock MCP | Agents do real tasks and can't be tricked into leaking | 1–1.5 months |
-| 3 | User context store v0 + permissions | Context owned by the user, shared under rules | 1–2 months |
-| 4 | Toolkit spike (ADR-0006); design tokens; shell on Hyprland: intent bar, launcher, notifications, approval panel, AI setup, Settings v0; **voice service v1** (dictation, command, intent) | It looks, feels and listens like our OS | 2–3 months |
-| 5 | Own **Smithay compositor**; boot animation, login screen, recovery screen; portal backends (file picker, screenshots) | Passes the screenshot test (§4.10) | 3–6 months |
-| 6 | Bootable image (`bootc` / `mkosi`) | **ISO 0.1** boots in a VM and looks like nothing else | 2–4 weeks |
-| 7 | Daily use: own Files and Terminal, app compatibility, hardware adapters, native on Asahi | An OS I live in | ongoing |
+| 0 | M0 Foundations | Docs, ADRs, dev environment | done, apart from the VM |
+| 1 | M1 First demos | `capd` v0, the attack demo, the voice prototype | 2–4 weeks |
+| 2 | M2 Safe agents | Sandboxed agents, full `os-mcp`, MCP gateway, AI model service, orchestrator v0 | 3–5 weeks |
+| 3 | M3 Context and permissions | Context store, provenance end to end, permissions engine, voice v1 engine | 3–4 weeks |
+| 4 | M4 Developer preview | **v0.1:** Wixzel shell on Hyprland, bootable images for VM, Surface and Pi 5 | 5–8 weeks |
+| 5 | M5 Its own face | **v0.2:** own Smithay compositor, boot, login, portals; passes the screenshot test | 2–3 months |
+| 6 | M6 Daily driver | **v1.0:** AI-built apps, Store v1, updates v1, own apps, hardening | 2–3 months |
+| 7 | Beyond v1.0 | Asahi, hardware adapters, Wixzel browser, dynamic software | ongoing |
 
-The voice service doesn't depend on our shell. A speech-to-text prototype can be built and benchmarked any time after phase 0, which is useful because it's easy to show people.
+The voice engine doesn't depend on the shell, so it starts in M1.
 
 ## 7. Open questions
 

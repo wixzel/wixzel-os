@@ -9,6 +9,7 @@ A Linux-based desktop operating system where you speak or type what you want, AI
 - [Vision](docs/vision.md): what this OS is, who it's for, why it exists
 - [Architecture](docs/architecture.md): components, trust boundaries, build plan
 - [Decision records](docs/decisions/): choices made, and why
+- [Roadmap](docs/roadmap.md): every phase and milestone, from first demos to v1.0
 - [Threat model](docs/threat-model.md): what we defend against
 - [Milestones](docs/milestones/): what we build next ([M1](docs/milestones/m1.md))
 - [Original brief](docs/original-brief.md): the starting document, kept for history

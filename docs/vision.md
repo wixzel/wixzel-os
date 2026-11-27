@@ -93,7 +93,7 @@ What Omarchy does not do is constrain agents. Its launchers start agents in thei
 
 ## How we'll know it works
 
-- **I use it as my daily OS** (target: phase 7 of the [build plan](architecture.md#6-build-plan)).
+- **I use it as my daily OS** (target: v1.0, the end of phase 6 in the [roadmap](roadmap.md)).
 - **The screenshot test passes:** people who use Linux, shown screenshots of boot, login, desktop, Settings and an approval prompt, can't name the base.
 - **The attack suite passes:** prompt-injection and exfiltration scenarios that succeed against a stock Linux + MCP setup fail here.
 - **Approvals stay rare:** after a project is trusted, a typical session needs at most one prompt, so people still read them.
