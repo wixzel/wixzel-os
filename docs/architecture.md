@@ -301,7 +301,8 @@ Show screenshots of boot, login, desktop, Settings and an approval prompt to peo
 3. **Local:** hardware detected, model recommended, preinstalled model ready immediately.
 4. **Cloud:** sign in or paste a key, stored in the keyring.
 5. **Agent tools:** choose Claude Code, Codex, Gemini CLI or Ollama; each is registered with a safe default profile.
-6. **Context:** optional. Tell the OS your name, language and main projects.
+6. **Browser:** choose Chromium, Firefox or Zen (§4.18).
+7. **Context:** optional. Tell the OS your name, language and main projects.
 
 ### 4.12 Compatibility
 
@@ -475,6 +476,67 @@ AI-built apps are first-class: they install, appear in the launcher and behave l
 - Its permissions are shown once at install in plain words, then managed like any other (§4.16).
 - This brings part of the dynamic software engine (§8) forward as the AI-first core.
 
+### 4.18 Default apps and services
+
+**Rules for defaults:**
+1. Everything visible by default is built by Wixzel in the Wixzel design, or a third-party app that doesn't look like Linux.
+2. No GNOME or KDE apps (§4.10).
+3. Nothing heavy runs unless it's used; everything fits the Pi 5 budget (§4.14).
+4. No Python in system services (vision principle 13).
+5. AI agents are offered, never bundled, until their licences are checked.
+
+**Built by Wixzel** (Rust + Slint, Wixzel design):
+
+| App | What it is | When |
+|---|---|---|
+| Shell | Launcher and intent bar, dock or bar, notifications, control centre, lock screen | v0.1 |
+| Login, boot animation, recovery screen | Our own, so Linux never shows | v1.0 (phase 5) |
+| Settings | Includes Privacy & AI (§4.16), updates and rollback, default apps, devices | v0.1 |
+| Wixzel Store | Apps, AI apps, agents, MCP servers, models (§4.13) | v0.1 |
+| Voice | Hotkey dictation everywhere, plus a small panel for modes and vocabulary (§4.9) | v0.1 |
+| Terminal | Wixzel UI around `alacritty_terminal`, the terminal core Zed also uses | v0.1 |
+| System monitor | CPU, memory, battery, and what each AI agent is using | v0.1 |
+| Files | File manager, sharing code with the system file picker | v1.0 |
+| Screenshot and screen recording | Also the portal backend for apps that request them | v1.0 |
+| Image viewer, Notes, Calculator | Small and consistent | after v1.0 |
+
+**Third-party, preinstalled (Flatpak):**
+- **One browser** (see below).
+- **mpv** for video and music. It's very light, decodes well on the Pi's GPU, and has almost no UI of its own, so a Wixzel control bar fits on top.
+
+PDFs and images open in the browser until Wixzel's own viewers exist.
+
+**Browser: the user chooses at first boot.** One setup screen offers **Chromium** (fastest, works with every site), **Firefox** (private by design, independent engine) and **Zen** (calm, modern design, built on Firefox), with "Recommended for this device" from benchmarks.
+- The image ships one of them so setup works offline; the default is picked by a benchmark on the Pi 5 (from the SD card). The benchmark measures start-up, memory with five tabs, scrolling, 1080p hardware video decoding, and compatibility with the Pi 5's 16 KB page kernel.
+- If the user picks another, it downloads during setup and the bundled one is removed unless they keep it. Offline, the bundled browser is used and the choice is offered again later.
+- The choice becomes the system default for links and files. Settings → Default apps changes it any time, and all three stay in the Store.
+- To check: Zen's ARM64 Linux builds (offered on x86 only until a good one exists), and each project's trademark rules for the choice screen. We ship official Flathub builds unmodified.
+- Later: bookmark and password import, and possibly a Wixzel browser on a proven engine, where browsing becomes a capability with provenance (pages marked untrusted for agents).
+
+**Offered at first boot, installed only if chosen:** AI agents (Claude Code, Claude Desktop, Codex, Gemini CLI), code editors (VS Code, Zed), Android apps (Waydroid), LibreOffice.
+
+**Not included:** GNOME/KDE apps, games, demo content, telemetry, anything that runs in the background without a reason.
+
+**Services that are always running:**
+
+| Service | Job | Notes |
+|---|---|---|
+| systemd, journald | Boot, services, logs | Logs mostly in memory (SD-friendly) |
+| Compositor | Windows, animations, trusted surfaces | Hyprland now, Smithay later |
+| Shell | Bar, launcher, notifications | |
+| PipeWire + WirePlumber | Audio, microphone, screen sharing | |
+| NetworkManager with `iwd` | Networking | `iwd` is lighter than `wpa_supplicant` |
+| `capd` | Capability broker | |
+| Voice service | Waits for the hotkey | Speech model memory-mapped and loaded as the key goes down |
+| `systemd-oomd`, zram | Low-memory protection, compressed swap | |
+| nftables | Firewall | Static rules; not firewalld (Python) |
+
+**Started on demand** (socket- or bus-activated, so nothing is spent until used): `os-mcp`, the context store, the AI model service, xdg-desktop-portal with Wixzel backends, updates (`bootc` and Flatpak, on a schedule), `fwupd`, BlueZ (only with Bluetooth hardware), CUPS (only when printing), UPower and power-profiles-daemon on laptops (not `tuned`, which is Python).
+
+**Off by default, switchable in Settings:** SSH server, remote desktop, network discovery (Avahi), location services, the voice wake word.
+
+**Removed from the Fedora base:** `firewalld`, `tuned`, `abrt`, PackageKit, GNOME Software.
+
 ## 5. End-to-end example
 
 *"Make an invoice for Acme from last week's hours and email it."* (spoken)
@@ -515,6 +577,7 @@ The voice service doesn't depend on our shell. A speech-to-text prototype can be
 8. How agents are launched so their identity is reliable (wrapper command, desktop integration, or both).
 9. Wake word: whether to support it at all, and how to make the always-on mic acceptable.
 10. Approval-fatigue budget: how to keep it to at most one approval per typical task.
+11. Default browser shipped in the image: decided by the Pi 5 benchmark (§4.18).
 
 ## 8. Deferred
 
