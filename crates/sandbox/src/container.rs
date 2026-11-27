@@ -71,6 +71,7 @@ pub fn prepare_base(bases: &Path, label: Option<&str>) -> Result<PathBuf, String
         return Err("can't make the dev container base: copying /usr failed".into());
     }
     std::fs::create_dir_all(tmp.join("var")).map_err(fail)?;
+    owner_writable(&tmp);
     if let Err(e) = std::fs::rename(&tmp, &base) {
         // Another wx made it at the same time.
         let _ = remove_tree(&tmp);
@@ -79,6 +80,29 @@ pub fn prepare_base(bases: &Path, label: Option<&str>) -> Result<PathBuf, String
         }
     }
     Ok(base)
+}
+
+/// Gives the copy's read-only folders (Fedora's `/usr/bin` is 0555) their
+/// owner's write bit. Some kernels (CI's) refuse to create a file in an
+/// overlay folder copied up from a read-only one, even for root in the
+/// namespace. The copy is the user's own, so this opens nothing new.
+fn owner_writable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = dir.symlink_metadata() else {
+        return;
+    };
+    if !meta.is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o200 == 0 {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode | 0o200));
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            owner_writable(&e.path());
+        }
+    }
 }
 
 /// Where `agent`'s container for `project` lives.
