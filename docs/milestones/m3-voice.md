@@ -9,7 +9,7 @@
 | `crates/voice` (`wx-voice`) | The engine from M1, plus `vocab` (the user's names), `cleanup` (the model pass and its check), `command` (the command grammar) and `utterance` (one utterance through the pipeline) |
 | `wx-voice` binary | One utterance from a WAV file (`--file`), or from typed text (`--text`, to test the pipeline without audio). The mic is a stub that says it needs hardware |
 | `wx voice` | Runs `wx-voice` (beside `wx`, then `/usr/libexec/wixzel/wx-voice`), so the user has one command. `wx` doesn't link the speech engine |
-| `dev/voice-names-set.sh` | Builds a public test set of sentences with names, spoken by a public text-to-speech voice (below) |
+| `dev/voice-names-set.sh` | Regenerates the public test set of sentences with names, spoken by a public text-to-speech voice (below); the set itself is stored in `crates/voice/tests/data/names` |
 
 ## The pipeline
 
@@ -74,7 +74,7 @@ M1 found that decoder hotwords (Parakeet's beam search with a boost) fix some na
 ## Test data
 
 - **The public set** (`dev/voice-public-set.sh`, from M1) and the Moonshine recording CI already has: no names, so the vocabulary must not change them.
-- **The names set** (`local/voice-names/`, built by `dev/voice-names-set.sh`): 16 sentences with people's and projects' names, and 4 without names, each spoken by a different speaker of the public LibriTTS-R Piper voice (`vits-piper-en_US-libritts_r-medium-int8`, hash-pinned in `dev/voice-models.sh`; espeak-ng turns the text into phonemes, as Piper does). The sentences and the vocabulary are in `dev/voice-names.txt` and `dev/voice-names-vocab.txt`; the vocabulary also lists names that are never said, to catch false replacements. It's synthetic speech, which is cleaner than a person and can't stand in for Aqeel's voice; it's there so anyone can rerun the numbers, and so CI can check that the vocabulary helps.
+- **The names set** (`crates/voice/tests/data/names/`, made by `dev/voice-names-set.sh`): 16 sentences with people's and projects' names, and 4 without names, each spoken by a different speaker of the public LibriTTS-R Piper voice (`vits-piper-en_US-libritts_r-medium-int8`, hash-pinned in `dev/voice-models.sh`; espeak-ng turns the text into phonemes, as Piper does). The sentences and the vocabulary are in `dev/voice-names.txt` and `dev/voice-names-vocab.txt`; the vocabulary also lists names that are never said, to catch false replacements. It's synthetic speech, which is cleaner than a person and can't stand in for Aqeel's voice; it's there so anyone can rerun the numbers, and so CI can check that the vocabulary helps. **The audio is stored, not regenerated** (M4 §K): synthesis isn't reproducible (two runs in the same arm64 VM gave different bytes for every file, and x86-64 differs more), so CI used to test different audio from the VM's. The stored set is the one the numbers below were measured on; the tests check it against its `SHA256SUMS`.
 
 ## Tests
 
