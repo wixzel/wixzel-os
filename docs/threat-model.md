@@ -33,7 +33,7 @@
 | T1 | An injected instruction makes an agent read `~/.ssh` | Protected locations aren't mounted; `ssh-agent` socket not passed; SELinux denies protected file types | Sandbox, ADR-0009 |
 | T2 | An injected instruction makes an agent send data out | Egress filter with per-agent hosts; outbound secret scan; sinks refuse untrusted values; consequential sends need approval | Sandbox, `capd`, AI model service |
 | T3 | Untrusted content changes the plan | Plans as data; the planner sees only the user's request; a quarantined reader returns labelled values only | Orchestrator, §4.5 |
-| T4 | An agent claims to be another agent or the user | Identity from `SO_PEERCRED` and cgroup, never self-declared | `os-mcp`, `capd` |
+| T4 | An agent claims to be another agent or the user | Identity from the per-task socket the agent connects on, plus `SO_PEERCRED`, never self-declared (ADR-0011) | `os-mcp`, `capd` |
 | T5 | An agent approves its own action | Approvals only on the compositor's trusted surface; never MCP elicitation; voice can't approve | Compositor, §4.6 |
 | T6 | An app draws a fake approval panel | Trusted surfaces are drawn by the compositor, dim the screen and accept only real input. Best-effort on Hyprland; full on our own compositor | Compositor |
 | T7 | An agent changes policy, permissions or the audit log | These live outside every sandbox and change only through Settings; hash-chained audit log | `capd`, SELinux |

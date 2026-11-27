@@ -14,7 +14,7 @@ Every agent and capability provider needs an OS-enforced sandbox (architecture Â
 It must also leave agents feeling free enough to run in their auto-approve modes.
 
 ## Decision (proposed)
-- **Identity and resources:** each agent runs in its own **systemd scope** (`wx-agent-<agent>-<task>`). The scope's cgroup is the agent's identity for `os-mcp` and `capd`, and carries its CPU and memory caps.
+- **Identity and resources:** each agent runs in its own **systemd scope** (`wx-agent-<agent>-<task>`). The scope's cgroup is the agent's identity for `os-mcp` and `capd`, and carries its CPU and memory caps. *(ADR-0011, proposed, moves identity to a per-task `capd` socket; the scope keeps the caps.)*
 - **Filesystem:** **bubblewrap** builds a mount namespace per agent: `/usr` read-only, the project read-write, the rest of home read-only in the Balanced level, protected locations not mounted at all, and a private home for the agent's own config.
 - **Processes and IPC:** separate PID and IPC namespaces, so other processes, their `/proc` entries and sockets such as `ssh-agent`'s are invisible.
 - **System calls:** a **seccomp** filter blocks mounting, module loading, `ptrace` of other processes, `bpf`, and similar calls. **`no-new-privileges`** stops `sudo` and setuid programs from raising rights.

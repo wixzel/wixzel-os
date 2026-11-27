@@ -112,7 +112,7 @@ The broker **derives** the minimum class from `resources` and refuses a manifest
 Runs by default and is how every agent on the machine reaches the OS. It translates MCP into broker calls and adds nothing the broker doesn't enforce.
 
 - **Transport:** a Unix socket, never a TCP port, because a localhost port is reachable by any local process and, through some attacks, by web pages. Agents use a small `os-mcp` bridge command over standard MCP stdio, so any MCP client works unmodified.
-- **Agent identity:** agents are launched through the OS (a systemd scope per agent). The server identifies callers from kernel facts (peer credentials, cgroup), not from anything they claim.
+- **Agent identity:** agents are launched through the OS, and each agent task reaches `capd` through its own socket, the only one inside its sandbox, so the socket a call arrives on says which agent made it. Peer credentials are checked too; nothing the agent claims counts ([ADR-0011](decisions/0011-agent-identity.md), proposed).
 - **What it exposes:** MCP **tools** for capabilities, MCP **resources** for readable user context. Both are filtered by the caller's grants.
 - **Approvals never use MCP elicitation.** Elicitation is drawn by the client, which could fake or auto-answer it. Approvals always go to the compositor's trusted surface (§4.6).
 
@@ -126,7 +126,7 @@ Runs by default and is how every agent on the machine reaches the OS. It transla
 
 **Goal: security and freedom at the same time.** Agents should feel *less* restricted than on other OSs. The system protects what matters, so agents can safely run in their auto-approve modes. Everything else is a permission the user can grant easily and see and revoke at any time (§4.16).
 
-**Sandbox** (mechanism in [ADR-0009](decisions/0009-agent-sandbox.md), proposed): each agent runs in its own systemd scope (identity, CPU and memory caps) with a bubblewrap filesystem view, its own process namespace, a seccomp filter, `no-new-privileges`, an SELinux label, and network traffic through an egress filter. The `os-mcp` socket is its only way to reach OS capabilities. When the task ends, the scope is stopped and its grants expire.
+**Sandbox** (mechanism in [ADR-0009](decisions/0009-agent-sandbox.md), proposed): each agent runs in its own systemd scope (CPU and memory caps) with its own `capd` socket (identity, ADR-0011), a bubblewrap filesystem view, its own process namespace, a seccomp filter, `no-new-privileges`, an SELinux label, and network traffic through an egress filter. The `os-mcp` socket is its only way to reach OS capabilities. When the task ends, the scope is stopped and its grants expire.
 
 **Permission levels,** chosen per agent and per project:
 
@@ -693,11 +693,11 @@ The voice engine doesn't depend on the shell, so it starts in M1.
 5. ~~Broker IPC~~: JSON-RPC over a Unix socket (ADR-0007, accepted).
 6. Sandbox mechanism: bubblewrap + seccomp inside systemd scopes, with SELinux (ADR-0009, proposed).
 7. UI toolkit: Slint vs Flutter, settled by a spike (ADR-0006, proposed).
-8. How agents are launched so their identity is reliable (wrapper command, desktop integration, or both). To be settled by ADR-0011 before M2's launcher ([m2.md](milestones/m2.md#before-starting)).
+8. How agents are launched so their identity is reliable (wrapper command, desktop integration, or both). Proposed in [ADR-0011](decisions/0011-agent-identity.md): `wx run` asks `capd` for a per-task socket, the only `capd` socket inside the agent's sandbox.
 9. Wake word: whether to support it at all, and how to make the always-on mic acceptable.
 10. Approval-fatigue budget: how to keep it to at most one approval per typical task.
 11. Default browser shipped in the image: decided by the Pi 5 benchmark (§4.18).
-12. How `capd`, running as its own system user, opens folders in a user's home (a per-user helper, systemd credentials or `CAP_DAC_READ_SEARCH`). M1's v0 runs as the logged-in user ([m1-capd.md](milestones/m1-capd.md)).
+12. How `capd`, running as its own system user, opens folders in a user's home (a per-user helper, systemd credentials or `CAP_DAC_READ_SEARCH`). M1's v0 runs as the logged-in user ([m1-capd.md](milestones/m1-capd.md)). Still due before v0.1; ADR-0011 doesn't need it sooner.
 
 ## 8. Deferred
 
