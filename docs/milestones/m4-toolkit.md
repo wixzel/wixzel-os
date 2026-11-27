@@ -70,5 +70,6 @@ Results go here. A blocker that can't be worked around goes to a new ADR (iced f
 
 - **Memory:** 14.7 MB resident, debug build, VM. A ceiling, not the Pi figure.
 - **Fonts:** glyphs are embedded at build time, but the bold weights (the clock) come out lighter than in `slint-viewer`. To fix before v0.
-- **Not done yet:** keyboard focus (the ask bar needs it), the pointer image (we set none, so the compositor's default shows; the Wixzel pointer is being designed), scale factors above 1, accessibility, input methods, and running on wx-hyprland.
+- **Pointer:** on entering the dock, wx-shell asks the compositor for the default shape (cursor-shape-v1), drawn from the Wixzel cursor theme. The link hand over tiles needs Slint to report its `mouse-cursor`, which `MinimalSoftwareWindow` doesn't expose; the whole dock shows the arrow for now.
+- **Not done yet:** keyboard focus (the ask bar needs it), scale factors above 1, accessibility, input methods, and running on wx-hyprland.
 - **Status icons** show placeholder values until NetworkManager, PipeWire and `wx ps` are wired in.

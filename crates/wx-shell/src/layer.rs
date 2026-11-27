@@ -23,6 +23,7 @@ use smithay_client_toolkit::{
     reexports::{
         calloop::EventLoop,
         calloop_wayland_source::WaylandSource,
+        protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
         client::{
             globals::registry_queue_init,
             protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
@@ -32,7 +33,7 @@ use smithay_client_toolkit::{
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
-        pointer::{PointerEvent, PointerEventKind, PointerHandler},
+        pointer::{cursor_shape::CursorShapeManager, PointerEvent, PointerEventKind, PointerHandler},
         Capability, SeatHandler, SeatState,
     },
     shell::{
@@ -87,6 +88,10 @@ struct Surface {
     pool: SlotPool,
     layer: LayerSurface,
     pointer: Option<wl_pointer::WlPointer>,
+    // The compositor draws the pointer from its cursor theme (Wixzel); we
+    // only name the shape. None when the compositor lacks cursor-shape-v1.
+    cursor_shapes: Option<CursorShapeManager>,
+    shape_device: Option<WpCursorShapeDeviceV1>,
     window: Rc<MinimalSoftwareWindow>,
     pixels: Vec<PremultipliedRgbaColor>,
     width: u32,
@@ -126,6 +131,8 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
         pool,
         layer,
         pointer: None,
+        cursor_shapes: CursorShapeManager::bind(&globals, &qh).ok(),
+        shape_device: None,
         window: window.clone(),
         pixels: Vec::new(),
         width: 0,
@@ -235,10 +242,16 @@ impl SeatHandler for Surface {
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
+            if let (Some(p), Some(m)) = (&self.pointer, &self.cursor_shapes) {
+                self.shape_device = Some(m.get_shape_device(p, qh));
+            }
         }
     }
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
         if capability == Capability::Pointer {
+            if let Some(d) = self.shape_device.take() {
+                d.destroy();
+            }
             if let Some(p) = self.pointer.take() {
                 p.release();
             }
@@ -265,7 +278,14 @@ impl PointerHandler for Surface {
             }
             let position = LogicalPosition::new(event.position.0 as f32, event.position.1 as f32);
             let e = match event.kind {
-                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => WindowEvent::PointerMoved { position },
+                PointerEventKind::Enter { serial } => {
+                    // Without this the compositor keeps whatever pointer was last shown.
+                    if let Some(d) = &self.shape_device {
+                        d.set_shape(serial, Shape::Default);
+                    }
+                    WindowEvent::PointerMoved { position }
+                }
+                PointerEventKind::Motion { .. } => WindowEvent::PointerMoved { position },
                 PointerEventKind::Leave { .. } => WindowEvent::PointerExited,
                 PointerEventKind::Press { button: b, .. } => WindowEvent::PointerPressed { position, button: button(b) },
                 PointerEventKind::Release { button: b, .. } => WindowEvent::PointerReleased { position, button: button(b) },
