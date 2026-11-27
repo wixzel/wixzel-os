@@ -1,8 +1,8 @@
 #!/bin/sh
 # Checks the Pi 5 image without the Pi (docs/milestones/m4-rpi5.md):
 # partitions, boot files, config.txt and cmdline.txt, the kernel's modules
-# and config, the root's settings (image/check.sh), and a boot of the root
-# in systemd-nspawn with our units. Runs as root (loop devices).
+# and config. The root's settings (image/check.sh) and a boot of the root
+# in a container are image/rpi5/boot-check.sh. Runs as root (loop devices).
 # QEMU can't emulate a Pi 5, so none of this shows the Pi boots it.
 # Usage: image/rpi5/check.sh IMAGE.img
 set -u
@@ -79,50 +79,4 @@ else
 fi
 ls "$r"/root/.ssh/authorized_keys "$r"/home/*/.ssh/authorized_keys >/dev/null 2>&1 && no "an SSH key is baked in" || ok "no SSH key baked in"
 
-# The root's own settings, the same checks as the bootc image.
-cp "$here/../check.sh" "$mnt/check.sh"
-systemd-nspawn -q --register=no --volatile=overlay -D "$r" --bind-ro="$mnt/check.sh:/run/check.sh" \
-  --pipe /bin/sh /run/check.sh || fail=1
-
-# Boot the root in a container and look at its units.
-out=$(mktemp -d)
-cat > "$out/wxcheck.sh" <<'CHECK'
-#!/bin/sh
-# Waits for the boot to settle, records what matters, powers off.
-for i in $(seq 1 120); do
-  s=$(systemctl is-system-running 2>/dev/null)
-  case $s in running|degraded) break ;; esac
-  sleep 1
-done
-{
-  echo "state $s"
-  systemctl --failed --no-legend --plain | sed 's/^/failed /'
-  for u in nftables NetworkManager systemd-resolved; do echo "unit $u $(systemctl is-active $u)"; done
-  echo "unit sshd $(systemctl is-enabled sshd 2>/dev/null)"
-  nft list table inet wixzel >/dev/null 2>&1 && echo "nft loaded" || echo "nft missing"
-  useradd -m wxtest && loginctl enable-linger wxtest
-  for i in $(seq 1 30); do
-    systemctl --user -M wxtest@ is-active wixzel-capd >/dev/null 2>&1 && break; sleep 1
-  done
-  echo "capd $(systemctl --user -M wxtest@ is-active wixzel-capd 2>&1)"
-  journalctl -b --no-pager -p err | tail -20 | sed 's/^/err /'
-} > /run/out/result 2>&1
-systemctl poweroff
-CHECK
-chmod +x "$out/wxcheck.sh"
-printf '[Service]\nType=simple\nExecStart=/run/out/wxcheck.sh\n' > "$out/wxcheck.service"
-timeout 300 systemd-nspawn -q --register=no --volatile=overlay --private-network -D "$r" \
-  --bind="$out:/run/out" --bind-ro="$out/wxcheck.service:/etc/systemd/system/wxcheck.service" \
-  -b -- systemd.wants=wxcheck.service wixzel.firstboot=no systemd.firstboot=no > "$out/console" 2>&1
-if [ -s "$out/result" ]; then
-  sed 's/^/     /' "$out/result"
-  grep -qE '^state (running|degraded)' "$out/result" && ok "the root boots in a container" || no "the root didn't finish booting"
-  grep -q '^unit nftables active' "$out/result" && grep -q '^nft loaded' "$out/result" && ok "nftables rules load" || no "nftables"
-  grep -q '^unit sshd disabled' "$out/result" && ok "sshd is off" || no "sshd isn't off"
-  grep -q '^capd active' "$out/result" && ok "capd runs in a user session" || no "capd doesn't run"
-else
-  no "the container boot gave no result; console:"
-  tail -40 "$out/console"
-fi
-rm -rf "$out"
 exit $fail

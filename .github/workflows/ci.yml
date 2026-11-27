@@ -98,3 +98,21 @@ jobs:
             /wxout/wixzel-os-rpi5.img.xz.sha256
           retention-days: 14
           compression-level: 0
+
+  # Boots the Pi image's root in systemd-nspawn on the runner itself (the
+  # rpi5 job's container has no systemd). The build machine's kernel, not
+  # the Pi's: it shows the root's units start, not that a Pi boots it.
+  rpi5-boot:
+    needs: rpi5
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: wixzel-os-rpi5
+          path: /tmp/rpi5
+      - name: Boot the root in a container
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q systemd-container
+          cd /tmp/rpi5 && sha256sum -c wixzel-os-rpi5.img.xz.sha256 && xz -d wixzel-os-rpi5.img.xz
+          sudo image/rpi5/boot-check.sh /tmp/rpi5/wixzel-os-rpi5.img
