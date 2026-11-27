@@ -21,7 +21,7 @@ It refuses a project that is the home folder, contains it, or is inside or conta
 **Files** (the Balanced level, architecture §4.4):
 - `/usr` and the system's library and binary links read-only; private `/proc`, `/dev` and `/tmp`.
 - The user's home **read-only**, so an agent can read docs, configs and toolchains.
-- **Protected locations aren't mounted at all**: an empty folder or an empty file is put over each one. The list is in `crates/sandbox/src/protected.rs`: SSH and GPG keys, cloud and container credentials, `.netrc` and git credentials, password stores and keyrings, browser profiles, and Wixzel's own state (the audit log and policy).
+- **Protected locations aren't mounted at all**: an empty folder or an empty file is put over each one. The list is in `crates/sandbox/src/protected.rs`: SSH and GPG keys, cloud and container credentials, `.netrc` and git credentials, password stores and keyrings, browser profiles, and Wixzel's own state (the audit log, policy, and from M2 every agent's home layer).
 - The **project read-write**, at its real path.
 
 **Processes:** new PID, IPC, UTS, user and cgroup namespaces; all Linux privileges dropped; `no-new-privileges` (bubblewrap always sets it); the sandbox dies with its launcher.

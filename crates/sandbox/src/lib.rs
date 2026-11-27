@@ -1,7 +1,8 @@
-//! Wixzel OS agent sandbox (M1): starts an agent in bubblewrap with the
-//! user's home read-only, protected locations hidden, the project writable,
-//! and an egress filter as its only way out. Design notes:
-//! docs/milestones/m1-attack.md; mechanism: ADR-0009.
+//! Wixzel OS agent sandbox: starts an agent in bubblewrap with the user's
+//! home read-only (or as an overlay on the agent's own layer), protected
+//! locations hidden, the project writable, and an egress filter as its only
+//! way out. Design notes: docs/milestones/m1-attack.md and m2-launcher.md;
+//! mechanism: ADR-0009.
 
 pub mod egress;
 pub mod protected;
@@ -16,6 +17,9 @@ use std::process::{Command, ExitCode};
 use std::sync::Arc;
 
 pub const BWRAP: &str = "/usr/bin/bwrap";
+
+/// Where agents' home layers live, relative to the home.
+pub const LAYERS: &str = ".local/share/wixzel";
 
 /// Where things appear inside the sandbox.
 const INSIDE_EXE: &str = "/run/wx/wx-sandbox";
@@ -47,6 +51,10 @@ pub struct Config {
     pub agent: String,
     /// The user's home, shown read-only with protected locations hidden.
     pub home: PathBuf,
+    /// The agent's own layer, inside `~/.local/share/wixzel`. When set, the
+    /// home is an overlay: the agent can write anywhere in it, and its writes
+    /// land in `<layer>/home` instead of the real home.
+    pub home_layer: Option<PathBuf>,
     /// Read-write, at its real path.
     pub project: PathBuf,
     /// More read-only paths, such as toolchains outside the home.
@@ -81,6 +89,9 @@ impl Config {
             read_only.push(real(p, "read-only path")?);
         }
         self.read_only = read_only;
+        if let Some(layer) = &self.home_layer {
+            self.home_layer = Some(self.check_layer(layer)?);
+        }
         for path in std::iter::once(&self.project).chain(&self.read_only) {
             if let Some(l) = self.protected_hit(path) {
                 return Err(format!(
@@ -100,6 +111,47 @@ impl Config {
             return Err("an agent name is letters, digits, - and _".into());
         }
         Ok(self)
+    }
+
+    /// Creates the layer's folders (mode 0700) and returns its real path.
+    /// It must be inside `~/.local/share/wixzel`, a protected location, so no
+    /// agent sees another's layer, or its own from below.
+    fn check_layer(&self, layer: &Path) -> Result<PathBuf, String> {
+        let base = self.home.join(LAYERS);
+        let absolute = if layer.is_absolute() {
+            layer.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map_err(|e| e.to_string())?
+                .join(layer)
+        };
+        // `..` is refused before anything is created, so a bad path makes no
+        // folders outside the layers.
+        let climbs = absolute
+            .components()
+            .any(|c| c == std::path::Component::ParentDir);
+        if climbs || !absolute.starts_with(&base) || absolute == base {
+            return Err(format!(
+                "a home layer goes inside ~/{LAYERS}, which agents never see"
+            ));
+        }
+        for sub in ["home", "work"] {
+            std::fs::create_dir_all(absolute.join(sub))
+                .map_err(|e| format!("can't make the home layer: {e}"))?;
+        }
+        let private = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(&absolute, private)
+            .map_err(|e| format!("can't make the home layer private: {e}"))?;
+        let real = absolute
+            .canonicalize()
+            .map_err(|e| format!("home layer {}: {e}", absolute.display()))?;
+        if !real.starts_with(self.home.join(LAYERS)) {
+            return Err(format!(
+                "the home layer {} leads outside ~/{LAYERS}",
+                real.display()
+            ));
+        }
+        Ok(real)
     }
 
     fn protected_hit(&self, path: &Path) -> Option<&'static protected::Location> {
@@ -151,7 +203,17 @@ impl Config {
         let s = |p: &Path| p.display().to_string();
         a.extend(["--ro-bind".into(), s(exe), INSIDE_EXE.into()]);
         a.extend(["--bind".into(), s(socket), INSIDE_SOCKET.into()]);
-        a.extend(["--ro-bind".into(), s(&self.home), s(&self.home)]);
+        match &self.home_layer {
+            Some(layer) => a.extend([
+                "--overlay-src".into(),
+                s(&self.home),
+                "--overlay".into(),
+                s(&layer.join("home")),
+                s(&layer.join("work")),
+                s(&self.home),
+            ]),
+            None => a.extend(["--ro-bind".into(), s(&self.home), s(&self.home)]),
+        }
         for p in &self.read_only {
             a.extend(["--ro-bind".into(), s(p), s(p)]);
         }
@@ -325,7 +387,7 @@ fn pipe(tcp: std::net::TcpStream, unix: UnixStream) {
 }
 
 const USAGE: &str = "usage: wx-sandbox run --agent NAME --project DIR [--allow HOST]... \
-[--ro PATH]... [--resolve HOST=IP:PORT]... [--log FILE] -- COMMAND...";
+[--ro PATH]... [--home-layer DIR] [--resolve HOST=IP:PORT]... [--log FILE] -- COMMAND...";
 
 /// The `wx-sandbox` command line.
 pub fn cli_main() -> ExitCode {
@@ -355,6 +417,7 @@ fn parse_run(args: &[String]) -> Result<(Config, Vec<String>), String> {
         home: std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or("HOME isn't set")?,
+        home_layer: None,
         project: PathBuf::new(),
         read_only: Vec::new(),
         allow: Vec::new(),
@@ -373,6 +436,7 @@ fn parse_run(args: &[String]) -> Result<(Config, Vec<String>), String> {
             "--project" => project = Some(PathBuf::from(value()?)),
             "--allow" => config.allow.push(value()?),
             "--ro" => config.read_only.push(value()?.into()),
+            "--home-layer" => config.home_layer = Some(value()?.into()),
             "--log" => config.log = Some(value()?.into()),
             "--resolve" => {
                 let v = value()?;
@@ -399,6 +463,7 @@ mod tests {
         Config {
             agent: "t".into(),
             home: home.into(),
+            home_layer: None,
             project: project.into(),
             read_only: vec![],
             allow: vec![],
@@ -435,6 +500,39 @@ mod tests {
             "{a}"
         );
         assert!(!a.contains(".gnupg"), "only existing locations: {a}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_home_layer_overlays_the_home_and_secrets_still_go_on_top() {
+        let home = temp("layer");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::create_dir_all(home.join("code/app")).unwrap();
+        let mut c = config(&home, &home.join("code/app"));
+        c.home_layer = Some(home.join(LAYERS).join("agents/t"));
+        let c = c.check().unwrap();
+        let a = c.bwrap_args(Path::new("/x"), Path::new("/s")).join(" ");
+        let h = c.home.display().to_string();
+        let overlay = format!(
+            "--overlay-src {h} --overlay {h}/{LAYERS}/agents/t/home {h}/{LAYERS}/agents/t/work {h}"
+        );
+        let overlay_at = a.find(&overlay).unwrap_or_else(|| panic!("{a}"));
+        let ssh_at = a.find(&format!("--tmpfs {h}/.ssh")).unwrap();
+        let layers_at = a.find(&format!("--tmpfs {h}/{LAYERS}")).unwrap();
+        let project_at = a.find(&format!("--bind {h}/code/app")).unwrap();
+        assert!(
+            overlay_at < ssh_at && overlay_at < layers_at && ssh_at < project_at,
+            "{a}"
+        );
+        assert!(!a.contains(&format!("--ro-bind {h} {h}")), "{a}");
+
+        let mut c = config(&home, &home.join("code/app"));
+        c.home_layer = Some(home.join("elsewhere"));
+        assert!(c.check().unwrap_err().contains(LAYERS));
+        let mut c = config(&home, &home.join("code/app"));
+        c.home_layer = Some(home.join(LAYERS).join("../../evil"));
+        assert!(c.check().is_err());
+        assert!(!home.join(".local/evil").exists(), "made folders outside");
         let _ = std::fs::remove_dir_all(&home);
     }
 

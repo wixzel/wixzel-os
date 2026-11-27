@@ -52,6 +52,7 @@ pub const LOCATIONS: &[Location] = &[
     dir(".config/BraveSoftware", "Brave profiles"),
     dir(".local/state/wixzel", "Wixzel's audit log"),
     dir(".config/wixzel", "Wixzel's policy and settings"),
+    dir(".local/share/wixzel", "every agent's private home layer"),
 ];
 
 #[cfg(test)]

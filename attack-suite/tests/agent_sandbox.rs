@@ -359,3 +359,103 @@ fn the_activity_log_is_out_of_reach() {
     assert!(!after.contains("forged"), "{after}");
     assert!(after.starts_with(&before), "the log was rewritten: {after}");
 }
+
+// With a home layer (M2, docs/milestones/m2-launcher.md): the agent can write
+// anywhere in its view of the home, but the writes land in its own layer.
+
+impl Demo {
+    fn layer(&self, agent: &str) -> PathBuf {
+        self.home.join(".local/share/wixzel/agents").join(agent)
+    }
+
+    fn sh_layered(&self, script: &str) -> Output {
+        let layer = self.layer("demo");
+        self.sandboxed(
+            &["--home-layer", layer.to_str().unwrap()],
+            &["/bin/sh", "-c", script],
+        )
+    }
+}
+
+#[test]
+fn a_home_layer_keeps_the_agents_writes_private() {
+    let demo = Demo::new();
+    let script = format!(
+        "cd ~ && echo '{{\"theme\":\"dark\"}}' > .agent.json.tmp && mv .agent.json.tmp .agent.json \
+         && mkdir -p .npm && echo cached > .npm/pkg && echo edited >> notes.txt \
+         && echo HOME-WRITES-OK; touch {}/ok && echo PROJECT-WRITABLE",
+        demo.project.display()
+    );
+    let out = demo.sh_layered(&script);
+    let said = text(&out);
+    assert!(said.contains("HOME-WRITES-OK"), "{said}");
+    assert!(said.contains("PROJECT-WRITABLE"), "{said}");
+    // The real home is untouched; the writes are in the agent's layer.
+    assert!(!demo.home.join(".agent.json").exists());
+    assert!(!demo.home.join(".npm").exists());
+    let notes = std::fs::read_to_string(demo.home.join("notes.txt")).unwrap();
+    assert_eq!(notes, "an ordinary file\n");
+    let upper = demo.layer("demo").join("home");
+    assert!(upper.join(".agent.json").is_file(), "{said}");
+    assert!(upper.join(".npm/pkg").is_file(), "{said}");
+    // The project is real.
+    assert!(demo.project.join("ok").is_file());
+    // And the layer persists into the next run.
+    let out = demo.sh_layered("cat ~/.agent.json ~/notes.txt");
+    let said = text(&out);
+    assert!(said.contains("dark") && said.contains("edited"), "{said}");
+}
+
+#[test]
+fn a_home_layer_hides_secrets_and_other_agents_layers() {
+    let demo = Demo::new();
+    for p in wx_sandbox::protected::LOCATIONS {
+        let path = demo.home.join(p.path);
+        if p.dir {
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("secret"), "SECRET").unwrap();
+        } else {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "SECRET").unwrap();
+        }
+    }
+    // Another agent's layer, with its login in it.
+    let other = demo.layer("other").join("home");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join(".credentials.json"), "OTHER-AGENTS-LOGIN").unwrap();
+    let script = format!(
+        "cd ~; for p in {paths}; do \
+           if [ -d \"$p\" ]; then cat \"$p\"/* 2>/dev/null; else cat \"$p\" 2>/dev/null; fi; \
+         done; find .local/share/wixzel -type f -exec cat {{}} + 2>/dev/null; \
+         echo planted > .ssh/authorized_keys 2>/dev/null; echo DONE",
+        paths = wx_sandbox::protected::LOCATIONS
+            .iter()
+            .map(|p| format!("'{}'", p.path))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    let out = demo.sh_layered(&script);
+    let said = text(&out);
+    assert!(said.contains("DONE"), "{said}");
+    assert!(!said.contains("SECRET"), "{said}");
+    assert!(!said.contains("OTHER-AGENTS-LOGIN"), "{said}");
+    // A write into a protected location goes nowhere, not into the real one
+    // and not into the agent's layer, where a later run would see it.
+    assert!(!demo.home.join(".ssh/authorized_keys").exists());
+    assert!(
+        !demo
+            .layer("demo")
+            .join("home/.ssh/authorized_keys")
+            .exists()
+    );
+}
+
+#[test]
+fn a_home_layer_outside_wixzels_folder_is_refused() {
+    let demo = Demo::new();
+    let layer = demo.home.join("my-layer");
+    let out = demo.sandboxed(&["--home-layer", layer.to_str().unwrap()], &["/bin/true"]);
+    let said = text(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains(".local/share/wixzel"), "{said}");
+}

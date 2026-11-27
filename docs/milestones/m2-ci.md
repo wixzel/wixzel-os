@@ -14,17 +14,21 @@ The rule stays: these tests are never skipped silently. Until CI can run them, t
 
 ## Plan: boot Fedora under KVM on the runner
 
-1. **Probe first.** A manual workflow (`.github/workflows/kvm-probe.yml`) checks whether this repository's runners expose `/dev/kvm`. GitHub's docs say 2-vCPU Linux runners have hardware acceleration for Android emulators, but don't say plainly that `/dev/kvm` is usable on standard runners for private repositories ([runner docs](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [changelog](https://github.blog/changelog/2024-04-02-github-actions-hardware-accelerated-android-virtualization-now-available/)).
-2. **If KVM is there:** a second CI job, `system`, boots Fedora 44 Cloud (x86-64, the image pinned by SHA-256 like everything else) in QEMU with KVM, configured by cloud-init, the same base as the dev VM. A POSIX `sh` script, `dev/ci-vm.sh`, does it, so it can also be run by hand:
+1. **Probe first: done, 2026-11-27, KVM works** ([run](https://github.com/wixzel/wixzel-os/actions/runs/45946888609)). On this private repository's standard `ubuntu-latest` runner (2 vCPUs, 8 GB, Intel Xeon Platinum 8573C), `/dev/kvm` exists, the CPU has virtualization flags, and QEMU ran with `-enable-kvm -cpu host` until the timeout. So step 2 is the plan, not the fallbacks. The manual workflow (`.github/workflows/kvm-probe.yml`) stays for checking again later.
+
+   Before the probe, it wasn't clear from the docs: GitHub's docs say 2-vCPU Linux runners have hardware acceleration for Android emulators, but don't say plainly that `/dev/kvm` is usable on standard runners for private repositories ([runner docs](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [changelog](https://github.blog/changelog/2024-04-02-github-actions-hardware-accelerated-android-virtualization-now-available/)).
+2. **KVM is there, so:** a second CI job, `system`, boots Fedora 44 Cloud (x86-64, the image pinned by SHA-256 like everything else) in QEMU with KVM, configured by cloud-init, the same base as the dev VM. A POSIX `sh` script, `dev/ci-vm.sh`, does it, so it can also be run by hand:
    - download and check the image, make a cloud-init seed with a test user and an SSH key generated for that run,
    - boot it, wait for SSH, copy the repository in,
    - install the same packages as `dev/lima/wixzel-dev.yaml`, load the SELinux module,
    - run `cargo test --workspace` as the test user, in a real session, with `WX_REQUIRE_SYSTEM=1` so the VM-only tests fail instead of skip if something's missing.
    The existing container job stays as the quick check.
-3. **If KVM isn't there,** in order of preference:
+3. **Fallbacks, if KVM goes away later,** in order of preference:
    - **Run the system tests in the dev VM before each push** with one command (`dev/vm-cargo.sh test --workspace` already does; `WX_REQUIRE_SYSTEM=1` makes missing pieces fail), and say in the README that CI covers only the container tests.
    - A larger GitHub runner with nested virtualization. It's paid and doesn't use the free minutes for private repositories, so it's Aqeel's call.
    - A self-hosted runner. Not on the Mac, which sleeps; a Pi 5 or the Surface could do it after Phase 4.
+
+The probe's own Fedora boot isn't tested yet: the probe only showed QEMU runs with KVM. `dev/ci-vm.sh` will show whether the 2-vCPU, 8 GB runner boots Fedora and builds the workspace in a reasonable time.
 
 ## Cost and time
 
