@@ -92,50 +92,82 @@ pub struct Verified {
     pub head: String,
 }
 
-/// Checks every link in the chain, and the chain's end against the head file.
-pub fn verify(dir: &Path) -> Result<Verified, String> {
+/// Where a log stops being trustworthy: `at` is the first entry that can't
+/// be trusted (1-based), `why` says what was found.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Broken {
+    pub at: u64,
+    pub why: String,
+}
+
+/// The log's text and its head file's, read once, so what's checked is what
+/// a reader goes on to use.
+pub fn read(dir: &Path) -> Result<(String, Option<String>), String> {
     let text = match fs::read_to_string(dir.join(LOG)) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.to_string()),
     };
+    let head = match fs::read_to_string(dir.join(HEAD)) {
+        Ok(h) => Some(h),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    Ok((text, head))
+}
+
+/// Checks every link in the chain, and the chain's end against the head file.
+pub fn verify(dir: &Path) -> Result<Verified, String> {
+    let (text, head) = read(dir)?;
+    check_text(&text, head.as_deref()).map_err(|b| b.why)
+}
+
+/// `verify` on text already read: every line's hash, every link, the
+/// sequence, and the end against `head`.
+pub fn check_text(text: &str, head: Option<&str>) -> Result<Verified, Broken> {
+    let broken = |at: usize, why: String| Broken { at: at as u64, why };
     let mut prev = GENESIS.to_owned();
     let mut seq = 0u64;
     for (i, line) in text.lines().enumerate() {
         let n = i + 1;
-        let mut entry: Map<String, Value> =
-            serde_json::from_str(line).map_err(|_| format!("line {n} isn't valid JSON"))?;
+        let mut entry: Map<String, Value> = serde_json::from_str(line)
+            .map_err(|_| broken(n, format!("line {n} isn't valid JSON")))?;
         let hash = entry
             .remove("hash")
             .and_then(|h| h.as_str().map(str::to_owned))
-            .ok_or_else(|| format!("line {n} has no hash"))?;
+            .ok_or_else(|| broken(n, format!("line {n} has no hash")))?;
         if sha256_hex(Value::Object(entry.clone()).to_string().as_bytes()) != hash {
-            return Err(format!("line {n} was changed"));
+            return Err(broken(n, format!("line {n} was changed")));
         }
         if entry.get("prev").and_then(Value::as_str) != Some(prev.as_str()) {
-            return Err(format!(
-                "the chain breaks before line {n}: an entry is missing"
+            return Err(broken(
+                n,
+                format!("the chain breaks before line {n}: an entry is missing"),
             ));
         }
         if entry.get("seq").and_then(Value::as_u64) != Some(seq + 1) {
-            return Err(format!("line {n} is out of sequence"));
+            return Err(broken(n, format!("line {n} is out of sequence")));
         }
         seq += 1;
         prev = hash;
     }
 
-    match fs::read_to_string(dir.join(HEAD)) {
-        Ok(head) => {
+    let end = (seq + 1) as usize;
+    match head {
+        Some(head) => {
             let expected = format!("{seq} {prev}");
             if head.trim() != expected {
-                return Err(format!(
-                    "the log ends at entry {seq} but the head records {}: entries were removed",
-                    head.split_whitespace().next().unwrap_or("?")
+                return Err(broken(
+                    end,
+                    format!(
+                        "the log ends at entry {seq} but the head records {}: entries were removed",
+                        head.split_whitespace().next().unwrap_or("?")
+                    ),
                 ));
             }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && seq == 0 => {}
-        Err(_) => return Err("the head file is missing".into()),
+        None if seq == 0 => {}
+        None => return Err(broken(end, "the head file is missing".into())),
     }
     Ok(Verified {
         entries: seq,
@@ -171,6 +203,18 @@ mod tests {
         let mut audit = Audit::open(&dir).unwrap();
         audit.append(entry(9)).unwrap();
         assert_eq!(verify(&dir).unwrap().entries, 4);
+    }
+
+    #[test]
+    fn a_break_says_where() {
+        let dir = log_with(3);
+        let (text, head) = read(&dir).unwrap();
+        let changed = text.replacen("\"ts\":1", "\"ts\":7", 1);
+        assert_eq!(check_text(&changed, head.as_deref()).unwrap_err().at, 2);
+        let cut: String = text.lines().take(2).map(|l| format!("{l}\n")).collect();
+        let b = check_text(&cut, head.as_deref()).unwrap_err();
+        assert_eq!(b.at, 3, "{}", b.why);
+        assert!(b.why.contains("removed"), "{}", b.why);
     }
 
     #[test]

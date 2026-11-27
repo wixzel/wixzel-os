@@ -51,6 +51,10 @@ commands:
   log [AGENT] [--last N]
                         what agents did and what was refused, in plain words
   deny N [same scopes]  refuse it
+  timeline [--day YYYY-MM-DD] [--agent A] [--task T] [--json]
+                        the day's story (default today, UTC): each task, what it
+                        read, changed, sent and was refused. The audit log is
+                        checked first; a tampered one is reported, not told
   allow AGENT HOST [--project DIR]   allow ahead of time (deny works too)
   permissions [AGENT | --agent A | --resource R]
                         every permission: grants, answers, projects; and
@@ -98,6 +102,7 @@ pub fn cli_main() -> ExitCode {
             _ => Err("usage: wx undo [ID]".into()),
         },
         Some("log") => log(&args[1..]),
+        Some("timeline") => timeline(&args[1..]),
         Some("permissions") => permissions(&args[1..]),
         Some("context") => context(&args[1..]),
         Some("revoke") => revoke(&args[1..]),
@@ -1518,6 +1523,119 @@ fn log(args: &[String]) -> Result<i32> {
         println!("{}  {text}", when(*ts));
     }
     Ok(0)
+}
+
+/// `wx timeline`: `capd`'s story of the audit log (docs/milestones/m3-timeline.md).
+fn timeline(args: &[String]) -> Result<i32> {
+    let usage = "usage: wx timeline [--day YYYY-MM-DD] [--agent A] [--task T] [--json]";
+    let mut params = serde_json::Map::new();
+    let mut as_json = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let key = match a.as_str() {
+            "--json" => {
+                as_json = true;
+                continue;
+            }
+            "--day" => "day",
+            "--agent" => "agent",
+            "--task" => "task",
+            _ => return Err(usage.into()),
+        };
+        let value = it.next().ok_or(usage)?;
+        params.insert(key.into(), value.clone().into());
+    }
+    if !params.contains_key("day") && !params.contains_key("task") {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        params.insert("day".into(), when(now)[..10].to_owned().into());
+    }
+    let v = capd_client()?
+        .request("audit.timeline", Value::Object(params.clone()), &[])
+        .map_err(|e| e.to_string())?;
+    if v["tampered"] == true {
+        return Err(format!(
+            "the audit log has been tampered with, from entry {}: {}. Nothing from there on can be trusted, so there's no timeline",
+            v["at"],
+            shown(v["error"].as_str().unwrap_or("?"))
+        ));
+    }
+    if as_json {
+        println!("{v}");
+        return Ok(0);
+    }
+    match params.get("day").and_then(Value::as_str) {
+        Some(day) => println!("{day} (UTC)\n"),
+        None => println!("times in UTC\n"),
+    }
+    let text = timeline_text(&v, true);
+    if text.is_empty() {
+        println!("nothing happened that matches");
+    } else {
+        print!("{text}");
+    }
+    Ok(0)
+}
+
+/// "09:05" (UTC).
+fn clock(ts: u64) -> String {
+    when(ts)[11..16].to_owned()
+}
+
+/// `audit.timeline`'s answer as text: a heading per task, a line per item,
+/// then the user's own actions. Without `times`, for golden tests.
+pub fn timeline_text(v: &Value, times: bool) -> String {
+    let mut groups = Vec::new();
+    let line = |item: &Value| {
+        let text = item["text"].as_str().unwrap_or("");
+        if !times {
+            return format!("  {text}\n");
+        }
+        let (from, to) = (
+            item["ts"].as_u64().unwrap_or(0),
+            item["until"].as_u64().unwrap_or(0),
+        );
+        let at = if clock(from) == clock(to) {
+            clock(from)
+        } else {
+            format!("{}–{}", clock(from), clock(to))
+        };
+        format!("  {at}  {text}\n")
+    };
+    for t in v["tasks"].as_array().into_iter().flatten() {
+        let task = t["task"].as_str().unwrap_or("");
+        let state = match t["state"].as_str().unwrap_or("") {
+            "running" => "still running",
+            s => s,
+        };
+        let about = t["about"].as_str().unwrap_or("");
+        let mut out = String::new();
+        if times {
+            let start = clock(t["started"].as_u64().unwrap_or(0));
+            match t["ended"].as_u64() {
+                Some(end) => out.push_str(&format!("{start}–{}  ", clock(end))),
+                None => out.push_str(&format!("{start}  ")),
+            }
+        }
+        out.push_str(&format!(
+            "{about}  (task {}, {state})\n",
+            task.get(..8).unwrap_or(task)
+        ));
+        for item in t["items"].as_array().into_iter().flatten() {
+            out.push_str(&line(item));
+        }
+        groups.push(out);
+    }
+    let you: Vec<&Value> = v["you"].as_array().into_iter().flatten().collect();
+    if !you.is_empty() {
+        let mut out = "You\n".to_owned();
+        for item in you {
+            out.push_str(&line(item));
+        }
+        groups.push(out);
+    }
+    groups.join("\n")
 }
 
 fn sys_undo(id: &str) -> Result<i32> {
