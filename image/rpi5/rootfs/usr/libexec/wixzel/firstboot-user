@@ -2,7 +2,14 @@
 # Asks for the first user's name and password on the console and creates
 # that user as an administrator (wheel). Does nothing once a user exists.
 set -u
-if getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { found = 1 } END { exit !found }'; then
+# (No awk in the image.)
+if getent passwd | {
+  while IFS=: read -r _ _ uid _; do
+    case $uid in '' | *[!0-9]*) continue ;; esac
+    [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] && exit 0
+  done
+  exit 1
+}; then
   exit 0
 fi
 printf '\nWelcome to Wixzel OS. Create your account.\n\n'
@@ -16,5 +23,6 @@ while :; do
   esac
 done
 useradd -m -G wheel -c "$name" "$name" || exit 1
+echo "Now its password (typed twice; nothing shows as you type):"
 until passwd "$name"; do echo "Try again."; done
 printf '\n%s can now log in. Administrator commands need sudo.\n\n' "$name"

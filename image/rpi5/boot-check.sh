@@ -25,6 +25,22 @@ cp "$(dirname "$0")/../check.sh" "$mnt/check.sh"
 systemd-nspawn -q --register=no --volatile=overlay -D "$r" --bind-ro="$mnt/check.sh:/run/check.sh" \
   --pipe /bin/sh /run/check.sh || fail=1
 
+# The first-account prompt: make an account through the real script, then
+# check its password verifies (and a wrong one doesn't), and that the
+# script does nothing once an account exists.
+cat > "$mnt/firstuser.sh" <<'FU'
+#!/bin/sh
+printf 'wxfirst\nWx-check-pass-42\nWx-check-pass-42\n' | /usr/libexec/wixzel/firstboot-user >/tmp/fb.out 2>&1 || { cat /tmp/fb.out; exit 1; }
+grep -q 'BAD PASSWORD' /tmp/fb.out && { echo "passwd complained:"; cat /tmp/fb.out; exit 1; }
+id -nG wxfirst | grep -qw wheel || exit 1
+printf 'Wx-check-pass-42\0' | /usr/sbin/unix_chkpwd wxfirst nullok || exit 1
+printf 'wrong\0' | /usr/sbin/unix_chkpwd wxfirst nullok && exit 1
+/usr/libexec/wixzel/firstboot-user </dev/null | grep -q Welcome && { echo "asked again"; exit 1; }
+exit 0
+FU
+systemd-nspawn -q --register=no --volatile=overlay -D "$r" --bind-ro="$mnt/firstuser.sh:/run/firstuser.sh" \
+  --pipe /bin/sh /run/firstuser.sh && ok "the first-account prompt makes a working account, once" || no "the first-account prompt"
+
 # Boot the root in a container and look at its units.
 out=$(mktemp -d)
 cat > "$out/wxcheck.sh" <<'CHECK'
