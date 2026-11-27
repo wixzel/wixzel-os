@@ -309,6 +309,12 @@ impl Broker {
             "capabilities.call" => self.call(who, &request.params, handles),
             "audit.tail" => self.audit_tail(who, &request.params),
             "audit.verify" => self.audit_verify(who),
+            "audit.timeline" => self.owner_only(who, "audit.timeline").and_then(|()| {
+                let audit = self.audit.lock().unwrap_or_else(|p| p.into_inner());
+                let home = self.home(who.uid).ok();
+                let params = &request.params;
+                crate::timeline::answer(audit.dir(), params, &self.registry, home.as_deref())
+            }),
             "agent.start" => self.start_task(who, &request.params).map(|(task, value)| {
                 started.push(task);
                 value

@@ -17,6 +17,7 @@ pub mod sandbox;
 pub mod schema;
 pub mod server;
 pub mod snapshot;
+pub mod timeline;
 
 use sha2::{Digest, Sha256};
 
