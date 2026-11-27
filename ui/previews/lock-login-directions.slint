@@ -1,0 +1,295 @@
+// Lock screen and login screen: three directions, for Aqeel to pick one.
+//   slint-viewer -p ui --auto-reload ui/previews/lock-login-directions.slint
+//   --load-data '{"look":0,"screen":0,"dark":false}'
+//   look: 0 quiet, 1 panel, 2 greeting; screen: 0 lock, 1 login
+// Previews only: the real screens get built once a direction is picked.
+// The login screen runs on greetd; both screens ask only for the password
+// (no rules, no extra steps).
+import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon, TextField, Wordmark } from "../components/wx.slint";
+import { Wallpapers } from "../wallpapers/photos.slint";
+
+// A person's round avatar: their initial on an ink disc.
+component Avatar inherits Rectangle {
+    in property <string> initial: "A";
+    in property <length> size: 64px;
+    in property <bool> on-photo;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: on-photo ? #FFFFFF : Theme.bg-inverse;
+    Text {
+        text: root.initial;
+        font-family: Type.sans;
+        font-size: root.size * 0.42;
+        font-weight: 700;
+        color: root.on-photo ? #191815 : Theme.fg-inverse;
+    }
+}
+
+// The password field on a photo: a frosted pill with an arrow button.
+component PhotoField inherits Rectangle {
+    in property <string> placeholder: "Password";
+    in property <length> w: 280px;
+    width: w;
+    height: 46px;
+    border-radius: Radius.full;
+    background: Theme.surface-overlay.with-alpha(0.88);
+    border-width: 1px;
+    border-color: #FFFFFF40;
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 5px;
+        spacing: 10px;
+        Label { text: root.placeholder; spec: Type.body-sm; color: Theme.fg-subtle; horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.accent;
+                Icon { source: Icons.arrow-right; size: 16px; tint: Theme.accent-fg; }
+            }
+        }
+    }
+}
+
+// A small round chip on the photo (Wi-Fi, battery, power).
+component PhotoChip inherits Rectangle {
+    in property <image> icon;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: #FFFFFF26;
+    border-width: 1px;
+    border-color: #FFFFFF33;
+    Icon { source: root.icon; size: 18px; tint: #FFFFFF; }
+}
+
+component StatusChips inherits HorizontalLayout {
+    in property <bool> on-photo: true;
+    spacing: 8px;
+    if on-photo: PhotoChip { icon: Icons.translate; }
+    if on-photo: PhotoChip { icon: Icons.wifi-high; }
+    if on-photo: PhotoChip { icon: Icons.battery-high; }
+    if on-photo: PhotoChip { icon: Icons.power; }
+    for ic in on-photo ? [] : [Icons.translate, Icons.wifi-high, Icons.battery-high, Icons.power]: Rectangle {
+        width: 40px;
+        height: 40px;
+        border-radius: Radius.md;
+        background: Theme.bg-muted;
+        Icon { source: ic; size: 18px; tint: Theme.fg-muted; }
+    }
+}
+
+component Clock inherits VerticalLayout {
+    in property <length> size: 104px;
+    in property <color> ink: #FFFFFF;
+    in property <TextHorizontalAlignment> align: center;
+    spacing: 0;
+    alignment: start;
+    Text {
+        text: "11:42";
+        font-family: Type.sans;
+        font-size: root.size;
+        font-weight: 700;
+        letter-spacing: -0.04 * root.size;
+        color: root.ink;
+        horizontal-alignment: root.align;
+    }
+    Text {
+        text: "Saturday 28 November";
+        font-family: Type.sans;
+        font-size: max(15px, root.size * 0.18);
+        font-weight: 600;
+        color: root.ink.with-alpha(0.85);
+        horizontal-alignment: root.align;
+    }
+}
+
+// One person on the login screen's list.
+component PersonRow inherits Rectangle {
+    in property <string> name;
+    in property <string> initial;
+    in property <bool> selected;
+    height: 52px;
+    border-radius: Radius.md;
+    background: selected ? (Theme.dark ? Theme.fg.with-alpha(0.09) : Theme.bg-muted) : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        VerticalLayout { alignment: center; Avatar { initial: root.initial; size: 34px; } }
+        Label { text: root.name; spec: Type.body-md; font-weight: 600; horizontal-stretch: 1; }
+        if root.selected: Icon { source: Icons.check-bold; size: 14px; tint: Theme.fg-muted; y: (parent.height - self.height) / 2; }
+    }
+}
+
+export component LockLoginDirections inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> look: 0;
+    in property <int> screen: 0;      // 0 lock, 1 login
+    property <bool> login: screen == 1;
+    title: "Wixzel lock and login";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+
+    Image { width: root.width; height: root.height; source: Wallpapers.photos[0].full; image-fit: cover; }
+
+    // ---- A: quiet. The photo, a big clock, and one field below. ----------
+    if look == 0: Rectangle {
+        background: #00000038;
+        Clock {
+            x: 0;
+            y: root.login ? 96px : 150px;
+            width: root.width;
+            size: root.login ? 56px : 112px;
+        }
+        VerticalLayout {
+            x: (root.width - 340px) / 2;
+            y: root.login ? 300px : 470px;
+            width: 340px;
+            spacing: 12px;
+            alignment: start;
+            if root.login: HorizontalLayout {
+                alignment: center;
+                spacing: 22px;
+                VerticalLayout { spacing: 8px; Avatar { size: 72px; on-photo: true; } Text { text: "Aqeel"; font-family: Type.sans; font-size: 15px; font-weight: 700; color: #FFFFFF; horizontal-alignment: center; } }
+                VerticalLayout { spacing: 8px; opacity: 0.7; Avatar { size: 72px; initial: "G"; on-photo: true; } Text { text: "Guest"; font-family: Type.sans; font-size: 15px; font-weight: 600; color: #FFFFFF; horizontal-alignment: center; } }
+            }
+            if !root.login: HorizontalLayout { alignment: center; Avatar { size: 64px; on-photo: true; } }
+            if !root.login: Text { text: "Aqeel"; font-family: Type.sans; font-size: 17px; font-weight: 700; color: #FFFFFF; horizontal-alignment: center; }
+            Rectangle { height: 4px; }
+            HorizontalLayout { alignment: center; PhotoField { } }
+        }
+        StatusChips { x: root.width - self.preferred-width - 24px; y: root.height - 64px; }
+    }
+
+    // ---- B: panel. A solid side panel holds everything; the photo stays clear.
+    if look == 1: Rectangle {
+        Rectangle {
+            x: 16px;
+            y: 16px;
+            width: 420px;
+            height: root.height - 32px;
+            border-radius: Radius.xl;
+            background: Theme.surface-overlay;
+            border-width: 1px;
+            border-color: Theme.rim;
+            drop-shadow-blur: Elevation.xl-blur * 2;
+            drop-shadow-color: Theme.shadow;
+            VerticalLayout {
+                padding: 36px;
+                spacing: 0;
+                HorizontalLayout { alignment: start; Wordmark { size: 20px; product: root.login ? "OS" : ""; } }
+                Rectangle { height: 56px; }
+                Clock { size: root.login ? 44px : 72px; ink: Theme.fg; align: left; }
+                Rectangle { vertical-stretch: 1; }
+                if !root.login: HorizontalLayout {
+                    spacing: 12px;
+                    Avatar { size: 44px; }
+                    VerticalLayout {
+                        alignment: center;
+                        Label { text: "Aqeel"; spec: Type.heading-sm; }
+                        Label { text: "Locked"; spec: Type.caption; color: Theme.fg-subtle; }
+                    }
+                }
+                if root.login: VerticalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    Label { text: "WHO'S USING THIS?"; spec: Type.overline; color: Theme.fg-subtle; }
+                    Rectangle { height: 4px; }
+                    PersonRow { name: "Aqeel"; initial: "A"; selected: true; }
+                    PersonRow { name: "Guest"; initial: "G"; }
+                }
+                Rectangle { height: 16px; }
+                TextField { size: 48px; icon: Icons.lock-key; placeholder: "Password"; password: true; }
+                Rectangle { vertical-stretch: 1; }
+                StatusChips { on-photo: false; }
+            }
+        }
+    }
+
+    // ---- C: greeting. It speaks to you, and says what happened while you were away.
+    if look == 2: Rectangle {
+        background: #00000052;
+        Clock { x: 40px; y: 32px; size: 30px; align: left; width: 400px; }
+        VerticalLayout {
+            x: (root.width - 560px) / 2;
+            y: root.height * 0.3;
+            width: 560px;
+            spacing: 18px;
+            alignment: start;
+            Text {
+                text: root.login ? "Good evening" : "Welcome back, Aqeel";
+                font-family: Type.sans;
+                font-size: 44px;
+                font-weight: 700;
+                letter-spacing: -1.3px;
+                color: #FFFFFF;
+                horizontal-alignment: center;
+            }
+            if root.login: HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 36px;
+                    width: who.preferred-width + 20px;
+                    border-radius: Radius.full;
+                    background: #FFFFFF26;
+                    border-width: 1px;
+                    border-color: #FFFFFF33;
+                    who := HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Avatar { size: 28px; on-photo: true; } }
+                        Text { text: "Aqeel"; font-family: Type.sans; font-size: 14px; font-weight: 700; color: #FFFFFF; vertical-alignment: center; }
+                        Icon { source: Icons.caret-down; size: 12px; tint: #FFFFFF; y: (parent.height - self.height) / 2; }
+                    }
+                }
+            }
+            // The ask-bar shaped field.
+            Rectangle {
+                height: 60px;
+                border-radius: Radius.lg;
+                background: Theme.surface-overlay;
+                border-width: 1px;
+                border-color: Theme.rim;
+                drop-shadow-blur: Elevation.xl-blur * 2;
+                drop-shadow-color: #00000040;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 10px;
+                    spacing: 12px;
+                    Icon { source: Icons.lock-key; size: 20px; tint: Theme.fg-subtle; y: (parent.height - self.height) / 2; }
+                    Label { text: "Password"; spec: Type.body-md; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 28px;
+                            width: 56px;
+                            border-radius: Radius.sm;
+                            background: Theme.bg-muted;
+                            Label { text: "Enter"; spec: Type.caption; font-weight: 600; color: Theme.fg-muted; }
+                        }
+                    }
+                }
+            }
+            // While you were away: counts only, nothing private until unlocked.
+            if !root.login: HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                for t in ["2 tasks finished while you were away", "3 notifications"]: Rectangle {
+                    height: 32px;
+                    width: tl.preferred-width + 26px;
+                    border-radius: Radius.full;
+                    background: #FFFFFF26;
+                    border-width: 1px;
+                    border-color: #FFFFFF33;
+                    tl := Text { text: t; font-family: Type.sans; font-size: 13px; font-weight: 600; color: #FFFFFF; }
+                }
+            }
+        }
+        StatusChips { x: root.width - self.preferred-width - 24px; y: root.height - 64px; }
+    }
+}
