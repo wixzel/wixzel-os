@@ -58,7 +58,7 @@ Reused everywhere. All of them appear in the gallery window.
 
 | ✓ | Surface | What's in it | Stage |
 |---|---|---|---|
-| ☐ | **Bottom bar** | Moved from the top to the bottom of the screen and made a taskbar/dock (Aqeel, 2026-11-28): Wixzel mark, pinned and running apps, workspaces, clock, ask button, and status for Wi-Fi, sound, battery and voice. Layout direction to be chosen from the review page. | v0 |
+| ☐ | **Bottom bar** | Moved from the top to the bottom of the screen and made a taskbar/dock (Aqeel, 2026-11-28): Wixzel mark, pinned and running apps, workspaces, clock, ask button, and status for Wi-Fi, sound, battery and voice. Layout: **one dock** (direction C, Aqeel, 2026-11-28): a single floating pill centred at the bottom with the mark, apps, Ask, status and clock; no workspace buttons (Super 1–9 switch). Windows stop above it. | v0 |
 | ☐ | **Ask bar** (Super+Space) | One field to type or speak what you want: answers inline, runs `wx do`, launches apps, searches files | v0 |
 | ☐ | Quick settings | Wi-Fi, Bluetooth, volume, brightness, dark mode, Do Not Disturb, power | v1 |
 | ☐ | Notifications | Popups and a notification centre with history | v1 |

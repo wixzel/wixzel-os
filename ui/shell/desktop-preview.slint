@@ -38,7 +38,7 @@ export component DesktopPreview inherits Window {
     in property <int> windows: 2;   // 0: the empty desktop you land on
     in property <int> ask: 2;       // -1 closed; 0 suggestions, 1 running, 2 done
     in property <int> voice: 0;     // -1 hidden; 0 listening, 1 thinking, 2 doing, 3 done
-    in property <int> bar: 0;       // bottom-bar direction, see taskbar.slint
+    in property <int> bar: 2;       // bottom-bar direction, see taskbar.slint (2, one dock, chosen)
     property <bool> ask-open: ask >= 0;
     property <length> bottom: tb.reserve;
     preferred-width: 1600px;
