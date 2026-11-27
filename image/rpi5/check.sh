@@ -90,7 +90,7 @@ n=$(find "$r/usr/lib/firmware" -name '*.xz' | wc -l)
 for f in cypress/cyfmac43455-sdio.bin brcm/brcmfmac43455-sdio.bin brcm/brcmfmac43455-sdio.clm_blob brcm/brcmfmac43455-sdio.raspberrypi,5-model-b.txt; do
   [ -e "$r/usr/lib/firmware/$f" ] && ok "Wi-Fi firmware $f" || no "Wi-Fi firmware $f is missing"
 done
-for c in clear reset awk which tar nano less sudo; do
+for c in clear reset awk which tar nano less sudo wixzel-selftest; do
   [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
 done
 

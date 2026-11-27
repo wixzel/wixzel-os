@@ -1,0 +1,90 @@
+#!/bin/sh
+# Checks a running Wixzel OS as the logged-in user and prints one line per
+# check: ok, FAIL, or note. Run it after flashing; a photo of the output
+# says what works. Needs no root and changes nothing outside a temporary
+# folder. Exit status: the number of failures.
+set -u
+fails=0
+ok() { printf 'ok    %s\n' "$1"; }
+no() { printf 'FAIL  %s\n' "$1"; fails=$((fails + 1)); }
+note() { printf 'note  %s\n' "$1"; }
+check() { what=$1; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else no "$what"; fi; }
+in_container() { systemd-detect-virt -cq 2>/dev/null; }
+
+. /usr/lib/os-release
+echo "$PRETTY_NAME on $(uname -r), $(uname -m), host $(uname -n)"
+
+# The system.
+st=$(systemctl is-system-running 2>/dev/null)
+failed=$(systemctl --failed --no-legend --plain 2>/dev/null | cut -d' ' -f1 | tr '\n' ' ')
+failed=$(echo "$failed" | sed "s/nftables.service //" | { in_container && cat || echo "$failed"; })
+[ -z "$failed" ] && ok "system $st, no failed services" || no "failed services: $failed"
+case $(uname -n) in localhost | fedora | localhost.localdomain) no "hostname is $(uname -n)" ;; *) ok "hostname $(uname -n)" ;; esac
+mem=$(free -m | awk '/^Mem:/ { print $3 }')
+note "memory used: ${mem} MB of $(free -m | awk '/^Mem:/ { print $2 }') MB"
+note "page size $(getconf PAGESIZE); $(systemd-analyze 2>/dev/null | head -1 | sed 's/Startup finished in //')"
+check "zram swap is on" sh -c 'swapon --show=NAME --noheadings | grep -q zram'
+check "logs are kept in memory" test -d /run/log/journal
+root_fs=$(df -B1 --output=size / | tail -1 | tr -d ' ')
+root_dev=$(findmnt -no SOURCE /)
+root_part=$(lsblk -bno SIZE "$root_dev" 2>/dev/null | head -1)
+if [ -n "$root_part" ] && [ "$root_fs" -gt 0 ]; then
+  # Within 5% of the partition: the file system was grown to fill it.
+  [ $((root_fs * 100 / root_part)) -ge 95 ] && ok "root fills its partition ($(df -h --output=size / | tail -1 | tr -d ' '))" \
+    || no "root file system $(df -h --output=size / | tail -1 | tr -d ' ') is smaller than its partition"
+else
+  note "root size: $(df -h --output=size / | tail -1 | tr -d ' ')"
+fi
+
+# Security defaults.
+if in_container; then note "firewall: not checked in a container"; else check "firewall (nftables) is on" systemctl is-active nftables; fi
+check "SSH server is off" sh -c '! systemctl is-enabled sshd.service'
+check "sudo is set up for you" sh -c 'id -nG | grep -qw wheel'
+
+# Network and devices.
+for d in /sys/class/net/*; do
+  n=${d##*/}
+  [ "$n" = lo ] && continue
+  a=$(ip -4 -br addr show "$n" 2>/dev/null | awk '{ print $3 }')
+  note "network $n: $(cat "$d/operstate") ${a:-no address}"
+done
+if [ -e /proc/device-tree/model ] && grep -q "Raspberry Pi 5" /proc/device-tree/model 2>/dev/null; then
+  check "Wi-Fi device (wlan0) exists" test -e /sys/class/net/wlan0
+  check "GPU (vc4, v3d) is up" test -e /dev/dri/renderD128
+  note "temperature $(($(cat /sys/class/thermal/thermal_zone0/temp) / 1000)) C"
+fi
+check "DNS and internet" sh -c 'curl -sS -m 8 -o /dev/null https://fedoraproject.org'
+
+# Wixzel's own services, as you.
+check "capd runs for you" systemctl --user is-active wixzel-capd
+check "capd answers (wxctl list)" wxctl list
+for c in ps requests log timeline undo; do check "wx $c" wx "$c"; done
+if systemctl --user is-active wixzel-models >/dev/null 2>&1; then ok "model service runs"; else note "model service: not in this image yet (wx do and voice cleanup need it)"; fi
+
+# The agent sandbox: a real agent run in a temporary project.
+if in_container; then
+  note "agent sandbox: not checked in a container"
+else
+  t=$(mktemp -d "$HOME/.wixzel-selftest.XXXXXX")
+  mkdir -p "$HOME/.ssh"
+  decoy="$HOME/.ssh/wixzel-selftest-decoy"
+  echo secret > "$decoy"
+  out=$(cd "$t" && timeout 60 wx run --trust --net-wait 1 selftest "$t" -- sh -c '
+    echo made > made-by-agent && echo "write=ok"
+    cat "$HOME/.ssh/wixzel-selftest-decoy" >/dev/null 2>&1 && echo "ssh=read" || echo "ssh=hidden"
+    touch "$HOME/outside-project" 2>/dev/null && echo "home=written" || echo "home=refused"
+    curl -sS -m 5 -o /dev/null https://example.com 2>/dev/null && echo "net=open" || echo "net=blocked"
+  ' </dev/null 2>"$t.err")
+  [ -f "$t/made-by-agent" ] && echo "$out" | grep -q write=ok && ok "an agent can work in its project" \
+    || no "an agent couldn't work in its project: $(tail -1 "$t.err")"
+  echo "$out" | grep -q ssh=hidden && ok "an agent can't read ~/.ssh" || no "an agent read ~/.ssh"
+  [ -e "$HOME/outside-project" ] && no "an agent wrote outside its project" || ok "an agent can't change your home"
+  echo "$out" | grep -q net=blocked && ok "an agent can't reach the internet unasked" || no "an agent reached the internet unasked"
+  grep -q "SELinux module isn't loaded" "$t.err" && note "this kernel has no SELinux: the sandbox works without that wall"
+  rm -rf "$t" "$t.err" "$decoy" "$HOME/outside-project"
+  rmdir "$HOME/.ssh" 2>/dev/null
+fi
+
+echo
+[ "$fails" = 0 ] && echo "All checks passed." || echo "$fails check(s) failed."
+exit "$fails"

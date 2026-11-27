@@ -7,3 +7,4 @@ PRETTY_NAME="Wixzel OS 0.1 (developer preview)"
 ANSI_COLOR="0;38;2;60;110;180"
 HOME_URL="https://github.com/wixzel/wixzel-os"
 BUG_REPORT_URL="https://github.com/wixzel/wixzel-os/issues"
+DEFAULT_HOSTNAME=wixzel
