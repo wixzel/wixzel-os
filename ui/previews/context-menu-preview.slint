@@ -1,0 +1,411 @@
+// The context menu, live. Right-click anywhere to open it there; the
+// example menus below are what each place on the desktop would show.
+//   slint-viewer -p ui --auto-reload ui/previews/context-menu-preview.slint
+//   slint-viewer -p ui --load-data '{"scene":2,"dark":true}' ui/previews/context-menu-preview.slint
+// scene: 1 desktop background, 2 a file, 3 selected text, 4 the bar,
+//        5 a window title. New → App… or Widget… opens the describe card.
+// Design: direction A (grouped), picked by Aqeel 2026-11-28.
+import { Theme, Type, Radius, Desktop, Motion, Elevation, Icons, Label, Icon, TextField, Button, ButtonKind } from "../components/wx.slint";
+import { ContextMenu, MenuItem, MenuKind } from "../components/context-menu.slint";
+import { Wallpaper } from "../shell/wallpaper.slint";
+import { Taskbar } from "../shell/taskbar.slint";
+import { WindowFrame } from "../shell/window-frame.slint";
+
+global Extra {
+    out property <image> scissors: @image-url("../icons/scissors.svg");
+    out property <image> clipboard: @image-url("../icons/clipboard-text.svg");
+    out property <image> copy: @image-url("../icons/copy.svg");
+    out property <image> pencil: @image-url("../icons/pencil-simple.svg");
+    out property <image> image: @image-url("../icons/image.svg");
+    out property <image> folder-plus: @image-url("../icons/folder-plus.svg");
+    out property <image> file-plus: @image-url("../icons/file-plus.svg");
+    out property <image> share: @image-url("../icons/share-network.svg");
+    out property <image> open-out: @image-url("../icons/arrow-square-out.svg");
+    out property <image> pin: @image-url("../icons/push-pin.svg");
+    out property <image> sort: @image-url("../icons/sort-ascending.svg");
+    out property <image> grid: @image-url("../icons/squares-four.svg");
+    out property <image> text-aa: @image-url("../icons/text-aa.svg");
+    out property <image> wand: @image-url("../icons/magic-wand.svg");
+    out property <image> chat: @image-url("../icons/chat-teardrop-text.svg");
+    out property <image> article: @image-url("../icons/article.svg");
+}
+
+global Menus {
+    // A file in Files or on the desktop.
+    out property <[MenuItem]> file: [
+        { id: "ai.ask", label: "Ask about this file", icon: Extra.chat, shortcut: "Super+A", ai: true },
+        { id: "ai.summarise", label: "Summarise", icon: Extra.article, ai: true },
+        { kind: MenuKind.submenu, id: "ai.agent", label: "Open with agent", icon: Icons.robot, ai: true, children: [
+            { id: "agent.claude", label: "Claude Code", icon: Icons.terminal-window },
+            { id: "agent.codex", label: "Codex", icon: Icons.terminal-window },
+            { id: "agent.gemini", label: "Gemini CLI", icon: Icons.terminal-window },
+        ] },
+        { kind: MenuKind.separator },
+        { id: "open", label: "Open", icon: Extra.open-out, shortcut: "Enter" },
+        { kind: MenuKind.submenu, id: "open-with", label: "Open with", icon: Icons.app-window, children: [
+            { id: "with.text", label: "Text Editor", icon: Extra.text-aa },
+            { id: "with.terminal", label: "Terminal", icon: Icons.terminal-window },
+            { kind: MenuKind.separator },
+            { id: "with.other", label: "Choose another app…" },
+        ] },
+        { kind: MenuKind.separator },
+        { id: "cut", label: "Cut", icon: Extra.scissors, shortcut: "Ctrl+X" },
+        { id: "copy", label: "Copy", icon: Extra.copy, shortcut: "Ctrl+C" },
+        { id: "paste", label: "Paste", icon: Extra.clipboard, shortcut: "Ctrl+V", disabled: true },
+        { id: "rename", label: "Rename", icon: Extra.pencil, shortcut: "F2" },
+        { id: "share", label: "Share…", icon: Extra.share },
+        { kind: MenuKind.separator },
+        { kind: MenuKind.check, id: "pin", label: "Pin to dock", checked: true },
+        { kind: MenuKind.separator },
+        { id: "trash", label: "Move to Trash", icon: Icons.trash, shortcut: "Delete", destructive: true },
+    ];
+    // The empty desktop.
+    out property <[MenuItem]> desktop: [
+        { id: "ai.ask", label: "Ask Wixzel…", icon: Extra.chat, shortcut: "Super+Space", ai: true },
+        { id: "ai.tidy", label: "Tidy up the desktop", icon: Extra.wand, ai: true },
+        { kind: MenuKind.separator },
+        { kind: MenuKind.submenu, id: "new", label: "New", icon: Icons.plus, children: [
+            { id: "new.app", label: "App…", icon: Icons.app-window, ai: true },
+            { id: "new.widget", label: "Widget…", icon: Extra.grid, ai: true },
+            { kind: MenuKind.separator },
+            { id: "new.folder", label: "Folder", icon: Extra.folder-plus, shortcut: "Ctrl+Shift+N" },
+            { id: "new.file", label: "Text file", icon: Extra.file-plus },
+        ] },
+        { id: "paste", label: "Paste", icon: Extra.clipboard, shortcut: "Ctrl+V" },
+        { kind: MenuKind.separator },
+        { kind: MenuKind.submenu, id: "sort", label: "Sort by", icon: Extra.sort, children: [
+            { kind: MenuKind.radio, id: "sort.name", label: "Name", checked: true },
+            { kind: MenuKind.radio, id: "sort.date", label: "Date modified" },
+            { kind: MenuKind.radio, id: "sort.kind", label: "Kind" },
+            { kind: MenuKind.radio, id: "sort.size", label: "Size" },
+        ] },
+        { kind: MenuKind.check, id: "hidden", label: "Show hidden files" },
+        { kind: MenuKind.check, id: "icons", label: "Show desktop icons", checked: true },
+        { kind: MenuKind.separator },
+        { id: "wallpaper", label: "Change wallpaper…", icon: Extra.image },
+        { id: "display", label: "Display settings", icon: Icons.monitor },
+    ];
+    // Selected text in any Wixzel text field.
+    out property <[MenuItem]> text: [
+        { id: "ai.explain", label: "Explain", icon: Extra.chat, ai: true },
+        { kind: MenuKind.submenu, id: "ai.rewrite", label: "Rewrite", icon: Extra.wand, ai: true, children: [
+            { id: "rw.shorter", label: "Shorter" },
+            { id: "rw.clearer", label: "Clearer" },
+            { id: "rw.friendlier", label: "Friendlier" },
+            { id: "rw.formal", label: "More formal" },
+            { kind: MenuKind.separator },
+            { id: "rw.grammar", label: "Fix spelling and grammar" },
+        ] },
+        { kind: MenuKind.submenu, id: "ai.translate", label: "Translate", icon: Icons.translate, ai: true, children: [
+            { id: "tr.en", label: "English" },
+            { id: "tr.ar", label: "Arabic" },
+            { id: "tr.hi", label: "Hindi" },
+            { id: "tr.ml", label: "Malayalam" },
+        ] },
+        { id: "ai.summarise", label: "Summarise", icon: Extra.article, ai: true },
+        { kind: MenuKind.separator },
+        { id: "cut", label: "Cut", icon: Extra.scissors, shortcut: "Ctrl+X" },
+        { id: "copy", label: "Copy", icon: Extra.copy, shortcut: "Ctrl+C" },
+        { id: "paste", label: "Paste", icon: Extra.clipboard, shortcut: "Ctrl+V" },
+        { id: "select-all", label: "Select all", shortcut: "Ctrl+A" },
+        { kind: MenuKind.separator },
+        { id: "search", label: "Search the web", icon: Icons.magnifying-glass },
+    ];
+    // The bar at the bottom of the screen.
+    out property <[MenuItem]> bar: [
+        { id: "ai.ask", label: "Ask Wixzel…", icon: Extra.chat, shortcut: "Super+Space", ai: true },
+        { kind: MenuKind.separator },
+        { kind: MenuKind.header, label: "Clock" },
+        { kind: MenuKind.radio, id: "clock.24", label: "24-hour", checked: true },
+        { kind: MenuKind.radio, id: "clock.12", label: "12-hour" },
+        { kind: MenuKind.check, id: "clock.date", label: "Show the date", checked: true },
+        { kind: MenuKind.separator },
+        { kind: MenuKind.check, id: "battery", label: "Battery percentage" },
+        { kind: MenuKind.check, id: "dnd", label: "Do not disturb", icon: Icons.bell },
+        { kind: MenuKind.separator },
+        { id: "bar.settings", label: "Bar settings…", icon: Icons.gear },
+    ];
+    // A window's title bar.
+    out property <[MenuItem]> window: [
+        { id: "ai.ask", label: "Ask about this window", icon: Extra.chat, ai: true },
+        { id: "ai.summarise", label: "Summarise what's on screen", icon: Extra.article, ai: true },
+        { kind: MenuKind.separator },
+        { id: "min", label: "Minimise", icon: Icons.minus-bold, shortcut: "Super+H" },
+        { id: "max", label: "Maximise", icon: Icons.square-bold, shortcut: "Super+Up" },
+        { kind: MenuKind.submenu, id: "move", label: "Move to workspace", icon: Extra.grid, children: [
+            { kind: MenuKind.radio, id: "ws.1", label: "Workspace 1", checked: true, shortcut: "Super+Shift+1" },
+            { kind: MenuKind.radio, id: "ws.2", label: "Workspace 2", shortcut: "Super+Shift+2" },
+            { kind: MenuKind.radio, id: "ws.3", label: "Workspace 3", shortcut: "Super+Shift+3" },
+            { kind: MenuKind.separator },
+            { id: "ws.new", label: "New workspace", icon: Icons.plus },
+        ] },
+        { kind: MenuKind.check, id: "on-top", label: "Always on top", icon: Extra.pin },
+        { kind: MenuKind.separator },
+        { id: "close", label: "Close", icon: Icons.x, shortcut: "Super+Q" },
+        { id: "force-quit", label: "Force quit", icon: Icons.warning, destructive: true },
+    ];
+}
+
+// A file icon on the desktop.
+component FileTile inherits VerticalLayout {
+    in property <string> name;
+    in property <bool> selected;
+    spacing: 6px;
+    width: 96px;
+    Rectangle {
+        height: 72px;
+        border-radius: Radius.md;
+        background: selected ? Theme.accent-subtle : transparent;
+        Rectangle {
+            width: 46px;
+            height: 56px;
+            border-radius: Radius.sm;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            Icon { source: Extra.article; size: 22px; tint: Theme.fg-subtle; }
+        }
+    }
+    Rectangle {
+        height: 22px;
+        border-radius: Radius.sm;
+        background: selected ? Theme.accent : transparent;
+        Label {
+            text: root.name;
+            spec: Type.caption;
+            font-weight: 600;
+            color: root.selected ? Theme.accent-fg : Theme.fg;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// New → App / Widget: say what you want and an agent builds it. A stub for
+// the preview only: Create reports the text and nothing is built yet (the
+// flow through os-mcp is being written up as an ADR).
+component DescribeCard inherits Rectangle {
+    in property <int> kind;            // 0 app, 1 widget
+    in-out property <string> text;
+    callback cancelled();
+    callback create(string);
+    property <[string]> ideas: kind == 1
+        ? ["Weather and my next meeting", "CPU and memory", "Today's tasks"]
+        : ["A habit tracker", "A markdown notes app", "An invoice maker"];
+
+    // The dimmed desktop behind; a click on it cancels.
+    Rectangle { background: Theme.overlay; TouchArea { clicked => { root.cancelled(); } } }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cancelled(); return accept; }
+            reject
+        }
+        card := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: root.height * 0.2;
+            width: 560px;
+            height: body.preferred-height;
+            border-radius: Radius.xl;
+            background: Theme.surface-overlay;
+            border-width: 1px;
+            border-color: Theme.rim;
+            drop-shadow-blur: Elevation.xl-blur * 3;
+            drop-shadow-offset-y: Elevation.xl-y * 2;
+            drop-shadow-color: Theme.shadow;
+            TouchArea { }
+            body := VerticalLayout {
+                padding: 24px;
+                spacing: 18px;
+                HorizontalLayout {
+                    spacing: 14px;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: Radius.md;
+                        background: Theme.accent;
+                        Icon { source: root.kind == 1 ? Extra.grid : Icons.app-window; size: 22px; tint: Theme.accent-fg; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Label { text: root.kind == 1 ? "New widget" : "New app"; spec: Type.heading-md; }
+                        Label {
+                            text: root.kind == 1 ? "Describe it, and an agent builds it for your desktop."
+                                : "Describe it, and an agent builds it for Wixzel OS.";
+                            spec: Type.body-sm;
+                            color: Theme.fg-subtle;
+                        }
+                    }
+                }
+                field := TextField {
+                    size: 48px;
+                    placeholder: "A pomodoro timer with my tasks";
+                    text <=> root.text;
+                    accepted(t) => { if t != "" { root.create(t); } }
+                    init => { self.focus-input(); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for idea in root.ideas: Rectangle {
+                        height: 30px;
+                        width: chip.preferred-width + 24px;
+                        border-radius: Radius.full;
+                        background: ta.has-hover ? Theme.bg-muted : Theme.bg-subtle;
+                        animate background { duration: Motion.instant; }
+                        chip := Label { text: idea; spec: Type.caption; font-weight: 600; color: Theme.fg-muted; }
+                        ta := TouchArea { clicked => { root.text = idea; field.focus-input(); } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        horizontal-stretch: 1;
+                        Icon { source: Icons.shield-check; size: 16px; tint: Theme.fg-subtle; y: (parent.height - self.height) / 2; }
+                        Label {
+                            text: "Nothing installs until you approve it.";
+                            spec: Type.caption;
+                            color: Theme.fg-subtle;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Button { text: "Cancel"; kind: ButtonKind.ghost; clicked => { root.cancelled(); } }
+                    Button {
+                        text: "Create";
+                        enabled: root.text != "";
+                        clicked => { root.create(root.text); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ContextMenuPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> scene: 2;
+    // Preview only: light this row as if reached by keyboard, and open
+    // this submenu with this row lit inside it.
+    in property <int> current: -1;
+    in property <int> sub: -1;
+    in property <int> sub-current: -1;
+    in property <string> last-pick: "Right-click anywhere";
+    // The "Describe your app/widget" card (a stub): -1 hidden, 0 app, 1 widget.
+    in-out property <int> prompt: -1;
+    in-out property <string> idea;
+    property <string> picked: last-pick;
+
+    title: "Wixzel context menu";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: Theme.bg;
+
+    property <[MenuItem]> items: scene == 1 ? Menus.desktop : scene == 3 ? Menus.text
+        : scene == 4 ? Menus.bar : scene == 5 ? Menus.window : Menus.file;
+
+    Wallpaper { }
+
+    // Scene backdrops ---------------------------------------------------
+    if scene == 1 || scene == 2: VerticalLayout {
+        x: 40px;
+        y: 40px;
+        spacing: 12px;
+        FileTile { name: "Invoices.pdf"; selected: root.scene == 2; }
+        FileTile { name: "Notes.md"; }
+        FileTile { name: "Trip plan.txt"; }
+    }
+    if scene == 3 || scene == 5: WindowFrame {
+        x: 120px;
+        y: 60px;
+        width: 860px;
+        height: 520px;
+        title: "Notes — Trip plan";
+        VerticalLayout {
+            padding: 28px;
+            spacing: 10px;
+            alignment: start;
+            Label { text: "Trip plan"; spec: Type.heading-md; }
+            HorizontalLayout {
+                alignment: start;
+                Label { text: "We leave on the 12th. "; spec: Type.body-md; }
+                if root.scene == 3: Rectangle {
+                    background: Theme.info-subtle;
+                    border-radius: 3px;
+                    sel := Label { text: "The train to the coast takes about four hours, so book seats early"; spec: Type.body-md; }
+                    min-width: sel.preferred-width + 4px;
+                }
+                if root.scene != 3: Label { text: "The train to the coast takes about four hours, so book seats early"; spec: Type.body-md; }
+                Label { text: "."; spec: Type.body-md; }
+            }
+            Label { text: "Pack light: two bags each."; spec: Type.body-md; color: Theme.fg-muted; }
+        }
+    }
+    tb := Taskbar {
+        x: 0;
+        y: root.height - self.height;
+        width: root.width;
+        style: 2;
+        state: {
+            clock: "11:42", date: "Sat 28 Nov", workspaces: [1, 2, 3], active: 1,
+            wifi: 3, wifi-name: "Home-5G", volume: 0.6, muted: false,
+            battery: -1, charging: false, mic-live: false, agents-busy: 0,
+        };
+        apps: [
+            { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
+            { icon: Icons.folder, name: "Files", running: root.scene == 5, focused: root.scene == 5, ink: false },
+            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+        ];
+    }
+
+    // What the last pick was, so the live preview shows it worked.
+    Rectangle {
+        x: root.width - self.width - 20px;
+        y: 20px;
+        width: hint.preferred-width + 24px;
+        height: 32px;
+        border-radius: Radius.md;
+        background: Theme.card;
+        hint := Label { text: root.picked; spec: Type.caption; color: Theme.fg-muted; }
+    }
+
+    // Right-click anywhere opens the scene's menu there.
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                menu.show-at(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+
+    // Where each scene's menu first appears (as if just right-clicked).
+    property <length> ax: scene == 1 ? 560px : scene == 2 ? 112px : scene == 3 ? 620px : scene == 4 ? root.width - 150px : 360px;
+    property <length> ay: scene == 1 ? 180px : scene == 2 ? 88px : scene == 3 ? 194px : scene == 4 ? root.height - 24px : 78px;
+
+    menu := ContextMenu {
+
+        width: root.width;
+        height: root.height;
+        items: root.items;
+        anchor-x: root.ax;
+        anchor-y: root.ay;
+        open: root.prompt < 0;
+        preview-current: root.current;
+        preview-sub: root.sub;
+        preview-sub-current: root.sub-current;
+        activated(id) => { root.picked = "Picked: " + id;
+            if id == "new.app" { root.prompt = 0; root.idea = ""; }
+            if id == "new.widget" { root.prompt = 1; root.idea = ""; }
+        }
+        closed => { if root.picked == root.last-pick { root.picked = "Closed"; } }
+    }
+
+    if prompt >= 0: DescribeCard {
+        kind: root.prompt;
+        text <=> root.idea;
+        cancelled => { root.prompt = -1; root.picked = "Closed"; }
+        create(t) => { root.picked = (root.prompt == 1 ? "Create widget: " : "Create app: ") + t; root.prompt = -1; }
+    }
+}
