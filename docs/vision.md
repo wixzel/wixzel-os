@@ -52,6 +52,7 @@ What Omarchy does not do is constrain agents. Its launchers start agents in thei
 - **Runs well on modest hardware:** a Raspberry Pi 5 is a supported target, as are PCs and laptops.
 - **Its own face:** a fully custom interface inspired by Wixzel UI, from boot animation and login to the desktop, dialogs and recovery screen. Nobody should be able to tell it's built on Linux from the UI alone.
 - **Voice as a primary input:** a system voice service with push-to-talk anywhere. It offers dictation into any app with AI cleanup, spoken commands and intents, local speech recognition by default, and a personal vocabulary drawn from user context. AI is moving people from keyboard and command line to voice, and this OS is designed for that from the start.
+- **Plain English in the terminal:** type or say *"show the five biggest files here"* and the terminal proposes the command, explains it and labels its risk. Safe commands run on Enter, risky ones need a clear confirm, all powered by the local model.
 - **AI-first setup:** first boot offers local AI, cloud AI or both, with the hardware checked and a model recommended.
 - **A small local model preinstalled** for private, offline system tasks; larger models optional.
 - **One model interface:** local or cloud chosen per task or per agent ("finance context → local only").

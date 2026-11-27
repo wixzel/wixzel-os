@@ -531,7 +531,7 @@ AI-built apps are first-class: they install, appear in the launcher and behave l
 | Settings | Includes Privacy & AI (§4.16), updates and rollback, default apps, devices | v0.1 |
 | Wixzel Store | Apps, AI apps, agents, MCP servers, models (§4.13) | v0.1 |
 | Voice | Hotkey dictation everywhere, plus a small panel for modes and vocabulary (§4.9) | v0.1 |
-| Terminal | Wixzel UI around `alacritty_terminal`, the terminal core Zed also uses | v0.1 |
+| Terminal | Wixzel UI around `alacritty_terminal`, the terminal core Zed also uses, with natural-language commands (§4.19) | v0.1 |
 | System monitor | CPU, memory, battery, and what each AI agent is using | v0.1 |
 | Files | File manager, sharing code with the system file picker | v1.0 |
 | Screenshot and screen recording | Also the portal backend for apps that request them | v1.0 |
@@ -574,7 +574,49 @@ PDFs and images open in the browser until Wixzel's own viewers exist.
 
 **Removed from the Fedora base:** `firewalld`, `tuned`, `abrt`, PackageKit, GNOME Software.
 
-## 5. End-to-end example
+### 4.19 Natural-language commands in the terminal
+
+In the Wixzel Terminal, the user can type or say what they want in plain English, and the terminal turns it into a command, powered by the local model (§4.8).
+
+**Typed.** If the input is a valid command, it runs as usual. If it reads as English, or starts with `?`, it's treated as a request:
+
+```text
+~/code/app ❯ show the five biggest files in this folder
+  du -ah . | sort -rh | head -n 5
+  Lists every file with its size, sorts largest first, shows the top five.   [safe]
+  ⏎ run   ⇥ edit   esc cancel
+```
+
+**Spoken.** Holding the voice hotkey while the terminal is focused switches the voice service to command mode (§4.9); the transcript becomes a request in the same way.
+
+**How it works:**
+1. The request goes to the local model with context: current folder, shell, OS, installed tools, recent commands and the last error. Never secrets or environment values.
+2. The model proposes a command, or a short plan of several commands, with a one-line explanation.
+3. A **deterministic risk check** parses the command (a real shell parser, not the model) and labels it:
+
+| Label | Examples | What happens |
+|---|---|---|
+| **Safe** (read-only) | `ls`, `du`, `find`, `grep`, `git status`, `cat` on ordinary files | Shown; runs on Enter. Optional setting: run safe commands automatically |
+| **Changes files** | `mv`, `cp` over existing files, `sed -i`, `git commit` | Shown with what changes; runs on Enter |
+| **Risky** | `rm -r`, `chmod -R`, `dd`, `sudo`, `git push --force`, piping a download into a shell, uploads | Highlighted with a plain warning; needs an explicit confirm. Destructive file operations are snapshotted first so they can be undone |
+
+4. A multi-command plan is shown together, confirmed once, and runs step by step, stopping at the first error.
+
+**When a command fails,** the terminal offers "Explain" and "Fix", using the same model.
+
+**Guardrails:**
+- Model output is never executed without being shown (§4.15). Only the deterministic "safe" class can auto-run, and only if the user turns that on.
+- Commands run with the user's own terminal rights, because the user confirms them. The terminal is the user's tool, not an agent.
+- If a request draws on untrusted content ("run the install command from this README"), the proposed command is flagged with where it came from.
+- Local by default. Hard requests can go to a cloud model only if the user allows it, with the outbound secret scan applied.
+
+**Speed:** the model is preloaded as soon as the input looks like English, and suggestions stream in. Budget: first suggestion within 1 s on the Surface, within 2 s on the Pi 5 (to be confirmed by the ADR-0010 benchmark).
+
+**Elsewhere:** the same feature is available in any terminal as `wx do "show the five biggest files"`, and in the intent bar for tasks beyond the shell.
+
+## 5. End-to-end examples
+
+### 5.1 A consequential task: sending an invoice
 
 *"Make an invoice for Acme from last week's hours and email it."* (spoken)
 
@@ -584,6 +626,46 @@ PDFs and images open in the browser until Wixzel's own viewers exist.
 4. **Trusted surface:** *"Send invoice.pdf to billing@acme.com? (plan: 5 steps)"* The user taps **Approve**. Voice alone could not approve it.
 5. **Providers** run sandboxed. The PDF provider has no network. The email provider receives only the PDF's handle.
 6. The **audit log** records every step. The invoice is stored in user context. The task's grants expire.
+
+
+### 5.2 A small everyday task: voice to an `os-mcp` tool
+
+*"Create a folder in my name on the desktop."* (spoken)
+
+The local model never connects to `os-mcp` itself. The **orchestrator** runs the conversation with the model and is the MCP client, so the model only proposes tool calls and the system decides.
+
+```text
+1. Hotkey + speech → voice service (intent mode) → transcript, provenance: user_entered
+2. Orchestrator + local model (Gemma 4 E2B)
+     gets the request + a few relevant tools from os-mcp
+     reads context://profile/name → "Aqeel"
+3. Model proposes (output constrained to the tool's JSON schema):
+     fs.create_directory { "location": "desktop", "name": "Aqeel" }
+4. os-mcp → capd: schema valid; effect class local_write in the home folder;
+     requested directly by the user and reversible → allowed without a prompt
+5. Sandboxed provider creates ~/Desktop/Aqeel
+6. Toast: "Created folder 'Aqeel' on Desktop · Undo"; audit log records the chain
+```
+
+- **Named locations, not paths.** `desktop` is resolved by the provider, so the model never builds file paths and can't be steered to write elsewhere.
+- **Context, not guessing.** The name comes from the user's context store, and only the items the task needs are read.
+- **No prompt because it's small and reversible.** "Delete the old folders on my desktop" is `consequential` and goes to the approval panel; voice can start it but not approve it.
+
+**Making a small model reliable at tool calls:**
+1. `os-mcp` offers only the few tools relevant to the request.
+2. `llama.cpp` constrains output to the tool's JSON schema, so calls are always well-formed.
+3. `capd` validates every call; a wrong one is rejected, never run.
+4. Requests too complex for the local model can go to a cloud model, if the user allows it.
+5. Tool-calling accuracy on everyday requests is part of the ADR-0010 benchmark.
+
+**Two paths, each for what it's good at:**
+
+| Where the user asks | What the model produces | Why |
+|---|---|---|
+| Voice or intent bar ("create a folder…", "email Acme the invoice") | `os-mcp` tool calls | Structured, policy-checked, undoable, logged |
+| Terminal ("show the five biggest files") | Shell commands, shown before running (§4.19) | The user is in a shell and wants to see the command |
+
+For everyday tasks, MCP tools are preferred over generated shell commands: `fs.create_directory` can't turn into `rm -rf`.
 
 ## 6. Build plan
 
