@@ -1,0 +1,52 @@
+# Wixzel OS services as one RPM, from binaries already built by cargo
+# (image/Containerfile). Defines: wx_version, wx_bin (the binaries), wx_src
+# (the repository, for manifests and units).
+%global debug_package %{nil}
+
+Name:           wixzel-os
+Version:        %{wx_version}
+Release:        1%{?dist}
+Summary:        Wixzel OS system layer: capability broker, sandbox, MCP bridge, model and voice services
+License:        Apache-2.0
+URL:            https://github.com/wixzel/wixzel-os
+Requires:       bubblewrap
+
+%description
+capd, the capability broker, with its providers and their manifests; os-mcp,
+the MCP bridge for agents; wx and wxctl; wx-sandbox; wx-sys; the orchestrator,
+the AI model service and the voice engine.
+
+%install
+# Every program in one folder: wx finds wx-orchestrator, wx-sys and os-mcp
+# beside itself.
+for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice; do
+  install -Dm755 %{wx_bin}/$b %{buildroot}%{_bindir}/$b
+done
+mkdir -p %{buildroot}%{_libexecdir}/wixzel/providers %{buildroot}%{_datadir}/wixzel/manifests
+# Each manifest pinned to the provider it names, by path and SHA-256, as
+# dev/capd-dev.sh does in the VM.
+pin() {
+  exec_name=$(sed -n 's/.*"exec": "\([^"]*\)".*/\1/p' "$1")
+  path=$2/$exec_name
+  sha=$(sha256sum "%{buildroot}$path" | cut -d' ' -f1)
+  sed -e "s|\"exec\": \"$exec_name\"|\"exec\": \"$path\"|" \
+      -e "s|\"sha256\": \"0\{64\}\"|\"sha256\": \"$sha\"|" \
+      "$1" > %{buildroot}%{_datadir}/wixzel/manifests/$(basename "$1")
+}
+for m in %{wx_src}/providers/manifests/*.json; do
+  exec_name=$(sed -n 's/.*"exec": "\([^"]*\)".*/\1/p' "$m")
+  install -Dm755 %{wx_bin}/$exec_name %{buildroot}%{_libexecdir}/wixzel/providers/$exec_name
+  pin "$m" %{_libexecdir}/wixzel/providers
+done
+for m in %{wx_src}/crates/wx-sys/manifests/*.json; do pin "$m" %{_bindir}; done
+install -Dm644 %{wx_src}/image/wixzel-capd.service %{buildroot}%{_userunitdir}/wixzel-capd.service
+install -Dm644 %{wx_src}/image/policy.json %{buildroot}%{_datadir}/wixzel/policy.json
+mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
+cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
+
+%files
+%license %{wx_src}/LICENSE
+%{_bindir}/*
+%{_libexecdir}/wixzel
+%{_datadir}/wixzel
+%{_userunitdir}/wixzel-capd.service

@@ -1,0 +1,40 @@
+#!/bin/sh
+# Checks a built image without booting it: run inside it, e.g.
+#   podman run --rm -v ./image/check.sh:/check.sh:ro localhost/wixzel-os /check.sh
+# Each line printed is one requirement from M4 §K or architecture §4.18.
+set -u
+fail=0
+ok() { echo "ok   $1"; }
+no() { echo "FAIL $1"; fail=1; }
+check() { what=$1; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else no "$what"; fi; }
+
+. /usr/lib/os-release
+[ "$NAME" = "Wixzel OS" ] && ok "os-release says Wixzel OS" || no "os-release says $NAME"
+for p in firewalld tuned abrt PackageKit gnome-software fedora-logos; do
+  if rpm -q --quiet "$p"; then no "$p is installed"; else ok "$p is not installed"; fi
+done
+check "generic-logos replaces fedora-logos" rpm -q generic-logos
+check "our services are an RPM" rpm -q wixzel-os
+for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice; do
+  # Starts and finds its libraries: --version, or a usage error (exit 1 or 2).
+  timeout 5 /usr/bin/$b --version </dev/null >/dev/null 2>&1
+  code=$?
+  [ $code -le 2 ] && ok "$b starts" || no "$b exits with $code"
+done
+check "capd prints its version" /usr/bin/capd --version
+n=$(ls /usr/share/wixzel/manifests/*.json | wc -l)
+[ "$n" -ge 10 ] && ok "$n manifests installed" || no "only $n manifests"
+pinned=1
+for m in /usr/share/wixzel/manifests/*.json; do
+  exe=$(sed -n 's/.*"exec": "\([^"]*\)".*/\1/p' "$m")
+  sha=$(sed -n 's/.*"sha256": "\([0-9a-f]*\)".*/\1/p' "$m")
+  [ "$(sha256sum "$exe" | cut -d' ' -f1)" = "$sha" ] || { no "$m is not pinned to $exe"; pinned=0; }
+done
+[ $pinned = 1 ] && ok "every manifest is pinned to its provider's hash"
+check "nftables is enabled" systemctl is-enabled nftables.service
+check "capd is enabled for user sessions" systemctl --global is-enabled wixzel-capd.service
+check "sshd is not enabled" sh -c '! systemctl is-enabled sshd.service'
+check "zram-generator is configured" grep -q '^\[zram0\]' /usr/lib/systemd/zram-generator.conf
+check "journald keeps logs in memory" grep -q '^Storage=volatile' /usr/lib/systemd/journald.conf.d/50-wixzel.conf
+check "quiet boot arguments" grep -q quiet /usr/lib/bootc/kargs.d/10-wixzel.toml
+exit $fail

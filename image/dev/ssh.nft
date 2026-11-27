@@ -1,0 +1,2 @@
+# Dev image only: let SSH in.
+add rule inet wixzel input tcp dport 22 accept

@@ -1,0 +1,54 @@
+# Wixzel OS system image (docs/milestones/m4-images.md, architecture §4.13).
+# One definition for x86-64 and arm64-generic: build it on the target
+# architecture (dev/image-build.sh, or CI's image job).
+#   podman build -f image/Containerfile -t localhost/wixzel-os .
+# No compositor or shell yet (M4 §B: Hyprland isn't packaged for Fedora 44).
+
+ARG FEDORA=44
+
+# Stage 1: our services, compiled and packaged as one RPM.
+FROM registry.fedoraproject.org/fedora:${FEDORA} AS build
+RUN dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ bzip2 curl rpm-build systemd-rpm-macros \
+ && dnf clean all \
+ && curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+ENV PATH=/root/.cargo/bin:$PATH
+WORKDIR /src
+COPY . .
+ARG CARGO_BUILD_JOBS=
+RUN --mount=type=cache,id=wixzel-cargo-registry,target=/root/.cargo/registry \
+    --mount=type=cache,id=wixzel-target,target=/src/target \
+    set -eu; \
+    dev/fetch-sherpa-onnx.sh; \
+    [ -z "$CARGO_BUILD_JOBS" ] || export CARGO_BUILD_JOBS; \
+    cargo build --release --locked \
+      -p capd -p wxctl -p os-mcp -p wx -p wx-sys -p wx-sandbox -p wx-orchestrator \
+      -p wx-model -p wx-voice -p wx-providers --bins; \
+    mkdir -p /out/bin; \
+    find target/release -maxdepth 1 -type f -perm -u+x -exec cp {} /out/bin/ \;
+RUN version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1) \
+ && rpmbuild -bb image/wixzel-os.spec \
+      --define "_topdir /rpmbuild" --define "wx_version $version" \
+      --define "wx_bin /out/bin" --define "wx_src /src" \
+ && mkdir -p /out/rpms && cp /rpmbuild/RPMS/*/*.rpm /out/rpms/
+
+# Stage 2: the bootable image.
+FROM quay.io/fedora/fedora-bootc:${FEDORA}
+COPY --from=build /out/rpms/ /tmp/rpms/
+COPY image/rootfs/ /
+COPY image/os-release /tmp/os-release
+RUN set -eux; \
+    dnf install -y --setopt=install_weak_deps=False /tmp/rpms/*.rpm nftables zram-generator; \
+    # Fedora's logos out, the neutral ones Fedora ships for remixes in.
+    dnf swap -y fedora-logos generic-logos; \
+    # architecture §4.18: no firewalld, tuned, abrt or PackageKit.
+    for p in firewalld tuned 'abrt*' 'PackageKit*' gnome-software; do \
+      if rpm -q --quiet $p 2>/dev/null || [ -n "$(rpm -qa "$p")" ]; then dnf remove -y "$p"; fi; \
+    done; \
+    mkdir -p /etc/nftables/wixzel.d; \
+    systemctl enable nftables.service; \
+    systemctl --global enable wixzel-capd.service; \
+    # Our name, not Fedora's (fedora-release still provides the dnf release).
+    cp /tmp/os-release /usr/lib/os-release; \
+    dnf clean all; \
+    rm -rf /tmp/rpms /tmp/os-release /var/cache/* /var/log/* /var/lib/dnf
+RUN bootc container lint

@@ -36,3 +36,29 @@ jobs:
           TMPDIR: /wxtmp
           WX_VOICE_REQUIRE_MODELS: "1"
           WX_REQUIRE_SSH: "1"
+      - name: Voice WER on names (prints the numbers in docs/milestones/m3-voice.md)
+        shell: bash
+        run: cargo test -p wx-voice --test names -- --nocapture 2>&1 | grep -E "moonshine|test result"
+        env:
+          WX_VOICE_REQUIRE_MODELS: "1"
+
+  # The bootc image (docs/milestones/m4-images.md), built on each
+  # architecture's own runner and checked without booting it.
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64-generic
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the image
+        run: podman build -f image/Containerfile -t localhost/wixzel-os:ci .
+      - name: Check the image
+        run: podman run --rm -v "$PWD/image/check.sh:/check.sh:ro" localhost/wixzel-os:ci /check.sh
+      - name: Image size
+        run: podman image ls localhost/wixzel-os
