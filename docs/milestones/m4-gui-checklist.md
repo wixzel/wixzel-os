@@ -22,7 +22,7 @@ Everything else is built from these.
 | ☐ | Motion | Durations, easing, and how panels open and close. | v0 |
 | ☐ | Materials | Surface, glass/blur, shadows and borders. | v0 |
 | ☐ | Cursor theme | Wixzel cursor, replacing Hyprland's default. | v1 |
-| ☐ | Wallpapers | Eight dreamy landscape photos from Unsplash, each marked Free there, under the Unsplash License (any use, no credit required; credited anyway in design/wallpapers/CREDITS.md). Pastel sea proposed as the default; the drawn tonal wallpaper stays as a fallback. Settings uses 320 px thumbnails (Aqeel, 2026-11-28: photos, not drawn art). Photographer names to add before release. | v0 |
+| ☐ | Wallpapers | Eight dreamy landscape photos from Unsplash, each marked Free there, under the Unsplash License (any use, no credit required; credited anyway in design/wallpapers/CREDITS.md). Pastel sea proposed as the default; the drawn tonal wallpaper stays as a fallback. Settings uses 320 px thumbnails (Aqeel, 2026-11-28: photos, not drawn art; approved 2026-11-28). Photographer names to add before release. | v0 |
 | ☐ | System sounds | Startup, notification, error, and voice start/stop. | Later |
 
 ## 2. Basic components
@@ -117,7 +117,7 @@ Each app is its own project, reusing the same components.
 
 | ✓ | App | Stage |
 |---|---|---|
-| ☐ | Settings: network, display, sound, AI and agents, voice, privacy, appearance, about/legal. Designed (2026-11-28, awaiting Aqeel's review): one window, sidebar of 13 pages (Wi-Fi, Bluetooth, Display, Sound, Appearance, Voice, AI & agents, Permissions, Activity, Context, Default apps, Updates, About), all from shared parts. Previews in ui/settings/settings.slint. | v1 (core pages) |
+| ☐ | Settings: network, display, sound, AI and agents, voice, privacy, appearance, about/legal. Designed and approved by Aqeel (2026-11-28): one window, sidebar of 13 pages (Wi-Fi, Bluetooth, Display, Sound, Appearance, Voice, AI & agents, Permissions, Activity, Context, Default apps, Updates, About), all from shared parts. Previews in ui/settings/settings.slint. | v1 (core pages) |
 | ☐ | Terminal theme: foot styled from the tokens now, our own terminal later | v0 (theme) |
 | ☐ | Files | Later |
 | ☐ | System monitor | Later |
