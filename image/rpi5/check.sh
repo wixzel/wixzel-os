@@ -17,6 +17,11 @@ parts=$(sfdisk --json "$img")
 echo "$parts" | grep -q '"label": *"gpt"' && ok "GPT partition table" || no "not GPT"
 esp=$(echo "$parts" | grep -c 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B')
 [ "$esp" = 1 ] && ok "one FAT boot partition (ESP type)" || no "$esp boot partitions"
+# The Pi's bootloader reads only 512-byte-sector FAT ("clusters 0", "Unable
+# to read partition as FAT" otherwise): bytes per sector at offset 11.
+bstart=$(echo "$parts" | tr -d ' \n' | sed 's/},{/}\n{/g' | grep '"node"' | sed -n 1p | sed 's/.*"start":\([0-9]*\).*/\1/')
+bps=$(dd if="$img" bs=1 skip=$((bstart * 512 + 11)) count=2 2>/dev/null | od -An -tu2 | tr -d ' ')
+[ "$bps" = 512 ] && ok "boot FAT has 512-byte sectors" || no "boot FAT has $bps-byte sectors (the Pi needs 512)"
 echo "$parts" | grep -qi "B921B045-1DF0-41C3-AF44-4C6F280D3FAE" && ok "an arm64 root partition" || no "no arm64 root partition"
 echo "$parts" | grep -qi "\"uuid\": *\"$uuid\"" && ok "root partition UUID $uuid" || no "root partition UUID isn't $uuid"
 
