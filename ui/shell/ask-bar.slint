@@ -3,7 +3,9 @@
 // and the answer, the steps being run and the result show inline.
 import { Elevation, Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Spinner, Button, ButtonKind, Badge, Tone, ListRow, Divider, SectionHeader } from "../components/wx.slint";
 
-export enum AskPhase { suggest, running, done, failed }
+// confirm: a plan that changes something waits for Run (plans that only
+// read run straight away). Designed 2026-11-28, for Aqeel's review.
+export enum AskPhase { suggest, confirm, running, done, failed }
 
 export struct Suggestion {
     icon: image,
@@ -15,10 +17,12 @@ export struct Suggestion {
 export struct AskStep {
     text: string,
     status: int,        // 0 waiting, 1 running, 2 done, 3 failed
+    flag: string,       // where an outside value came from, if any
 }
 
 component StepRow inherits HorizontalLayout {
     in property <AskStep> step;
+    in property <bool> plain;   // a plan not yet run: steps in full ink
     spacing: 10px;
     height: 26px;
     Rectangle {
@@ -31,9 +35,13 @@ component StepRow inherits HorizontalLayout {
     Label {
         text: step.text;
         spec: Type.body-sm;
-        color: step.status == 0 ? Theme.fg-subtle : Theme.fg;
+        color: step.status == 0 && !root.plain ? Theme.fg-subtle : Theme.fg;
         horizontal-stretch: 1;
         overflow: elide;
+    }
+    if step.flag != "": VerticalLayout {
+        alignment: center;
+        Badge { text: step.flag; tone: Tone.warning; }
     }
 }
 
@@ -46,6 +54,8 @@ export component AskBar inherits Rectangle {
     in property <string> result-title;
     in property <string> result-detail;
     in property <bool> can-undo;
+    // What a plan waiting in confirm will do, in plain words.
+    in property <string> effect;
     in property <bool> open: true;
     in-out property <int> selected: 0;
     callback submit(string);
@@ -53,6 +63,8 @@ export component AskBar inherits Rectangle {
     callback edited(string);
     callback dismiss();
     callback undo();
+    callback run();
+    callback cancel();
     public function focus-field() { input.focus(); }
 
     width: 680px;
@@ -74,7 +86,11 @@ export component AskBar inherits Rectangle {
     keys := FocusScope {
         // Caught before the text field, which would use Up and Down itself.
         capture-key-pressed(e) => {
-            if (e.text == Key.Escape) { root.dismiss(); return accept; }
+            if (e.text == Key.Escape) {
+                if (root.phase == AskPhase.confirm) { root.cancel(); } else { root.dismiss(); }
+                return accept;
+            }
+            if (root.phase == AskPhase.confirm && e.text == Key.Return) { root.run(); return accept; }
             if (e.text == Key.DownArrow) { root.selected = min(root.selected + 1, suggestions.length - 1); return accept; }
             if (e.text == Key.UpArrow) { root.selected = max(root.selected - 1, 0); return accept; }
             reject
@@ -166,7 +182,18 @@ export component AskBar inherits Rectangle {
                 }
                 if steps.length > 0: VerticalLayout {
                     spacing: 2px;
-                    for st in steps: StepRow { step: st; }
+                    for st in steps: StepRow { step: st; plain: root.phase == AskPhase.confirm; }
+                }
+                if phase == AskPhase.confirm: HorizontalLayout {
+                    spacing: 8px;
+                    padding-top: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: root.effect; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; }
+                    }
+                    Button { text: "Cancel"; kind: ButtonKind.ghost; size: Control.sm; clicked => { root.cancel(); } }
+                    Button { text: "Run  ↵"; kind: ButtonKind.primary; size: Control.sm; clicked => { root.run(); } }
                 }
                 if phase == AskPhase.done || phase == AskPhase.failed: Rectangle {
                     border-radius: max(Radius.sm, Radius.xl - 10px);
@@ -210,7 +237,8 @@ export component AskBar inherits Rectangle {
                 height: 26px;
                 spacing: 14px;
                 Label {
-                    text: phase == AskPhase.running ? "Working on it. Esc hides this; it keeps going."
+                    text: phase == AskPhase.confirm ? "↵ to run · esc to cancel"
+                        : phase == AskPhase.running ? "Working on it. Esc hides this; it keeps going."
                         : phase == AskPhase.suggest ? "↑↓ to choose · ↵ to open or ask · esc to close"
                         : "Ask something else, or esc to close";
                     spec: Type.caption;

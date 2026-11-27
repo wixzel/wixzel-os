@@ -145,6 +145,8 @@ const FLOWS = [
   ]},
   { id: "ask", name: "Ask bar", about: "Super Space opens it from anywhere. It finds apps and settings, and runs anything else as a request with wx do.", numbered: true, screens: [
     { file: "04-ask-suggest", title: "Typing", note: "Matching apps and settings, and a last row that asks Wixzel." },
+    { file: "17-ask-confirm-files", title: "Confirm: changes files", note: "New, for review. A plan that changes something waits for Run; plans that only look run straight away. The steps in full, one plain line on what kind of change it is, then Cancel or Run (Enter runs, Esc cancels).", tag: "New: for review" },
+    { file: "17-ask-confirm-email", title: "Confirm: sends an email", note: "New, for review. The address came from an email you received, so that step carries a small flag saying so. The line says plainly that a sent email can't be taken back.", tag: "New: for review" },
     { file: "05-ask-running", title: "Working", note: "The plan's steps tick off as they run. Esc hides the bar and the work carries on." },
     { file: "06-ask-done", title: "Done", note: "The answer and the result. An Undo button shows when a snapshot was kept." },
   ]},

@@ -82,7 +82,7 @@ The parts that make Wixzel OS AI-first.
 
 | ✓ | Surface | What's in it | Stage |
 |---|---|---|---|
-| ☐ | **Ask bar answers** | Streamed replies, steps being run, and the result card | v0 |
+| ☐ | **Ask bar answers** | Streamed replies, steps being run, and the result card. A plan that changes something waits in a confirm state (steps, the change in plain words, a flag on any step that used outside content, Run and Cancel); plans that only read run at once. Designed 2026-11-28, for review | v0 |
 | ☐ | **Voice overlay** | Listening indicator, live transcript, "doing it" state | v0 (basic), v1 |
 | ☐ | Agent panel | Agents installed and running, what each is doing, usage, stop | v1 |
 | ☐ | Activity timeline | What AI did, with one-click undo (`wx timeline` / `wx undo`) | v1 |

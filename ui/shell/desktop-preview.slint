@@ -37,7 +37,7 @@ component FakeTerminal inherits WindowFrame {
 export component DesktopPreview inherits Window {
     in-out property <bool> dark <=> Theme.dark;
     in property <int> windows: 2;   // 0: the empty desktop you land on
-    in property <int> ask: 2;       // -1 closed; 0 suggestions, 1 running, 2 done
+    in property <int> ask: 2;       // -1 closed; 0 suggestions, 1 running, 2 done, 3-4 confirm
     in property <int> voice: 0;     // -1 hidden; 0 listening, 1 thinking, 2 doing, 3 done
     in property <int> bar: 2;       // bottom-bar direction, see taskbar.slint (2, one dock, chosen)
     in property <int> photo: -1;    // -1 the drawn default; else a photo wallpaper (photos.slint)
@@ -119,6 +119,32 @@ export component DesktopPreview inherits Window {
         answer: "Your disk is 11% full: 6.1 GB of 58 GB. Most of it is the system (4.2 GB) and the local model (1.4 GB).";
         result-title: "51 GB free";
         result-detail: "Nothing needs cleaning up.";
+    }
+    if ask == 3: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "make a folder called invoices and move my PDFs from Downloads into it";
+        phase: AskPhase.confirm;
+        answer: "Here's the plan:";
+        steps: [
+            { text: "Create ~/Documents/invoices", status: 0 },
+            { text: "Move 6 PDFs from ~/Downloads into it", status: 0 },
+            { text: "Check nothing was left behind", status: 0 },
+        ];
+        effect: "Changes files on this device. A snapshot is kept, so you can undo it.";
+    }
+    if ask == 4: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "email this month's invoice total to Sam";
+        phase: AskPhase.confirm;
+        answer: "Here's the plan:";
+        steps: [
+            { text: "Add up the 6 invoices in ~/Documents/invoices", status: 0 },
+            { text: "Write a short email: total £4,280", status: 0 },
+            { text: "Send it to sam@acme-billing.co", status: 0, flag: "Address from an email you got" },
+        ];
+        effect: "Sends an email. Once it's sent, it can't be taken back.";
     }
     if voice >= 0: VoiceOverlay {
         x: (root.width - self.width) / 2;
