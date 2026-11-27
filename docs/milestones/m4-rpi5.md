@@ -1,6 +1,6 @@
 # M4 · Raspberry Pi 5 image (arm64-rpi5)
 
-> **Status:** built and checked in CI, 2026-11-27 (branch `m4-images`); **not yet booted on a Pi.** Scope is [m4.md §K](m4.md#k-images-updates-and-ci): the `arm64-rpi5` variant "starts as a `mkosi` image if `bootc` doesn't work with the Pi's firmware boot yet" (architecture §4.13). It's a plain, non-atomic disk image for an SD card or NVMe: no image updates or rollback yet, and no desktop (no compositor or Wixzel shell; Hyprland is being packaged separately).
+> **Status:** built and checked in CI, 2026-11-27 (branch `m4-images`); **booted on a Raspberry Pi 5 (8 GB) the same day**; the fixes for what that found are in CI, and the build with all of them is not yet on hardware. Scope is [m4.md §K](m4.md#k-images-updates-and-ci): the `arm64-rpi5` variant "starts as a `mkosi` image if `bootc` doesn't work with the Pi's firmware boot yet" (architecture §4.13). It's a plain, non-atomic disk image for an SD card or NVMe: no image updates or rollback yet, and no desktop (no compositor or Wixzel shell; Hyprland is being packaged separately).
 
 ## What's in it
 
@@ -33,7 +33,38 @@ Current build (run 46027993888, commit 4403640): 1.1 GB image, **111 MB** as `.i
 - No Fedora kernel or bootloader; every account locked; no SSH key.
 - `boot-check.sh`: the root's settings (`image/check.sh`, the same checks as the `bootc` image) and a boot of the root in `systemd-nspawn`, which must settle with nftables loaded, the SSH server off and `capd` running for a user.
 
-**Not checked, and can't be without the hardware:** that the Pi 5 boots it. QEMU can't emulate a Pi 5, and the container boot uses the CI machine's kernel, not Raspberry Pi's. What could go wrong on the Pi: the bootloader not taking the GPT boot partition (it should: the Pi 5's bootloader reads GPT), the display, Wi-Fi (Fedora's `brcmfmac-firmware` may lack the Pi 5's board file), and the first-boot prompts.
+## On the Pi 5 (2026-11-27)
+
+Raspberry Pi 5, 8 GB, bootloader 2025/03/03, 128 GB SD card, HDMI and Ethernet. Image from run 46027993888 (512-byte FAT), with some fixes applied by hand where noted.
+
+| | Result |
+|---|---|
+| Boots | yes: Raspberry Pi's kernel, our root, systemd, first-boot setup, login |
+| Page size | 16384 (16 KB) |
+| Memory used at idle | **239 MB** of 8 GB (no desktop); budget is ≤ 400 MB with the desktop |
+| Boot to login | **1.1 s kernel + about 1.7 s userspace** once the network wait and the repeated account prompt are out (measured 1.1 + 8.3 s with them; 6 s of that was waiting for the network); budget ≤ 20 s from SD |
+| Failed units | none |
+| Firewall | `table inet wixzel` loaded; from another machine on the network every probed port (22, 80, 443, 5353, 8080) is closed, ping answers |
+| SSH server | disabled |
+| `capd` | runs in the user session; `wxctl list`: "No capabilities are granted to you." (default deny) |
+| `sudo` | works for the first user |
+| GPU | `card0`, `card1`, `renderD128` (vc4 display, v3d 3D) |
+| Temperature at idle | 52 °C |
+| Ethernet | address by DHCP; DNS and the internet work |
+| Wi-Fi | **no `wlan0`**: fixed in the image, not yet checked on the Pi |
+| Bluetooth | firmware missing (`BCM4345C0*.hcd`); not fixed yet |
+
+**Found on the Pi, fixed in the image (each now checked in CI):**
+1. The bootloader couldn't read the boot FAT: `systemd-repart` made it with 4096-byte sectors, and the Pi reads only 512 ("Unable to read partition as FAT"). Now `SectorSize=512`.
+2. The first-account prompt: no `awk` in the image, so it came back on every boot (45 s of boot waiting for input); `passwd`'s length and dictionary checks made setting a password a fight; extra Enters at the time zone list answered it. Now two plain questions (name, password twice) set with `chpasswd`, discarding earlier keypresses, run once.
+3. The root partition grew to the card's size but its ext4 stayed at 520 MB (the GPT grow flag is read only when systemd finds the root itself). Now `x-systemd.growfs` in `fstab`.
+4. `clear`, `reset`, `awk`, `which`, `tar` and an editor were missing. Added (`ncurses`, `gawk`, `which`, `tar`, `nano`, `bash-completion`).
+5. Boot waited 6 s for the network (`NetworkManager-wait-online`). Disabled; a finalize script undoes `preset-all` turning it back on.
+6. No Wi-Fi: Raspberry Pi's kernel can't load compressed firmware (`CONFIG_FW_LOADER_COMPRESS` off) and Fedora's is xz-compressed. The image unpacks it, and the Pi 5 uses the Pi 4's CYW43455 board file (same chip; **unverified on the Pi 5**).
+
+Earlier, from CI's container boot: presets re-enabled sshd and left nftables and `capd` off; `pam_systemd` was missing.
+
+**Not checked yet on hardware:** the build with all six fixes (Wi-Fi, the new prompt, growing the root); a power cut after first boot (the `bootc` image loses first-boot writes, [m4-images.md](m4-images.md)); NVMe; the display at 60 fps (needs the compositor).
 
 ## Security note: the Pi's kernel has no SELinux or Landlock
 
