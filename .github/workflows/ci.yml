@@ -24,8 +24,8 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ git bubblewrap bzip2 curl openssh-server openssh-clients
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt --component clippy
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Fetch the voice engine and its test model (hash-checked)
-        run: dev/fetch-sherpa-onnx.sh && dev/voice-models.sh vad moonshine-tiny
+      - name: Fetch the voice and model engines and their test models (hash-checked)
+        run: dev/fetch-sherpa-onnx.sh && dev/voice-models.sh vad moonshine-tiny && dev/fetch-llama.sh
       - name: Format
         run: cargo fmt --all --check
       - name: Lint

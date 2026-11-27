@@ -24,7 +24,8 @@ commands:
         start AGENT in its sandbox, working on PROJECT (default: here).
         Without COMMAND, runs the agent's profile command.
         options: --capd SOCKET  --profiles DIR  --ro PATH  --allow HOST
-                 --log FILE  --trust (trust the project without asking)
+                 --log FILE  --models SOCKET (the AI model service)
+                 --trust (trust the project without asking)
                  --net-wait MS (how long a new host waits for you; default 10000)
                  --no-caps (no systemd scope; tests and containers)
                  --dev-container (its own /usr, /etc and /var; on in shipped profiles)
@@ -325,6 +326,7 @@ fn run(args: &[String]) -> Result<i32> {
     let mut net_wait: u64 = 10_000;
     let mut os_mcp = None;
     let mut dev_container = false;
+    let mut models_socket = default_models_socket();
     let mut positional = Vec::new();
     let mut command = Vec::new();
     let mut it = args.iter();
@@ -344,6 +346,7 @@ fn run(args: &[String]) -> Result<i32> {
             "--trust" => trust = true,
             "--dev-container" => dev_container = true,
             "--os-mcp" => os_mcp = Some(PathBuf::from(value()?)),
+            "--models" => models_socket = value()?.into(),
             "--net-wait" => {
                 net_wait = value()?
                     .parse()
@@ -431,6 +434,11 @@ fn run(args: &[String]) -> Result<i32> {
     }
     .check()?;
     config.extra_env.push(("WX_TASK".into(), task.clone()));
+    // The model service's socket for this task, open as long as `models` is.
+    let models = open_models(&models_socket, &agent, &task);
+    if let Some((_, socket)) = &models {
+        config.models = Some(socket.clone());
+    }
     config.exec_label = wx_sandbox::agent_label();
     let label = config.exec_label.as_ref().map(|_| "user_home_t");
     if dev_container || profile.dev_container {
@@ -508,8 +516,48 @@ fn run(args: &[String]) -> Result<i32> {
     }
     let ask = asker(capd_socket.clone(), task.clone(), net_wait);
     let code = wx_sandbox::run_with(&config, &command, Some(ask));
+    drop(models);
     drop(launcher);
     code
+}
+
+/// Where the AI model service listens (crates/wx-model).
+fn default_models_socket() -> PathBuf {
+    if let Some(p) = std::env::var_os("WX_MODEL_SOCKET") {
+        return PathBuf::from(p);
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/run/user").join(home_uid()));
+    runtime.join("wixzel").join("models.sock")
+}
+
+fn home_uid() -> String {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self").map_or_else(|_| "0".into(), |m| m.uid().to_string())
+}
+
+/// Asks the model service for the task's socket. The task's socket lasts as
+/// long as the returned connection. Without the service the agent runs
+/// anyway, and `127.0.0.1:11434` doesn't answer.
+fn open_models(socket: &Path, agent: &str, task: &str) -> Option<(Client, PathBuf)> {
+    let mut c = match Client::connect(socket) {
+        Ok(c) => c,
+        Err(_) => {
+            eprintln!("wx: the AI model service isn't running; {agent} gets no local models");
+            return None;
+        }
+    };
+    match c.request("model.open", json!({ "agent": agent, "task": task }), &[]) {
+        Ok(v) => v["socket"].as_str().map(|s| (c, PathBuf::from(s))),
+        Err(e) => {
+            eprintln!(
+                "wx: the AI model service refused {agent}'s task: {}",
+                e.message
+            );
+            None
+        }
+    }
 }
 
 /// The egress filter's question to `capd` about a host not on the profile.

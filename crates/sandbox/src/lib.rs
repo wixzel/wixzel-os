@@ -31,6 +31,10 @@ const INSIDE_SOCKET: &str = "/run/wx/egress.sock";
 pub const INSIDE_CAPD: &str = "/run/wx/capd.sock";
 /// The proxy address agents see.
 pub const PROXY: &str = "127.0.0.1:3128";
+/// The task's socket to the AI model service (§E).
+pub const INSIDE_MODELS: &str = "/run/wx/models.sock";
+/// Where agents reach the model service, as they would Ollama.
+pub const MODELS: &str = "127.0.0.1:11434";
 
 /// Variables passed into the sandbox; everything else is dropped.
 const KEEP_ENV: &[&str] = &[
@@ -72,6 +76,8 @@ pub struct Config {
     pub log: Option<PathBuf>,
     /// The task's socket to `capd`, shown at `/run/wx/capd.sock`.
     pub capd: Option<PathBuf>,
+    /// The task's socket to the model service, served at `127.0.0.1:11434`.
+    pub models: Option<PathBuf>,
     /// More variables for the agent (the profile's `env`, `WX_TASK`). They
     /// can't replace the ones the sandbox sets.
     pub extra_env: Vec<(String, String)>,
@@ -243,6 +249,9 @@ impl Config {
         if let Some(capd) = &self.capd {
             a.extend(["--bind".into(), s(capd), INSIDE_CAPD.into()]);
         }
+        if let Some(models) = &self.models {
+            a.extend(["--bind".into(), s(models), INSIDE_MODELS.into()]);
+        }
         for (outside, inside) in &self.binds {
             if inside.starts_with("/run/wx/") {
                 a.extend(["--ro-bind".into(), s(outside), s(inside)]);
@@ -317,6 +326,9 @@ impl Config {
         env.push(("WX_AGENT".into(), self.agent.clone()));
         if self.capd.is_some() {
             env.push(("WX_CAPD_SOCKET".into(), INSIDE_CAPD.into()));
+        }
+        if self.models.is_some() {
+            env.push(("OLLAMA_HOST".into(), format!("http://{MODELS}")));
         }
         for (k, v) in &self.extra_env {
             if !env.iter().any(|(e, _)| e == k) {
@@ -530,9 +542,24 @@ fn private_dir() -> io::Result<PrivateDir> {
 }
 
 /// Inside the sandbox: serve the proxy address by relaying to the egress
-/// filter's socket, then run the agent and pass on its exit code.
+/// filter's socket (and the model service's address to its socket, when the
+/// task has one), then run the agent and pass on its exit code.
 pub fn relay(socket: &str, command: &[String]) -> Result<i32, String> {
-    let listener = TcpListener::bind(PROXY).map_err(|e| format!("can't listen on {PROXY}: {e}"))?;
+    relay_tcp(PROXY, socket)?;
+    if Path::new(INSIDE_MODELS).exists() {
+        relay_tcp(MODELS, INSIDE_MODELS)?;
+    }
+    let (program, args) = command.split_first().ok_or("nothing to run")?;
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|e| format!("can't run {program}: {e}"))?;
+    Ok(exit_code(status))
+}
+
+/// Relays every connection to `addr` to the Unix socket `socket`.
+fn relay_tcp(addr: &str, socket: &str) -> Result<(), String> {
+    let listener = TcpListener::bind(addr).map_err(|e| format!("can't listen on {addr}: {e}"))?;
     let socket = socket.to_owned();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -544,12 +571,7 @@ pub fn relay(socket: &str, command: &[String]) -> Result<i32, String> {
             });
         }
     });
-    let (program, args) = command.split_first().ok_or("nothing to run")?;
-    let status = Command::new(program)
-        .args(args)
-        .status()
-        .map_err(|e| format!("can't run {program}: {e}"))?;
-    Ok(exit_code(status))
+    Ok(())
 }
 
 fn pipe(tcp: std::net::TcpStream, unix: UnixStream) {

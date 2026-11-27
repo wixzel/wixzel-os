@@ -30,6 +30,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "wx",
+ "wx-model",
  "wx-providers",
  "wx-sandbox",
  "wx-sys",
@@ -1254,6 +1255,19 @@ name = "wx-ipc"
 version = "0.0.1"
 dependencies = [
  "rustix",
+]
+
+[[package]]
+name = "wx-model"
+version = "0.0.1"
+dependencies = [
+ "capd",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ureq",
+ "wx-ipc",
 ]
 
 [[package]]

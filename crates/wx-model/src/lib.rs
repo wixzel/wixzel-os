@@ -1,0 +1,866 @@
+//! Wixzel OS AI model service (architecture §4.8, ADR-0010). One Rust
+//! service for every model agents use: `llama.cpp` locally, cloud models with
+//! the user's own key. Each agent task reaches it through its own socket,
+//! which is how the service knows who is asking. Design notes:
+//! docs/milestones/m2-model-service.md.
+
+pub mod api;
+pub mod cloud;
+pub mod config;
+pub mod engine;
+pub mod http;
+pub mod scan;
+
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use capd::rpc;
+use serde_json::{Value, json};
+
+use crate::api::{Api, Call};
+use crate::config::{Config, Route};
+use crate::engine::Engine;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Where the service listens unless told otherwise.
+pub fn default_socket() -> PathBuf {
+    if let Some(path) = std::env::var_os("WX_MODEL_SOCKET") {
+        return PathBuf::from(path);
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
+        });
+    runtime.join("wixzel").join("models.sock")
+}
+
+/// A refused request: its HTTP status, a short kind and what to tell the agent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refusal {
+    pub status: u16,
+    pub kind: &'static str,
+    pub message: String,
+}
+
+impl Refusal {
+    fn new(status: u16, kind: &'static str, message: impl Into<String>) -> Refusal {
+        Refusal {
+            status,
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+/// Where a request goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    Local(String),
+    /// Backend and model.
+    Cloud(String, String),
+}
+
+/// Picks the target for `agent` asking for `model`, by the agent's policy.
+pub fn route(config: &Config, agent: &str, model: &str) -> Result<Target, Refusal> {
+    let Some(policy) = config.agents.get(agent) else {
+        return Err(Refusal::new(
+            403,
+            "no_model_access",
+            format!(
+                "Blocked by Wixzel OS: {agent} has no model access. Ask the user to grant it \
+                 in ~/.config/wixzel/models.json."
+            ),
+        ));
+    };
+    let model = model.strip_suffix(":latest").unwrap_or(model);
+    let local_refused = || {
+        Refusal::new(
+            403,
+            "no_model_access",
+            format!("Blocked by Wixzel OS: {agent} may not use local models."),
+        )
+    };
+    if model == "default" || model == "auto" {
+        let Some(d) = &config.default else {
+            return Err(Refusal::new(
+                404,
+                "model_not_found",
+                "no default model is set",
+            ));
+        };
+        return if policy.local {
+            Ok(Target::Local(d.clone()))
+        } else {
+            Err(local_refused())
+        };
+    }
+    if config.models.contains_key(model) {
+        return if policy.local {
+            Ok(Target::Local(model.to_owned()))
+        } else {
+            Err(local_refused())
+        };
+    }
+    if let Some((name, _)) = config
+        .backends
+        .iter()
+        .find(|(_, b)| b.models.iter().any(|m| m == model))
+    {
+        if policy.route == Route::Local {
+            return Err(Refusal::new(
+                403,
+                "local_only",
+                format!("Blocked by Wixzel OS: {agent} is set to use local models only."),
+            ));
+        }
+        if !policy.cloud.contains(name) {
+            return Err(Refusal::new(
+                403,
+                "no_model_access",
+                format!("Blocked by Wixzel OS: {agent} may not use {name}."),
+            ));
+        }
+        return Ok(Target::Cloud(name.clone(), model.to_owned()));
+    }
+    Err(Refusal::new(
+        404,
+        "model_not_found",
+        format!("model {model} not found"),
+    ))
+}
+
+/// One task's counts and limits.
+#[derive(Debug, Clone, Default)]
+pub struct Usage {
+    pub agent: String,
+    pub requests: u64,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub spend_microusd: u64,
+    pub refused: u64,
+    pub limit_tokens: Option<u64>,
+    pub limit_spend_microusd: Option<u64>,
+}
+
+impl Usage {
+    fn tokens(&self) -> u64 {
+        self.prompt_tokens + self.completion_tokens
+    }
+
+    /// Refuses a request once a limit is reached; otherwise the tokens left.
+    pub fn check(&self) -> Result<Option<u64>, Refusal> {
+        if let Some(l) = self.limit_tokens
+            && self.tokens() >= l
+        {
+            return Err(Refusal::new(
+                429,
+                "token_limit",
+                format!("Stopped by Wixzel OS: this task has used its {l} tokens."),
+            ));
+        }
+        if let Some(l) = self.limit_spend_microusd
+            && self.spend_microusd >= l
+        {
+            return Err(Refusal::new(
+                429,
+                "spend_limit",
+                format!(
+                    "Stopped by Wixzel OS: this task has spent its ${:.2} limit on cloud models.",
+                    l as f64 / 1e6
+                ),
+            ));
+        }
+        Ok(self.limit_tokens.map(|l| l - self.tokens()))
+    }
+
+    fn json(&self, task: &str) -> Value {
+        json!({
+            "task": task,
+            "agent": self.agent,
+            "requests": self.requests,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "spend_microusd": self.spend_microusd,
+            "refused": self.refused,
+            "limits": {
+                "tokens": self.limit_tokens,
+                "spend_microusd": self.limit_spend_microusd,
+            },
+        })
+    }
+}
+
+fn usd_to_micro(usd: f64) -> u64 {
+    (usd.max(0.0) * 1e6).round() as u64
+}
+
+/// A task name that's safe in a path.
+fn valid_task(task: &str) -> bool {
+    !task.is_empty()
+        && task.len() <= 64
+        && task
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+pub struct Service {
+    config: Config,
+    keys: BTreeMap<String, String>,
+    engine: Mutex<Engine>,
+    usage: Mutex<BTreeMap<String, Usage>>,
+    log: Option<Mutex<File>>,
+    tasks_dir: PathBuf,
+    open: Mutex<BTreeMap<String, Arc<UnixListener>>>,
+}
+
+impl Service {
+    /// `state` is a folder only the user can enter: task sockets and the
+    /// engine's socket go in it.
+    pub fn new(config: Config, state: &Path) -> std::io::Result<Arc<Service>> {
+        let tasks_dir = state.join("models");
+        let engine_dir = state.join("model-engine");
+        for d in [&tasks_dir, &engine_dir] {
+            std::fs::create_dir_all(d)?;
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let log = match &config.log {
+            Some(p) => Some(Mutex::new(
+                OpenOptions::new().create(true).append(true).open(p)?,
+            )),
+            None => None,
+        };
+        let engine = Engine::new(
+            config.engine(),
+            engine_dir,
+            config.threads,
+            config.sandbox_engine,
+        );
+        let service = Arc::new(Service {
+            keys: config.read_keys(),
+            config,
+            engine: Mutex::new(engine),
+            usage: Mutex::new(BTreeMap::new()),
+            log,
+            tasks_dir,
+            open: Mutex::new(BTreeMap::new()),
+        });
+        let watcher = Arc::downgrade(&service);
+        std::thread::spawn(move || {
+            while let Some(s) = watcher.upgrade() {
+                s.unload_if_idle();
+                drop(s);
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+        Ok(service)
+    }
+
+    /// Stops the engine when nothing is in flight and it's been idle long
+    /// enough, or memory is short.
+    fn unload_if_idle(&self) {
+        let mut e = lock(&self.engine);
+        let Some((model, _)) = e.loaded() else { return };
+        if e.in_flight > 0 {
+            return;
+        }
+        let idle = e.last_used.elapsed() >= Duration::from_secs(self.config.idle_seconds);
+        let low = engine::mem_available_mb().is_some_and(|mb| mb < self.config.min_available_mb);
+        if idle || low {
+            e.stop();
+            // Logged before anyone can see it unloaded.
+            let why = if idle { "idle" } else { "memory pressure" };
+            self.record(json!({ "event": "model.unload", "model": model, "reason": why }));
+        }
+    }
+
+    fn record(&self, mut entry: Value) {
+        let Some(log) = &self.log else { return };
+        entry["time"] = api::unix_now().into();
+        let mut line = entry.to_string();
+        line.push('\n');
+        let _ = lock(log).write_all(line.as_bytes());
+    }
+
+    // --- the control socket -------------------------------------------------
+
+    /// Serves the control socket until the listener fails.
+    pub fn serve(self: &Arc<Self>, listener: OwnedFd) {
+        while let Ok(conn) = wx_ipc::accept(&listener) {
+            let s = Arc::clone(self);
+            std::thread::spawn(move || s.control(conn));
+        }
+    }
+
+    fn control(self: &Arc<Self>, conn: OwnedFd) {
+        let mut opened = Vec::new();
+        while let Ok(Some(msg)) = wx_ipc::recv(&conn) {
+            let reply = match rpc::Request::parse(&msg.bytes) {
+                Err((id, e)) => rpc::error_reply(&id, e),
+                Ok(req) => match self.control_call(&req.method, &req.params, &mut opened) {
+                    Ok(v) => rpc::result_reply(&req.id, v),
+                    Err(e) => rpc::error_reply(&req.id, e),
+                },
+            };
+            if wx_ipc::send(&conn, reply.as_bytes(), &[]).is_err() {
+                break;
+            }
+        }
+        for task in opened {
+            self.close_task(&task);
+        }
+    }
+
+    fn control_call(
+        self: &Arc<Self>,
+        method: &str,
+        p: &Value,
+        opened: &mut Vec<String>,
+    ) -> Result<Value, rpc::Error> {
+        let task = p.get("task").and_then(Value::as_str).unwrap_or("");
+        match method {
+            "model.open" => {
+                let agent = p.get("agent").and_then(Value::as_str).unwrap_or("");
+                if !capd::identity::valid_agent_name(agent) || !valid_task(task) {
+                    return Err(rpc::Error::new(
+                        rpc::INVALID_PARAMS,
+                        "model.open needs a valid agent and task",
+                    ));
+                }
+                let socket = self.open_task(agent, task, &p["limits"])?;
+                opened.push(task.to_owned());
+                Ok(json!({ "socket": socket.display().to_string() }))
+            }
+            "model.limit" => {
+                let mut usage = lock(&self.usage);
+                let u = usage
+                    .get_mut(task)
+                    .ok_or_else(|| rpc::Error::new(rpc::INVALID_PARAMS, "no such task"))?;
+                if let Some(t) = p.get("tokens").and_then(Value::as_u64) {
+                    u.limit_tokens = Some(t);
+                }
+                if let Some(s) = p.get("spend_usd").and_then(Value::as_f64) {
+                    u.limit_spend_microusd = Some(usd_to_micro(s));
+                }
+                Ok(u.json(task))
+            }
+            "model.usage" => {
+                let usage = lock(&self.usage);
+                let tasks: Vec<Value> = usage
+                    .iter()
+                    .filter(|(t, _)| task.is_empty() || t.as_str() == task)
+                    .map(|(t, u)| u.json(t))
+                    .collect();
+                Ok(json!({ "tasks": tasks }))
+            }
+            "model.status" => {
+                let mut e = lock(&self.engine);
+                let loaded = e.loaded();
+                let idle = e.last_used.elapsed().as_secs();
+                drop(e);
+                Ok(json!({
+                    "loaded": loaded.is_some(),
+                    "model": loaded.as_ref().map(|l| l.0.clone()),
+                    "engine_pid": loaded.as_ref().map(|l| l.1),
+                    "engine_rss_kb": loaded.as_ref().map(|l| engine::tree_rss_kb(l.1)),
+                    "service_rss_kb": engine::rss_kb(std::process::id()),
+                    "idle_seconds": idle,
+                }))
+            }
+            "model.unload" => {
+                lock(&self.engine).stop();
+                Ok(json!({ "loaded": false }))
+            }
+            other => Err(rpc::Error::new(
+                rpc::METHOD_NOT_FOUND,
+                format!("no method {other}"),
+            )),
+        }
+    }
+
+    /// Creates the task's socket and starts serving it.
+    fn open_task(
+        self: &Arc<Self>,
+        agent: &str,
+        task: &str,
+        limits: &Value,
+    ) -> Result<PathBuf, rpc::Error> {
+        let internal = |e: std::io::Error| rpc::Error::new(rpc::INTERNAL, e.to_string());
+        let mut open = lock(&self.open);
+        if open.contains_key(task) {
+            return Err(rpc::Error::new(
+                rpc::INVALID_PARAMS,
+                "that task is already open",
+            ));
+        }
+        let path = self.tasks_dir.join(format!("{task}.sock"));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).map_err(internal)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(internal)?;
+        let listener = Arc::new(listener);
+        open.insert(task.to_owned(), Arc::clone(&listener));
+        drop(open);
+
+        let policy = self.config.agents.get(agent);
+        let tokens = limits
+            .get("tokens")
+            .and_then(Value::as_u64)
+            .or(policy.and_then(|p| p.tokens_per_task));
+        let spend = limits
+            .get("spend_usd")
+            .and_then(Value::as_f64)
+            .or(policy.and_then(|p| p.spend_per_task_usd))
+            .map(usd_to_micro);
+        lock(&self.usage).insert(
+            task.to_owned(),
+            Usage {
+                agent: agent.to_owned(),
+                limit_tokens: tokens,
+                limit_spend_microusd: spend,
+                ..Usage::default()
+            },
+        );
+        let s = Arc::clone(self);
+        let (agent, task) = (agent.to_owned(), task.to_owned());
+        std::thread::spawn(move || {
+            // Ends when the task closes: shutting the listener down wakes accept.
+            for conn in listener.incoming() {
+                let Ok(conn) = conn else { break };
+                let s = Arc::clone(&s);
+                let (agent, task) = (agent.clone(), task.clone());
+                std::thread::spawn(move || s.serve_http(conn, &agent, &task));
+            }
+        });
+        Ok(path)
+    }
+
+    fn close_task(&self, task: &str) {
+        if let Some(l) = lock(&self.open).remove(task) {
+            let _ = rustix::net::shutdown(l.as_fd(), rustix::net::Shutdown::Both);
+        }
+        let _ = std::fs::remove_file(self.tasks_dir.join(format!("{task}.sock")));
+        if let Some(u) = lock(&self.usage).get(task) {
+            self.record(json!({ "event": "model.task_end", "usage": u.json(task) }));
+        }
+    }
+
+    // --- the agents' HTTP APIs ----------------------------------------------
+
+    fn serve_http(&self, mut conn: UnixStream, agent: &str, task: &str) {
+        let _ = conn.set_read_timeout(Some(Duration::from_secs(60)));
+        // The kernel's word on who connected, for the log; the socket itself
+        // says which agent and task this is (ADR-0011).
+        let pid = wx_ipc::peer(&conn).map_or(0, |p| p.pid);
+        let req = match http::read_request(&conn) {
+            Ok(r) => r,
+            Err(http::Bad(status, why)) => {
+                let _ = http::respond(
+                    &mut conn,
+                    status,
+                    "application/json",
+                    &[],
+                    &api::error_body(None, "bad_request", why),
+                );
+                return;
+            }
+        };
+        let (status, ct, headers, body) = self.handle(&req, agent, task, pid);
+        let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let _ = http::respond(&mut conn, status, ct, &headers, &body);
+    }
+
+    /// Answers one request from `agent`'s task: status, content type, extra
+    /// headers and body.
+    pub fn handle(
+        &self,
+        req: &http::Request,
+        agent: &str,
+        task: &str,
+        pid: i32,
+    ) -> (u16, &'static str, Vec<(&'static str, String)>, Vec<u8>) {
+        let json_ok = |v: Value| (200, "application/json", vec![], v.to_string().into_bytes());
+        let api = match (req.method.as_str(), req.path.as_str()) {
+            ("GET" | "HEAD", "/") => {
+                return (200, "text/plain", vec![], b"Ollama is running".to_vec());
+            }
+            ("GET", "/api/version") => return json_ok(json!({ "version": VERSION })),
+            ("GET", "/api/tags") => {
+                let models: Vec<Value> = self
+                    .visible_models(agent)
+                    .into_iter()
+                    .map(|m| json!({ "name": m, "model": m, "details": {} }))
+                    .collect();
+                return json_ok(json!({ "models": models }));
+            }
+            ("GET", "/v1/models") => {
+                let data: Vec<Value> = self
+                    .visible_models(agent)
+                    .into_iter()
+                    .map(|m| json!({ "id": m, "object": "model", "owned_by": "wixzel" }))
+                    .collect();
+                return json_ok(json!({ "object": "list", "data": data }));
+            }
+            ("POST", "/api/show") => {
+                return json_ok(json!({ "modelfile": "", "parameters": "", "details": {} }));
+            }
+            ("POST", "/v1/chat/completions") => Api::OpenAiChat,
+            ("POST", "/v1/completions") => Api::OpenAiCompletion,
+            ("POST", "/api/chat") => Api::OllamaChat,
+            ("POST", "/api/generate") => Api::OllamaGenerate,
+            _ => {
+                return (
+                    404,
+                    "application/json",
+                    vec![],
+                    api::error_body(None, "not_found", "no such endpoint"),
+                );
+            }
+        };
+        let refuse = |r: Refusal| {
+            (
+                r.status,
+                "application/json",
+                vec![],
+                api::error_body(Some(api), r.kind, &r.message),
+            )
+        };
+        let mut call = match Call::parse(api, &req.body) {
+            Ok(c) => c,
+            Err(e) => return refuse(Refusal::new(400, "bad_request", e)),
+        };
+        match self.complete(&mut call, agent, task, pid) {
+            Ok((model, reply, routed)) => {
+                let (ct, body) = api::reply(&call, &model, &reply);
+                let mut headers = vec![];
+                if routed {
+                    headers.push(("x-wixzel-routed", "local".to_owned()));
+                }
+                (200, ct, headers, body)
+            }
+            Err(r) => {
+                if let Some(u) = lock(&self.usage).get_mut(task) {
+                    u.refused += 1;
+                }
+                self.record(json!({ "event": "model", "agent": agent, "task": task,
+                    "pid": pid, "model": call.model, "decision": "refused",
+                    "reason": r.kind, "message": r.message }));
+                refuse(r)
+            }
+        }
+    }
+
+    fn visible_models(&self, agent: &str) -> Vec<String> {
+        let Some(p) = self.config.agents.get(agent) else {
+            return vec![];
+        };
+        let mut out = Vec::new();
+        if p.local {
+            out.extend(self.config.models.keys().cloned());
+        }
+        if p.route != Route::Local {
+            for b in &p.cloud {
+                if let Some(b) = self.config.backends.get(b) {
+                    out.extend(b.models.iter().cloned());
+                }
+            }
+        }
+        out
+    }
+
+    /// Routes, checks and runs one completion. Returns the model that
+    /// answered, the OpenAI-shaped reply, and whether it was rerouted to the
+    /// local model.
+    fn complete(
+        &self,
+        call: &mut Call,
+        agent: &str,
+        task: &str,
+        pid: i32,
+    ) -> Result<(String, Value, bool), Refusal> {
+        let target = route(&self.config, agent, &call.model)?;
+        let left = lock(&self.usage)
+            .get(task)
+            .map(Usage::check)
+            .unwrap_or(Ok(None))?;
+        if let Some(left) = left {
+            call.cap_tokens(left);
+        }
+        let (backend, model, reply, routed) = match target {
+            Target::Local(name) => {
+                let reply = self.local(&name, call)?;
+                ("local".to_owned(), name, reply, false)
+            }
+            Target::Cloud(backend, model) => {
+                let b = &self.config.backends[&backend];
+                let body = call.body_for(&model);
+                let known: Vec<&str> = self.keys.values().map(String::as_str).collect();
+                let found = scan::scan(&body, &known);
+                if !found.is_empty() {
+                    return Err(Refusal::new(
+                        403,
+                        "secret_blocked",
+                        format!(
+                            "Blocked by Wixzel OS: this request to {backend} contains {}. \
+                             Nothing was sent. Remove it, or use a local model.",
+                            found.join(", ")
+                        ),
+                    ));
+                }
+                match cloud::complete(
+                    b,
+                    self.keys.get(&backend).map(String::as_str),
+                    call.chat,
+                    &body,
+                ) {
+                    Ok(reply) => (backend, model, reply, false),
+                    Err(cloud::Failure::Unreachable(why)) => {
+                        // Offline → local, when the agent may use it.
+                        let fallback = self
+                            .config
+                            .default
+                            .clone()
+                            .filter(|_| self.config.agents.get(agent).is_some_and(|p| p.local));
+                        let Some(name) = fallback else {
+                            return Err(Refusal::new(
+                                502,
+                                "backend_unreachable",
+                                format!("{backend} can't be reached: {why}"),
+                            ));
+                        };
+                        let reply = self.local(&name, call)?;
+                        ("local".to_owned(), name, reply, true)
+                    }
+                    Err(cloud::Failure::Refused(status, why)) => {
+                        return Err(Refusal::new(
+                            if status == 429 { 429 } else { 502 },
+                            "backend_error",
+                            format!("{backend} answered {status}: {why}"),
+                        ));
+                    }
+                }
+            }
+        };
+        let (prompt, completion) = api::usage(&reply);
+        let spend = if backend == "local" {
+            0
+        } else {
+            let b = &self.config.backends[&backend];
+            (prompt as f64 * b.usd_per_mtok_in + completion as f64 * b.usd_per_mtok_out).round()
+                as u64
+        };
+        if let Some(u) = lock(&self.usage).get_mut(task) {
+            u.requests += 1;
+            u.prompt_tokens += prompt;
+            u.completion_tokens += completion;
+            u.spend_microusd += spend;
+        }
+        self.record(
+            json!({ "event": "model", "agent": agent, "task": task, "pid": pid,
+            "backend": backend, "model": model, "prompt_tokens": prompt,
+            "completion_tokens": completion, "spend_microusd": spend,
+            "decision": "allowed", "routed_local": routed }),
+        );
+        Ok((model, reply, routed))
+    }
+
+    fn local(&self, name: &str, call: &Call) -> Result<Value, Refusal> {
+        let model = self.config.models.get(name).ok_or_else(|| {
+            Refusal::new(404, "model_not_found", format!("model {name} not found"))
+        })?;
+        let socket = {
+            let mut e = lock(&self.engine);
+            if let Some((loaded, _)) = e.loaded()
+                && loaded != name
+                && e.in_flight > 0
+            {
+                return Err(Refusal::new(
+                    503,
+                    "engine_busy",
+                    format!("the local engine is busy with {loaded}; try again shortly"),
+                ));
+            }
+            e.ensure(name, model)
+                .map_err(|m| Refusal::new(503, "model_unavailable", m))?;
+            e.in_flight += 1;
+            e.socket()
+        };
+        let path = if call.chat {
+            "/v1/chat/completions"
+        } else {
+            "/v1/completions"
+        };
+        let body = call.body_for(name).to_string();
+        let result = UnixStream::connect(&socket)
+            .and_then(|s| http::call(s, "POST", path, Some(body.as_bytes())));
+        {
+            let mut e = lock(&self.engine);
+            e.in_flight -= 1;
+            e.last_used = std::time::Instant::now();
+        }
+        let r = result.map_err(|e| Refusal::new(502, "engine_error", e.to_string()))?;
+        let v: Value = serde_json::from_slice(&r.body)
+            .map_err(|_| Refusal::new(502, "engine_error", "the engine's reply isn't JSON"))?;
+        if r.status != 200 {
+            let msg = v["error"]["message"]
+                .as_str()
+                .unwrap_or("the engine failed");
+            return Err(Refusal::new(502, "engine_error", msg));
+        }
+        Ok(v)
+    }
+}
+
+// --- the command line -------------------------------------------------------
+
+const USAGE: &str = "usage: wx-model serve [--config FILE] [--socket PATH]\n       \
+wx-model status|unload [--socket PATH]\n       wx-model usage [TASK] [--socket PATH]";
+
+pub fn cli_main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match cli(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("wx-model: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cli(args: &[String]) -> Result<(), String> {
+    let mut socket = default_socket();
+    let mut config_path = None;
+    let mut positional = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--socket" => socket = it.next().ok_or(USAGE)?.into(),
+            "--config" => config_path = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
+            a if a.starts_with('-') => return Err(USAGE.into()),
+            a => positional.push(a.to_owned()),
+        }
+    }
+    let ask = |method: &str, params: Value| -> Result<(), String> {
+        let mut c = capd::client::Client::connect(&socket).map_err(|e| {
+            format!(
+                "the model service isn't running at {}: {e}",
+                socket.display()
+            )
+        })?;
+        let v = c.request(method, params, &[]).map_err(|e| e.to_string())?;
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        Ok(())
+    };
+    match positional
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["serve"] => serve(config_path, &socket),
+        ["status"] => ask("model.status", json!({})),
+        ["unload"] => ask("model.unload", json!({})),
+        ["usage"] => ask("model.usage", json!({})),
+        ["usage", task] => ask("model.usage", json!({ "task": task })),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn serve(config_path: Option<PathBuf>, socket: &Path) -> Result<(), String> {
+    let path = config_path.clone().or_else(|| {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/wixzel/models.json"))
+    });
+    let config = match path {
+        Some(p) if p.is_file() => Config::load(&p)?,
+        Some(p) if config_path.is_some() => return Err(format!("{} doesn't exist", p.display())),
+        _ => {
+            eprintln!("wx-model: no models.json; every agent is refused until one exists");
+            Config::parse("{}")?
+        }
+    };
+    let state = socket.parent().ok_or("the socket needs a folder")?;
+    std::fs::create_dir_all(state).map_err(|e| format!("{}: {e}", state.display()))?;
+    let _ = std::fs::remove_file(socket);
+    let listener =
+        wx_ipc::listen(socket).map_err(|e| format!("can't listen on {}: {e}", socket.display()))?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| e.to_string())?;
+    let service = Service::new(config, state).map_err(|e| e.to_string())?;
+    eprintln!("wx-model: listening on {}", socket.display());
+    service.serve(listener);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> Config {
+        Config::parse(
+            r#"{ "default": "tiny",
+            "models": { "tiny": { "file": "/m", "sha256": "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d" } },
+            "backends": { "anthropic": { "kind": "anthropic", "url": "https://a", "models": ["claude-x"] },
+                          "openai": { "kind": "openai", "url": "https://o", "models": ["gpt-x"] } },
+            "agents": { "claude": { "local": true, "cloud": ["anthropic"] },
+                        "cloudy": { "cloud": ["anthropic"] },
+                        "homebody": { "local": true, "cloud": ["anthropic"], "route": "local" } } }"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn routes_by_each_agents_policy() {
+        let c = config();
+        let local = || Ok(Target::Local("tiny".into()));
+        assert_eq!(route(&c, "claude", "default"), local());
+        assert_eq!(route(&c, "claude", "tiny:latest"), local());
+        assert_eq!(
+            route(&c, "claude", "claude-x"),
+            Ok(Target::Cloud("anthropic".into(), "claude-x".into()))
+        );
+        let kind = |a, m| route(&c, a, m).unwrap_err().kind;
+        assert_eq!(kind("claude", "gpt-x"), "no_model_access");
+        assert_eq!(kind("claude", "nope"), "model_not_found");
+        assert_eq!(kind("stranger", "tiny"), "no_model_access");
+        assert_eq!(kind("cloudy", "tiny"), "no_model_access");
+        assert_eq!(kind("homebody", "claude-x"), "local_only");
+    }
+
+    #[test]
+    fn limits_refuse_once_reached() {
+        let mut u = Usage {
+            limit_tokens: Some(100),
+            limit_spend_microusd: Some(usd_to_micro(0.5)),
+            ..Usage::default()
+        };
+        assert_eq!(u.check(), Ok(Some(100)));
+        u.prompt_tokens = 60;
+        assert_eq!(u.check(), Ok(Some(40)));
+        u.completion_tokens = 40;
+        assert_eq!(u.check().unwrap_err().kind, "token_limit");
+        u.limit_tokens = None;
+        u.spend_microusd = 500_000;
+        assert_eq!(u.check().unwrap_err().kind, "spend_limit");
+    }
+
+    #[test]
+    fn task_names_stay_out_of_paths() {
+        assert!(valid_task("0123456789abcdef"));
+        for bad in ["", "../x", "a/b", ".", &"x".repeat(65)] {
+            assert!(!valid_task(bad), "{bad}");
+        }
+    }
+}
