@@ -328,14 +328,13 @@ export component ContextMenuPreview inherits Window {
             alignment: start;
             Label { text: "Trip plan"; spec: Type.heading-md; }
             HorizontalLayout {
-                spacing: 0;
                 alignment: start;
                 Label { text: "We leave on the 12th. "; spec: Type.body-md; }
                 if root.scene == 3: Rectangle {
                     background: Theme.info-subtle;
                     border-radius: 3px;
                     sel := Label { text: "The train to the coast takes about four hours, so book seats early"; spec: Type.body-md; }
-                    width: sel.preferred-width;
+                    min-width: sel.preferred-width + 4px;
                 }
                 if root.scene != 3: Label { text: "The train to the coast takes about four hours, so book seats early"; spec: Type.body-md; }
                 Label { text: "."; spec: Type.body-md; }
@@ -383,7 +382,7 @@ export component ContextMenuPreview inherits Window {
 
     // Where each scene's menu first appears (as if just right-clicked).
     property <length> ax: scene == 1 ? 560px : scene == 2 ? 112px : scene == 3 ? 620px : scene == 4 ? root.width - 150px : 360px;
-    property <length> ay: scene == 1 ? 180px : scene == 2 ? 88px : scene == 3 ? 172px : scene == 4 ? root.height - 24px : 78px;
+    property <length> ay: scene == 1 ? 180px : scene == 2 ? 88px : scene == 3 ? 194px : scene == 4 ? root.height - 24px : 78px;
 
     menu := ContextMenu {
 
