@@ -1,0 +1,6 @@
+# The root (also named in cmdline.txt). x-systemd.growfs grows its file
+# system to the partition, which systemd-repart grows to the end of the
+# card on first boot (the GPT grow flag alone isn't read when root= is
+# given; found on the Pi).
+PARTUUID=6a1d4b2e-9c3f-4e8a-b5d7-2f0c1e9a7b34  /               ext4  defaults,x-systemd.growfs  0 1
+PARTLABEL=boot  /boot/firmware  vfat  umask=0077,noatime,nofail  0 2

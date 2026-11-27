@@ -1,0 +1,2 @@
+# capd for every user session (ADR-0011).
+enable wixzel-capd.service

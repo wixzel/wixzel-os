@@ -22,16 +22,67 @@ pub fn models() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// The names set (dev/voice-names-set.sh), from $WX_VOICE_NAMES or
-/// local/voice-names in the repository.
+/// The names set (docs/milestones/m3-voice.md#test-data): the recordings in
+/// tests/data/names, checked against its SHA256SUMS, or $WX_VOICE_NAMES (not
+/// checked). Speech synthesis gives slightly different audio on every run, so
+/// the set is generated once and stored; every machine tests the same audio.
 pub fn names_set() -> Option<PathBuf> {
-    let dir = std::env::var_os("WX_VOICE_NAMES").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/voice-names"),
-        PathBuf::from,
-    );
-    let ok = dir.join("n01.wav").is_file() && dir.join("commands/cmd-send.wav").is_file();
-    required(ok, "the names set is missing: run dev/voice-names-set.sh")?;
+    if let Some(dir) = std::env::var_os("WX_VOICE_NAMES") {
+        return Some(PathBuf::from(dir));
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/names");
+    check_hashes(&dir);
     Some(dir)
+}
+
+/// Panics unless every file listed in DIR/SHA256SUMS has its listed hash,
+/// and every file in DIR is listed (dotfiles such as .DS_Store aside).
+pub fn check_hashes(dir: &Path) {
+    use sha2::{Digest, Sha256};
+    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    let mut listed = Vec::new();
+    for line in sums.lines() {
+        let (want, name) = line.split_once("  ").unwrap();
+        let got = Sha256::digest(std::fs::read(dir.join(name)).unwrap());
+        let got: String = got.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(got, want, "{name} differs from its SHA256SUMS entry");
+        listed.push(name.to_owned());
+    }
+    let mut found = Vec::new();
+    for entry in walk(dir) {
+        let name = entry
+            .strip_prefix(dir)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        if name != "SHA256SUMS" {
+            found.push(name);
+        }
+    }
+    listed.sort();
+    found.sort();
+    assert_eq!(
+        found,
+        listed,
+        "files in {} not in SHA256SUMS",
+        dir.display()
+    );
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().unwrap().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }
 
 fn required(ok: bool, why: &str) -> Option<()> {

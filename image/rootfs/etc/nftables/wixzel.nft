@@ -1,0 +1,23 @@
+# Wixzel OS firewall (architecture §4.18): static rules, no firewalld.
+# Nothing listens for the network by default; replies to our own
+# connections come back in. Agents' egress is filtered per sandbox
+# (crates/sandbox), not here.
+flush ruleset
+
+table inet wixzel {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state established,related accept
+    ct state invalid drop
+    iif lo accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    # DHCPv6 replies to the client.
+    ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+  }
+}

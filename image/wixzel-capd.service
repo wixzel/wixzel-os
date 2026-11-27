@@ -1,0 +1,13 @@
+# capd runs as the user (ADR-0011), one per session. It starts with the
+# default-deny policy until the user grants something (Settings, first boot).
+[Unit]
+Description=Wixzel capability broker (capd)
+
+[Service]
+ExecStartPre=/bin/sh -c 'test -f "%E/wixzel/policy.json" || install -Dm600 /usr/share/wixzel/policy.json "%E/wixzel/policy.json"'
+ExecStart=/usr/bin/capd --manifests /usr/share/wixzel/manifests --policy %E/wixzel/policy.json --state %S/wixzel
+StateDirectory=wixzel
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
