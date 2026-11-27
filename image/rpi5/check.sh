@@ -84,6 +84,12 @@ else
   ok "no password baked in (every account locked)"
 fi
 ls "$r"/root/.ssh/authorized_keys "$r"/home/*/.ssh/authorized_keys >/dev/null 2>&1 && no "an SSH key is baked in" || ok "no SSH key baked in"
+# Raspberry Pi's kernel reads only uncompressed firmware.
+n=$(find "$r/usr/lib/firmware" -name '*.xz' | wc -l)
+[ "$n" = 0 ] && ok "firmware is uncompressed" || no "$n compressed firmware files (the Pi's kernel can't read them)"
+for f in cypress/cyfmac43455-sdio.bin brcm/brcmfmac43455-sdio.bin brcm/brcmfmac43455-sdio.clm_blob brcm/brcmfmac43455-sdio.raspberrypi,5-model-b.txt; do
+  [ -e "$r/usr/lib/firmware/$f" ] && ok "Wi-Fi firmware $f" || no "Wi-Fi firmware $f is missing"
+done
 for c in clear reset awk which tar nano less sudo; do
   [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
 done

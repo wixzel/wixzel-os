@@ -26,3 +26,18 @@ usermod -p '!*' root
 # pam_systemd, which gives user sessions their runtime folder and capd).
 [ -e /etc/authselect/system-auth ] || authselect select local --force
 grep -q pam_systemd /etc/pam.d/system-auth /etc/authselect/system-auth
+# Firmware: Raspberry Pi's kernel can't read compressed firmware
+# (CONFIG_FW_LOADER_COMPRESS is off) and Fedora ships it xz-compressed,
+# so the Wi-Fi had none (found on the Pi 5). Unpack it, links included.
+cd /usr/lib/firmware
+find . -type f -name '*.xz' -exec xz -d {} +
+find . -type l -name '*.xz' | while IFS= read -r l; do
+  t=$(readlink "$l")
+  ln -sf "${t%.xz}" "${l%.xz}"
+  rm -f "$l"
+done
+# The Pi 5's Wi-Fi (CYW43455, as on the Pi 4) has no board file of its
+# own in Fedora's firmware; use the Pi 4's.
+b=brcm/brcmfmac43455-sdio.raspberrypi
+[ -e "$b,5-model-b.txt" ] || ln -s "${b#brcm/},4-model-b.txt" "$b,5-model-b.txt"
+cd /
