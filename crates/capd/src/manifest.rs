@@ -1,0 +1,419 @@
+//! Capability manifests (v0, architecture §4.2) and the provider registry.
+//!
+//! A manifest is refused, with a reason, when anything about it is unclear or
+//! weaker than it claims. Accepted providers are pinned by SHA-256 and copied
+//! into `capd`'s own store, so the file that runs is the file that was checked.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::schema;
+
+/// How much a capability can affect, from least to most sensitive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectClass {
+    Read,
+    LocalWrite,
+    External,
+    Consequential,
+    HardwareActuation,
+    Kernel,
+    Firmware,
+}
+
+/// The highest effect class v0 can run. Higher ones need approvals.
+pub const MAX_V0_CLASS: EffectClass = EffectClass::LocalWrite;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceKind {
+    File,
+    Directory,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Resource {
+    pub kind: ResourceKind,
+    pub access: Access,
+    /// JSON pointer to the input property this resource comes from.
+    pub from_input: String,
+    /// For directories: named location → path under the caller's home (`~/…`).
+    #[serde(default)]
+    pub locations: BTreeMap<String, String>,
+}
+
+impl Resource {
+    fn effect_class(&self) -> EffectClass {
+        match self.access {
+            Access::Read => EffectClass::Read,
+            Access::Write => EffectClass::LocalWrite,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderRef {
+    pub exec: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    pub timeout_ms: u64,
+    pub memory_mb: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub description: String,
+    pub provider: ProviderRef,
+    pub input_schema: Value,
+    pub output_schema: Value,
+    #[serde(default)]
+    pub resources: Vec<Resource>,
+    pub effect_class: EffectClass,
+    pub confirmation: String,
+    pub limits: Limits,
+}
+
+/// A manifest that passed every check, with its provider in the store.
+#[derive(Debug)]
+pub struct Capability {
+    pub manifest: Manifest,
+    pub exec: PathBuf,
+}
+
+/// The loaded capabilities, and the manifests that were refused.
+#[derive(Debug, Default)]
+pub struct Registry {
+    pub capabilities: BTreeMap<String, Capability>,
+    pub refused: Vec<String>,
+}
+
+impl Registry {
+    /// Loads every `*.json` manifest in `dir`, pinning providers into `store`.
+    pub fn load(dir: &Path, store: &Path) -> Result<Registry, String> {
+        fs::create_dir_all(store).map_err(|e| format!("{}: {e}", store.display()))?;
+        fs::set_permissions(store, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("{}: {e}", store.display()))?;
+        let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        paths.sort();
+
+        let mut registry = Registry::default();
+        for path in paths {
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            match load_one(&path, store) {
+                Ok(cap) if registry.capabilities.contains_key(&cap.manifest.id) => {
+                    registry
+                        .refused
+                        .push(format!("{name}: duplicate id {}", cap.manifest.id));
+                }
+                Ok(cap) => {
+                    registry.capabilities.insert(cap.manifest.id.clone(), cap);
+                }
+                Err(reason) => registry.refused.push(format!("{name}: {reason}")),
+            }
+        }
+        Ok(registry)
+    }
+}
+
+fn load_one(path: &Path, store: &Path) -> Result<Capability, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let manifest: Manifest = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    check(&manifest)?;
+
+    let exec = Path::new(&manifest.provider.exec);
+    let exec = if exec.is_absolute() {
+        exec.to_path_buf()
+    } else {
+        path.parent().unwrap_or(Path::new(".")).join(exec)
+    };
+    let bytes = fs::read(&exec).map_err(|e| format!("provider {}: {e}", exec.display()))?;
+    let actual = crate::sha256_hex(&bytes);
+    if actual != manifest.provider.sha256 {
+        return Err(format!(
+            "provider {} doesn't match its pinned hash (expected {}, found {actual})",
+            exec.display(),
+            manifest.provider.sha256
+        ));
+    }
+
+    // Write the checked bytes into the store under their hash, and run that copy.
+    let pinned = store.join(&actual);
+    let tmp = store.join(format!("{actual}.tmp"));
+    fs::write(&tmp, &bytes).map_err(|e| format!("store: {e}"))?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o500))
+        .map_err(|e| format!("store: {e}"))?;
+    fs::rename(&tmp, &pinned).map_err(|e| format!("store: {e}"))?;
+
+    Ok(Capability {
+        manifest,
+        exec: pinned,
+    })
+}
+
+/// Every rule a manifest must meet before it's loaded.
+pub fn check(m: &Manifest) -> Result<(), String> {
+    let id_ok = !m.id.is_empty()
+        && m.id.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        });
+    if !id_ok {
+        return Err(format!("invalid id `{}`", m.id));
+    }
+    let sha_ok = m.provider.sha256.len() == 64
+        && m.provider
+            .sha256
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+    if !sha_ok {
+        return Err("provider.sha256 must be 64 lowercase hex characters".into());
+    }
+    if Path::new(&m.provider.exec)
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err("provider.exec may not contain `..`".into());
+    }
+
+    schema::check(&m.input_schema).map_err(|e| format!("input_schema: {e}"))?;
+    schema::check(&m.output_schema).map_err(|e| format!("output_schema: {e}"))?;
+    if m.input_schema["type"] != "object" {
+        return Err("input_schema must describe an object".into());
+    }
+
+    let mut derived = EffectClass::Read;
+    let mut used = Vec::new();
+    for r in &m.resources {
+        check_resource(r, &m.input_schema)?;
+        if used.contains(&r.from_input) {
+            return Err(format!("resource {} is declared twice", r.from_input));
+        }
+        used.push(r.from_input.clone());
+        derived = derived.max(r.effect_class());
+    }
+    // Every handle in the input must be backed by a declared resource.
+    if let Some(props) = m.input_schema.get("properties").and_then(Value::as_object) {
+        for (name, prop) in props {
+            if prop.get("x-handle").is_some() && !used.contains(&format!("/{name}")) {
+                return Err(format!("handle /{name} has no matching resource"));
+            }
+        }
+    }
+
+    if m.effect_class < derived {
+        return Err(format!(
+            "declares effect class {} but its resources need {}",
+            class_name(m.effect_class),
+            class_name(derived)
+        ));
+    }
+    if m.effect_class > MAX_V0_CLASS {
+        return Err(format!(
+            "effect class {} needs approvals, which v0 doesn't have",
+            class_name(m.effect_class)
+        ));
+    }
+    if m.confirmation != "never" {
+        return Err("v0 supports only `confirmation: never`".into());
+    }
+    if !(1..=30_000).contains(&m.limits.timeout_ms) {
+        return Err("limits.timeout_ms must be 1–30000".into());
+    }
+    if !(1..=1024).contains(&m.limits.memory_mb) {
+        return Err("limits.memory_mb must be 1–1024".into());
+    }
+    Ok(())
+}
+
+fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
+    let name = r
+        .from_input
+        .strip_prefix('/')
+        .filter(|n| !n.is_empty() && !n.contains('/'))
+        .ok_or_else(|| {
+            format!(
+                "resource {}: from_input must be a top-level /name",
+                r.from_input
+            )
+        })?;
+    let prop = input_schema
+        .get("properties")
+        .and_then(|p| p.get(name))
+        .ok_or_else(|| format!("resource {}: no such input property", r.from_input))?;
+    let required = input_schema
+        .get("required")
+        .and_then(Value::as_array)
+        .is_some_and(|req| req.iter().any(|v| v == name));
+    if !required {
+        return Err(format!(
+            "resource {}: the input property must be required",
+            r.from_input
+        ));
+    }
+
+    match r.kind {
+        ResourceKind::File => {
+            if r.access != Access::Read {
+                return Err(format!("resource {}: v0 files are read-only", r.from_input));
+            }
+            if prop.get("x-handle").and_then(Value::as_str) != Some("file:read") {
+                return Err(format!(
+                    "resource {}: the input must be an x-handle of kind file:read",
+                    r.from_input
+                ));
+            }
+            if !r.locations.is_empty() {
+                return Err(format!(
+                    "resource {}: files don't take locations",
+                    r.from_input
+                ));
+            }
+        }
+        ResourceKind::Directory => {
+            if r.locations.is_empty() {
+                return Err(format!(
+                    "resource {}: directories need named locations",
+                    r.from_input
+                ));
+            }
+            let mut names: Vec<&str> = r.locations.keys().map(String::as_str).collect();
+            let mut listed: Vec<&str> = prop
+                .get("enum")
+                .and_then(Value::as_array)
+                .map(|e| e.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            names.sort_unstable();
+            listed.sort_unstable();
+            if prop["type"] != "string" || names != listed {
+                return Err(format!(
+                    "resource {}: the input must be a string enum of exactly the location names",
+                    r.from_input
+                ));
+            }
+            for (loc, path) in &r.locations {
+                let rest = path.strip_prefix("~/").unwrap_or("");
+                let clean = !rest.is_empty() && rest.split('/').all(schema::is_filename);
+                if !clean {
+                    return Err(format!("location {loc}: must be a plain path under ~/"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn class_name(class: EffectClass) -> &'static str {
+    match class {
+        EffectClass::Read => "read",
+        EffectClass::LocalWrite => "local_write",
+        EffectClass::External => "external",
+        EffectClass::Consequential => "consequential",
+        EffectClass::HardwareActuation => "hardware_actuation",
+        EffectClass::Kernel => "kernel",
+        EffectClass::Firmware => "firmware",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn manifest(v: Value) -> Result<Manifest, String> {
+        let m: Manifest = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        check(&m)?;
+        Ok(m)
+    }
+
+    fn create_dir(class: &str) -> Value {
+        json!({
+            "id": "fs.create_directory", "version": "0.1.0",
+            "name": "Create a folder", "description": "d",
+            "provider": { "exec": "p", "sha256": "0".repeat(64) },
+            "input_schema": { "type": "object",
+                "properties": {
+                    "location": { "type": "string", "enum": ["desktop"] },
+                    "name": { "type": "string", "x-filename": true } },
+                "required": ["location", "name"] },
+            "output_schema": { "type": "object" },
+            "resources": [ { "kind": "directory", "access": "write", "from_input": "/location",
+                             "locations": { "desktop": "~/Desktop" } } ],
+            "effect_class": class, "confirmation": "never",
+            "limits": { "timeout_ms": 2000, "memory_mb": 64 }
+        })
+    }
+
+    #[test]
+    fn accepts_a_correct_manifest() {
+        manifest(create_dir("local_write")).unwrap();
+    }
+
+    #[test]
+    fn refuses_understated_effect_class() {
+        let err = manifest(create_dir("read")).unwrap_err();
+        assert!(err.contains("need local_write"), "{err}");
+    }
+
+    #[test]
+    fn refuses_classes_that_need_approval() {
+        let err = manifest(create_dir("consequential")).unwrap_err();
+        assert!(err.contains("approvals"), "{err}");
+    }
+
+    #[test]
+    fn refuses_unknown_fields() {
+        let mut v = create_dir("local_write");
+        v["network"] = json!(true);
+        assert!(manifest(v).is_err());
+    }
+
+    #[test]
+    fn refuses_locations_outside_home() {
+        for bad in ["/etc", "~/../../etc", "~/", "Desktop"] {
+            let mut v = create_dir("local_write");
+            v["resources"][0]["locations"]["desktop"] = json!(bad);
+            assert!(manifest(v).is_err(), "{bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn refuses_handles_without_resources() {
+        let mut v = create_dir("local_write");
+        v["input_schema"]["properties"]["secret"] = json!({ "x-handle": "file:read" });
+        let err = manifest(v).unwrap_err();
+        assert!(err.contains("no matching resource"), "{err}");
+    }
+}

@@ -697,6 +697,7 @@ The voice engine doesn't depend on the shell, so it starts in M1.
 9. Wake word: whether to support it at all, and how to make the always-on mic acceptable.
 10. Approval-fatigue budget: how to keep it to at most one approval per typical task.
 11. Default browser shipped in the image: decided by the Pi 5 benchmark (§4.18).
+12. How `capd`, running as its own system user, opens folders in a user's home (a per-user helper, systemd credentials or `CAP_DAC_READ_SEARCH`). M1's v0 runs as the logged-in user ([m1-capd.md](milestones/m1-capd.md)).
 
 ## 8. Deferred
 

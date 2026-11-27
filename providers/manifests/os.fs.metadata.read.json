@@ -1,0 +1,27 @@
+{
+  "id": "os.fs.metadata.read",
+  "version": "0.1.0",
+  "name": "Read file metadata",
+  "description": "The kind (file, directory, symlink), size in bytes and modification time of one file. The caller passes an open handle, never a path.",
+  "provider": { "exec": "fs-metadata", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "file": { "x-handle": "file:read", "description": "The file, as an open handle." }
+    },
+    "required": ["file"]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "kind": { "type": "string", "enum": ["file", "directory", "symlink", "other"] },
+      "size": { "type": "integer", "minimum": 0 },
+      "modified_unix": { "type": "integer" }
+    },
+    "required": ["kind", "size", "modified_unix"]
+  },
+  "resources": [ { "kind": "file", "access": "read", "from_input": "/file" } ],
+  "effect_class": "read",
+  "confirmation": "never",
+  "limits": { "timeout_ms": 2000, "memory_mb": 32 }
+}

@@ -1,0 +1,123 @@
+# M1 · `capd` v0: design notes
+
+> **Status:** written 2026-11-27, before the code. It covers how M1's `capd` v0 implements architecture §4.2 and ADR-0007, and lists what v0 deliberately leaves out. Parent spec: [m1.md](m1.md).
+
+## Measured (2026-11-27, Lima VM on an M2 Mac, release build)
+
+| | p50 | p99 | Budget |
+|---|---|---|---|
+| Round trip (`capd.hello`) | 48 µs | 458 µs | |
+| Refused call: validated, decided and audited | 201 µs | 734 µs | ≤ 1 ms broker overhead |
+| Full call, including a fresh sandboxed provider | ~5 ms average | | not budgeted yet |
+
+Binaries: `capd` 727 KB, `wxctl` 465 KB. Tests: 56, including 18 attacks, all passing. Not yet measured on the Pi 5.
+
+## Pieces
+
+| Crate | What it is |
+|---|---|
+| `crates/wx-ipc` | Message transport shared by everything: one JSON message per `SOCK_SEQPACKET` packet, handles passed alongside with `SCM_RIGHTS` |
+| `crates/capd` | The broker: registry, schema validation, policy, sandboxed execution, audit log. Also the client library |
+| `crates/wxctl` | Command-line client: list, call, audit, verify, bench |
+| `providers/` | Providers for the first two capabilities, their manifest templates, and the provider helper library |
+| `attack-suite/` | Tests that try to break the broker's guardrails, and the `probe` provider they use |
+
+All of it is Rust without `unsafe`, using `rustix` for the system calls. The only other dependencies are `serde`, `serde_json` and `sha2`. There's no async runtime: one thread per connection, which keeps the broker small and fast enough for the Pi 5.
+
+## Transport
+
+- A Unix socket of type `SOCK_SEQPACKET`, so each packet is exactly one JSON-RPC 2.0 message and handles arrive with the message they belong to. The limits are 64 KiB and 8 handles per message.
+- Default path: `$XDG_RUNTIME_DIR/wixzel/capd.sock`, mode `0600`. The system service moves to `/run/wixzel/` later.
+- **Caller identity** comes from `SO_PEERCRED` (pid, uid) and the pid's cgroup:
+  - `/wx.slice/wx-agents.slice/wx-agent-<agent>-<task>.scope` → subject `agent/<agent>`, task `<task>`. Only the system manager can create units there, so a process can't name itself an agent.
+  - Anything else under the agents slice → `unidentified`, which matches no grant.
+  - Everything else → `uid/<uid>`: the user's own unsandboxed processes.
+
+## Methods
+
+| Method | Params | Result |
+|---|---|---|
+| `capd.hello` | — | broker version, caller's subject and task |
+| `capabilities.list` | — | only the capabilities the caller holds a grant for |
+| `capabilities.call` | `capability`, `input` (+ handles) | `output` and `provenance` |
+| `audit.tail` | `limit` | recent audit entries; only for the broker's own uid |
+| `audit.verify` | — | whether the hash chain is intact |
+
+A capability that doesn't exist and one the caller has no grant for give the **same** error (`-32001 not permitted`), so calls can't be used to discover what's installed. Once the caller may see a capability, refusals say why ("`/location` must be one of desktop, documents"), so agents ask for access instead of flailing.
+
+## Manifests and pinning
+
+Manifest v0 is the format in architecture §4.2. `capd` refuses a manifest, logs why, and keeps loading the others, when:
+
+- it has an unknown field or a schema keyword outside the supported subset (below),
+- its declared `effect_class` is lower than the one derived from its `resources`,
+- its effect class is above `local_write` (approvals arrive with the approval panel, so v0 can't run anything consequential),
+- `confirmation` isn't `never`, or
+- the provider's SHA-256 doesn't match the pin.
+
+A verified provider is copied into `capd`'s own store (`<state>/providers/<sha256>`), and that copy is what runs. Swapping the original file afterwards changes nothing.
+
+**Schema subset:** `type`, `properties`, `required`, `items`, `enum`, `minLength`, `maxLength`, `minimum`, `maximum`, `maxItems`, `additionalProperties: false`, `title`, `description`, plus two extensions:
+
+- `x-handle: "file:read"`: the value is a handle reference `{"$handle": n}`, not a path.
+- `x-filename: true`: a single file name, with no `/`, NUL, `.` or `..`.
+
+Objects are always closed: unknown properties are rejected.
+
+**Resources (v0):**
+
+| Kind | Access | Where the handle comes from | Derived effect class |
+|---|---|---|---|
+| `file` | `read` | The caller opens the file and passes the descriptor, so `capd` never reads anything the caller couldn't | `read` |
+| `directory` | `read` / `write` | `capd` resolves a named location (`desktop` → `~/Desktop`) in the caller's home and opens it | `read` / `local_write` |
+
+## Execution
+
+Each call runs its provider in a **fresh one-shot bubblewrap sandbox**:
+
+- all namespaces unshared, including the network,
+- `/usr` read-only, private `/tmp`, `/proc` and `/dev`, no home folder,
+- an empty environment, no Linux privileges (`--cap-drop ALL`), `no-new-privileges`,
+- killed if `capd` dies.
+
+The provider's standard input and output are one end of a socketpair. `capd` sends the input and the handles over it, and the provider replies with `{"ok": …}` or `{"error": {"code", "message"}}`. A provider that runs past `limits.timeout_ms` is killed. The output is checked against `output_schema` before the caller sees it.
+
+## Policy (v0: a static file)
+
+```json
+{
+  "version": 0,
+  "grants": [
+    { "subject": "uid/1000", "capability": "os.fs.metadata.read" },
+    { "subject": "agent/claude", "capability": "fs.create_directory", "task": "*",
+      "constraints": { "/location": ["desktop"] }, "expires_unix": 1798675200 }
+  ]
+}
+```
+
+Default deny. A call is allowed when some grant matches the subject, the capability and the task (`*` or exact), hasn't expired, and every constraint (a JSON pointer into the input → allowed values) holds.
+
+## Audit log
+
+- JSON lines in `<state>/audit/audit.jsonl`, mode `0600`, one entry per call, whatever the outcome:
+  - `seq`, `ts`, `pid`, `uid`, `subject`, `task`, `capability`, `input`, `outcome`
+  - `outcome` is `ok`, `denied`, `invalid` or `failed`; a `reason` is added when it isn't `ok`
+- Each entry stores the previous entry's hash (`prev`) and its own: `hash` is the SHA-256 of the entry's JSON without `hash`. A head file (`audit.head`) records the last `seq` and `hash`. That detects:
+  - an edited line,
+  - a deleted line,
+  - a removed tail.
+- `capd` refuses to start on a log that fails verification.
+- This is **tamper-evident against agents**, who can't write the file at all. Anyone with `capd`'s own rights could rewrite both files. Anchoring the head outside the machine is later work.
+- Written without `fsync` per entry, to spare SD cards (§4.14).
+
+## What v0 leaves out, honestly
+
+| Missing | Why it's OK for now | When |
+|---|---|---|
+| A seccomp filter on providers | Namespaces, no privileges and `no-new-privileges` still apply | M2, with the agent sandbox |
+| Memory limits on providers | Providers are ours and short-lived | M2, with cgroups |
+| Agent scopes | Nothing launches agents yet; the identity rule is in place and tested | M2 launcher |
+| `project` location | Needs the task's project from the launcher | M2 |
+| `capd` as its own system user | v0 runs as the logged-in user in the dev VM, which is also why it can open that user's Desktop. How a system-user broker opens user folders is open question 12 in the architecture | Before v0.1 |
+| A race-free peer identity (pidfd) | A pid could in theory be reused between `connect` and reading its cgroup. `SO_PEERPIDFD` closes this | M2 |
+| Provenance labels beyond "from this caller" | No untrusted inputs reach v0 capabilities yet | M3 |

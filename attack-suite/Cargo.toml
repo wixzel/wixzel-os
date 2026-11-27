@@ -1,0 +1,19 @@
+[package]
+name = "attack-suite"
+description = "Adversarial tests for the Wixzel OS guardrails"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wx-providers = { path = "../providers" }
+
+[dev-dependencies]
+capd.workspace = true
+rustix.workspace = true

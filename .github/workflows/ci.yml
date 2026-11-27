@@ -8,9 +8,13 @@ on:
 jobs:
   rust:
     runs-on: ubuntu-latest
-    container: fedora:44
+    # Privileged so bubblewrap can create namespaces: the end-to-end tests and
+    # the attack suite run real providers in real sandboxes.
+    container:
+      image: fedora:44
+      options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install tools
         run: |
           dnf install -y --setopt=install_weak_deps=False gcc git bubblewrap
@@ -20,5 +24,5 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test
+      - name: Test and attack suite
         run: cargo test --workspace
