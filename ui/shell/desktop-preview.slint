@@ -40,18 +40,28 @@ component FakeTerminal inherits Rectangle {
 
 export component DesktopPreview inherits Window {
     in-out property <bool> dark <=> Theme.dark;
-    in property <bool> ask-open: true;
-    in property <bool> voice-open: true;
+    in property <int> windows: 2;   // 0: the empty desktop you land on
+    in property <int> ask: 2;       // -1 closed; 0 suggestions, 1 running, 2 done
+    in property <int> voice: 0;     // -1 hidden; 0 listening, 1 thinking, 2 doing, 3 done
+    property <bool> ask-open: ask >= 0;
     preferred-width: 1600px;
     preferred-height: 900px;
     Wallpaper { }
-    FakeTerminal {
+    if windows == 0: VerticalLayout {
+        y: Desktop.bar-height;
+        height: root.height - Desktop.bar-height;
+        alignment: center;
+        spacing: 10px;
+        Label { text: "Press Super Space and say what you want"; spec: Type.heading-sm; color: Theme.fg-muted; horizontal-alignment: center; }
+        Label { text: "Ask a question, open an app, or say what to do"; spec: Type.body-sm; color: Theme.fg-subtle; horizontal-alignment: center; }
+    }
+    if windows >= 1: FakeTerminal {
         x: Desktop.window-gap-outer;
         y: Desktop.bar-height + Desktop.window-gap-outer - 4px;
-        width: root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
+        width: windows == 1 ? root.width - 2 * Desktop.window-gap-outer : root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
         height: root.height - self.y - Desktop.window-gap-outer;
     }
-    FakeTerminal {
+    if windows >= 2: FakeTerminal {
         x: root.width / 2 + Desktop.window-gap-inner / 2;
         y: Desktop.bar-height + Desktop.window-gap-outer - 4px;
         width: root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
@@ -60,9 +70,31 @@ export component DesktopPreview inherits Window {
     }
     TopBar { x: 0; y: 0; width: root.width; }
     if ask-open: Rectangle {
-        background: Theme.overlay.with-alpha(0.25);
+        background: Theme.dark ? Theme.overlay.with-alpha(0.25) : #12120F14;
     }
-    if ask-open: AskBar {
+    if ask == 0: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "ter";
+        suggestions: [
+            { icon: Icons.terminal-window, title: "Terminal", subtitle: "App", kind: "app" },
+            { icon: Icons.gear, title: "Settings › Terminal font", subtitle: "Setting", kind: "setting" },
+            { icon: Icons.chat-circle, title: "Ask Wixzel: \"ter\"", subtitle: "Answer or do it with AI", kind: "ask" },
+        ];
+    }
+    if ask == 1: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "make a folder called invoices and move my PDFs from Downloads into it";
+        phase: AskPhase.running;
+        answer: "I'll create ~/Documents/invoices and move the 6 PDFs from Downloads.";
+        steps: [
+            { text: "Create ~/Documents/invoices", status: 2 },
+            { text: "Move 6 PDFs from ~/Downloads", status: 1 },
+            { text: "Check nothing was left behind", status: 0 },
+        ];
+    }
+    if ask == 2: AskBar {
         x: (root.width - self.width) / 2;
         y: root.height * 0.18;
         query: "what's using my disk?";
@@ -71,10 +103,11 @@ export component DesktopPreview inherits Window {
         result-title: "51 GB free";
         result-detail: "Nothing needs cleaning up.";
     }
-    if voice-open: VoiceOverlay {
+    if voice >= 0: VoiceOverlay {
         x: (root.width - self.width) / 2;
         y: root.height - self.height - 40px;
-        transcript: "open the terminal and show me disk usage";
-        phase: VoicePhase.listening;
+        transcript: voice == 0 ? "open the terminal and show me disk usage" : "";
+        phase: voice == 0 ? VoicePhase.listening : voice == 1 ? VoicePhase.thinking : voice == 2 ? VoicePhase.doing : VoicePhase.done;
+        status-text: voice == 1 ? "Working out what to do" : voice == 2 ? "Opening Terminal" : voice == 3 ? "Done" : "";
     }
 }
