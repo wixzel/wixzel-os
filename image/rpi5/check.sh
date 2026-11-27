@@ -20,13 +20,17 @@ esp=$(echo "$parts" | grep -c 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B')
 echo "$parts" | grep -qi "B921B045-1DF0-41C3-AF44-4C6F280D3FAE" && ok "an arm64 root partition" || no "no arm64 root partition"
 echo "$parts" | grep -qi "\"uuid\": *\"$uuid\"" && ok "root partition UUID $uuid" || no "root partition UUID isn't $uuid"
 
-# Partition N's start in bytes.
-start() { sfdisk --json "$img" | tr -d ' \n' | sed 's/},{/}\n{/g' | sed -n "${1}p" | sed 's/.*"start":\([0-9]*\).*/\1/' | awk '{print $1*512}'; }
+# Partition N's offset and size in bytes, as mount options.
+part() {
+  sfdisk --json "$img" | tr -d ' \n' | sed 's/},{/}\n{/g' | grep '"node"' | sed -n "${1}p" \
+    | sed 's/.*"start":\([0-9]*\).*"size":\([0-9]*\).*/\1 \2/' \
+    | awk '{ printf "offset=%d,sizelimit=%d", $1 * 512, $2 * 512 }'
+}
 mnt=$(mktemp -d)
 mkdir -p "$mnt/boot" "$mnt/root"
-mount -o ro,loop,offset="$(start 1)" "$img" "$mnt/boot" || no "can't mount the boot partition"
-mount -o ro,loop,offset="$(start 2)" "$img" "$mnt/root" || no "can't mount the root partition"
 trap 'umount "$mnt/boot" "$mnt/root" 2>/dev/null; rm -rf "$mnt"' EXIT
+mount -o "ro,loop,$(part 1)" "$img" "$mnt/boot" || { no "can't mount the boot partition"; exit 1; }
+mount -o "ro,loop,$(part 2)" "$img" "$mnt/root" || { no "can't mount the root partition"; exit 1; }
 
 b=$mnt/boot
 for f in kernel_2712.img bcm2712-rpi-5-b.dtb bcm2712d0-rpi-5-b.dtb config.txt cmdline.txt overlays/vc4-kms-v3d-pi5.dtbo overlays/overlay_map.dtb; do
