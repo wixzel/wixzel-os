@@ -7,6 +7,7 @@
 
 pub mod fs_destroy;
 pub mod git_push;
+pub mod reader;
 
 use std::collections::BTreeMap;
 use std::io;

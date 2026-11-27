@@ -55,7 +55,13 @@ pub struct Config {
     pub confirm_wait: Duration,
     /// The context store's key (ADR-0013), in a protected location.
     pub context_key: PathBuf,
+    /// The model service's control socket, for providers with a `model`
+    /// resource (the quarantined reader).
+    pub models: Option<PathBuf>,
 }
+
+/// Model tasks opened so far, for unique task names.
+static MODEL_TASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Each grant's last use, by (subject, capability), and when that was saved.
 type Usage = (BTreeMap<(String, String), u64>, u64);
@@ -68,6 +74,7 @@ pub struct Broker {
     own_uid: u32,
     tasks_dir: PathBuf,
     ssh_agent: Option<PathBuf>,
+    models: Option<PathBuf>,
     confirm_wait: Duration,
     tasks: Mutex<BTreeMap<String, Task>>,
     net: Net,
@@ -171,6 +178,7 @@ impl Server {
             own_uid: rustix::process::getuid().as_raw(),
             tasks_dir: config.tasks.clone(),
             ssh_agent: config.ssh_agent.clone(),
+            models: config.models.clone(),
             confirm_wait: config.confirm_wait,
             tasks: Mutex::new(BTreeMap::new()),
             net,
@@ -1435,14 +1443,19 @@ impl Broker {
         let mut handles: Vec<Option<OwnedFd>> = handles.into_iter().map(Some).collect();
         for r in &m.resources {
             record.outcome = "invalid";
-            if matches!(r.kind, ResourceKind::System | ResourceKind::SshAgent) {
+            if matches!(
+                r.kind,
+                ResourceKind::System | ResourceKind::SshAgent | ResourceKind::Model
+            ) {
                 continue; // no handle: the sandbox gets them bound in instead
             }
             let value = input
                 .pointer(&r.from_input)
                 .expect("required by the schema");
             let fd = match r.kind {
-                ResourceKind::System | ResourceKind::SshAgent => unreachable!("skipped above"),
+                ResourceKind::System | ResourceKind::SshAgent | ResourceKind::Model => {
+                    unreachable!("skipped above")
+                }
                 ResourceKind::File => {
                     let n = schema::handle_ref(value).expect("checked by the schema");
                     let fd = handles.get_mut(n).and_then(Option::take).ok_or_else(|| {
@@ -1510,9 +1523,22 @@ impl Broker {
                 rpc::Error::new(rpc::PROVIDER_FAILED, e)
             })?),
         };
+        // The model task lasts as long as this connection: until the call's
+        // done.
+        let (_model_task, model) = match m.needs_model() {
+            false => (None, None),
+            true => {
+                let (c, socket) = self.open_model_task().map_err(|e| {
+                    record.outcome = "failed";
+                    rpc::Error::new(rpc::PROVIDER_FAILED, e)
+                })?;
+                (Some(c), Some(socket))
+            }
+        };
         let extras = sandbox::Extras {
             system: m.needs_system(),
             ssh,
+            model,
         };
         let output = match m.protocol {
             Protocol::Mcp => {
@@ -1756,6 +1782,35 @@ impl Broker {
             rustix::io::Errno::NOENT => format!("the folder {shown} doesn't exist"),
             e => format!("can't open {shown}: {e}"),
         })
+    }
+
+    /// Opens a task on the model service for one call of a provider with a
+    /// `model` resource. The task is closed when the returned client is
+    /// dropped.
+    fn open_model_task(&self) -> Result<(crate::client::Client, PathBuf), String> {
+        let control = self
+            .models
+            .as_ref()
+            .ok_or("no model service is set up for capd (capd --models)")?;
+        let mut c = crate::client::Client::connect(control).map_err(|e| {
+            format!(
+                "the model service isn't running at {} ({e})",
+                control.display()
+            )
+        })?;
+        let n = MODEL_TASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let task = format!("reader-{}-{n}", std::process::id());
+        let r = c
+            .request(
+                "model.open",
+                json!({ "agent": "reader", "task": task }),
+                &[],
+            )
+            .map_err(|e| format!("the model service refused: {}", e.message))?;
+        let socket = r["socket"]
+            .as_str()
+            .ok_or("the model service gave no task socket")?;
+        Ok((c, PathBuf::from(socket)))
     }
 
     /// What a provider with an `ssh_agent` resource gets: capd's own SSH

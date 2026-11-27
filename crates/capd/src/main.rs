@@ -1,16 +1,16 @@
-//! `capd --manifests DIR --policy FILE --state DIR [--socket PATH] [--context-key FILE]`
+//! `capd --manifests DIR --policy FILE --state DIR [--socket PATH] [--context-key FILE] [--models PATH]`
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use capd::server::{Config, Homes, Server};
 
-const USAGE: &str =
-    "usage: capd --manifests DIR --policy FILE --state DIR [--socket PATH] [--context-key FILE]";
+const USAGE: &str = "usage: capd --manifests DIR --policy FILE --state DIR [--socket PATH] [--context-key FILE] [--models PATH]";
 
 fn main() -> ExitCode {
     let mut socket = capd::client::default_socket();
     let (mut manifests, mut policy, mut state, mut context_key) = (None, None, None, None);
+    let mut models = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().map(PathBuf::from);
@@ -19,6 +19,7 @@ fn main() -> ExitCode {
             "--policy" => policy = value(),
             "--state" => state = value(),
             "--context-key" => context_key = value(),
+            "--models" => models = value(),
             "--socket" => {
                 let Some(path) = value() else {
                     eprintln!("{USAGE}");
@@ -60,6 +61,8 @@ fn main() -> ExitCode {
         ssh_agent: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         confirm_wait: std::time::Duration::from_secs(10),
         context_key,
+        // The model service's control socket, where `wx-model` puts it.
+        models: models.or_else(default_models),
     };
     let server = match Server::bind(&config) {
         Ok(s) => s,
@@ -81,4 +84,14 @@ fn main() -> ExitCode {
     );
     server.run();
     ExitCode::SUCCESS
+}
+
+/// Where the model service listens by default: `$WX_MODEL_SOCKET`, or
+/// `$XDG_RUNTIME_DIR/wixzel/models.sock` (as `wx-model` does).
+fn default_models() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("WX_MODEL_SOCKET") {
+        return Some(PathBuf::from(path));
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)?;
+    Some(runtime.join("wixzel").join("models.sock"))
 }

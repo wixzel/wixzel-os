@@ -64,6 +64,8 @@ pub struct TestBroker {
 /// What a test broker can be started with.
 pub struct Options {
     pub ssh_agent: Option<PathBuf>,
+    /// The model service's control socket (a stand-in in tests).
+    pub models: Option<PathBuf>,
     pub confirm_wait: std::time::Duration,
     /// Where the state, policy and manifests go, instead of the test's own
     /// folder: for tests that put them where the real system does.
@@ -76,6 +78,7 @@ impl Default for Options {
     fn default() -> Options {
         Options {
             ssh_agent: None,
+            models: None,
             confirm_wait: std::time::Duration::from_secs(10),
             state: None,
             home: None,
@@ -129,6 +132,7 @@ impl TestBroker {
             ssh_agent: options.ssh_agent,
             confirm_wait: options.confirm_wait,
             context_key: root.join("context.key"),
+            models: options.models,
         };
         let server = Server::bind(&config).unwrap_or_else(|e| panic!("capd: {e}"));
         let refused = server.refused().to_vec();

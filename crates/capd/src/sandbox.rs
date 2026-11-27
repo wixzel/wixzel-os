@@ -34,6 +34,8 @@ pub struct Extras {
     /// A read-only `/sys`.
     pub system: bool,
     pub ssh: Option<Ssh>,
+    /// A model task's socket, bound at [`MODEL_SOCKET`]. No network.
+    pub model: Option<PathBuf>,
 }
 
 /// The user's SSH agent and known hosts, and the network, for pushing.
@@ -46,6 +48,8 @@ pub struct Ssh {
 /// Where a provider finds them.
 pub const SSH_AGENT: &str = "/run/wx/ssh-agent.sock";
 pub const KNOWN_HOSTS: &str = "/run/wx/known_hosts";
+/// Where a provider with a `model` resource finds its model task.
+pub const MODEL_SOCKET: &str = "/run/wx/model.sock";
 
 /// What ssh needs from `/etc` to look up the user and resolve names.
 const SSH_ETC: &[&str] = &[
@@ -95,6 +99,13 @@ pub fn bwrap_args(exec: &Path, extras: &Extras) -> Vec<String> {
     args.push("/run/provider".to_owned());
     if extras.system {
         args.extend(["--ro-bind", "/sys", "/sys"].map(str::to_owned));
+    }
+    if let Some(model) = &extras.model {
+        args.extend([
+            "--ro-bind".to_owned(),
+            model.display().to_string(),
+            MODEL_SOCKET.to_owned(),
+        ]);
     }
     if let Some(ssh) = &extras.ssh {
         args.push("--share-net".to_owned());
@@ -349,4 +360,26 @@ fn finish(child: &mut Child, kill_now: bool) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_task_comes_without_the_network() {
+        let extras = Extras {
+            model: Some(PathBuf::from("/state/models/reader-1.sock")),
+            ..Extras::default()
+        };
+        let args = bwrap_args(Path::new("/store/reader-extract"), &extras);
+        assert!(args.iter().any(|a| a == "--unshare-all"));
+        assert!(!args.iter().any(|a| a == "--share-net"));
+        let joined = args.join(" ");
+        assert!(
+            joined.contains("--ro-bind /state/models/reader-1.sock /run/wx/model.sock"),
+            "{joined}"
+        );
+        assert!(!joined.contains("/home"), "{joined}");
+    }
 }

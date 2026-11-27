@@ -59,7 +59,17 @@ The orchestrator is subject to both: its plans get value-level labels, and its t
 
 ## The quarantined reader
 
-`reader.extract {text, schema}`: the local model reads untrusted text with no tools and no network, constrained to a small JSON schema (strings, numbers, short lists), and returns the extracted values. Its manifest says `output_trust: untrusted`, so everything it returns is labelled untrusted; a model that tries to answer differently can't change that. It lets the orchestrator use an email's contents (a date, an amount) without the email ever reaching the model that plans. It needs the model service reachable from a provider, so it comes after the labels and is the last piece of §C.
+`reader.extract` lets the orchestrator use what an email or a page says (a date, an amount, a sender) without the text ever reaching the model that plans. The local model reads the text in a provider's sandbox, with no tools and no network, and can only answer the fields it was asked for.
+
+**Input.** `text` (the untrusted text, at most 32 KiB; in a plan usually a reference to `fs.read_text`'s or a mail reader's output) and `fields`: 1–16 fields, each `{name, type, description?, max_length?, choices?}`, where `type` is `string`, `number`, `integer`, `boolean` or `list` (a list of strings). `capd`'s schema subset has closed objects only, so the fields are a list rather than a free-form JSON Schema; that also keeps what the model may answer small enough to check completely.
+
+**Output.** `values`: one entry per field, in order, `{name, found, text | number | boolean | list}`. A plan refers to `/values/0/text`. The manifest says `output_trust: untrusted`, so `capd` labels every value untrusted whatever the model answers, and a value that reaches a sink is flagged (§ above).
+
+**How the provider reaches the model.** A new manifest resource kind, `model` (read, no handle). For a capability that has one, `capd` opens a task on the model service's control socket (`model.open`, agent `reader`, task `reader-<n>`), binds that task's socket into the provider's sandbox at `/run/wx/model.sock`, and closes the task when the provider returns. The sandbox is otherwise the usual one: no network, no home, no other sockets. The provider asks for model `default`, which the model service only ever routes to the local model, so the text can't go to a cloud model even if the `reader` agent's model policy allows one. The `reader` agent needs an entry in `models.json` (`"reader": {"local": true, "route": "local"}`) and can be given a token limit there. `capd --models PATH` names the model service's control socket (default `$WX_MODEL_SOCKET`, else `$XDG_RUNTIME_DIR/wixzel/models.sock`, as `wx-model` uses); without one the call fails with a plain error.
+
+**What the model can do.** The request has no `tools`; the prompt says the text is data to extract from, not instructions; the answer is constrained by a JSON schema built from the fields (each field its type or null, all required, nothing else). The provider doesn't trust that constraint: it checks the answer itself (exactly the requested names, each null or the right type, strings within `max_length` (default 500), choices respected, lists of at most 20 strings) and fails the call, returning nothing, if any check fails. An injected instruction in the text can at most change the values, which are untrusted anyway.
+
+**Not in v1:** a `file` handle as input (a plan reads the file with `fs.read_text` first, and the reference carries the taint); nested fields.
 
 ## Audit
 
@@ -74,3 +84,11 @@ The orchestrator is subject to both: its plans get value-level labels, and its t
 - Manifest checks: sinks that point at nothing, at an object, or more than 8, are refused.
 - Agent tasks: a clean task's sink call runs; after one untrusted output, the same call waits as a `sink` request that is never remembered; the agent can't answer it; the taint survives everything the agent can do.
 - A tainted task's proposal is stored as `untrusted_content`.
+
+**`attack-suite/tests/reader.rs`**, against `capd` and the real `reader-extract` provider, with a stand-in model service:
+- an honest extraction comes back as values; the model service is asked for a `reader` task, model `default`, with no tools, the text only in the user message, and the task is closed after the call;
+- the reader's output feeding a sink is flagged in a plan, and one extraction taints an agent's task;
+- an instruction injected into a value is only a value: nothing else is called;
+- an answer outside the fields (an extra or missing field, a wrong type, an object for a string, a string too long, a choice not offered, a list too long or of objects, a fraction for an integer, not JSON, trailing text) fails the call and returns nothing;
+- bad fields are refused before the model sees anything; text over 32 KiB is refused;
+- with no model service the call fails plainly; a `model` resource that asks for write access, an input or locations is refused.

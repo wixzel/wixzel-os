@@ -20,6 +20,7 @@ fn exe(name: &str) -> &'static str {
         "git-push" => env!("CARGO_BIN_EXE_git-push"),
         "fs-delete" => env!("CARGO_BIN_EXE_fs-delete"),
         "fs-replace-text-file" => env!("CARGO_BIN_EXE_fs-replace-text-file"),
+        "reader-extract" => env!("CARGO_BIN_EXE_reader-extract"),
         other => panic!("no provider binary {other}"),
     }
 }

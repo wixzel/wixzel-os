@@ -45,6 +45,9 @@ pub enum ResourceKind {
     /// The user's SSH agent, `~/.ssh/known_hosts` and the network in the
     /// provider's sandbox, for pushing (m2-os-mcp.md). No handle.
     SshAgent,
+    /// A task on the model service, its socket at `/run/wx/model.sock` in the
+    /// provider's sandbox, and still no network (m3-provenance.md). No handle.
+    Model,
 }
 
 /// Whether a capability's output can be trusted like the user's own words.
@@ -182,6 +185,11 @@ impl Manifest {
         self.resources
             .iter()
             .any(|r| r.kind == ResourceKind::SshAgent)
+    }
+
+    /// Whether the provider's sandbox gets a model task.
+    pub fn needs_model(&self) -> bool {
+        self.resources.iter().any(|r| r.kind == ResourceKind::Model)
     }
 }
 
@@ -416,10 +424,13 @@ fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
             ));
         }
     }
-    if matches!(r.kind, ResourceKind::System | ResourceKind::SshAgent) {
+    if matches!(
+        r.kind,
+        ResourceKind::System | ResourceKind::SshAgent | ResourceKind::Model
+    ) {
         if r.access != Access::Read || !r.from_input.is_empty() || !r.locations.is_empty() {
             return Err(
-                "system and ssh_agent resources are read-only, with no from_input or locations"
+                "system, ssh_agent and model resources are read-only, with no from_input or locations"
                     .into(),
             );
         }
@@ -468,7 +479,9 @@ fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
                 ));
             }
         }
-        ResourceKind::System | ResourceKind::SshAgent => unreachable!("handled above"),
+        ResourceKind::System | ResourceKind::SshAgent | ResourceKind::Model => {
+            unreachable!("handled above")
+        }
         ResourceKind::Directory => {
             if r.locations.is_empty() {
                 return Err(format!(
