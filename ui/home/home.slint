@@ -298,8 +298,9 @@ export component WixzelHome inherits Rectangle {
             }
 
             // Typing: one mixed list. Apps, files and settings first; the
-            // AI rows ("Ask", "Make") are always last, so a typed name opens
-            // instantly and anything else falls through to AI.
+            // "Ask" and "Make" rows are always last, in ink tiles with no
+            // header (no "AI" labels), so a typed name opens instantly and
+            // anything else falls through to Ask.
             if root.typing: VerticalLayout {
                 padding-top: 8px;
                 spacing: 2px;
@@ -309,7 +310,7 @@ export component WixzelHome inherits Rectangle {
                         padding-top: i == 0 ? 2px : 8px;
                         padding-bottom: 2px;
                         Label {
-                            text: r.kind == "app" ? "APPS" : r.kind == "file" ? "FILES" : r.kind == "setting" ? "SETTINGS" : "WIXZEL AI";
+                            text: r.kind == "app" ? "APPS" : r.kind == "file" ? "FILES" : r.kind == "setting" ? "SETTINGS" : "";
                             spec: Type.overline;
                             color: Theme.fg-subtle;
                         }

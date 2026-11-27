@@ -15,7 +15,7 @@ From top to bottom:
 5. **Make something**: **New app** and **New widget** (ADR-0015).
 6. **Footer**: your avatar and name for your account, then Settings, Lock and Power.
 
-Apps an agent made carry a small spark on their tile.
+There are no "AI" labels and no sparkle icons anywhere in Home (Aqeel, 2026-11-28). Ask and Make rows stand apart by their ink tiles and plain verbs, and apps an agent made look like any other app.
 
 ## States
 
@@ -23,7 +23,7 @@ Apps an agent made carry a small spark on their tile.
 |---|---|
 | Agents at work | The full panel above |
 | Empty | "Nothing to pick up yet" with three things to try, and "No agents running"; never blank boxes |
-| Typing | One mixed list grouped as Apps, Files, Settings, then Wixzel AI ("Ask: …", "Make a … widget"). The AI rows are always last, so typing an app's name and pressing Enter opens it at once. ↑/↓ choose, and Enter does what the selected row says |
+| Typing | One mixed list grouped as Apps, Files, Settings, then, with no header, "Ask: …" and "Make a … widget" in ink tiles. Those two rows are always last, so typing an app's name and pressing Enter opens it at once. ↑/↓ choose, and Enter does what the selected row says |
 | Voice listening | The field turns ink-dark with the live words and a waveform, the mic goes red, and three spoken examples show below. Let go of the button or pause to send; Esc cancels |
 | All apps | The grid, inside Home |
 | Quick menu | Right-click: Settings · Lock · Sleep, Restart, Shut down |
@@ -85,7 +85,7 @@ QuickMenu { open: bool; settings(); lock(); sleep(); restart(); shut-down(); }
 The structs are in `ui/home/parts.slint`. `HomeResult.kind` is `app`, `file`, `setting`, `ask` or `make`. `HomeAgent.state` is 0 working, 1 waiting for you, or 2 done; a `progress` of -1 means the length is unknown.
 
 The host (`wx-shell`) owns all the data:
-- results from its app index, file search and settings index, plus the two AI rows;
+- results from its app index, file search and settings index, plus the Ask and Make rows;
 - agents from `wx ps` and the event stream;
 - suggestions from the timeline and recent files.
 
