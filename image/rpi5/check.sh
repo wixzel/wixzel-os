@@ -74,7 +74,8 @@ for o in SECURITY_SELINUX SECURITY_LANDLOCK; do
 done
 rm -f "$cfg" "$cfg.ko"
 grep -q '^PARTLABEL=boot */boot/firmware' "$r/etc/fstab" && ok "fstab mounts the boot partition" || no "fstab"
-[ -f "$r/usr/lib/repart.d/10-root.conf" ] && ok "first boot grows the root" || no "no repart.d"
+[ -f "$r/usr/lib/repart.d/10-root.conf" ] && ok "first boot grows the root partition" || no "no repart.d"
+grep -q "^PARTUUID=$uuid .*x-systemd.growfs" "$r/etc/fstab" && ok "first boot grows the root file system" || no "fstab doesn't grow the root file system"
 [ -z "$(ls "$r/boot" 2>/dev/null | grep -v firmware)" ] && ! ls "$r"/usr/lib/modules | grep -q fc44 \
   && ok "no Fedora kernel or bootloader" || no "a Fedora kernel or bootloader is installed"
 if awk -F: '$2 !~ /^[!*]/ { bad = 1 } END { exit !bad }' "$r/etc/shadow" 2>/dev/null; then
