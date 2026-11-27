@@ -92,7 +92,10 @@ for f in cypress/cyfmac43455-sdio.bin brcm/brcmfmac43455-sdio.bin brcm/brcmfmac4
 done
 # The desktop.
 for f in usr/bin/Hyprland usr/bin/start-hyprland usr/bin/foot etc/profile.d/wixzel-desktop.sh; do
-  [ -x "$r/$f" ] || [ -f "$r/$f" ] && ok "desktop: /$f" || no "desktop: /$f is missing"
+  # Resolve links inside the image (wx-hyprland's /usr/bin entries are absolute links).
+  p=$r/$f
+  [ -L "$p" ] && { t=$(readlink "$p"); case $t in /*) p=$r$t ;; *) p=${p%/*}/$t ;; esac; }
+  [ -f "$p" ] && [ -x "$p" ] && ok "desktop: /$f" || no "desktop: /$f is missing"
 done
 grep -q '^local terminal *= *"foot"' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && ok "desktop: new users get a Hyprland config with foot" || no "desktop: no default Hyprland config"
