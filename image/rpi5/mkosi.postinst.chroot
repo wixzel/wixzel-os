@@ -9,8 +9,11 @@ for p in firewalld tuned PackageKit gnome-software fedora-logos; do
 done
 for p in $(rpm -qa 'abrt*'); do rpm -e --nodeps "$p"; done
 mkdir -p /etc/nftables/wixzel.d
+# mkosi runs preset-all after this script, which redoes these from the
+# presets in usr/lib/systemd/*-preset (the ones that count); kept so the
+# tree is right meanwhile.
 systemctl enable nftables.service NetworkManager.service systemd-resolved.service chronyd.service
-systemctl disable sshd.service || true
+systemctl disable sshd.service avahi-daemon.service avahi-daemon.socket 2>/dev/null || true
 systemctl --global enable wixzel-capd.service
 systemctl enable wixzel-firstboot-user.service systemd-repart.service
 # Raspberry Pi's kernel modules (copied in by build.sh).
@@ -19,3 +22,7 @@ cp /usr/share/wixzel/os-release /usr/lib/os-release
 # No password in the image: root stays locked; the first user is made on
 # first boot and uses sudo.
 usermod -p '!*' root
+# Logins: Fedora's default PAM setup (authselect's "local" profile, with
+# pam_systemd, which gives user sessions their runtime folder and capd).
+[ -e /etc/authselect/system-auth ] || authselect select local --force
+grep -q pam_systemd /etc/pam.d/system-auth /etc/authselect/system-auth

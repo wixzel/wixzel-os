@@ -37,6 +37,7 @@ RUN set -eux; \
     systemctl enable nftables.service; \
     # No SSH server by default (architecture §4.18); the dev image turns it on.
     systemctl disable sshd.service; \
+    systemctl disable avahi-daemon.service avahi-daemon.socket 2>/dev/null || true; \
     systemctl --global enable wixzel-capd.service; \
     # Our name, not Fedora's (fedora-release still provides the dnf release).
     cp /tmp/os-release /usr/lib/os-release; \

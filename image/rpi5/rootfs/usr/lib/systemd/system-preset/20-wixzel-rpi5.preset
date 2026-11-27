@@ -1,0 +1,3 @@
+# The Pi image's first boot: grow the root, make the first user.
+enable systemd-repart.service
+enable wixzel-firstboot-user.service

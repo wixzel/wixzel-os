@@ -1,0 +1,10 @@
+# Wixzel OS defaults (architecture §4.18). Presets win over the enables
+# done while building, since image builders (mkosi) run preset-all last.
+enable nftables.service
+enable NetworkManager.service
+enable systemd-resolved.service
+enable chronyd.service
+disable sshd.service
+disable avahi-daemon.service
+disable avahi-daemon.socket
+disable firewalld.service
