@@ -83,5 +83,8 @@ else
   ok "no password baked in (every account locked)"
 fi
 ls "$r"/root/.ssh/authorized_keys "$r"/home/*/.ssh/authorized_keys >/dev/null 2>&1 && no "an SSH key is baked in" || ok "no SSH key baked in"
+for c in clear reset awk which tar nano less sudo; do
+  [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
+done
 
 exit $fail
