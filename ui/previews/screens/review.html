@@ -1,3 +1,4 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>Wixzel OS Screens</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap">
@@ -83,7 +84,7 @@ footer { color: var(--fg-subtle); font-size: 13px; padding-block: 40px; }
 <header class="top wrap">
   <h1>Wixzel OS screens</h1>
   <p class="lede">Every screen of the v0 desktop, for your approval before any of it is built. Tap a screen to see it full size; use the arrows to step through.</p>
-  <div class="meta">Branch m4-desktop · 27 Nov 2026 · rendered from the Slint sources · light is the default theme</div>
+  <div class="meta">Branch m4-desktop · 28 Nov 2026 · rendered from the Slint sources · light is the default theme</div>
 </header>
 
 <nav class="bar" aria-label="Flows and theme">
@@ -136,6 +137,11 @@ const FLOWS = [
     { file: "03-desktop-windows", title: "Windows", note: "Two terminals side by side, each with a title bar: the app's name, then minimise, maximise and close. 10 px corners, 2 px border; the focused window has the stronger border and title.", tag: "New: title bars" },
     { file: "03b-window-controls", title: "Window buttons", note: "Direction E, full-height tiles. Every state: focused, not focused, pointer on each button (close fills red, following the window's corner), and maximised, where the middle button restores. Minimise hides the window; type its name in the ask bar to bring it back.", tag: "Chosen: E" },
   ]},
+  { id: "desktop-items", name: "Apps, files, widgets", about: "New, for review. The desktop shows your apps, what's in ~/Desktop, and widgets. Three directions with the same contents: four apps (Terminal, Files, Web, Settings), six Desktop files (notes.txt selected), and widgets for the clock, what agents are doing, this device, and a note. Everything sits on the dock's own plate so it reads on any photo. Dragging, right-click menus and adding widgets come after you pick a direction.", screens: [
+    { file: "19-desktop-a", title: "A · Classic", note: "Icons in columns from the top left, apps first, then files. Widgets stacked down the right: clock, agents, this device. The most familiar: like Windows or macOS with widgets.", tag: "New: for review" },
+    { file: "19-desktop-b", title: "B · Widgets left", note: "Widgets down the left (clock, agents, a note); apps and files in columns from the top right, where new files appear. Keeps the middle clear for windows.", tag: "New: for review" },
+    { file: "19-desktop-c", title: "C · Home", note: "No loose icons. A calm home in the middle: a big clock, a row of widgets, then a panel with Apps and On the Desktop. The most ours; windows cover it while you work, and it's what you see when you close them.", tag: "New: for review" },
+  ]},
   { id: "buttons", name: "Window buttons", about: "Five directions for minimise, maximise and close, each in the same states. You chose E. Under each: whether Hyprland's title-bar plugin (hyprbars) can draw it in v0, or it has to wait for our own compositor.", screens: [
     { file: "03c-buttons-0", title: "A · Ghost icons", note: "Plain icons; a soft square under the pointer, red for close. The current design. v0: the icons yes; the hover square probably not." },
     { file: "03c-buttons-1", title: "B · Soft circles", note: "Small filled circles with the icons always visible; close fills red under the pointer. v0: yes, hyprbars draws circle buttons natively. The closest fit." },
@@ -145,8 +151,8 @@ const FLOWS = [
   ]},
   { id: "ask", name: "Ask bar", about: "Super Space opens it from anywhere. It finds apps and settings, and runs anything else as a request with wx do.", numbered: true, screens: [
     { file: "04-ask-suggest", title: "Typing", note: "Matching apps and settings, and a last row that asks Wixzel." },
-    { file: "17-ask-confirm-files", title: "Confirm: changes files", note: "A plan that changes something waits for Run; plans that only look run straight away. The steps in full, one plain line on what kind of change it is, then Cancel or Run (Enter runs, Esc cancels).", tag: "Approved" },
-    { file: "17-ask-confirm-email", title: "Confirm: sends an email", note: "The address came from an email you received, so that step carries a small flag saying so. The line says plainly that a sent email can't be taken back.", tag: "Approved" },
+    { file: "17-ask-confirm-files", title: "Confirm: changes files", note: "New, for review. A plan that changes something waits for Run; plans that only look run straight away. The steps in full, one plain line on what kind of change it is, then Cancel or Run (Enter runs, Esc cancels).", tag: "Approved" },
+    { file: "17-ask-confirm-email", title: "Confirm: sends an email", note: "New, for review. The address came from an email you received, so that step carries a small flag saying so. The line says plainly that a sent email can't be taken back.", tag: "Approved" },
     { file: "05-ask-running", title: "Working", note: "The plan's steps tick off as they run. Esc hides the bar and the work carries on." },
     { file: "06-ask-done", title: "Done", note: "The answer and the result. An Undo button shows when a snapshot was kept." },
   ]},
@@ -176,12 +182,14 @@ const FLOWS = [
     { file: "14-wallpaper-windows", title: "With a window", note: "Light: Pastel sea. Dark: Blue ridges." },
   ]},
   { id: "pointer", name: "Pointer", about: "Today the stock Linux cursor would show. This is a Wixzel set: one arrow direction to choose, the rest shared (Phosphor fill shapes, ink with a white edge, so they show on any wallpaper and in both themes). After you choose, it's built as a cursor theme Hyprland and the shell use.", screens: [
-    { file: "15-pointer-0", single: true, title: "A · Classic arrow", note: "The familiar arrow with a tail. Nobody has to learn it." },
+    { file: "15-pointer-0", single: true, title: "A · Classic arrow", note: "The familiar arrow with a tail. Nobody has to learn it.", tag: "Chosen" },
     { file: "15-pointer-1", single: true, title: "B · Wixzel wedge", note: "A wedge cut from the Wixzel mark. The most ours; still reads as an arrow." },
     { file: "15-pointer-2", single: true, title: "C · Tailless arrow", note: "The arrow without its tail. Cleaner, a little less familiar." },
   ]},
-  { id: "running", name: "Running for real", about: "Not a mock-up: wx-shell, our own Rust program, drawing the approved dock on a real Wayland layer surface (headless Sway in the dev VM). The clock is live.", screens: [
-    { file: "16-shell-dock-sway", single: true, title: "The dock, running", note: "14.7 MB of memory (debug build, VM). Still to fix: bold text draws lighter than designed. Wi-Fi and volume show placeholder values until they're wired up." },
+  { id: "running", name: "Running for real", about: "Not mock-ups: wx-shell, our own Rust program, on a real Wayland compositor (headless Sway in the dev VM). The clock is live.", screens: [
+    { file: "16-shell-dock-sway", single: true, title: "The dock, running", note: "14.7 MB of memory (debug build, VM). Bold text now draws at its real weight. Wi-Fi and volume show placeholder values until they're wired up." },
+    { file: "17-ask-confirm-sway", single: true, title: "Ask bar: a real plan", note: "The whole chain in the dev VM: the request went to a small local model (Qwen 0.5B), the orchestrator proposed a plan, and capd held it for approval. Return ran it; Esc cancelled another (capd's log shows it refused).", tag: "New" },
+    { file: "18-ask-done-sway", single: true, title: "Ask bar: done", note: "After Return: capd ran the plan and ~/Desktop/notes.txt says hello. Steps tick together at the end for now; capd doesn't report each step yet.", tag: "New" },
   ]},
   { id: "components", name: "Components", about: "The parts every screen is built from: buttons, fields, switches, sliders, lists and badges.", screens: [
     { file: "11-components", title: "Component sheet", note: "Wixzel UI's tokens and round corners (controls 10, cards 16, overlays 20)." },
@@ -283,3 +291,5 @@ let sx = null;
 zoom.addEventListener("touchstart", e => { sx = e.touches[0].clientX; }, { passive: true });
 zoom.addEventListener("touchend", e => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); sx = null; });
 </script>
+
+</body></html>

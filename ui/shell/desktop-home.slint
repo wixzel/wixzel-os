@@ -1,0 +1,331 @@
+// Apps, files and widgets on the desktop: three directions for review.
+//   slint-viewer ui/shell/desktop-home.slint
+// `layout` picks the direction:
+//   0 · Classic   icons in columns from the top left, widgets down the right
+//   1 · Widgets left   widgets down the left, icons in columns from the top right
+//   2 · Home      no loose icons: a calm home with the clock, widgets, then
+//                 rows of apps and Desktop files
+// Everything sits on its own tinted plate so it reads on any photo.
+import { Theme, Type, Radius, Elevation, Icons, Label, Icon, StatusDot, Tone } from "../components/wx.slint";
+import { Taskbar } from "taskbar.slint";
+import { Wallpapers } from "../wallpapers/photos.slint";
+
+export struct DeskItem {
+    name: string,
+    icon: image,
+    kind: string,      // "app", "folder", "file", "photo"
+    thumb: image,      // photos only
+    ink: bool,         // apps: the solid tile, as in the dock
+}
+
+// The plate every widget sits on: the dock's surface, so the desktop and the
+// dock read as one family.
+component Plate inherits Rectangle {
+    border-radius: Radius.xl;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.md-blur;
+    drop-shadow-offset-y: Elevation.md-y;
+    drop-shadow-color: Theme.shadow;
+}
+
+// One icon on the desktop. Apps use the dock's tile; folders and files a
+// lighter tile; photos show the picture. The name sits on a small plate so it
+// reads on a photo. Selected: an ink block, the label reversed out.
+export component DeskIcon inherits Rectangle {
+    in property <DeskItem> item;
+    in property <bool> selected;
+    in property <length> tile: 56px;
+    width: 92px;
+    height: 116px;
+    Rectangle {
+        y: 2px;
+        width: root.tile + 12px;
+        height: root.tile + 12px;
+        border-radius: Radius.lg + 2px;
+        background: root.selected ? Theme.fg.with-alpha(0.14) : transparent;
+    }
+    t := Rectangle {
+        y: 8px;
+        width: root.tile;
+        height: root.tile;
+        border-radius: root.tile * 0.26;
+        clip: root.item.kind == "photo";
+        background: root.item.ink ? Theme.bg-inverse : Theme.surface-overlay;
+        border-width: root.item.ink ? 0 : 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: Elevation.sm-blur * 2;
+        drop-shadow-offset-y: Elevation.sm-y;
+        drop-shadow-color: Theme.shadow;
+        if root.item.kind != "photo": Icon {
+            source: root.item.icon;
+            size: root.tile * 0.54;
+            tint: root.item.ink ? Theme.fg-inverse : Theme.fg;
+        }
+        if root.item.kind == "photo": Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.thumb;
+            image-fit: cover;
+        }
+    }
+    Rectangle {
+        y: root.tile + 20px;
+        width: min(root.width - 4px, name.preferred-width + 14px);
+        height: name.height + 4px;
+        border-radius: 8px;
+        background: root.selected ? Theme.bg-inverse : Theme.surface-overlay.with-alpha(0.86);
+        name := Label {
+            width: min(root.width - 18px, self.preferred-width);
+            text: root.item.name;
+            spec: Type.caption;
+            font-weight: 600;
+            color: root.selected ? Theme.fg-inverse : Theme.fg;
+            horizontal-alignment: center;
+            vertical-alignment: top;
+            wrap: word-wrap;
+            overflow: elide;
+            height: min(self.preferred-height, 36px);
+        }
+    }
+}
+
+// Clock and date.
+export component ClockWidget inherits Plate {
+    in property <bool> big;
+    width: big ? 420px : 300px;
+    height: big ? 150px : 128px;
+    VerticalLayout {
+        padding: 22px;
+        padding-top: 16px;
+        spacing: 0px;
+        alignment: center;
+        Label { text: "11:42"; spec: big ? Type.display-xl : Type.display-lg; horizontal-alignment: root.big ? center : left; }
+        Label { text: "Friday, 27 November"; spec: Type.body-md; color: Theme.fg-muted; horizontal-alignment: root.big ? center : left; }
+    }
+}
+
+component WidgetHead inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> aside;
+    spacing: 8px;
+    height: 22px;
+    Icon { source: root.icon; size: 16px; tint: Theme.fg-muted; y: (parent.height - self.height) / 2; }
+    Label { text: root.title; spec: Type.caption; font-weight: 700; color: Theme.fg-muted; horizontal-stretch: 1; }
+    if root.aside != "": Label { text: root.aside; spec: Type.caption; color: Theme.fg-subtle; }
+}
+
+// What agents are doing and have done (the activity timeline, M3 §E).
+export component AgentsWidget inherits Plate {
+    width: 300px;
+    height: 196px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        WidgetHead { icon: Icons.robot; title: "Agents"; aside: "1 working"; }
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout { alignment: center; StatusDot { tone: Tone.success; pulse: true; } }
+            VerticalLayout {
+                spacing: 0px;
+                Label { text: "Tidying ~/Downloads"; spec: Type.body-sm; font-weight: 600; }
+                Label { text: "Claude Code · 3 of 8 files"; spec: Type.caption; color: Theme.fg-subtle; }
+            }
+        }
+        for row in [
+            { what: "Made notes.txt on the Desktop", when: "2 min ago" },
+            { what: "Moved 6 PDFs into invoices", when: "1 h ago" },
+        ]: HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout { alignment: center; Icon { source: Icons.check-circle; size: 15px; tint: Theme.fg-subtle; } }
+            Label { text: row.what; spec: Type.caption; color: Theme.fg-muted; horizontal-stretch: 1; overflow: elide; }
+            Label { text: row.when; spec: Type.caption; color: Theme.fg-subtle; }
+        }
+    }
+}
+
+component Meter inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <float> fill;
+    spacing: 5px;
+    HorizontalLayout {
+        Label { text: root.label; spec: Type.caption; color: Theme.fg-muted; horizontal-stretch: 1; }
+        Label { text: root.value; spec: Type.caption; font-weight: 600; }
+    }
+    Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.bg-muted;
+        Rectangle { x: 0; width: parent.width * root.fill; border-radius: 3px; background: Theme.fg; }
+    }
+}
+
+// Disk, memory and the local model.
+export component SystemWidget inherits Plate {
+    width: 300px;
+    height: 160px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 11px;
+        WidgetHead { icon: Icons.hard-drives; title: "This device"; aside: "Pi 5 · 8 GB"; }
+        Meter { label: "Storage"; value: "6.1 of 58 GB"; fill: 0.11; }
+        Meter { label: "Memory"; value: "1.9 of 8 GB"; fill: 0.24; }
+        HorizontalLayout {
+            spacing: 8px;
+            Icon { source: Icons.brain; size: 15px; tint: Theme.fg-subtle; y: (parent.height - self.height) / 2; }
+            Label { text: "Local model idle · nothing sent out today"; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+    }
+}
+
+// A sticky note you type into.
+export component NoteWidget inherits Plate {
+    width: 300px;
+    height: 148px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 8px;
+        WidgetHead { icon: Icons.note-pencil; title: "Note"; aside: ""; }
+        for line in ["Call Sam about the March invoices", "Milk, eggs, coffee", "Pi image: test the new dock"]: Label {
+            text: "·  " + line;
+            spec: Type.body-sm;
+            overflow: elide;
+        }
+    }
+}
+
+export component DesktopHome inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> layout: 0;
+    in property <int> photo: 0;
+    in property <int> selected: 5;   // index into `items`; -1 none
+    property <length> bottom: tb.reserve;
+    property <length> margin: 24px;
+    property <[DeskItem]> apps: [
+        { name: "Terminal", icon: Icons.terminal-window, kind: "app", ink: true },
+        { name: "Files", icon: Icons.folder, kind: "app", ink: false },
+        { name: "Web", icon: Icons.globe, kind: "app", ink: false },
+        { name: "Settings", icon: Icons.gear, kind: "app", ink: false },
+    ];
+    property <[DeskItem]> files: [
+        { name: "invoices", icon: Icons.folder-simple, kind: "folder" },
+        { name: "notes.txt", icon: Icons.file-text, kind: "file" },
+        { name: "march.pdf", icon: Icons.file-pdf, kind: "file" },
+        { name: "beach.jpg", kind: "photo", thumb: Wallpapers.photos[5].thumb },
+        { name: "Screenshot 27 Nov at 11.40.png", kind: "photo", thumb: Wallpapers.photos[2].thumb },
+        { name: "test", icon: Icons.folder-simple, kind: "folder" },
+    ];
+    preferred-width: 1600px;
+    preferred-height: 900px;
+
+    Image { width: root.width; height: root.height; source: Wallpapers.photos[root.photo].full; image-fit: cover; }
+
+    // 0 · Classic: apps, then files, in columns from the top left; widgets on the right.
+    if layout == 0: Rectangle {
+        for it[i] in root.apps: DeskIcon {
+            x: root.margin;
+            y: root.margin + i * 118px;
+            item: it;
+            selected: false;
+        }
+        for it[i] in root.files: DeskIcon {
+            x: root.margin + 96px * (1 + floor(i / 4));
+            y: root.margin + mod(i, 4) * 118px;
+            item: it;
+            selected: i == root.selected - root.apps.length;
+        }
+        VerticalLayout {
+            x: root.width - 300px - root.margin;
+            y: root.margin;
+            width: 300px;
+            spacing: 14px;
+            ClockWidget { }
+            AgentsWidget { }
+            SystemWidget { }
+        }
+    }
+
+    // 1 · Widgets left: widgets down the left; icons in columns from the top right.
+    if layout == 1: Rectangle {
+        VerticalLayout {
+            x: root.margin;
+            y: root.margin;
+            width: 300px;
+            spacing: 14px;
+            ClockWidget { }
+            AgentsWidget { }
+            NoteWidget { }
+        }
+        for it[i] in root.apps: DeskIcon {
+            x: root.width - root.margin - 92px;
+            y: root.margin + i * 118px;
+            item: it;
+        }
+        for it[i] in root.files: DeskIcon {
+            x: root.width - root.margin - 92px - 96px * (1 + floor(i / 4));
+            y: root.margin + mod(i, 4) * 118px;
+            item: it;
+            selected: i == root.selected - root.apps.length;
+        }
+    }
+
+    // 2 · Home: one calm column in the middle.
+    if layout == 2: VerticalLayout {
+        x: (root.width - self.width) / 2;
+        y: 40px;
+        width: 960px;
+        spacing: 18px;
+        HorizontalLayout {
+            alignment: center;
+            ClockWidget { big: true; }
+        }
+        HorizontalLayout {
+            spacing: 18px;
+            alignment: center;
+            AgentsWidget { }
+            SystemWidget { height: 196px; }
+            NoteWidget { height: 196px; }
+        }
+        Plate {
+            height: 268px;
+            VerticalLayout {
+                padding: 18px;
+                padding-bottom: 6px;
+                spacing: 2px;
+                Label { text: "Apps"; spec: Type.caption; font-weight: 700; color: Theme.fg-muted; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for it in root.apps: DeskIcon { item: it; }
+                }
+                Label { text: "On the Desktop"; spec: Type.caption; font-weight: 700; color: Theme.fg-muted; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for it[i] in root.files: DeskIcon { item: it; selected: i == root.selected - root.apps.length; }
+                }
+            }
+        }
+    }
+
+    tb := Taskbar {
+        x: 0;
+        y: root.height - self.height;
+        width: root.width;
+        style: 2;
+        state: {
+            clock: "11:42", date: "Fri 27 Nov", workspaces: [1, 2, 3], active: 1,
+            wifi: 3, wifi-name: "Home-5G", volume: 0.6, muted: false,
+            battery: -1, charging: false, mic-live: false, agents-busy: 1,
+        };
+        apps: [
+            { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
+            { icon: Icons.folder, name: "Files", running: false, focused: false, ink: false },
+            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+        ];
+    }
+}
