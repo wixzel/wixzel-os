@@ -41,5 +41,5 @@ RUN set -eux; \
     # Our name, not Fedora's (fedora-release still provides the dnf release).
     cp /tmp/os-release /usr/lib/os-release; \
     dnf clean all; \
-    rm -rf /tmp/rpms /tmp/os-release /var/cache/* /var/log/* /var/lib/dnf
+    rm -rf /tmp/rpms /tmp/os-release /var/cache/* /var/log/* /var/lib/dnf /run/dnf
 RUN bootc container lint
