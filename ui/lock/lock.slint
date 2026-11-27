@@ -1,0 +1,334 @@
+// The lock screen and the login screen: direction A (quiet), picked by
+// Aqeel 2026-11-28. The wallpaper, dimmed a little; a big clock; who you
+// are; one password field. Nothing else to do or read.
+//
+// Typing goes straight into the field, Enter submits, Esc clears it. A wrong
+// password shakes the field and says so; nothing is locked out. The host
+// (wx-shell for the lock, a greetd greeter for login) checks the password
+// and sets `checking` and `error`.
+import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon, Spinner } from "../components/wx.slint";
+
+export struct Person {
+    name: string,
+    initial: string,     // shown on the avatar
+    no-password: bool,   // e.g. Guest: Continue without a password
+}
+
+// The round avatar: an initial on a white disc (it always sits on a photo).
+component Avatar inherits Rectangle {
+    in property <string> initial;
+    in property <length> size: 64px;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: #FFFFFF;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #00000026;
+    Text {
+        text: root.initial;
+        font-family: Type.sans;
+        font-size: root.size * 0.42;
+        font-weight: 700;
+        color: #191815;
+    }
+}
+
+// White text on the dimmed photo, in both themes.
+component PhotoText inherits Text {
+    in property <length> size: 15px;
+    font-family: Type.sans;
+    font-size: size;
+    font-weight: 700;
+    color: #FFFFFF;
+    horizontal-alignment: center;
+}
+
+component Clock inherits VerticalLayout {
+    in property <string> time;
+    in property <string> date;
+    in property <length> size: 112px;
+    alignment: start;
+    Text {
+        text: root.time;
+        font-family: Type.sans;
+        font-size: root.size;
+        font-weight: 700;
+        letter-spacing: -0.04 * root.size;
+        color: #FFFFFF;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: root.date;
+        font-family: Type.sans;
+        font-size: max(15px, root.size * 0.18);
+        font-weight: 600;
+        color: #FFFFFFD9;
+        horizontal-alignment: center;
+    }
+}
+
+// The password pill: a frosted field with the go button on its end.
+component PasswordPill inherits Rectangle {
+    in property <bool> checking;
+    in property <bool> no-password;       // shows just "Continue"
+    in property <string> error;
+    in property <int> errors;             // bumps on every wrong try: shakes
+    out property <string> text: input.text;
+    callback submit(string);
+    public function focus-field() { input.focus(); }
+    public function clear() { input.text = ""; }
+
+    // A short damped shake after each wrong try.
+    property <duration> shake-at: -1s;
+    property <float> t: (animation-tick() - shake-at) / 420ms;
+    changed errors => { root.shake-at = animation-tick(); input.text = ""; }
+
+    width: 300px;
+    height: 48px;
+    accessible-role: text-input;
+    accessible-label: root.no-password ? "Continue" : "Password";
+
+  face := Rectangle {
+    x: t >= 0 && t < 1 ? sin(t * 4 * 360deg) * 9px * (1 - t) : 0;
+    width: root.width;
+    height: root.height;
+    border-radius: Radius.full;
+    background: Theme.surface-overlay.with-alpha(0.9);
+    border-width: 1px;
+    border-color: root.error != "" ? Theme.danger : #FFFFFF40;
+
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 5px;
+        spacing: 10px;
+        Rectangle {
+            horizontal-stretch: 1;
+            if root.no-password: Label { x: 0; text: "Continue"; spec: Type.body-sm; font-weight: 600; }
+            if !root.no-password && input.text == "": Label {
+                x: 0;
+                text: "Password";
+                spec: Type.body-sm;
+                color: Theme.fg-subtle;
+            }
+            input := TextInput {
+                x: 0;
+                width: parent.width;
+                visible: !root.no-password;
+                enabled: !root.checking;
+                input-type: InputType.password;
+                font-family: Type.sans;
+                font-size: Type.body-sm.size;
+                color: Theme.fg;
+                vertical-alignment: center;
+                single-line: true;
+                accepted => { root.submit(self.text); }
+                key-pressed(e) => {
+                    if e.text == Key.Escape { self.text = ""; return accept; }
+                    reject
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            go := Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 19px;
+                background: Theme.accent;
+                opacity: root.no-password || input.text != "" || root.checking ? 1 : 0.35;
+                transform-scale: go-touch.pressed ? Motion.press-scale : 1;
+                animate opacity { duration: Motion.fast; }
+                animate transform-scale { duration: Motion.instant; }
+                accessible-role: button;
+                accessible-label: "Unlock";
+                if root.checking: Spinner { size: 16px; tint: Theme.accent-fg; }
+                if !root.checking: Icon { source: Icons.arrow-right; size: 16px; tint: Theme.accent-fg; }
+                go-touch := TouchArea { clicked => { if !root.checking { root.submit(input.text); } } }
+            }
+        }
+    }
+  }
+}
+
+// A round chip in the corner: language, Wi-Fi, battery, power.
+component Chip inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: touch.has-hover ? #FFFFFF40 : #FFFFFF26;
+    border-width: 1px;
+    border-color: #FFFFFF33;
+    animate background { duration: Motion.fast; }
+    accessible-role: button;
+    accessible-label: label;
+    Icon { source: root.icon; size: 18px; tint: #FFFFFF; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component StatusChips inherits HorizontalLayout {
+    in property <image> wifi: Icons.wifi-high;
+    in property <image> battery: Icons.battery-high;   // battery-high/medium/low/charging, or none
+    in property <bool> has-battery: true;
+    callback language();
+    callback network();
+    callback power();
+    spacing: 8px;
+    Chip { icon: Icons.translate; label: "Keyboard and language"; clicked => { root.language(); } }
+    Chip { icon: root.wifi; label: "Network"; clicked => { root.network(); } }
+    if root.has-battery: Chip { icon: root.battery; label: "Battery"; }
+    Chip { icon: Icons.power; label: "Power"; clicked => { root.power(); } }
+}
+
+// Shared ground: the wallpaper, dimmed so white text always reads.
+component Ground inherits Rectangle {
+    in property <image> wallpaper;
+    background: #191815;
+    Image { width: parent.width; height: parent.height; source: root.wallpaper; image-fit: cover; }
+    Rectangle { background: #00000038; }
+}
+
+// The lock screen. Whoever is signed in; their password unlocks it.
+export component LockScreen inherits Rectangle {
+    in property <image> wallpaper;
+    in property <string> time: "11:42";
+    in property <string> date: "Saturday 28 November";
+    in property <Person> person: { name: "Aqeel", initial: "A" };
+    in property <bool> checking;         // the host is checking the password
+    in property <string> error;          // e.g. "Wrong password"; "" for none
+    in property <int> errors;            // bump it on each wrong try
+    in property <image> wifi: Icons.wifi-high;
+    in property <image> battery: Icons.battery-high;
+    in property <bool> has-battery: true;
+    callback unlock(string /* password */);
+    callback language();
+    callback network();
+    callback power();
+    public function focus-field() { field.focus-field(); }
+
+    forward-focus: keys;
+    keys := FocusScope {
+        // Any key focuses the field, so typing just works.
+        key-pressed(e) => { field.focus-field(); reject }
+        Ground { wallpaper: root.wallpaper; }
+        Clock { x: 0; y: root.height * 0.19; width: root.width; time: root.time; date: root.date; }
+        VerticalLayout {
+            x: (root.width - 340px) / 2;
+            y: root.height * 0.59;
+            width: 340px;
+            spacing: 12px;
+            alignment: start;
+            HorizontalLayout { alignment: center; Avatar { initial: root.person.initial; } }
+            PhotoText { text: root.person.name; size: 17px; }
+            Rectangle { height: 4px; }
+            HorizontalLayout {
+                alignment: center;
+                field := PasswordPill {
+                    checking: root.checking;
+                    no-password: root.person.no-password;
+                    error: root.error;
+                    errors: root.errors;
+                    submit(p) => { root.unlock(p); }
+                }
+            }
+            PhotoText { text: root.error; size: 13px; opacity: root.error != "" ? 1 : 0; }
+        }
+        StatusChips {
+            x: root.width - self.preferred-width - 24px;
+            y: root.height - 64px;
+            wifi: root.wifi;
+            battery: root.battery;
+            has-battery: root.has-battery;
+            language => { root.language(); }
+            network => { root.network(); }
+            power => { root.power(); }
+        }
+    }
+}
+
+// The login screen (a greetd greeter). Everyone on the device, as avatars
+// in a row; click one or use Left/Right, then the password.
+export component LoginScreen inherits Rectangle {
+    in property <image> wallpaper;
+    in property <string> time: "11:42";
+    in property <string> date: "Saturday 28 November";
+    in property <[Person]> people;
+    in-out property <int> selected: 0;
+    in property <bool> checking;
+    in property <string> error;
+    in property <int> errors;
+    in property <image> wifi: Icons.wifi-high;
+    in property <image> battery: Icons.battery-high;
+    in property <bool> has-battery: true;
+    callback login(int /* person */, string /* password */);
+    callback language();
+    callback network();
+    callback power();
+    public function focus-field() { field.focus-field(); }
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.LeftArrow && root.selected > 0 { root.selected -= 1; field.clear(); return accept; }
+            if e.text == Key.RightArrow && root.selected + 1 < root.people.length { root.selected += 1; field.clear(); return accept; }
+            field.focus-field();
+            reject
+        }
+        Ground { wallpaper: root.wallpaper; }
+        Clock { x: 0; y: root.height * 0.12; width: root.width; time: root.time; date: root.date; size: 56px; }
+        VerticalLayout {
+            x: (root.width - 600px) / 2;
+            y: root.height * 0.37;
+            width: 600px;
+            spacing: 14px;
+            alignment: start;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 24px;
+                for p[i] in root.people: VerticalLayout {
+                    spacing: 8px;
+                    opacity: i == root.selected ? 1 : pt.has-hover ? 0.85 : 0.6;
+                    animate opacity { duration: Motion.fast; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 80px;
+                            height: 80px;
+                            border-radius: 40px;
+                            border-width: i == root.selected ? 3px : 0;
+                            border-color: #FFFFFF;
+                            Avatar { initial: p.initial; size: 68px; }
+                            pt := TouchArea { clicked => { root.selected = i; field.clear(); field.focus-field(); } }
+                        }
+                    }
+                    PhotoText { text: p.name; font-weight: i == root.selected ? 700 : 600; }
+                }
+            }
+            Rectangle { height: 6px; }
+            HorizontalLayout {
+                alignment: center;
+                field := PasswordPill {
+                    checking: root.checking;
+                    no-password: root.selected < root.people.length && root.people[root.selected].no-password;
+                    error: root.error;
+                    errors: root.errors;
+                    submit(p) => { root.login(root.selected, p); }
+                }
+            }
+            PhotoText { text: root.error; size: 13px; opacity: root.error != "" ? 1 : 0; }
+        }
+        StatusChips {
+            x: root.width - self.preferred-width - 24px;
+            y: root.height - 64px;
+            wifi: root.wifi;
+            battery: root.battery;
+            has-battery: root.has-battery;
+            language => { root.language(); }
+            network => { root.network(); }
+            power => { root.power(); }
+        }
+    }
+}
