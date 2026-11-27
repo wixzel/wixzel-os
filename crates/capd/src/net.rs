@@ -1,7 +1,8 @@
-//! Network decisions for agents' egress filters (docs/milestones/m2-launcher.md,
-//! "Network"). The filter asks about each host not on its own list; a host
-//! with no decision becomes a pending request that the user answers with
-//! `wx allow` or `wx deny`. Remembered answers are kept per agent.
+//! Network decisions for agents' egress filters (docs/milestones/m2-levels.md).
+//! The filter asks about each host not on its own list; a host with no
+//! answer becomes a pending request that the user answers with `wx allow` or
+//! `wx deny`, for the waiting connection, the task, the project or always.
+//! The most specific answer wins. Answers unused for 30 days expire.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,6 +15,8 @@ use serde_json::{Value, json};
 const MAX_PENDING: usize = 100;
 /// Longest a filter may wait for an answer.
 pub const MAX_WAIT: Duration = Duration::from_secs(30);
+/// Remembered answers not used for this long are forgotten.
+pub const EXPIRY_SECS: u64 = 30 * 24 * 3600;
 
 pub struct Net {
     file: PathBuf,
@@ -23,14 +26,26 @@ pub struct Net {
 
 #[derive(Default)]
 struct Inner {
-    /// agent → host → allowed.
-    remembered: BTreeMap<String, BTreeMap<String, bool>>,
+    rules: Vec<Rule>,
+    /// task → host → allowed, forgotten with the task.
+    task_rules: BTreeMap<String, BTreeMap<String, bool>>,
     pending: BTreeMap<u64, Pending>,
     next: u64,
 }
 
+/// A remembered answer: for one project, or (`project` empty) everywhere.
+#[derive(Clone, Debug, PartialEq)]
+struct Rule {
+    agent: String,
+    project: String,
+    host: String,
+    allowed: bool,
+    used: u64,
+}
+
 struct Pending {
     agent: String,
+    project: String,
     task: String,
     host: String,
     ts: u64,
@@ -44,6 +59,26 @@ pub enum Verdict {
     Pending(u64),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scope {
+    Once,
+    Task,
+    Project,
+    Always,
+}
+
+impl Scope {
+    pub fn parse(s: &str) -> Option<Scope> {
+        Some(match s {
+            "once" => Scope::Once,
+            "task" => Scope::Task,
+            "project" => Scope::Project,
+            "always" => Scope::Always,
+            _ => return None,
+        })
+    }
+}
+
 /// Host names as the egress filter sees them: DNS characters only.
 pub fn valid_host(host: &str) -> bool {
     (1..=253).contains(&host.len())
@@ -53,7 +88,7 @@ pub fn valid_host(host: &str) -> bool {
 }
 
 impl Net {
-    pub fn open(file: PathBuf) -> Result<Net, String> {
+    pub fn open(file: PathBuf, now: u64) -> Result<Net, String> {
         let mut inner = Inner {
             next: 1,
             ..Inner::default()
@@ -61,13 +96,17 @@ impl Net {
         if let Ok(text) = std::fs::read_to_string(&file) {
             let v: Value =
                 serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-            if let Some(agents) = v["remembered"].as_object() {
-                for (agent, hosts) in agents {
-                    let hosts = hosts.as_object().into_iter().flatten();
-                    let map = hosts
-                        .filter_map(|(h, a)| a.as_bool().map(|a| (h.clone(), a)))
-                        .collect();
-                    inner.remembered.insert(agent.clone(), map);
+            for r in v["rules"].as_array().into_iter().flatten() {
+                let s = |k: &str| r[k].as_str().unwrap_or("").to_owned();
+                let rule = Rule {
+                    agent: s("agent"),
+                    project: s("project"),
+                    host: s("host"),
+                    allowed: r["allowed"].as_bool().unwrap_or(false),
+                    used: r["used"].as_u64().unwrap_or(0),
+                };
+                if now.saturating_sub(rule.used) < EXPIRY_SECS {
+                    inner.rules.push(rule);
                 }
             }
         }
@@ -78,20 +117,30 @@ impl Net {
         })
     }
 
-    /// The remembered answer, or a pending request waited on for up to `wait`.
-    pub fn decide(&self, agent: &str, task: &str, host: &str, now: u64, wait: Duration) -> Verdict {
+    /// The most specific answer, or a pending request waited on for up to
+    /// `wait`.
+    pub fn decide(
+        &self,
+        agent: &str,
+        project: &str,
+        task: &str,
+        host: &str,
+        now: u64,
+        wait: Duration,
+    ) -> Verdict {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(&allowed) = inner.remembered.get(agent).and_then(|h| h.get(host)) {
-            return if allowed {
-                Verdict::Allow
-            } else {
-                Verdict::Deny
-            };
+        if let Some(&allowed) = inner.task_rules.get(task).and_then(|h| h.get(host)) {
+            return verdict(allowed);
+        }
+        if let Some(allowed) = inner.remembered(agent, project, host, now) {
+            return verdict(allowed);
         }
         let existing = inner
             .pending
             .iter()
-            .find(|(_, p)| p.agent == agent && p.host == host && p.answer.is_none())
+            .find(|(_, p)| {
+                p.agent == agent && p.project == project && p.host == host && p.answer.is_none()
+            })
             .map(|(id, _)| *id);
         let id = match existing {
             Some(id) => id,
@@ -110,6 +159,7 @@ impl Net {
                     id,
                     Pending {
                         agent: agent.into(),
+                        project: project.into(),
                         task: task.into(),
                         host: host.into(),
                         ts: now,
@@ -121,10 +171,19 @@ impl Net {
         };
         let deadline = Instant::now() + wait.min(MAX_WAIT);
         loop {
-            match inner.pending.get(&id).and_then(|p| p.answer) {
-                Some(true) => return Verdict::Allow,
-                Some(false) => return Verdict::Deny,
-                None => {}
+            if let Some(allowed) = inner.pending.get(&id).and_then(|p| p.answer) {
+                return verdict(allowed);
+            }
+            // An answer for the task, project or agent also counts.
+            let task_answer = inner
+                .task_rules
+                .get(task)
+                .and_then(|h| h.get(host))
+                .copied();
+            if let Some(allowed) =
+                task_answer.or_else(|| inner.remembered(agent, project, host, now))
+            {
+                return verdict(allowed);
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -145,50 +204,48 @@ impl Net {
             .iter()
             .filter(|(_, p)| p.answer.is_none())
             .map(|(id, p)| {
-                json!({ "id": id, "agent": p.agent, "task": p.task, "host": p.host, "ts": p.ts })
+                json!({ "id": id, "agent": p.agent, "project": p.project, "task": p.task,
+                        "host": p.host, "ts": p.ts })
             })
             .collect();
         json!({ "requests": list })
     }
 
-    /// Answers request `id`, or `agent`'s requests for `host`. Remembered
-    /// answers also apply to every later request. Returns what was answered.
+    /// Answers request `id` with `scope`. Returns (agent, project, host).
     pub fn answer(
         &self,
-        id: Option<u64>,
-        target: Option<(&str, &str)>,
+        id: u64,
         allowed: bool,
-        remember: bool,
-    ) -> Result<(String, String), String> {
+        scope: Scope,
+        now: u64,
+    ) -> Result<(String, String, String), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        let (agent, host) = match (id, target) {
-            (Some(id), _) => {
-                let p = inner
-                    .pending
-                    .get(&id)
-                    .filter(|p| p.answer.is_none())
-                    .ok_or(format!("no request {id} is waiting"))?;
-                (p.agent.clone(), p.host.clone())
+        let p = inner
+            .pending
+            .get_mut(&id)
+            .filter(|p| p.answer.is_none())
+            .ok_or(format!("no request {id} is waiting"))?;
+        p.answer = Some(allowed);
+        let (agent, project, task, host) = (
+            p.agent.clone(),
+            p.project.clone(),
+            p.task.clone(),
+            p.host.clone(),
+        );
+        match scope {
+            Scope::Once => {}
+            Scope::Task => {
+                inner
+                    .task_rules
+                    .entry(task)
+                    .or_default()
+                    .insert(host.clone(), allowed);
             }
-            (None, Some((a, h))) => (a.to_owned(), h.to_owned()),
-            (None, None) => return Err("give a request number, or an agent and a host".into()),
-        };
-        for p in inner.pending.values_mut() {
-            if p.agent == agent && p.host == host && p.answer.is_none() {
-                p.answer = Some(allowed);
-            }
+            Scope::Project => inner.set(&agent, &project, &host, allowed, now),
+            Scope::Always => inner.set(&agent, "", &host, allowed, now),
         }
-        if remember {
-            inner
-                .remembered
-                .entry(agent.clone())
-                .or_default()
-                .insert(host.clone(), allowed);
-            let text = json!({ "remembered": inner.remembered }).to_string();
-            let tmp = self.file.with_extension("tmp");
-            std::fs::write(&tmp, text)
-                .and_then(|()| std::fs::rename(&tmp, &self.file))
-                .map_err(|e| format!("can't save {}: {e}", self.file.display()))?;
+        if matches!(scope, Scope::Project | Scope::Always) {
+            self.save(&inner)?;
         }
         // Answered requests are kept briefly so waiting filters see them.
         let cutoff = inner.next.saturating_sub(1000);
@@ -196,6 +253,183 @@ impl Net {
             .pending
             .retain(|id, p| p.answer.is_none() || *id > cutoff);
         self.changed.notify_all();
-        Ok((agent, host))
+        Ok((agent, project, host))
+    }
+
+    /// Sets an answer ahead of any request: `project` empty for everywhere.
+    pub fn set(
+        &self,
+        agent: &str,
+        project: &str,
+        host: &str,
+        allowed: bool,
+        now: u64,
+    ) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.set(agent, project, host, allowed, now);
+        self.save(&inner)?;
+        self.changed.notify_all();
+        Ok(())
+    }
+
+    /// Removes remembered answers for `agent` and `host` (in `project`, or
+    /// everywhere when `project` is None). Returns how many went.
+    pub fn revoke(&self, agent: &str, host: &str, project: Option<&str>) -> Result<usize, String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let before = inner.rules.len();
+        inner.rules.retain(|r| {
+            !(r.agent == agent && r.host == host && project.is_none_or(|p| r.project == p))
+        });
+        let gone = before - inner.rules.len();
+        for hosts in inner.task_rules.values_mut() {
+            hosts.remove(host);
+        }
+        self.save(&inner)?;
+        Ok(gone)
+    }
+
+    pub fn permissions(&self, agent: Option<&str>) -> Value {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let list: Vec<Value> = inner
+            .rules
+            .iter()
+            .filter(|r| agent.is_none_or(|a| r.agent == a))
+            .map(|r| {
+                json!({ "agent": r.agent, "project": r.project, "host": r.host,
+                        "allowed": r.allowed, "used": r.used })
+            })
+            .collect();
+        json!({ "permissions": list })
+    }
+
+    /// Forgets a task's own answers.
+    pub fn end_task(&self, task: &str) {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.task_rules.remove(task);
+    }
+
+    fn save(&self, inner: &Inner) -> Result<(), String> {
+        let rules: Vec<Value> = inner
+            .rules
+            .iter()
+            .map(|r| {
+                json!({ "agent": r.agent, "project": r.project, "host": r.host,
+                        "allowed": r.allowed, "used": r.used })
+            })
+            .collect();
+        let text = json!({ "rules": rules }).to_string();
+        let tmp = self.file.with_extension("tmp");
+        std::fs::write(&tmp, text)
+            .and_then(|()| std::fs::rename(&tmp, &self.file))
+            .map_err(|e| format!("can't save {}: {e}", self.file.display()))
+    }
+}
+
+impl Inner {
+    /// The project's answer, else the agent's everywhere answer; marks it used.
+    fn remembered(&mut self, agent: &str, project: &str, host: &str, now: u64) -> Option<bool> {
+        let found = self
+            .rules
+            .iter_mut()
+            .filter(|r| r.agent == agent && r.host == host)
+            .filter(|r| r.project == project || r.project.is_empty())
+            .max_by_key(|r| !r.project.is_empty())?;
+        found.used = now;
+        Some(found.allowed)
+    }
+
+    fn set(&mut self, agent: &str, project: &str, host: &str, allowed: bool, now: u64) {
+        self.rules
+            .retain(|r| !(r.agent == agent && r.project == project && r.host == host));
+        self.rules.push(Rule {
+            agent: agent.into(),
+            project: project.into(),
+            host: host.into(),
+            allowed,
+            used: now,
+        });
+    }
+}
+
+fn verdict(allowed: bool) -> Verdict {
+    if allowed {
+        Verdict::Allow
+    } else {
+        Verdict::Deny
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn net(label: &str) -> (Net, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("capd-net-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("net.json");
+        (Net::open(file.clone(), 1000).unwrap(), file)
+    }
+
+    fn ask(n: &Net, project: &str, task: &str) -> &'static str {
+        match n.decide("claude", project, task, "x.example", 1000, Duration::ZERO) {
+            Verdict::Allow => "allow",
+            Verdict::Deny => "deny",
+            Verdict::Pending(_) => "pending",
+        }
+    }
+
+    fn pending_id(n: &Net) -> u64 {
+        n.requests()["requests"][0]["id"].as_u64().unwrap()
+    }
+
+    #[test]
+    fn scopes_reach_as_far_as_they_say() {
+        let (n, _) = net("scopes");
+        assert_eq!(ask(&n, "/a", "t1"), "pending");
+        n.answer(pending_id(&n), true, Scope::Task, 1000).unwrap();
+        assert_eq!(ask(&n, "/a", "t1"), "allow");
+        assert_eq!(
+            ask(&n, "/a", "t2"),
+            "pending",
+            "a task answer stays with the task"
+        );
+        n.answer(pending_id(&n), true, Scope::Project, 1000)
+            .unwrap();
+        assert_eq!(ask(&n, "/a", "t3"), "allow");
+        assert_eq!(
+            ask(&n, "/b", "t4"),
+            "pending",
+            "a project answer stays with the project"
+        );
+        n.answer(pending_id(&n), false, Scope::Always, 1000)
+            .unwrap();
+        assert_eq!(ask(&n, "/c", "t5"), "deny");
+        assert_eq!(
+            ask(&n, "/a", "t6"),
+            "allow",
+            "the project's answer beats the agent's"
+        );
+    }
+
+    #[test]
+    fn answers_persist_and_expire() {
+        let (n, file) = net("persist");
+        n.set("claude", "", "x.example", true, 1000).unwrap();
+        let again = Net::open(file.clone(), 1000 + EXPIRY_SECS - 1).unwrap();
+        assert_eq!(ask(&again, "/a", "t"), "allow");
+        let later = Net::open(file, 1000 + EXPIRY_SECS + 1).unwrap();
+        assert_eq!(ask(&later, "/a", "t"), "pending");
+    }
+
+    #[test]
+    fn revoke_removes_answers() {
+        let (n, _) = net("revoke");
+        n.set("claude", "/a", "x.example", true, 1000).unwrap();
+        n.set("claude", "", "x.example", true, 1000).unwrap();
+        assert_eq!(n.revoke("claude", "x.example", Some("/a")).unwrap(), 1);
+        assert_eq!(ask(&n, "/a", "t"), "allow");
+        assert_eq!(n.revoke("claude", "x.example", None).unwrap(), 1);
+        assert_eq!(ask(&n, "/a", "t"), "pending");
     }
 }

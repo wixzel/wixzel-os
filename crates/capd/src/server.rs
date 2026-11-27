@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::audit::{self, Audit};
 use crate::identity::{self, Subject};
 use crate::manifest::{Registry, ResourceKind, class_name};
-use crate::net::{self, Net, Verdict};
+use crate::net::{self, Net, Scope, Verdict};
 use crate::policy::{Decision, Policy};
 use crate::rpc;
 use crate::sandbox::{self, Failure};
@@ -58,6 +58,8 @@ pub struct Broker {
 /// A running agent task.
 struct Task {
     agent: String,
+    /// The project it works on, as the launcher said.
+    project: String,
     /// The user who started it; only they may connect to its socket.
     uid: u32,
     /// The launcher's process, for the audit log.
@@ -91,7 +93,7 @@ impl Server {
         let policy = Policy::load(&config.policy)?;
         let registry = Registry::load(&config.manifests, &config.state.join("providers"))?;
         let audit = Audit::open(&config.state.join("audit"))?;
-        let net = Net::open(config.state.join("net.json"))?;
+        let net = Net::open(config.state.join("net.json"), now())?;
 
         if let Some(dir) = config.socket.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -257,6 +259,12 @@ impl Broker {
             "net.requests" => self.may_read_audit(who).map(|()| self.net.requests()),
             "net.allow" => self.net_answer(who, &request.params, true),
             "net.deny" => self.net_answer(who, &request.params, false),
+            "net.set" => self.net_set(who, &request.params),
+            "net.permissions" => self.may_read_audit(who).map(|()| {
+                let agent = request.params.get("agent").and_then(Value::as_str);
+                self.net.permissions(agent)
+            }),
+            "net.revoke" => self.net_revoke(who, &request.params),
             other => Err(rpc::Error::new(
                 rpc::METHOD_NOT_FOUND,
                 format!("no method {other}"),
@@ -305,6 +313,11 @@ impl Broker {
             task.clone(),
             Task {
                 agent: agent.to_owned(),
+                project: params
+                    .get("project")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
                 uid: who.uid,
                 pid: who.pid,
                 listener: Arc::clone(&listener),
@@ -346,10 +359,10 @@ impl Broker {
         if !net::valid_host(&host) {
             return Err(rpc::Error::new(rpc::INVALID_PARAMS, "not a host name"));
         }
-        let agent = {
+        let (agent, project) = {
             let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
             match tasks.get(task) {
-                Some(t) if t.uid == who.uid => t.agent.clone(),
+                Some(t) if t.uid == who.uid => (t.agent.clone(), t.project.clone()),
                 _ => return Err(not_permitted("net.decide")),
             }
         };
@@ -357,9 +370,14 @@ impl Broker {
             .get("wait_ms")
             .and_then(Value::as_u64)
             .unwrap_or(10_000);
-        let verdict = self
-            .net
-            .decide(&agent, task, &host, now(), Duration::from_millis(wait));
+        let verdict = self.net.decide(
+            &agent,
+            &project,
+            task,
+            &host,
+            now(),
+            Duration::from_millis(wait),
+        );
         Ok(match verdict {
             Verdict::Allow => json!({ "decision": "allow" }),
             Verdict::Deny => json!({ "decision": "deny" }),
@@ -367,7 +385,8 @@ impl Broker {
         })
     }
 
-    /// `net.allow` / `net.deny`: the owner answers a request.
+    /// `net.allow` / `net.deny`: the owner answers request `id`, for
+    /// `scope` (`once`, `task`, `project` (the default) or `always`).
     fn net_answer(
         &self,
         who: &Subject,
@@ -375,36 +394,90 @@ impl Broker {
         allowed: bool,
     ) -> Result<Value, rpc::Error> {
         let method = if allowed { "net.allow" } else { "net.deny" };
+        self.owner_only(who, method)?;
+        let id = params
+            .get("id")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| rpc::Error::new(rpc::INVALID_PARAMS, "id is missing"))?;
+        let scope = params
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or("project");
+        let scope = Scope::parse(scope).ok_or_else(|| {
+            rpc::Error::new(
+                rpc::INVALID_PARAMS,
+                "scope must be once, task, project or always",
+            )
+        })?;
+        let (agent, project, host) = self
+            .net
+            .answer(id, allowed, scope, now())
+            .map_err(|e| rpc::Error::new(rpc::INVALID_PARAMS, e))?;
+        let input = json!({ "agent": agent, "project": project, "host": host,
+                            "scope": format!("{scope:?}").to_lowercase() });
+        self.log(Record::new(who, method, &input).finish("ok", None));
+        Ok(json!({ "agent": agent, "project": project, "host": host }))
+    }
+
+    /// `net.set`: the owner allows or denies a host ahead of any request.
+    fn net_set(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        self.owner_only(who, "net.set")?;
+        let (agent, host, project) = Self::agent_host(params)?;
+        let allowed = params
+            .get("allowed")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        self.net
+            .set(
+                &agent,
+                project.as_deref().unwrap_or(""),
+                &host,
+                allowed,
+                now(),
+            )
+            .map_err(|e| rpc::Error::new(rpc::INTERNAL, e))?;
+        let input = json!({ "agent": agent, "project": project, "host": host, "allowed": allowed });
+        self.log(Record::new(who, "net.set", &input).finish("ok", None));
+        Ok(json!({ "agent": agent, "host": host }))
+    }
+
+    /// `net.revoke`: the owner forgets remembered answers.
+    fn net_revoke(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        self.owner_only(who, "net.revoke")?;
+        let (agent, host, project) = Self::agent_host(params)?;
+        let gone = self
+            .net
+            .revoke(&agent, &host, project.as_deref())
+            .map_err(|e| rpc::Error::new(rpc::INTERNAL, e))?;
+        let input = json!({ "agent": agent, "project": project, "host": host });
+        self.log(Record::new(who, "net.revoke", &input).finish("ok", None));
+        Ok(json!({ "revoked": gone }))
+    }
+
+    fn agent_host(params: &Value) -> Result<(String, String, Option<String>), rpc::Error> {
+        let agent = params.get("agent").and_then(Value::as_str).unwrap_or("");
+        let host = params
+            .get("host")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !identity::valid_agent_name(agent) || !net::valid_host(&host) {
+            return Err(rpc::Error::new(rpc::INVALID_PARAMS, "bad agent or host"));
+        }
+        let project = params
+            .get("project")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Ok((agent.to_owned(), host, project))
+    }
+
+    fn owner_only(&self, who: &Subject, method: &str) -> Result<(), rpc::Error> {
         self.may_read_audit(who).map_err(|_| {
             rpc::Error::new(
                 rpc::NOT_PERMITTED,
                 format!("only the owner can use {method}"),
             )
-        })?;
-        let id = params.get("id").and_then(Value::as_u64);
-        let agent = params.get("agent").and_then(Value::as_str);
-        let host = params
-            .get("host")
-            .and_then(Value::as_str)
-            .map(str::to_ascii_lowercase);
-        let target = match (agent, &host) {
-            (Some(a), Some(h)) if identity::valid_agent_name(a) && net::valid_host(h) => {
-                Some((a, h.as_str()))
-            }
-            (None, None) => None,
-            _ => return Err(rpc::Error::new(rpc::INVALID_PARAMS, "bad agent or host")),
-        };
-        let remember = params
-            .get("remember")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let (agent, host) = self
-            .net
-            .answer(id, target, allowed, remember)
-            .map_err(|e| rpc::Error::new(rpc::INVALID_PARAMS, e))?;
-        let input = json!({ "agent": agent, "host": host, "remember": remember });
-        self.log(Record::new(who, method, &input).finish("ok", None));
-        Ok(json!({ "agent": agent, "host": host }))
+        })
     }
 
     /// The user who started `task`, if it's still running.
@@ -421,6 +494,7 @@ impl Broker {
             .unwrap_or_else(|p| p.into_inner())
             .remove(task);
         let Some(t) = removed else { return };
+        self.net.end_task(task);
         let _ = rustix::net::shutdown(&*t.listener, rustix::net::Shutdown::Both);
         let _ = std::fs::remove_dir_all(&t.dir);
         let who = Subject::user(t.pid, t.uid);

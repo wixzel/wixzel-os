@@ -61,11 +61,14 @@ impl Filter {
     /// subdomains (not the bare domain).
     pub fn allows(&self, host: &str) -> bool {
         let host = host.to_ascii_lowercase();
-        self.allow.iter().any(|rule| match rule.strip_prefix("*.") {
-            Some(domain) => host
-                .strip_suffix(domain)
-                .is_some_and(|sub| sub.ends_with('.') && sub.len() > 1),
-            None => *rule == host,
+        self.allow.iter().any(|rule| {
+            rule == "*"
+                || match rule.strip_prefix("*.") {
+                    Some(domain) => host
+                        .strip_suffix(domain)
+                        .is_some_and(|sub| sub.ends_with('.') && sub.len() > 1),
+                    None => *rule == host,
+                }
         })
     }
 

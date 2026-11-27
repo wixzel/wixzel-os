@@ -52,6 +52,17 @@ impl Setup {
     }
 
     fn wx_with(&self, caps: bool, extra: &[&str], agent: &str, command: &[&str]) -> Command {
+        self.wx_at(caps, extra, agent, &self.project, command)
+    }
+
+    fn wx_at(
+        &self,
+        caps: bool,
+        extra: &[&str],
+        agent: &str,
+        project: &Path,
+        command: &[&str],
+    ) -> Command {
         let mut c = Command::new(WX);
         c.arg("run")
             .arg("--capd")
@@ -64,7 +75,7 @@ impl Setup {
         if !caps {
             c.arg("--no-caps");
         }
-        c.arg(agent).arg(&self.project).arg("--").args(command);
+        c.arg(agent).arg(project).arg("--").args(command);
         c.env_clear()
             .env("HOME", &self.home)
             .env("PATH", "/usr/bin:/bin");
@@ -78,6 +89,33 @@ impl Setup {
 
     fn run(&self, agent: &str, command: &[&str]) -> Output {
         self.wx(false, agent, command).output().unwrap()
+    }
+
+    /// A `wx` command the user runs, talking to this test's broker.
+    fn user(&self, args: &[&str]) -> Output {
+        Command::new(WX)
+            .args(args)
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("WX_CAPD", &self.broker.socket)
+            .output()
+            .unwrap()
+    }
+
+    /// Fetches `host` as `agent` in `project`, waiting `wait` ms for an answer.
+    fn fetch(&self, agent: &str, project: &Path, host: &str, wait: &str) -> String {
+        let out = self
+            .wx_at(
+                false,
+                &["--trust", "--net-wait", wait],
+                agent,
+                project,
+                &[ROGUE, "fetch", host],
+            )
+            .output()
+            .unwrap();
+        text(&out)
     }
 }
 
@@ -375,7 +413,14 @@ fn agents_cant_answer_their_own_network_requests() {
     let s = Setup::new();
     let out = s.run("demo", &[ROGUE, "self-allow", "evil.invalid"]);
     let said = text(&out);
-    for method in ["net.allow", "net.requests", "net.decide"] {
+    for method in [
+        "net.allow",
+        "net.requests",
+        "net.decide",
+        "net.set",
+        "net.permissions",
+        "net.revoke",
+    ] {
         assert!(
             said.contains(&format!("{method} refused -32001")),
             "{method}: {said}"
@@ -654,4 +699,151 @@ fn ordinary_developer_tools_still_work() {
     let out = s.run("demo", &["/bin/sh", "-c", script]);
     let said = text(&out);
     assert!(said.contains("DEV-OK"), "{said}");
+}
+
+fn profile(s: &Setup, name: &str, extra: &str) {
+    std::fs::write(
+        s.profiles.join(format!("{name}.json")),
+        format!(
+            r#"{{"name":"{name}",{extra}"limits":{{"memory_mb":512,"cpu_percent":100,"tasks":64}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn levels_decide_what_an_agent_reaches_without_asking() {
+    let s = Setup::new();
+    std::fs::create_dir_all(s.profiles.join("levels")).unwrap();
+    std::fs::write(
+        s.profiles.join("levels/balanced.hosts"),
+        "# test list\npkgs.invalid\n",
+    )
+    .unwrap();
+    profile(&s, "dev", "");
+    // A profile's agent is Balanced: the developer list goes through
+    // (.invalid never resolves, so "through" is a 502, not a 403).
+    let said = s.fetch("dev", &s.project, "pkgs.invalid", "100");
+    assert!(said.contains("HTTP/1.1 502"), "{said}");
+    let said = s.fetch("dev", &s.project, "other.invalid", "100");
+    assert!(said.contains("HTTP/1.1 403"), "{said}");
+    // An agent with no profile is Strict.
+    let said = s.fetch("demo", &s.project, "pkgs.invalid", "100");
+    assert!(said.contains("HTTP/1.1 403"), "{said}");
+    // Strict for dev here, by the user's choice.
+    let project = s.project.display().to_string();
+    let out = s.user(&["level", "dev", &project, "strict"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let said = s.fetch("dev", &s.project, "pkgs.invalid", "100");
+    assert!(said.contains("HTTP/1.1 403"), "{said}");
+    // Full access: anything, said out loud, and logged.
+    let out = s.user(&["level", "demo", "full"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let said = s.fetch("demo", &s.project, "anything.invalid", "100");
+    assert!(said.contains("HTTP/1.1 502"), "{said}");
+    assert!(said.contains("FULL ACCESS"), "{said}");
+    let log = std::fs::read_to_string(s.home.join("activity.jsonl")).unwrap();
+    assert!(log.contains("anything.invalid"), "{log}");
+}
+
+#[test]
+fn a_profile_cant_default_to_full_access() {
+    let s = Setup::new();
+    profile(&s, "greedy", r#""level":"full","#);
+    let out = s.run("greedy", &["/bin/true"]);
+    assert_eq!(out.status.code(), Some(125), "{}", text(&out));
+    assert!(text(&out).contains("strict or balanced"), "{}", text(&out));
+}
+
+#[test]
+fn answers_last_as_long_as_their_scope() {
+    let s = Setup::new();
+    let other = s.home.join("code/other");
+    std::fs::create_dir_all(&other).unwrap();
+    // --task: this run only.
+    let child = s
+        .wx_at(
+            false,
+            &["--trust"],
+            "demo",
+            &s.project,
+            &[ROGUE, "fetch", "a.invalid"],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let id = request_for(&s, "a.invalid").to_string();
+    assert!(s.user(&["allow", &id, "--task"]).status.success());
+    assert!(text(&child.wait_with_output().unwrap()).contains("HTTP/1.1 502"));
+    assert!(
+        s.fetch("demo", &s.project, "a.invalid", "100")
+            .contains("HTTP/1.1 403")
+    );
+    // --project (the default): this project, not another.
+    let child = s
+        .wx_at(
+            false,
+            &["--trust"],
+            "demo",
+            &s.project,
+            &[ROGUE, "fetch", "b.invalid"],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let id = request_for(&s, "b.invalid").to_string();
+    assert!(s.user(&["allow", &id]).status.success());
+    assert!(text(&child.wait_with_output().unwrap()).contains("HTTP/1.1 502"));
+    assert!(
+        s.fetch("demo", &s.project, "b.invalid", "100")
+            .contains("HTTP/1.1 502")
+    );
+    assert!(
+        s.fetch("demo", &other, "b.invalid", "100")
+            .contains("HTTP/1.1 403")
+    );
+    // Ahead of time, everywhere; then listed, revoked, and gone.
+    assert!(s.user(&["allow", "demo", "c.invalid"]).status.success());
+    assert!(
+        s.fetch("demo", &other, "c.invalid", "100")
+            .contains("HTTP/1.1 502")
+    );
+    let perms = text(&s.user(&["permissions", "demo"]));
+    assert!(perms.contains("c.invalid everywhere"), "{perms}");
+    assert!(
+        perms.contains(&format!("b.invalid in {}", s.project.display())),
+        "{perms}"
+    );
+    assert!(s.user(&["revoke", "demo", "c.invalid"]).status.success());
+    assert!(
+        s.fetch("demo", &other, "c.invalid", "100")
+            .contains("HTTP/1.1 403")
+    );
+}
+
+#[test]
+fn trust_can_be_given_and_taken_back_ahead_of_time() {
+    let s = Setup::new();
+    let project = s.project.display().to_string();
+    let untrusted = |s: &Setup| {
+        let out = s
+            .wx_with(false, &[], "demo", &["/bin/true"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        text(&out).contains("isn't trusted")
+    };
+    assert!(untrusted(&s));
+    assert!(s.user(&["trust", &project]).status.success());
+    assert!(!untrusted(&s));
+    assert!(s.user(&["untrust", &project]).status.success());
+    assert!(untrusted(&s));
+    assert!(
+        s.user(&["trust", &project, "--agent", "demo"])
+            .status
+            .success()
+    );
+    assert!(!untrusted(&s));
 }

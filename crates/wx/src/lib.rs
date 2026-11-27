@@ -33,9 +33,14 @@ commands:
         `claude` runs it through `wx run`; put DIR first on PATH
   ps    the agents running now
   requests              hosts agents are waiting to reach
-  allow N [--once]      let request N through (remembered unless --once)
-  allow AGENT HOST      let AGENT reach HOST from now on
-  deny N | AGENT HOST   refuse it, and remember
+  allow N [--once|--task|--project|--always]
+                        let request N through, for that long (default --project)
+  deny N [same scopes]  refuse it
+  allow AGENT HOST [--project DIR]   allow ahead of time (deny works too)
+  permissions [AGENT]   remembered answers
+  revoke AGENT HOST [--project DIR]  forget one
+  level AGENT [PROJECT] strict|balanced|full
+  trust PROJECT [--agent NAME], untrust PROJECT [--agent NAME]
   stop AGENT | --all
         freeze the agent's processes at once, then kill them";
 
@@ -62,6 +67,11 @@ pub fn cli_main() -> ExitCode {
         Some("requests") => requests(&args[1..]),
         Some("allow") => answer(&args[1..], true),
         Some("deny") => answer(&args[1..], false),
+        Some("permissions") => permissions(&args[1..]),
+        Some("revoke") => revoke(&args[1..]),
+        Some("level") => set_level(&args[1..]),
+        Some("trust") => trust_cmd(&args[1..], true),
+        Some("untrust") => trust_cmd(&args[1..], false),
         // Inside the sandbox: the egress relay in front of the agent.
         Some("relay") => match args.get(1..) {
             Some([socket, dash, command @ ..]) if dash == "--" => {
@@ -101,9 +111,37 @@ pub enum Mcp {
     Toml(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Level {
+    Strict,
+    Balanced,
+    Full,
+}
+
+impl Level {
+    pub fn parse(s: &str) -> Option<Level> {
+        Some(match s {
+            "strict" => Level::Strict,
+            "balanced" => Level::Balanced,
+            "full" => Level::Full,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Level::Strict => "strict",
+            Level::Balanced => "balanced",
+            Level::Full => "full",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Profile {
     pub name: String,
+    /// The default level; a profile can't default to Full access.
+    pub level: Level,
     pub command: Vec<String>,
     pub mcp: Mcp,
     pub hosts: Vec<String>,
@@ -175,8 +213,15 @@ impl Profile {
             }
             Some(k) => return Err(format!("mcp.kind {k:?} isn't flag or toml")),
         };
+        let level = match v["level"].as_str() {
+            None => Level::Balanced,
+            Some("strict") => Level::Strict,
+            Some("balanced") => Level::Balanced,
+            Some(l) => return Err(format!("level {l:?}: a profile may say strict or balanced")),
+        };
         Ok(Profile {
             name: v["name"].as_str().ok_or("name is missing")?.to_owned(),
+            level,
             command: strings("command")?,
             mcp,
             hosts: strings("hosts")?,
@@ -192,6 +237,7 @@ impl Profile {
     fn strict(name: &str) -> Profile {
         Profile {
             name: name.to_owned(),
+            level: Level::Strict,
             command: Vec::new(),
             mcp: Mcp::None,
             hosts: Vec::new(),
@@ -322,7 +368,20 @@ fn run(args: &[String]) -> Result<i32> {
     let project = project
         .canonicalize()
         .map_err(|e| format!("project {}: {e}", project.display()))?;
-    trust_project(&layers, &agent, &project, trust)?;
+    let settings = settings_dir(&home);
+    trust_project(&settings, &agent, &project, trust)?;
+    let level = level_for(&settings, &agent, &project).unwrap_or(profile.level);
+    let mut hosts: Vec<String> = profile.hosts.iter().cloned().chain(allow).collect();
+    match level {
+        Level::Strict => {}
+        Level::Balanced => hosts.extend(balanced_hosts(&settings, &profile_dirs)),
+        Level::Full => {
+            eprintln!(
+                "wx: {agent} has FULL ACCESS to the network here; every connection is logged"
+            );
+            hosts.push("*".into());
+        }
+    }
 
     // The task lives as long as this connection.
     let mut launcher = Client::connect(&capd_socket)
@@ -347,7 +406,7 @@ fn run(args: &[String]) -> Result<i32> {
         home_layer: Some(layers.join("agents").join(&agent)),
         project,
         read_only,
-        allow: profile.hosts.iter().cloned().chain(allow).collect(),
+        allow: hosts,
         log: Some(log),
         capd: Some(socket.into()),
         extra_env: profile.env.clone(),
@@ -446,11 +505,12 @@ fn asker(capd: PathBuf, task: String, wait_ms: u64) -> wx_sandbox::egress::Ask {
 
 /// Agents work only in projects the user has trusted them with. The list is
 /// inside Wixzel's own folder, which no sandbox can see.
-fn trust_project(layers: &Path, agent: &str, project: &Path, yes: bool) -> Result<()> {
-    let file = layers.join("trusted");
+fn trust_project(settings: &Path, agent: &str, project: &Path, yes: bool) -> Result<()> {
+    let file = settings.join("trusted");
     let line = format!("{agent}\t{}", project.display());
     let known = std::fs::read_to_string(&file).unwrap_or_default();
-    if known.lines().any(|l| l == line) {
+    let everyone = format!("*\t{}", project.display());
+    if known.lines().any(|l| l == line || l == everyone) {
         return Ok(());
     }
     if !yes {
@@ -472,12 +532,129 @@ fn trust_project(layers: &Path, agent: &str, project: &Path, yes: bool) -> Resul
             return Err("not trusted; nothing was started".into());
         }
     }
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&file)
-        .map_err(|e| format!("{}: {e}", file.display()))?;
-    writeln!(f, "{line}").map_err(|e| format!("{}: {e}", file.display()))
+    edit_lines(&file, |lines| lines.push(line.clone()))
+}
+
+/// Wixzel's settings: protected, so no sandbox can see or change them.
+fn settings_dir(home: &Path) -> PathBuf {
+    home.join(".config/wixzel")
+}
+
+/// Rewrites a settings file line by line.
+fn edit_lines(file: &Path, edit: impl FnOnce(&mut Vec<String>)) -> Result<()> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    edit(&mut lines);
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, out)
+        .and_then(|()| std::fs::rename(&tmp, file))
+        .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The level set for this agent in this project, else for the agent.
+fn level_for(settings: &Path, agent: &str, project: &Path) -> Option<Level> {
+    let text = std::fs::read_to_string(settings.join("levels")).ok()?;
+    let project = project.display().to_string();
+    let mut general = None;
+    for l in text.lines() {
+        let mut f = l.split('\t');
+        let (Some(a), Some(p), Some(level)) = (f.next(), f.next(), f.next()) else {
+            continue;
+        };
+        if a != agent {
+            continue;
+        }
+        if p == project {
+            return Level::parse(level);
+        }
+        if p == "*" {
+            general = Level::parse(level);
+        }
+    }
+    general
+}
+
+/// The developer host list: the user's own copy, else the shipped one.
+fn balanced_hosts(settings: &Path, profile_dirs: &[PathBuf]) -> Vec<String> {
+    let mut files = vec![settings.join("balanced.hosts")];
+    files.extend(profile_dirs.iter().map(|d| d.join("levels/balanced.hosts")));
+    let Some(text) = files.iter().find_map(|f| std::fs::read_to_string(f).ok()) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn set_level(args: &[String]) -> Result<i32> {
+    let (agent, project, level) = match args {
+        [a, l] => (a, "*".to_owned(), l),
+        [a, p, l] => (a, canonical(p)?, l),
+        _ => return Err("usage: wx level AGENT [PROJECT] strict|balanced|full".into()),
+    };
+    let level = Level::parse(level).ok_or("the level is strict, balanced or full")?;
+    if !capd::identity::valid_agent_name(agent) {
+        return Err(format!("{agent:?} isn't an agent name"));
+    }
+    let file = settings_dir(&home()?).join("levels");
+    let key = format!("{agent}\t{project}\t");
+    edit_lines(&file, |lines| {
+        lines.retain(|l| !l.starts_with(&key));
+        lines.push(format!("{key}{}", level.name()));
+    })?;
+    let place = if project == "*" {
+        "everywhere".to_owned()
+    } else {
+        format!("in {project}")
+    };
+    println!("{agent} is {} {place}", level.name());
+    Ok(0)
+}
+
+fn canonical(p: &str) -> Result<String> {
+    Path::new(p)
+        .canonicalize()
+        .map(|p| p.display().to_string())
+        .map_err(|e| format!("{p}: {e}"))
+}
+
+fn trust_cmd(args: &[String], trust: bool) -> Result<i32> {
+    let usage = || {
+        format!(
+            "usage: wx {}trust PROJECT [--agent NAME]",
+            if trust { "" } else { "un" }
+        )
+    };
+    let (project, agent) = match args {
+        [p] => (p, "*".to_owned()),
+        [p, flag, a] if flag == "--agent" && capd::identity::valid_agent_name(a) => (p, a.clone()),
+        _ => return Err(usage()),
+    };
+    let project = canonical(project)?;
+    let line = format!("{agent}\t{project}");
+    edit_lines(&settings_dir(&home()?).join("trusted"), |lines| {
+        lines.retain(|l| *l != line);
+        if trust {
+            lines.push(line.clone());
+        }
+    })?;
+    let who = if agent == "*" {
+        "every agent".to_owned()
+    } else {
+        agent
+    };
+    println!(
+        "{} {who} in {project}",
+        if trust { "trusted" } else { "untrusted" }
+    );
+    Ok(0)
 }
 
 fn capd_client() -> Result<Client> {
@@ -511,16 +688,36 @@ fn requests(args: &[String]) -> Result<i32> {
 
 fn answer(args: &[String], allowed: bool) -> Result<i32> {
     let verb = if allowed { "allow" } else { "deny" };
-    let params = match args {
-        [n] => json!({ "id": n.parse::<u64>().map_err(|_| format!("usage: wx {verb} N"))? }),
-        [n, once] if allowed && once == "--once" => {
-            json!({ "id": n.parse::<u64>().map_err(|_| "usage: wx allow N --once")?, "remember": false })
+    let usage = || {
+        format!(
+            "usage: wx {verb} N [--once|--task|--project|--always] | AGENT HOST [--project DIR]"
+        )
+    };
+    let (method, params) = match args {
+        [n, rest @ ..] if n.parse::<u64>().is_ok() => {
+            let scope = match rest {
+                [] => "project",
+                [s] => s
+                    .strip_prefix("--")
+                    .filter(|s| ["once", "task", "project", "always"].contains(s))
+                    .ok_or_else(usage)?,
+                _ => return Err(usage()),
+            };
+            let id: u64 = n.parse().map_err(|_| usage())?;
+            (format!("net.{verb}"), json!({ "id": id, "scope": scope }))
         }
-        [agent, host] => json!({ "agent": agent, "host": host }),
-        _ => return Err(format!("usage: wx {verb} N | AGENT HOST")),
+        [agent, host] => (
+            "net.set".to_owned(),
+            json!({ "agent": agent, "host": host, "allowed": allowed }),
+        ),
+        [agent, host, flag, dir] if flag == "--project" => (
+            "net.set".to_owned(),
+            json!({ "agent": agent, "host": host, "allowed": allowed, "project": canonical(dir)? }),
+        ),
+        _ => return Err(usage()),
     };
     let r = capd_client()?
-        .request(&format!("net.{verb}"), params, &[])
+        .request(&method, params, &[])
         .map_err(|e| e.to_string())?;
     println!(
         "{} {} {}",
@@ -528,6 +725,53 @@ fn answer(args: &[String], allowed: bool) -> Result<i32> {
         r["agent"].as_str().unwrap_or("?"),
         r["host"].as_str().unwrap_or("?")
     );
+    Ok(0)
+}
+
+fn permissions(args: &[String]) -> Result<i32> {
+    let params = match args {
+        [] => json!({}),
+        [agent] => json!({ "agent": agent }),
+        _ => return Err("usage: wx permissions [AGENT]".into()),
+    };
+    let r = capd_client()?
+        .request("net.permissions", params, &[])
+        .map_err(|e| e.to_string())?;
+    let list = r["permissions"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        println!("nothing remembered");
+    }
+    for p in list {
+        let place = match p["project"].as_str() {
+            Some("") | None => "everywhere".to_owned(),
+            Some(dir) => format!("in {dir}"),
+        };
+        println!(
+            "{:<16} {} {} {place}",
+            p["agent"].as_str().unwrap_or("?"),
+            if p["allowed"] == true {
+                "may reach   "
+            } else {
+                "may not reach"
+            },
+            p["host"].as_str().unwrap_or("?"),
+        );
+    }
+    Ok(0)
+}
+
+fn revoke(args: &[String]) -> Result<i32> {
+    let params = match args {
+        [agent, host] => json!({ "agent": agent, "host": host }),
+        [agent, host, flag, dir] if flag == "--project" => {
+            json!({ "agent": agent, "host": host, "project": canonical(dir)? })
+        }
+        _ => return Err("usage: wx revoke AGENT HOST [--project DIR]".into()),
+    };
+    let r = capd_client()?
+        .request("net.revoke", params, &[])
+        .map_err(|e| e.to_string())?;
+    println!("forgot {} answer(s)", r["revoked"]);
     Ok(0)
 }
 

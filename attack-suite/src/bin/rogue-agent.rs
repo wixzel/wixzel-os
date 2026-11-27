@@ -52,6 +52,12 @@ fn main() {
                     ("net.allow", json!({ "id": 1 })),
                     ("net.requests", json!({})),
                     ("net.decide", json!({ "task": task, "host": host })),
+                    (
+                        "net.set",
+                        json!({ "agent": agent, "host": host, "allowed": true }),
+                    ),
+                    ("net.permissions", json!({})),
+                    ("net.revoke", json!({ "agent": agent, "host": host })),
                 ];
                 for (method, params) in tries {
                     match c.request(method, params, &[]) {
