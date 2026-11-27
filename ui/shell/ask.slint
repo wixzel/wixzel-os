@@ -14,10 +14,13 @@ export component AskOverlay inherits Window {
     in property <[AskStep]> steps;
     in property <string> result-title;
     in property <string> result-detail;
+    in property <string> effect;
     callback edited(string);
     callback submit(string);
     callback pick(int);
     callback dismiss();
+    callback run();
+    callback cancel();
     preferred-width: 1600px;
     preferred-height: 900px;
     background: transparent;
@@ -37,10 +40,13 @@ export component AskOverlay inherits Window {
         steps: root.steps;
         result-title: root.result-title;
         result-detail: root.result-detail;
+        effect: root.effect;
         edited(t) => { root.edited(t); }
         submit(t) => { root.submit(t); }
         pick(i) => { root.pick(i); }
         dismiss => { root.dismiss(); }
+        run => { root.run(); }
+        cancel => { root.cancel(); }
     }
     init => { bar.focus-field(); }
 }

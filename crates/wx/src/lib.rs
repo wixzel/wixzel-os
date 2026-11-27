@@ -372,6 +372,7 @@ fn run(args: &[String]) -> Result<i32> {
     let mut max_spend: Option<f64> = None;
     let mut models_socket = default_models_socket();
     let mut plan_only = false;
+    let mut events = false;
     let mut request_text: Option<String> = None;
     let mut orchestrator_bin: Option<PathBuf> = None;
     let mut positional = Vec::new();
@@ -424,6 +425,8 @@ fn run(args: &[String]) -> Result<i32> {
             "--models" => models_socket = value()?.into(),
             // `wx do`'s own: a task that acts only through plans.
             "--plan-only" => plan_only = true,
+            // The ask bar's interface: plans as JSON events, answers on stdin.
+            "--events" => events = true,
             "--request" => request_text = Some(value()?.to_string()),
             "--orchestrator" => orchestrator_bin = Some(value()?.into()),
             "--net-wait" => {
@@ -621,7 +624,7 @@ fn run(args: &[String]) -> Result<i32> {
     let unit = caps.then(|| unit_name(&agent, &task));
     let stopped = watch(capd_socket.clone(), task.clone(), unit);
     if plan_only {
-        approve_plans(capd_socket.clone(), task.clone());
+        approve_plans(capd_socket.clone(), task.clone(), events);
     }
     let code = wx_sandbox::run_with(&config, &command, Some(ask));
     drop(models);
@@ -1073,7 +1076,10 @@ fn plan_lines(q: &Value) -> Vec<String> {
 /// `wx do`'s side of approval: shows this task's plan when capd asks for
 /// the user's yes, and asks in the terminal. The answer goes to capd on the
 /// main socket, which the orchestrator can't reach.
-fn approve_plans(capd: PathBuf, task: String) {
+///
+/// With `events` (the ask bar, m2-orchestrator.md): the plan goes to stdout
+/// as a JSON event and the answer comes on stdin, `allow N` or `deny N`.
+fn approve_plans(capd: PathBuf, task: String, events: bool) {
     std::thread::spawn(move || {
         let mut seen = std::collections::BTreeSet::new();
         let mut client = None;
@@ -1091,6 +1097,15 @@ fn approve_plans(capd: PathBuf, task: String) {
             for q in list {
                 let Some(id) = q["id"].as_u64() else { continue };
                 if q["kind"] != "plan" || q["task"] != task.as_str() || !seen.insert(id) {
+                    continue;
+                }
+                if events {
+                    emit(&plan_event(id, &q));
+                    let mut line = String::new();
+                    let allowed = std::io::stdin().read_line(&mut line).is_ok() && answer_allows(&line, id);
+                    let method = if allowed { "net.allow" } else { "net.deny" };
+                    let sent = c.request(method, json!({ "id": id, "scope": "once" }), &[]).is_ok();
+                    emit(&json!({ "event": "answered", "id": id, "allowed": allowed && sent }));
                     continue;
                 }
                 for line in plan_lines(&q) {
@@ -1115,6 +1130,33 @@ fn approve_plans(capd: PathBuf, task: String) {
     });
 }
 
+/// The ask bar's view of a plan waiting for approval: its steps, effect
+/// class and flagged values, as capd sent them.
+fn plan_event(id: u64, q: &Value) -> Value {
+    json!({
+        "event": "plan",
+        "id": id,
+        "agent": q["agent"],
+        "effect_class": q["detail"]["effect_class"],
+        "steps": q["detail"]["steps"].as_array().cloned().unwrap_or_default(),
+        "flags": q["detail"]["flags"].as_array().cloned().unwrap_or_default(),
+    })
+}
+
+/// Only `allow N` for this plan's id allows; anything else denies.
+fn answer_allows(line: &str, id: u64) -> bool {
+    let mut words = line.split_whitespace();
+    words.next() == Some("allow") && words.next().and_then(|n| n.parse().ok()) == Some(id) && words.next().is_none()
+}
+
+/// One event line on stdout, written whole so it can't interleave with the
+/// orchestrator's own output mid-line.
+fn emit(event: &Value) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(format!("{event}\n").as_bytes());
+    let _ = out.flush();
+}
+
 /// `wx do`'s arguments: those passed on to `wx run`, the request, and the
 /// orchestrator binary if one was named.
 fn do_args(args: &[String]) -> Result<(Vec<String>, String, Option<PathBuf>)> {
@@ -1133,7 +1175,7 @@ fn do_args(args: &[String]) -> Result<(Vec<String>, String, Option<PathBuf>)> {
                     it.next().ok_or("--orchestrator needs a value")?,
                 ));
             }
-            "--no-caps" => run_args.push(arg.clone()),
+            "--no-caps" | "--events" => run_args.push(arg.clone()),
             // The rest is the request as given, as `wx voice` passes it.
             "--" => {
                 words.extend(it.by_ref().cloned());
@@ -2279,6 +2321,38 @@ fn stop(args: &[String]) -> Result<i32> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_allow_with_this_plans_id_allows() {
+        assert!(answer_allows("allow 7\n", 7));
+        assert!(answer_allows("  allow   7 ", 7));
+        for no in ["deny 7", "allow 8", "allow", "allow 7 now", "ALLOW 7", "", "yes", "allow -7"] {
+            assert!(!answer_allows(no, 7), "{no:?} allowed");
+        }
+    }
+
+    #[test]
+    fn plan_event_carries_steps_effect_and_flags() {
+        let q = json!({
+            "id": 3, "kind": "plan", "agent": "orchestrator", "task": "t",
+            "detail": {
+                "effect_class": "external",
+                "steps": [{ "capability": "mail.send", "input": { "to": "sam@x.co" } }],
+                "flags": [{ "step": 0, "sink": "to", "value": "sam@x.co", "why": "from an email" }],
+            },
+        });
+        let e = plan_event(3, &q);
+        assert_eq!(e["event"], "plan");
+        assert_eq!(e["id"], 3);
+        assert_eq!(e["effect_class"], "external");
+        assert_eq!(e["steps"][0]["capability"], "mail.send");
+        assert_eq!(e["flags"][0]["why"], "from an email");
+        // A plan with no flags still has the field, so the shell can rely on it.
+        let bare = plan_event(4, &json!({ "detail": { "steps": [] } }));
+        assert_eq!(bare["flags"], json!([]));
+        // One line, so it can't be split across the orchestrator's output.
+        assert!(!e.to_string().contains('\n'));
+    }
+
     const CLAUDE: &str = include_str!("../../../profiles/claude.json");
 
     #[test]
@@ -2364,6 +2438,9 @@ mod tests {
         assert_eq!(request, "make a folder");
         assert!(do_args(&args(&["--bogus", "make"])).is_err());
         assert!(do_args(&args(&["--"])).is_err());
+        let (run, request, _) = do_args(&args(&["--events", "tidy", "Downloads"])).unwrap();
+        assert_eq!(run, ["--events"]);
+        assert_eq!(request, "tidy Downloads");
     }
 
     #[test]

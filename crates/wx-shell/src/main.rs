@@ -8,8 +8,10 @@
 //!
 //! Environment:
 //!   WX_THEME=dark     dark theme (light is the default)
+//!   WX=path           the wx to run requests with (tests use a stand-in)
 
 mod layer;
+mod request;
 
 use std::{
     process::{Command, Stdio},
@@ -143,7 +145,8 @@ fn ask() -> Result<()> {
             ui.set_suggestions(ModelRc::new(VecModel::from(suggestions(&ui, &q))));
         }
     });
-    let w = ui.as_weak();
+    let job = request::Job::new(ui.as_weak());
+    let (w, j) = (ui.as_weak(), job.clone());
     ui.on_pick(move |i| {
         let Some(ui) = w.upgrade() else { return };
         let q = ui.get_query();
@@ -152,17 +155,25 @@ fn ask() -> Result<()> {
                 spawn(cmd);
                 layer::quit();
             }
-            None => not_yet(&ui, &q),
+            None => j.start(&q),
         }
     });
-    let w = ui.as_weak();
+    let j = job.clone();
     ui.on_submit(move |q| {
-        if let Some(ui) = w.upgrade() {
-            if !q.trim().is_empty() {
-                not_yet(&ui, &q);
-            }
+        if !q.trim().is_empty() {
+            j.start(&q);
         }
     });
+    let j = job.clone();
+    ui.on_run(move || j.answer(true));
+    // Cancel denies the plan and closes; wx do then ends by itself.
+    let j = job.clone();
+    ui.on_cancel(move || {
+        j.answer(false);
+        layer::quit();
+    });
+    // Esc while a request runs only hides the bar: wx do carries on, and a
+    // plan it asks about later is denied because nobody is here to answer.
     ui.on_dismiss(layer::quit);
 
     ui.show()?;
@@ -212,16 +223,6 @@ fn suggestions(ui: &AskOverlay, q: &str) -> Vec<Suggestion> {
         kind: "ask".into(),
     });
     out
-}
-
-/// Requests need wx do to report its plan and steps to the shell, and the
-/// plan's confirmation needs its approved design; until both exist, say so
-/// and point at the terminal.
-fn not_yet(ui: &AskOverlay, q: &str) {
-    ui.set_phase(AskPhase::Failed);
-    ui.set_answer("".into());
-    ui.set_result_title("Requests don't run from here yet".into());
-    ui.set_result_detail(format!("This build opens apps. For now, in Terminal: wx do \"{}\"", q.trim()).into());
 }
 
 fn spawn(program: &str) {

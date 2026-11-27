@@ -65,6 +65,18 @@ The orchestrator never gets a second chance to slip a step in: after approval it
 
 `wx do` runs `wx run`'s path with a plan-only task, the orchestrator binary bound in (found next to `wx` or in `/usr/libexec/wixzel`, like `os-mcp`), an empty working folder of its own as the project, and no network beyond the model service. While it runs, a thread watches `capd`'s requests for this task's `plan` request and asks the user in the terminal: the steps, the effect class, `Run this plan? [y/N]`. The answer goes to `capd` on the main socket. Voice and the approval panel take this over in M3 and M4. The model service answers the orchestrator only if its config has an `orchestrator` agent entry (§E: an agent with no entry has no model access).
 
+### `wx do --events` (the ask bar's interface, M4)
+
+The ask bar (`wx-shell ask`) runs `wx do --events "…"` and is the trusted surface that approves. With `--events`:
+
+- **Events** are JSON lines on stdout, each starting `{"event":`. Any other line on stdout is the orchestrator's answer text, passed through as it prints it.
+  - `{"event":"plan","id":N,"agent":"…","effect_class":"local_write","steps":[{"capability":"…","input":{…}}],"flags":[{"step":0,"sink":"…","value":…,"why":"…"}]}` when `capd` holds this task's plan for approval. Values are as `capd` sent them; the shell shows them as text, never as markup.
+  - `{"event":"answered","id":N,"allowed":true}` once the answer has gone to `capd`.
+- **The answer** comes on stdin, one line per plan: `allow N` or `deny N`. Anything else, or stdin closing, denies. `/dev/tty` isn't used.
+- **The end** is the exit code (0 done, anything else failed), with the reason on stderr.
+- **No per-step progress:** `capd` runs an approved plan as one call, so there is none to report. The ask bar shows the plan's steps while it runs and the answer when it ends; it doesn't tick steps off.
+- Read-only plans need no approval (`needs_approval: false`), so they send no `plan` event and simply run.
+
 ## Tests
 
 **`attack-suite/tests/plans.rs`**, against `capd` (where the enforcement is), with a task started `plan_only`:
