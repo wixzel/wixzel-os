@@ -1,0 +1,18 @@
+[package]
+name = "wx-sys"
+description = "Wixzel OS system changes an agent asked for and the user approved, run under sudo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "wx-sys"
+path = "src/main.rs"
+
+[dependencies]
+rustix.workspace = true
+serde_json.workspace = true

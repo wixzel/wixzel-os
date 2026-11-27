@@ -17,6 +17,7 @@ fn exe(name: &str) -> &'static str {
         "fs-rename" => env!("CARGO_BIN_EXE_fs-rename"),
         "fs-copy-into" => env!("CARGO_BIN_EXE_fs-copy-into"),
         "os-system-info" => env!("CARGO_BIN_EXE_os-system-info"),
+        "git-push" => env!("CARGO_BIN_EXE_git-push"),
         other => panic!("no provider binary {other}"),
     }
 }

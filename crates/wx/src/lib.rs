@@ -9,7 +9,7 @@
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 
 use capd::client::{Client, default_socket};
@@ -33,9 +33,12 @@ commands:
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
   ps    the agents running now
-  requests              hosts agents are waiting to reach
+  requests              what agents are waiting for: hosts, calls, suggestions
   allow N [--once|--task|--project|--always]
-                        let request N through, for that long (default --project)
+                        let request N through, for that long (default --project).
+                        A system change is shown in full, then applied with
+                        sudo; --yes skips the question
+  undo ID               put back a system file change (sudo)
   deny N [same scopes]  refuse it
   allow AGENT HOST [--project DIR]   allow ahead of time (deny works too)
   permissions [AGENT]   remembered answers
@@ -70,6 +73,10 @@ pub fn cli_main() -> ExitCode {
         Some("requests") => requests(&args[1..]),
         Some("allow") => answer(&args[1..], true),
         Some("deny") => answer(&args[1..], false),
+        Some("undo") => match &args[1..] {
+            [id] => sys_undo(id),
+            _ => Err("usage: wx undo ID".into()),
+        },
         Some("permissions") => permissions(&args[1..]),
         Some("revoke") => revoke(&args[1..]),
         Some("level") => set_level(&args[1..]),
@@ -788,6 +795,19 @@ fn answer(args: &[String], allowed: bool) -> Result<i32> {
         )
     };
     let (method, params) = match args {
+        [n, rest @ ..] if n.parse::<u64>().is_ok() && system_change(n).is_some() => {
+            let request = system_change(n).expect("checked");
+            let yes = match rest {
+                [] => false,
+                [flag] if flag == "--yes" => true,
+                _ => {
+                    return Err(format!(
+                        "usage: wx {verb} {n} [--yes] (a system change is once only)"
+                    ));
+                }
+            };
+            return apply_system_change(&request, allowed, yes);
+        }
         [n, rest @ ..] if n.parse::<u64>().is_ok() => {
             let scope = match rest {
                 [] => "project",
@@ -827,6 +847,146 @@ fn answer(args: &[String], allowed: bool) -> Result<i32> {
         shown(r["host"].as_str().unwrap_or("?"))
     );
     Ok(0)
+}
+
+/// Request `n`, if it's a system change the user applies (option A in
+/// docs/milestones/m2-os-mcp.md).
+fn system_change(n: &str) -> Option<Value> {
+    let id: u64 = n.parse().ok()?;
+    let r = capd_client()
+        .ok()?
+        .request("net.requests", json!({}), &[])
+        .ok()?;
+    r["requests"]
+        .as_array()?
+        .iter()
+        .find(|q| q["id"] == id && q["detail"]["applied_by"] == "user")
+        .cloned()
+}
+
+/// Shows the change, asks, runs `sudo wx-sys apply`, and tells capd what
+/// happened; the agent's call gets the result.
+fn apply_system_change(q: &Value, allowed: bool, yes: bool) -> Result<i32> {
+    let id = q["id"].clone();
+    let capability = q["host"].as_str().unwrap_or("");
+    let input = &q["detail"]["input"];
+    let deny = || {
+        capd_client()?
+            .request("net.deny", json!({ "id": id }), &[])
+            .map_err(|e| e.to_string())
+            .map(|_| ())
+    };
+    if !allowed {
+        deny()?;
+        println!("denied");
+        return Ok(0);
+    }
+    let change = match wx_sys::parse(capability, input) {
+        Ok(c) => c,
+        Err(e) => {
+            deny()?;
+            println!("refused, never applied: {}", shown(&e));
+            return Ok(1);
+        }
+    };
+    println!(
+        "{} asks to {}",
+        q["agent"].as_str().unwrap_or("?"),
+        wx_sys::describe(&change)
+    );
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            return Err("a system change needs your terminal to confirm (or --yes)".into());
+        }
+        print!("Apply this as root, with sudo? [y/N] ");
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        if !matches!(line.trim(), "y" | "Y" | "yes") {
+            deny()?;
+            println!("denied");
+            return Ok(0);
+        }
+    }
+    let request = json!({ "capability": capability, "input": input }).to_string();
+    let out = sys_command(&["apply"], Some(&request))?;
+    match out {
+        Ok(result) => {
+            capd_client()?
+                .request("net.allow", json!({ "id": id, "result": result }), &[])
+                .map_err(|e| e.to_string())?;
+            match result["undo"].as_str() {
+                Some(undo) => println!("applied; undo with `wx undo {undo}`"),
+                None => println!("applied"),
+            }
+            Ok(0)
+        }
+        Err(e) => {
+            deny()?;
+            println!("failed, the agent is told no: {e}");
+            Ok(1)
+        }
+    }
+}
+
+fn sys_undo(id: &str) -> Result<i32> {
+    match sys_command(&["undo", id], None)? {
+        Ok(r) => {
+            println!("put back {}", r["path"].as_str().unwrap_or("?"));
+            Ok(0)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Runs `sudo wx-sys ARGS`: the outer error is wx's own, the inner one
+/// wx-sys's. `WX_SUDO` (tests) replaces `sudo`; `WX_SYS` names wx-sys.
+fn sys_command(args: &[&str], stdin: Option<&str>) -> Result<std::result::Result<Value, String>> {
+    let sudo: Vec<String> = std::env::var("WX_SUDO")
+        .map(|s| s.split_whitespace().map(str::to_owned).collect())
+        .unwrap_or_else(|_| vec!["sudo".to_owned()]);
+    let wx_sys = std::env::var_os("WX_SYS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let next = std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|d| d.join("wx-sys")));
+            next.filter(|p| p.exists())
+                .unwrap_or_else(|| PathBuf::from("/usr/libexec/wixzel/wx-sys"))
+        });
+    let mut cmd = match sudo.split_first() {
+        Some((program, rest)) => {
+            let mut c = Command::new(program);
+            c.args(rest);
+            c
+        }
+        None => return Err("WX_SUDO is empty".into()),
+    };
+    let mut child = cmd
+        .arg(&wx_sys)
+        .args(args)
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("can't run {}: {e}", sudo[0]))?;
+    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        pipe.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Ok(Err(shown(err.trim())));
+    }
+    serde_json::from_slice(&out.stdout)
+        .map(Ok)
+        .map_err(|_| "wx-sys gave no result".into())
 }
 
 fn permissions(args: &[String]) -> Result<i32> {

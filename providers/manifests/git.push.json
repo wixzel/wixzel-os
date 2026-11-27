@@ -1,0 +1,87 @@
+{
+  "id": "git.push",
+  "version": "0.1.0",
+  "name": "Push a branch",
+  "description": "Pushes one branch of the project you're working on to an SSH URL, with the user's SSH agent, after the user approves the exact URL and branch. Never forces: a push that isn't a fast-forward is refused. Only ssh:// and user@host:path URLs, to hosts already in the user's known_hosts.",
+  "provider": {
+    "exec": "git-push",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "enum": [
+          "project"
+        ],
+        "description": "The repository: your task's project."
+      },
+      "url": {
+        "type": "string",
+        "x-format": "ssh-url",
+        "maxLength": 300,
+        "description": "Where to push, for example git@github.com:owner/repo.git. Use `git remote get-url origin` to find it."
+      },
+      "branch": {
+        "type": "string",
+        "x-format": "git-branch",
+        "maxLength": 200,
+        "description": "The branch to push; it's pushed to the branch of the same name."
+      }
+    },
+    "required": [
+      "repo",
+      "url",
+      "branch"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string"
+      },
+      "branch": {
+        "type": "string"
+      },
+      "commit": {
+        "type": "string"
+      },
+      "result": {
+        "type": "string",
+        "enum": [
+          "pushed",
+          "created",
+          "up to date"
+        ]
+      }
+    },
+    "required": [
+      "url",
+      "branch",
+      "commit",
+      "result"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "directory",
+      "access": "read",
+      "from_input": "/repo",
+      "locations": {
+        "project": "@project"
+      }
+    },
+    {
+      "kind": "ssh_agent",
+      "access": "read"
+    }
+  ],
+  "effect_class": "consequential",
+  "confirmation": "always",
+  "limits": {
+    "timeout_ms": 30000,
+    "memory_mb": 256
+  }
+}

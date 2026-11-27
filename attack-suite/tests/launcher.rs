@@ -894,7 +894,27 @@ fn the_dev_container_keeps_system_changes_private_and_persistent() {
         said.starts_with("0\n") || said.contains("\n0\n"),
         "root in its namespace: {said}"
     );
-    assert!(said.contains("MADE"), "{said}");
+    if !said.contains("MADE") {
+        // Facts for CI, where this has failed and the dev VM can't reproduce it.
+        let facts = dev(
+            &s.project,
+            "cat /proc/self/uid_map; grep Cap /proc/self/status; ls -ldn /usr/bin /etc; \
+             grep -E ' /usr | /etc ' /proc/self/mountinfo; stat -f -c %T /usr; \
+             touch /etc/wx-probe; echo etc=$?",
+        );
+        let host = Command::new("sh")
+            .args([
+                "-c",
+                "id; uname -r; stat -f -c %T /tmp .; ls -ldn $0/usr/bin",
+            ])
+            .arg(test_bases().join("*").display().to_string())
+            .output()
+            .unwrap();
+        panic!(
+            "{said}\n--- inside:\n{facts}\n--- outside:\n{}",
+            text(&host)
+        );
+    }
     // The host is untouched.
     assert!(!Path::new("/usr/bin/wx-made").exists());
     assert!(!Path::new("/etc/wx-made").exists());
@@ -902,6 +922,14 @@ fn the_dev_container_keeps_system_changes_private_and_persistent() {
     let check = "test -e /usr/bin/wx-made && cat /etc/wx-made || echo ABSENT";
     assert!(dev(&s.project, check).contains("built"));
     assert!(dev(&other, check).contains("ABSENT"));
+    // sudo says what to do instead, and gains nothing.
+    let said = dev(&s.project, "sudo -n id -u; echo rc=$?");
+    assert!(said.contains("agents can't use sudo"), "{said}");
+    assert!(
+        said.contains("already root in your own dev container"),
+        "{said}"
+    );
+    assert!(said.contains("rc=1"), "{said}");
     // Root inside gains nothing outside: no new privileges, one uid mapped
     // (to the user's), and capd still sees the agent.
     let said = dev(
@@ -975,4 +1003,26 @@ fn dnf_install_works_and_stays_in_the_agents_container() {
         !Path::new("/usr/bin/cowsay").exists(),
         "the host got the package"
     );
+}
+
+#[test]
+fn sudo_gains_nothing_and_points_the_agent_elsewhere() {
+    if !Path::new("/usr/bin/sudo").exists() {
+        eprintln!("SKIPPED: no /usr/bin/sudo on this machine");
+        return;
+    }
+    let s = Setup::new();
+    let out = s.run(
+        "demo",
+        &[
+            "/bin/sh",
+            "-c",
+            "sudo -n id -u; echo rc=$?; sudo -n -s true; echo rc=$?",
+        ],
+    );
+    let said = text(&out);
+    assert!(said.contains("agents can't use sudo"), "{said}");
+    assert!(said.contains("os_command_suggest"), "{said}");
+    assert!(!said.contains("\n0\n"), "nothing ran as root: {said}");
+    assert_eq!(said.matches("rc=1").count(), 2, "{said}");
 }

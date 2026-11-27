@@ -38,6 +38,7 @@ crates/wxctl/       command-line client for capd
 crates/os-mcp/      MCP bridge for agents (v0: stdio, tools only)
 crates/sandbox/     agent sandbox library and egress filter; wx-sandbox CLI (providers use capd/src/sandbox.rs)
 crates/wx/          wx: run, ps and stop agents (M2 launcher)
+crates/wx-sys/      wx-sys: applies approved system changes under sudo, and their manifests
 profiles/           one profile per known agent
 selinux/            wixzel_agent policy module (dev/selinux.sh loads it in the VM)
 crates/voice/       voice dictation engine and benchmark (M1 prototype)

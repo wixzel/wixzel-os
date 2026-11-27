@@ -76,8 +76,9 @@ Objects are always closed: unknown properties are rejected.
 | Kind | Access | Where the handle comes from | Derived effect class |
 |---|---|---|---|
 | `file` | `read` | The caller opens the file and passes the descriptor, so `capd` never reads anything the caller couldn't | `read` |
-| `directory` | `read` / `write` | `capd` resolves a named location (`desktop` → `~/Desktop`) in the caller's home and opens it | `read` / `local_write` |
+| `directory` | `read` / `write` | `capd` resolves a named location (`desktop` → `~/Desktop`) in the caller's home and opens it; in M2, `@project` is an agent task's project | `read` / `local_write` |
 | `system` | `read` | Nothing is passed. The provider's sandbox also gets a read-only `/sys`, for battery and hardware state | `read` |
+| `ssh_agent` (M2) | `read` | Nothing is passed. The provider's sandbox shares the network and gets the user's SSH agent and `~/.ssh/known_hosts`; the manifest must have `confirmation: "always"` ([m2-os-mcp.md](m2-os-mcp.md)) | `consequential` |
 
 **Output trust.** A manifest may declare `"output_trust": "untrusted"` when its output carries content from outside the user, such as a file's text. `capd` adds it to the result's provenance, and `os-mcp` passes the provenance on in the tool result's `_meta`. Nothing acts on the label yet; the quarantined reader and sinks arrive in M3 (architecture §4.5).
 

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -28,9 +28,37 @@ pub enum Failure {
     Provider { code: String, message: String },
 }
 
+/// What a provider's sandbox gets beyond the basics, from its manifest.
+#[derive(Debug, Default)]
+pub struct Extras {
+    /// A read-only `/sys`.
+    pub system: bool,
+    pub ssh: Option<Ssh>,
+}
+
+/// The user's SSH agent and known hosts, and the network, for pushing.
+#[derive(Debug)]
+pub struct Ssh {
+    pub agent: PathBuf,
+    pub known_hosts: PathBuf,
+}
+
+/// Where a provider finds them.
+pub const SSH_AGENT: &str = "/run/wx/ssh-agent.sock";
+pub const KNOWN_HOSTS: &str = "/run/wx/known_hosts";
+
+/// What ssh needs from `/etc` to look up the user and resolve names.
+const SSH_ETC: &[&str] = &[
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/hosts",
+    "/etc/resolv.conf",
+    "/etc/nsswitch.conf",
+];
+
 /// The sandbox's arguments to bubblewrap: no network, no home, no privileges.
-/// With `system`, the provider also sees a read-only `/sys`.
-pub fn bwrap_args(exec: &Path, system: bool) -> Vec<String> {
+/// `extras` adds a read-only `/sys`, or the SSH agent and the network.
+pub fn bwrap_args(exec: &Path, extras: &Extras) -> Vec<String> {
     let mut args: Vec<String> = [
         "--unshare-all",
         "--die-with-parent",
@@ -65,8 +93,21 @@ pub fn bwrap_args(exec: &Path, system: bool) -> Vec<String> {
     .collect();
     args.push(exec.display().to_string());
     args.push("/run/provider".to_owned());
-    if system {
+    if extras.system {
         args.extend(["--ro-bind", "/sys", "/sys"].map(str::to_owned));
+    }
+    if let Some(ssh) = &extras.ssh {
+        args.push("--share-net".to_owned());
+        for (from, to) in [(&ssh.agent, SSH_AGENT), (&ssh.known_hosts, KNOWN_HOSTS)] {
+            args.extend([
+                "--ro-bind".to_owned(),
+                from.display().to_string(),
+                to.to_owned(),
+            ]);
+        }
+        for file in SSH_ETC {
+            args.extend(["--ro-bind-try", file, file].map(str::to_owned));
+        }
     }
     args.extend(["--".to_owned(), "/run/provider".to_owned()]);
     args
@@ -77,7 +118,7 @@ pub fn run(
     exec: &Path,
     input: &Value,
     handles: BTreeMap<String, OwnedFd>,
-    system: bool,
+    extras: &Extras,
     timeout: Duration,
 ) -> Result<Value, Failure> {
     let sandbox = |e: io::Error| Failure::Sandbox(e.to_string());
@@ -85,7 +126,7 @@ pub fn run(
     let theirs_out = theirs.try_clone().map_err(sandbox)?;
 
     let mut child = Command::new(BWRAP)
-        .args(bwrap_args(exec, system))
+        .args(bwrap_args(exec, extras))
         .stdin(Stdio::from(theirs))
         .stdout(Stdio::from(theirs_out))
         .stderr(Stdio::null())

@@ -1,0 +1,48 @@
+{
+  "id": "system.package.install",
+  "version": "0.1.0",
+  "name": "Install system packages",
+  "description": "Asks the user to install packages on the real system (not your dev container) from the configured repositories. The user sees the list and installs them with sudo themself; you get the result when you call again after they answer. Names only: no files, URLs or groups.",
+  "provider": {
+    "exec": "wx-sys",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "packages": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "description": "Package names, such as nginx."
+      }
+    },
+    "required": [
+      "packages"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "installed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "installed"
+    ]
+  },
+  "effect_class": "consequential",
+  "confirmation": "always",
+  "applied_by": "user",
+  "limits": {
+    "timeout_ms": 30000,
+    "memory_mb": 32
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "id": "system.file.write",
+  "version": "0.1.0",
+  "name": "Write a system config file",
+  "description": "Asks the user to write one config file on the real system, in /etc/nginx/conf.d, /etc/nginx/default.d, /etc/httpd/conf.d or /etc/caddy. The user sees a diff and applies it with sudo; the old file is kept so they can undo it. Nothing else under /etc is writable.",
+  "provider": {
+    "exec": "wx-sys",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "The file, for example /etc/nginx/conf.d/app.conf."
+      },
+      "content": {
+        "type": "string",
+        "maxLength": 65536,
+        "description": "The whole new content."
+      }
+    },
+    "required": [
+      "path",
+      "content"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "undo": {
+        "type": "string"
+      },
+      "created": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "path",
+      "undo",
+      "created"
+    ]
+  },
+  "effect_class": "consequential",
+  "confirmation": "always",
+  "applied_by": "user",
+  "limits": {
+    "timeout_ms": 30000,
+    "memory_mb": 32
+  }
+}

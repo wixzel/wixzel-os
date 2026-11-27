@@ -210,8 +210,40 @@ fn manifest_cant_understate_its_effect_class() {
 fn consequential_capabilities_cant_load_without_approvals() {
     let mut m = probe_manifest("attack.probe", false, 2000);
     m["effect_class"] = json!("consequential");
+    let b = TestBroker::start(&[m.clone()], &json!({ "version": 0 }));
+    assert!(
+        b.refused[0].contains("confirmation: always"),
+        "{:?}",
+        b.refused
+    );
+    // And past consequential, nothing loads yet, approval or not.
+    m["effect_class"] = json!("kernel");
+    m["confirmation"] = json!("always");
     let b = TestBroker::start(&[m], &json!({ "version": 0 }));
-    assert!(b.refused[0].contains("needs approvals"), "{:?}", b.refused);
+    assert!(
+        b.refused[0].contains("isn't supported yet"),
+        "{:?}",
+        b.refused
+    );
+}
+
+#[test]
+fn an_ssh_agent_makes_a_capability_consequential() {
+    let mut m = probe_manifest("attack.probe", false, 2000);
+    m["resources"] = json!([{ "kind": "ssh_agent", "access": "read" }]);
+    let b = TestBroker::start(&[m.clone()], &json!({ "version": 0 }));
+    assert!(
+        b.refused[0].contains("need consequential"),
+        "{:?}",
+        b.refused
+    );
+    m["effect_class"] = json!("consequential");
+    let b = TestBroker::start(&[m], &json!({ "version": 0 }));
+    assert!(
+        b.refused[0].contains("confirmation: always"),
+        "{:?}",
+        b.refused
+    );
 }
 
 // --- Policy, validation and handles ----------------------------------------

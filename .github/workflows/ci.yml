@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install tools
         run: |
-          dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ git bubblewrap bzip2 curl
+          dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ git bubblewrap bzip2 curl openssh-server openssh-clients
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt --component clippy
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Fetch the voice engine and its test model (hash-checked)
@@ -32,3 +32,4 @@ jobs:
         run: cargo test --workspace
         env:
           WX_VOICE_REQUIRE_MODELS: "1"
+          WX_REQUIRE_SSH: "1"

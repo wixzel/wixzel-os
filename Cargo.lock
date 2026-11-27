@@ -32,6 +32,7 @@ dependencies = [
  "wx",
  "wx-providers",
  "wx-sandbox",
+ "wx-sys",
 ]
 
 [[package]]
@@ -1245,6 +1246,7 @@ dependencies = [
  "capd",
  "serde_json",
  "wx-sandbox",
+ "wx-sys",
 ]
 
 [[package]]
@@ -1272,6 +1274,14 @@ dependencies = [
  "libc",
  "rustix",
  "seccompiler",
+ "serde_json",
+]
+
+[[package]]
+name = "wx-sys"
+version = "0.0.1"
+dependencies = [
+ "rustix",
  "serde_json",
 ]
 

@@ -18,6 +18,7 @@ serde_json.workspace = true
 wx = { path = "../crates/wx" }
 wx-providers = { path = "../providers" }
 wx-sandbox = { path = "../crates/sandbox" }
+wx-sys = { path = "../crates/wx-sys" }
 
 [dev-dependencies]
 rustix.workspace = true

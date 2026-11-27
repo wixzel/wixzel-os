@@ -59,10 +59,42 @@ pub struct TestBroker {
     pub loaded: Vec<String>,
 }
 
+/// What a test broker can be started with.
+pub struct Options {
+    pub ssh_agent: Option<PathBuf>,
+    pub confirm_wait: std::time::Duration,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            ssh_agent: None,
+            confirm_wait: std::time::Duration::from_secs(10),
+        }
+    }
+}
+
 impl TestBroker {
     /// Starts a broker with these manifests and policy. `home` stands in for
     /// every caller's home folder.
     pub fn start(manifests: &[Value], policy: &Value) -> TestBroker {
+        TestBroker::start_with(manifests, policy, Options::default())
+    }
+
+    /// The same, with `ssh_agent` as the user's SSH agent socket.
+    pub fn start_with_ssh(
+        manifests: &[Value],
+        policy: &Value,
+        ssh_agent: Option<PathBuf>,
+    ) -> TestBroker {
+        let options = Options {
+            ssh_agent,
+            ..Options::default()
+        };
+        TestBroker::start_with(manifests, policy, options)
+    }
+
+    pub fn start_with(manifests: &[Value], policy: &Value, options: Options) -> TestBroker {
         let dir = temp_dir("capd");
         let manifest_dir = dir.join("manifests");
         let home = dir.join("home");
@@ -81,6 +113,8 @@ impl TestBroker {
             state: dir.join("state"),
             homes: Homes::Fixed(home.clone()),
             tasks: dir.join("tasks"),
+            ssh_agent: options.ssh_agent,
+            confirm_wait: options.confirm_wait,
         };
         let server = Server::bind(&config).unwrap_or_else(|e| panic!("capd: {e}"));
         let refused = server.refused().to_vec();

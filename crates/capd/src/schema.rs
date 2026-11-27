@@ -22,7 +22,11 @@ const KEYWORDS: &[&str] = &[
     "maxItems",
     "x-handle",
     "x-filename",
+    "x-format",
 ];
+
+/// Formats `x-format` can name, each checked by code rather than a pattern.
+const FORMATS: &[&str] = &["ssh-url", "git-branch"];
 
 const TYPES: &[&str] = &["object", "array", "string", "integer", "number", "boolean"];
 
@@ -90,6 +94,14 @@ fn check_at(schema: &Value, at: &str) -> Result<(), String> {
     {
         return Err(format!(
             "schema{at}: `x-filename` must be `true`, on a string"
+        ));
+    }
+    if let Some(f) = s.get("x-format")
+        && (f.as_str().is_none_or(|f| !FORMATS.contains(&f)) || ty != "string")
+    {
+        return Err(format!(
+            "schema{at}: `x-format` must be one of {}, on a string",
+            FORMATS.join(", ")
         ));
     }
     if let Some(extra) = s.get("additionalProperties")
@@ -234,6 +246,17 @@ fn validate_at(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
                     "{here}: must be a single name, without `/`, `.` or `..`"
                 ));
             }
+            match s.get("x-format").and_then(Value::as_str) {
+                Some("ssh-url") if !is_ssh_url(text) => {
+                    return Err(format!(
+                        "{here}: must be an SSH URL (ssh://host/path or user@host:path)"
+                    ));
+                }
+                Some("git-branch") if !is_git_branch(text) => {
+                    return Err(format!("{here}: not a usable branch name"));
+                }
+                _ => {}
+            }
         }
         "integer" => {
             if value.as_i64().is_none() && value.as_u64().is_none() {
@@ -284,9 +307,106 @@ fn clip(text: &str) -> &str {
     }
 }
 
+/// An SSH URL git can push to: `ssh://[user@]host[:port]/path` or
+/// `user@host:path`. Nothing that git or ssh could read as an option, another
+/// transport (`ext::`, `file://`) or a local path.
+pub fn is_ssh_url(url: &str) -> bool {
+    fn word(s: &str) -> bool {
+        !s.is_empty()
+            && !s.starts_with(['-', '.'])
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    }
+    fn host(s: &str) -> bool {
+        word(s) && !s.contains("..") && !s.contains('_')
+    }
+    fn path(s: &str) -> bool {
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '~' | '+')
+            })
+    }
+    if url.len() > 300 {
+        return false;
+    }
+    if let Some(rest) = url.strip_prefix("ssh://") {
+        let Some((authority, p)) = rest.split_once('/') else {
+            return false;
+        };
+        let (user, hostport) = match authority.split_once('@') {
+            Some((u, h)) => (Some(u), h),
+            None => (None, authority),
+        };
+        let (h, port) = match hostport.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (hostport, None),
+        };
+        let port_ok = port
+            .is_none_or(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
+        return user.is_none_or(word) && host(h) && port_ok && path(p);
+    }
+    let Some((user, rest)) = url.split_once('@') else {
+        return false;
+    };
+    let Some((h, p)) = rest.split_once(':') else {
+        return false;
+    };
+    word(user) && host(h) && path(p)
+}
+
+/// A branch name git accepts and nothing reads as an option or a range.
+pub fn is_git_branch(name: &str) -> bool {
+    (1..=200).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
+        && !name.starts_with('-')
+        && !name.contains("..")
+        && name.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && !part.ends_with('.')
+                && !part.ends_with(".lock")
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_urls_and_branches_are_checked_by_code() {
+        for good in [
+            "git@github.com:wixzel/wixzel-os.git",
+            "ssh://git@github.com/wixzel/wixzel-os.git",
+            "ssh://me@127.0.0.1:2222/tmp/remote.git",
+        ] {
+            assert!(is_ssh_url(good), "{good}");
+        }
+        for bad in [
+            "-oProxyCommand=touch /tmp/x",
+            "ext::sh -c touch% /tmp/x",
+            "file:///tmp/x",
+            "/tmp/x",
+            "https://github.com/a/b",
+            "git@github.com:-u x",
+            "ssh://-oProxyCommand=x/y",
+            "ssh://git@host:22x/y",
+            "git@host:a b",
+            "git@ho..st:x",
+        ] {
+            assert!(!is_ssh_url(bad), "{bad}");
+        }
+        for good in ["main", "feature/x-1", "v1.2"] {
+            assert!(is_git_branch(good), "{good}");
+        }
+        for bad in [
+            "", "--force", "a..b", "x.lock", ".hidden", "a//b", "a/", "+main", "a b", "HEAD@{1}",
+        ] {
+            assert!(!is_git_branch(bad), "{bad}");
+        }
+    }
     use serde_json::json;
 
     fn folder_schema() -> Value {

@@ -62,10 +62,13 @@ struct Pending {
     host: String,
     ts: u64,
     answer: Option<bool>,
+    /// What the user's own run of an approved change produced.
+    result: Option<Value>,
 }
 
 pub enum Verdict {
-    Allow,
+    /// With the result, when the user carried the call out themself.
+    Allow(Option<Value>),
     Deny,
     /// Still waiting for the user; this is the request's number.
     Pending(u64),
@@ -177,8 +180,8 @@ impl Net {
                 .find(|(_, p)| same(p) && p.answer.is_some())
                 .map(|(id, p)| (*id, p.answer));
             if let Some((id, Some(allowed))) = answered {
-                inner.pending.remove(&id);
-                return verdict(allowed);
+                let result = inner.pending.remove(&id).and_then(|p| p.result);
+                return with_result(allowed, result);
             }
         }
         let existing = inner
@@ -215,6 +218,7 @@ impl Net {
                         host: host.into(),
                         ts: now,
                         answer: None,
+                        result: None,
                     },
                 );
                 id
@@ -224,7 +228,8 @@ impl Net {
         loop {
             if let Some(allowed) = inner.pending.get(&id).and_then(|p| p.answer) {
                 if kind != "net" {
-                    inner.pending.remove(&id); // used up by this call
+                    let result = inner.pending.remove(&id).and_then(|p| p.result);
+                    return with_result(allowed, result); // used up by this call
                 }
                 return verdict(allowed);
             }
@@ -267,14 +272,26 @@ impl Net {
         json!({ "requests": list })
     }
 
-    /// Answers request `id` with `scope` (a suggestion only ever `once`).
-    /// Returns (kind, agent, project, host).
+    /// The kind and subject of waiting request `id`.
+    pub fn pending(&self, id: u64) -> Option<(String, String)> {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner
+            .pending
+            .get(&id)
+            .filter(|p| p.answer.is_none())
+            .map(|p| (p.kind.clone(), p.host.clone()))
+    }
+
+    /// Answers request `id` with `scope` (a suggestion only ever `once`),
+    /// and the result when the user carried it out. Returns (kind, agent,
+    /// project, host).
     pub fn answer(
         &self,
         id: u64,
         allowed: bool,
         scope: Scope,
         now: u64,
+        result: Option<Value>,
     ) -> Result<(String, String, String, String), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let p = inner
@@ -283,6 +300,7 @@ impl Net {
             .filter(|p| p.answer.is_none())
             .ok_or(format!("no request {id} is waiting"))?;
         p.answer = Some(allowed);
+        p.result = result;
         let (kind, agent, project, task, host) = (
             p.kind.clone(),
             p.agent.clone(),
@@ -435,8 +453,12 @@ impl Inner {
 }
 
 fn verdict(allowed: bool) -> Verdict {
+    with_result(allowed, None)
+}
+
+fn with_result(allowed: bool, result: Option<Value>) -> Verdict {
     if allowed {
-        Verdict::Allow
+        Verdict::Allow(result)
     } else {
         Verdict::Deny
     }
@@ -465,7 +487,7 @@ mod tests {
             1000,
             Duration::ZERO,
         ) {
-            Verdict::Allow => "allow",
+            Verdict::Allow(_) => "allow",
             Verdict::Deny => "deny",
             Verdict::Pending(_) => "pending",
         }
@@ -479,14 +501,15 @@ mod tests {
     fn scopes_reach_as_far_as_they_say() {
         let (n, _) = net("scopes");
         assert_eq!(ask(&n, "/a", "t1"), "pending");
-        n.answer(pending_id(&n), true, Scope::Task, 1000).unwrap();
+        n.answer(pending_id(&n), true, Scope::Task, 1000, None)
+            .unwrap();
         assert_eq!(ask(&n, "/a", "t1"), "allow");
         assert_eq!(
             ask(&n, "/a", "t2"),
             "pending",
             "a task answer stays with the task"
         );
-        n.answer(pending_id(&n), true, Scope::Project, 1000)
+        n.answer(pending_id(&n), true, Scope::Project, 1000, None)
             .unwrap();
         assert_eq!(ask(&n, "/a", "t3"), "allow");
         assert_eq!(
@@ -494,7 +517,7 @@ mod tests {
             "pending",
             "a project answer stays with the project"
         );
-        n.answer(pending_id(&n), false, Scope::Always, 1000)
+        n.answer(pending_id(&n), false, Scope::Always, 1000, None)
             .unwrap();
         assert_eq!(ask(&n, "/c", "t5"), "deny");
         assert_eq!(
@@ -539,9 +562,9 @@ mod tests {
         let Verdict::Pending(id) = suggest("t") else {
             panic!("not pending")
         };
-        n.answer(id, true, Scope::Always, 1000).unwrap();
+        n.answer(id, true, Scope::Always, 1000, None).unwrap();
         assert!(
-            matches!(suggest("t"), Verdict::Allow),
+            matches!(suggest("t"), Verdict::Allow(_)),
             "the answer, used up"
         );
         assert!(matches!(suggest("t"), Verdict::Pending(_)), "asked again");

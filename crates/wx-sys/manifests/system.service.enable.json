@@ -1,0 +1,54 @@
+{
+  "id": "system.service.enable",
+  "version": "0.1.0",
+  "name": "Enable or restart a system service",
+  "description": "Asks the user to enable (and start), start or restart a system service. The user applies it with sudo themself.",
+  "provider": {
+    "exec": "wx-sys",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "service": {
+        "type": "string",
+        "maxLength": 120,
+        "description": "The unit, such as nginx.service."
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "enable",
+          "start",
+          "restart"
+        ]
+      }
+    },
+    "required": [
+      "service",
+      "action"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "service": {
+        "type": "string"
+      },
+      "action": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "service",
+      "action"
+    ]
+  },
+  "effect_class": "consequential",
+  "confirmation": "always",
+  "applied_by": "user",
+  "limits": {
+    "timeout_ms": 30000,
+    "memory_mb": 32
+  }
+}

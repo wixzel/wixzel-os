@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::audit::{self, Audit};
 use crate::identity::{self, Subject};
-use crate::manifest::{Registry, ResourceKind, class_name};
+use crate::manifest::{AppliedBy, Registry, ResourceKind, class_name};
 use crate::net::{self, Net, Scope, Verdict};
 use crate::policy::{Decision, Policy};
 use crate::rpc;
@@ -42,6 +42,11 @@ pub struct Config {
     pub homes: Homes,
     /// Where each agent task's socket goes (ADR-0011), one folder per task.
     pub tasks: PathBuf,
+    /// The user's SSH agent, for providers with an `ssh_agent` resource.
+    pub ssh_agent: Option<PathBuf>,
+    /// How long a consequential call waits for the user before it's refused
+    /// with the request's number.
+    pub confirm_wait: Duration,
 }
 
 pub struct Broker {
@@ -51,6 +56,8 @@ pub struct Broker {
     homes: Homes,
     own_uid: u32,
     tasks_dir: PathBuf,
+    ssh_agent: Option<PathBuf>,
+    confirm_wait: Duration,
     tasks: Mutex<BTreeMap<String, Task>>,
     net: Net,
 }
@@ -120,6 +127,8 @@ impl Server {
             homes: config.homes.clone(),
             own_uid: rustix::process::getuid().as_raw(),
             tasks_dir: config.tasks.clone(),
+            ssh_agent: config.ssh_agent.clone(),
+            confirm_wait: config.confirm_wait,
             tasks: Mutex::new(BTreeMap::new()),
             net,
         };
@@ -175,13 +184,9 @@ fn now() -> u64 {
 
 /// The error for a capability that doesn't exist or that the caller can't see.
 /// Both look the same, so calls can't be used to discover what's installed.
-/// How long a consequential call waits for the user before it's refused
-/// with the request's number.
-const CONFIRM_WAIT: Duration = Duration::from_secs(10);
-
 fn decision(verdict: Verdict) -> Value {
     match verdict {
-        Verdict::Allow => json!({ "decision": "allow" }),
+        Verdict::Allow(_) => json!({ "decision": "allow" }),
         Verdict::Deny => json!({ "decision": "deny" }),
         Verdict::Pending(id) => json!({ "decision": "pending", "id": id }),
     }
@@ -409,6 +414,13 @@ impl Broker {
         Ok(decision(verdict))
     }
 
+    fn applied_by(&self, capability: &str) -> AppliedBy {
+        self.registry
+            .capabilities
+            .get(capability)
+            .map_or(AppliedBy::Capd, |c| c.manifest.applied_by)
+    }
+
     /// The agent and project of an agent caller's task.
     fn agent_task(&self, who: &Subject) -> Option<(String, String)> {
         if !who.is_agent() {
@@ -436,11 +448,9 @@ impl Broker {
             .to_ascii_lowercase();
         let ok = match kind {
             "net" => net::valid_host(&target),
-            "call" => self
-                .registry
-                .capabilities
-                .get(&target)
-                .is_some_and(|c| c.manifest.confirmation == "always"),
+            "call" => self.registry.capabilities.get(&target).is_some_and(|c| {
+                c.manifest.confirmation == "always" && c.manifest.applied_by == AppliedBy::Capd
+            }),
             _ => false,
         };
         if !ok {
@@ -530,9 +540,32 @@ impl Broker {
                 "scope must be once, task, project or always",
             )
         })?;
+        // A system change the user applied: once only, and allowed only with
+        // what their run produced. Nothing else takes a result.
+        let user_applied = self.net.pending(id).is_some_and(|(kind, host)| {
+            kind == "call" && self.applied_by(&host) == AppliedBy::User
+        });
+        let result = params.get("result").cloned();
+        let (scope, result) = match (user_applied, allowed, result) {
+            (true, true, Some(r @ Value::Object(_))) => (Scope::Once, Some(r)),
+            (true, true, _) => {
+                return Err(rpc::Error::new(
+                    rpc::INVALID_PARAMS,
+                    "a system change is allowed with its result, by `wx allow`",
+                ));
+            }
+            (true, false, _) => (Scope::Once, None),
+            (false, _, Some(_)) => {
+                return Err(rpc::Error::new(
+                    rpc::INVALID_PARAMS,
+                    "only system changes take a result",
+                ));
+            }
+            (false, _, None) => (scope, None),
+        };
         let (kind, agent, project, host) = self
             .net
-            .answer(id, allowed, scope, now())
+            .answer(id, allowed, scope, now(), result)
             .map_err(|e| rpc::Error::new(rpc::INVALID_PARAMS, e))?;
         let input = json!({ "kind": kind, "agent": agent, "project": project, "host": host,
                             "scope": format!("{scope:?}").to_lowercase() });
@@ -592,7 +625,11 @@ impl Broker {
             .to_ascii_lowercase();
         let host_ok = match kind {
             "net" => net::valid_host(&host),
-            "call" => self.registry.capabilities.contains_key(&host),
+            // System changes are never remembered: the user applies each one.
+            "call" => {
+                self.registry.capabilities.contains_key(&host)
+                    && self.applied_by(&host) == AppliedBy::Capd
+            }
             _ => false,
         };
         if !identity::valid_agent_name(agent) || !host_ok {
@@ -715,8 +752,31 @@ impl Broker {
         if let Decision::Deny(reason) = self.policy.decide(who, capability, input, now) {
             return Err(rpc::Error::new(rpc::NOT_PERMITTED, reason));
         }
-        if m.confirmation == "always" {
-            self.confirm(who, capability, input)?;
+        let applied = match m.confirmation.as_str() {
+            "always" => self.confirm(who, capability, input, m.applied_by)?,
+            _ => None,
+        };
+        if m.applied_by == AppliedBy::User {
+            // The user ran the change themself; its result is the output.
+            record.outcome = "failed";
+            let output = applied.ok_or_else(|| {
+                rpc::Error::new(
+                    rpc::NOT_PERMITTED,
+                    format!("{capability} is applied by the user, through `wx allow`, for agents"),
+                )
+            })?;
+            schema::validate(&m.output_schema, &output).map_err(|e| {
+                rpc::Error::new(
+                    rpc::PROVIDER_FAILED,
+                    format!("the change's result was rejected: {e}"),
+                )
+            })?;
+            let provenance = json!({
+                "capability": m.id, "version": m.version,
+                "provider_sha256": m.provider.sha256, "requested_by": who.id,
+                "applied_by": "user", "output_trust": m.output_trust,
+            });
+            return Ok(json!({ "output": output, "provenance": provenance }));
         }
 
         // Gather exactly the handles the manifest declares, and nothing else.
@@ -725,14 +785,14 @@ impl Broker {
         let mut handles: Vec<Option<OwnedFd>> = handles.into_iter().map(Some).collect();
         for r in &m.resources {
             record.outcome = "invalid";
-            if r.kind == ResourceKind::System {
-                continue; // no handle: the sandbox gets its read-only view instead
+            if matches!(r.kind, ResourceKind::System | ResourceKind::SshAgent) {
+                continue; // no handle: the sandbox gets them bound in instead
             }
             let value = input
                 .pointer(&r.from_input)
                 .expect("required by the schema");
             let fd = match r.kind {
-                ResourceKind::System => unreachable!("skipped above"),
+                ResourceKind::System | ResourceKind::SshAgent => unreachable!("skipped above"),
                 ResourceKind::File => {
                     let n = schema::handle_ref(value).expect("checked by the schema");
                     let fd = handles.get_mut(n).and_then(Option::take).ok_or_else(|| {
@@ -748,11 +808,8 @@ impl Broker {
                 }
                 ResourceKind::Directory => {
                     let name = value.as_str().expect("checked by the schema");
-                    let rel = r.locations[name]
-                        .strip_prefix("~/")
-                        .expect("checked at load");
                     record.outcome = "failed";
-                    self.open_location(who, rel).map_err(|e| {
+                    self.open_location(who, &r.locations[name]).map_err(|e| {
                         rpc::Error::new(rpc::PROVIDER_FAILED, format!("{name}: {e}"))
                     })?
                 }
@@ -768,8 +825,19 @@ impl Broker {
 
         record.outcome = "failed";
         let timeout = Duration::from_millis(m.limits.timeout_ms);
-        let output = sandbox::run(&cap.exec, input, granted, m.needs_system(), timeout).map_err(
-            |f| match f {
+        let ssh = match m.needs_ssh() {
+            false => None,
+            true => Some(self.ssh_access(who).map_err(|e| {
+                record.outcome = "failed";
+                rpc::Error::new(rpc::PROVIDER_FAILED, e)
+            })?),
+        };
+        let extras = sandbox::Extras {
+            system: m.needs_system(),
+            ssh,
+        };
+        let output =
+            sandbox::run(&cap.exec, input, granted, &extras, timeout).map_err(|f| match f {
                 Failure::Provider { code, message } => {
                     rpc::Error::with_data(rpc::PROVIDER_FAILED, message, json!({ "code": code }))
                 }
@@ -780,8 +848,7 @@ impl Broker {
                 Failure::BadReply(e) | Failure::Sandbox(e) => {
                     rpc::Error::new(rpc::PROVIDER_FAILED, e)
                 }
-            },
-        )?;
+            })?;
         schema::validate(&m.output_schema, &output).map_err(|e| {
             rpc::Error::new(
                 rpc::PROVIDER_FAILED,
@@ -800,9 +867,16 @@ impl Broker {
     /// A consequential call from an agent waits for the user's answer, as a
     /// `call` request they see in `wx requests`. Users calling themselves
     /// have already decided.
-    fn confirm(&self, who: &Subject, capability: &str, input: &Value) -> Result<(), rpc::Error> {
+    /// Returns the result when the user carried the call out themself.
+    fn confirm(
+        &self,
+        who: &Subject,
+        capability: &str,
+        input: &Value,
+        applied_by: AppliedBy,
+    ) -> Result<Option<Value>, rpc::Error> {
         if !who.is_agent() {
-            return Ok(());
+            return Ok(None);
         }
         let (agent, project) = self
             .agent_task(who)
@@ -813,12 +887,15 @@ impl Broker {
             &project,
             &who.task,
             capability,
-            json!({ "input": input }),
+            match applied_by {
+                AppliedBy::User => json!({ "input": input, "applied_by": "user" }),
+                AppliedBy::Capd => json!({ "input": input }),
+            },
             now(),
-            CONFIRM_WAIT,
+            self.confirm_wait,
         );
         match verdict {
-            Verdict::Allow => Ok(()),
+            Verdict::Allow(result) => Ok(result),
             Verdict::Deny => Err(rpc::Error::new(
                 rpc::NOT_PERMITTED,
                 format!("the user said no to {capability}"),
@@ -848,15 +925,41 @@ impl Broker {
         }
     }
 
-    /// Opens a named location. Writing happens through the directory handle
-    /// (`mkdirat` and friends), so it's opened read-only either way.
-    fn open_location(&self, who: &Subject, rel: &str) -> Result<OwnedFd, String> {
-        let dir = self.home(who.uid)?.join(rel);
+    /// Opens a named location: `~/…`, or the agent task's project. Writing
+    /// happens through the directory handle (`mkdirat` and friends), so it's
+    /// opened read-only either way.
+    fn open_location(&self, who: &Subject, location: &str) -> Result<OwnedFd, String> {
+        let (dir, shown) = match location.strip_prefix("~/") {
+            Some(rel) => (self.home(who.uid)?.join(rel), location.to_owned()),
+            None => {
+                let project = self
+                    .agent_task(who)
+                    .map(|(_, project)| project)
+                    .filter(|p| p.starts_with('/'))
+                    .ok_or("only an agent's task has a project")?;
+                (PathBuf::from(&project), project)
+            }
+        };
         let flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC;
         rustix::fs::open(&dir, flags, Mode::empty()).map_err(|e| match e {
-            rustix::io::Errno::NOENT => format!("the folder ~/{rel} doesn't exist"),
-            e => format!("can't open ~/{rel}: {e}"),
+            rustix::io::Errno::NOENT => format!("the folder {shown} doesn't exist"),
+            e => format!("can't open {shown}: {e}"),
         })
+    }
+
+    /// What a provider with an `ssh_agent` resource gets: capd's own SSH
+    /// agent and the user's `known_hosts`.
+    fn ssh_access(&self, who: &Subject) -> Result<sandbox::Ssh, String> {
+        let agent = self
+            .ssh_agent
+            .clone()
+            .filter(|p| p.exists())
+            .ok_or("no SSH agent is running for Wixzel OS (SSH_AUTH_SOCK)")?;
+        let known_hosts = self.home(who.uid)?.join(".ssh/known_hosts");
+        if !known_hosts.is_file() {
+            return Err("~/.ssh/known_hosts doesn't exist; connect once with ssh first".into());
+        }
+        Ok(sandbox::Ssh { agent, known_hosts })
     }
 
     fn may_read_audit(&self, who: &Subject) -> Result<(), rpc::Error> {

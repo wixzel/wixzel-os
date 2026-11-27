@@ -27,8 +27,13 @@ pub enum EffectClass {
     Firmware,
 }
 
-/// The highest effect class v0 can run. Higher ones need approvals.
+/// The highest effect class that runs without the user's approval.
 pub const MAX_V0_CLASS: EffectClass = EffectClass::LocalWrite;
+/// The highest effect class M2 can run at all, with `confirmation: "always"`.
+pub const MAX_APPROVED_CLASS: EffectClass = EffectClass::Consequential;
+
+/// A directory location that means the agent task's project.
+pub const PROJECT: &str = "@project";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,6 +42,9 @@ pub enum ResourceKind {
     Directory,
     /// Read-only system state (`/sys`) in the provider's sandbox. No handle.
     System,
+    /// The user's SSH agent, `~/.ssh/known_hosts` and the network in the
+    /// provider's sandbox, for pushing (m2-os-mcp.md). No handle.
+    SshAgent,
 }
 
 /// Whether a capability's output can be trusted like the user's own words.
@@ -47,6 +55,16 @@ pub enum Trust {
     Trusted,
     /// The output carries outside content, such as a file's text (prompt injection risk).
     Untrusted,
+}
+
+/// Who carries out a call: a provider `capd` runs, or the user, who applies
+/// an approved system change with `sudo` (m2-os-mcp.md, option A).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppliedBy {
+    #[default]
+    Capd,
+    User,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -64,16 +82,18 @@ pub struct Resource {
     /// JSON pointer to the input property this resource comes from. Empty for `system`.
     #[serde(default)]
     pub from_input: String,
-    /// For directories: named location → path under the caller's home (`~/…`).
+    /// For directories: named location → path under the caller's home
+    /// (`~/…`), or `@project`.
     #[serde(default)]
     pub locations: BTreeMap<String, String>,
 }
 
 impl Resource {
     fn effect_class(&self) -> EffectClass {
-        match self.access {
-            Access::Read => EffectClass::Read,
-            Access::Write => EffectClass::LocalWrite,
+        match (self.kind, self.access) {
+            (ResourceKind::SshAgent, _) => EffectClass::Consequential,
+            (_, Access::Read) => EffectClass::Read,
+            (_, Access::Write) => EffectClass::LocalWrite,
         }
     }
 }
@@ -109,6 +129,8 @@ pub struct Manifest {
     pub limits: Limits,
     #[serde(default)]
     pub output_trust: Trust,
+    #[serde(default)]
+    pub applied_by: AppliedBy,
 }
 
 impl Manifest {
@@ -117,6 +139,13 @@ impl Manifest {
         self.resources
             .iter()
             .any(|r| r.kind == ResourceKind::System)
+    }
+
+    /// Whether the provider's sandbox gets the user's SSH agent.
+    pub fn needs_ssh(&self) -> bool {
+        self.resources
+            .iter()
+            .any(|r| r.kind == ResourceKind::SshAgent)
     }
 }
 
@@ -264,14 +293,30 @@ pub fn check(m: &Manifest) -> Result<(), String> {
             class_name(derived)
         ));
     }
-    if m.effect_class > MAX_V0_CLASS {
+    if !matches!(m.confirmation.as_str(), "never" | "always") {
+        return Err("confirmation must be `never` or `always`".into());
+    }
+    if m.effect_class > MAX_APPROVED_CLASS {
         return Err(format!(
-            "effect class {} needs approvals, which v0 doesn't have",
+            "effect class {} isn't supported yet",
             class_name(m.effect_class)
         ));
     }
-    if !matches!(m.confirmation.as_str(), "never" | "always") {
-        return Err("confirmation must be `never` or `always`".into());
+    if m.effect_class > MAX_V0_CLASS && m.confirmation != "always" {
+        return Err(format!(
+            "effect class {} needs `confirmation: always`",
+            class_name(m.effect_class)
+        ));
+    }
+    if m.applied_by == AppliedBy::User
+        && (m.effect_class != EffectClass::Consequential
+            || m.confirmation != "always"
+            || !m.resources.is_empty())
+    {
+        return Err(
+            "applied_by user needs effect class consequential, `confirmation: always` and no resources"
+                .into(),
+        );
     }
     if !(1..=30_000).contains(&m.limits.timeout_ms) {
         return Err("limits.timeout_ms must be 1–30000".into());
@@ -283,9 +328,12 @@ pub fn check(m: &Manifest) -> Result<(), String> {
 }
 
 fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
-    if r.kind == ResourceKind::System {
+    if matches!(r.kind, ResourceKind::System | ResourceKind::SshAgent) {
         if r.access != Access::Read || !r.from_input.is_empty() || !r.locations.is_empty() {
-            return Err("a system resource is read-only, with no from_input or locations".into());
+            return Err(
+                "system and ssh_agent resources are read-only, with no from_input or locations"
+                    .into(),
+            );
         }
         return Ok(());
     }
@@ -332,7 +380,7 @@ fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
                 ));
             }
         }
-        ResourceKind::System => unreachable!("handled above"),
+        ResourceKind::System | ResourceKind::SshAgent => unreachable!("handled above"),
         ResourceKind::Directory => {
             if r.locations.is_empty() {
                 return Err(format!(
@@ -355,10 +403,15 @@ fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
                 ));
             }
             for (loc, path) in &r.locations {
+                if path == PROJECT {
+                    continue;
+                }
                 let rest = path.strip_prefix("~/").unwrap_or("");
                 let clean = !rest.is_empty() && rest.split('/').all(schema::is_filename);
                 if !clean {
-                    return Err(format!("location {loc}: must be a plain path under ~/"));
+                    return Err(format!(
+                        "location {loc}: must be a plain path under ~/, or {PROJECT}"
+                    ));
                 }
             }
         }
@@ -421,7 +474,19 @@ mod tests {
     #[test]
     fn refuses_classes_that_need_approval() {
         let err = manifest(create_dir("consequential")).unwrap_err();
-        assert!(err.contains("approvals"), "{err}");
+        assert!(err.contains("confirmation: always"), "{err}");
+        let mut v = create_dir("consequential");
+        v["confirmation"] = json!("always");
+        manifest(v).unwrap();
+    }
+
+    #[test]
+    fn a_location_is_a_plain_path_under_home_or_the_project() {
+        let mut v = create_dir("local_write");
+        v["resources"][0]["locations"]["desktop"] = json!("@project");
+        manifest(v.clone()).unwrap();
+        v["resources"][0]["locations"]["desktop"] = json!("@home");
+        assert!(manifest(v).is_err());
     }
 
     #[test]

@@ -49,6 +49,9 @@ fn main() -> ExitCode {
         policy,
         state,
         homes: Homes::Passwd,
+        // For pushing (git.push): the session's agent, as systemd passes it on.
+        ssh_agent: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+        confirm_wait: std::time::Duration::from_secs(10),
     };
     let server = match Server::bind(&config) {
         Ok(s) => s,

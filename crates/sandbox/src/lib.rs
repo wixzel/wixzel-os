@@ -426,8 +426,24 @@ pub fn run_with(
     for (k, v) in config.env() {
         bwrap.args(["--setenv", &k, &v]);
     }
+    let mut args = config.bwrap_args(&exe, &socket);
+    let dash = args.pop(); // sudo's replacement goes before the command's "--"
+    assert_eq!(dash.as_deref(), Some("--"), "bwrap_args ends with --");
+    // sudo would gain nothing (no_new_privs), so it says what to do instead.
+    let sudo = match Path::new("/usr/bin/sudo").exists() {
+        false => None,
+        true => Some(
+            memfd(sudo_script(config.dev_container.is_some()).as_bytes())
+                .map_err(|e| format!("can't prepare the sandbox: {e}"))?,
+        ),
+    };
+    if let Some(f) = &sudo {
+        args.extend(["--perms", "0755", "--ro-bind-data"].map(str::to_owned));
+        args.extend([f.as_raw_fd().to_string(), "/usr/bin/sudo".to_owned()]);
+    }
+    args.push("--".to_owned());
     bwrap
-        .args(config.bwrap_args(&exe, &socket))
+        .args(args)
         .arg(INSIDE_EXE)
         .args(["relay", INSIDE_SOCKET, "--"])
         .args(command)
@@ -447,7 +463,23 @@ pub fn run_with(
         .map_err(|e| format!("can't start bubblewrap: {e}"))?;
     drop(dir);
     drop(filters);
+    drop(sudo);
     Ok(exit_code(status))
+}
+
+/// What the agent's `sudo` says (ADR-0012: agents never hold root).
+pub fn sudo_script(dev_container: bool) -> String {
+    let here = if dev_container {
+        "You're already root in your own dev container: run the command without sudo \
+(for example dnf install); it changes only your container, not the user's system."
+    } else {
+        "This agent has no dev container, so it can't install system packages."
+    };
+    format!(
+        "#!/bin/sh\ncat >&2 <<'EOF'\nsudo: agents can't use sudo on Wixzel OS.\n{here}\n\
+For a change to the user's real system, suggest the exact command with the \
+os_command_suggest tool; the user runs it themself.\nEOF\nexit 1\n"
+    )
 }
 
 /// A memory file holding `data`, left open across `exec` for bubblewrap.
