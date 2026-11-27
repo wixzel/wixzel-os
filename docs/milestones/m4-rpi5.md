@@ -21,7 +21,9 @@ The same settings as the `bootc` image ([m4-images.md](m4-images.md)), from `ima
 
 The `rpi5` job (`ubuntu-24.04-arm`, `fedora:44` container) builds the image with `image/rpi5/build.sh`, checks it with `image/rpi5/check.sh`, and uploads `wixzel-os-rpi5.img.xz` and its `.sha256` as the artifact `wixzel-os-rpi5` (kept 14 days). The `rpi5-boot` job runs on the runner itself (the build container has no systemd) and runs `image/rpi5/boot-check.sh`.
 
-First fully green build (run 46024286390, commit 8da92da): 1.1 GB image, **111 MB** as `.img.xz` (artifact 110.6 MB), SHA-256 `cc71493755386260b0e8ef309b6fadb2b18acc37a9d779e6c4a8611313fb5129`. About 5 minutes for the build, plus the container boot. An earlier build (run 46021337267, `fab94bc9…`) passed the static checks but not the container boot: `mkosi` applies systemd presets after our setup script, which turned sshd back on and left nftables and `capd` off; it also lacked `pam_systemd`, so user sessions had no runtime folder. Don't use that one except for a hardware boot test.
+Current build (run 46027993888, commit 4403640): 1.1 GB image, **111 MB** as `.img.xz`, SHA-256 `3b0ee7eaa3f798d62b3ee304f6489ae625d56414be552c5fb193e8582f09cea3`. About 5 minutes for the build, plus the container boot.
+
+**Found on the Pi 5** (bootloader 2025/03/03), with an earlier build: the bootloader found the GPT boot partition but read 0 clusters ("Unable to read partition as FAT"), because `systemd-repart` had made the FAT with 4096-byte sectors and the Pi reads only 512. Fixed with `SectorSize=512`; `check.sh` now checks it. Earlier builds (runs 46021337267 and 46024286390) have this fault; 46021337267 also had sshd on and nftables and `capd` off (`mkosi` applies presets after our script; now preset files).
 
 **Checked without the Pi:**
 - GPT with one FAT boot partition (ESP type) and an arm64 root partition with the UUID `cmdline.txt` names.
