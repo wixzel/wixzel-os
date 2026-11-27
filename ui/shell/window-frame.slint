@@ -1,6 +1,7 @@
 // The Wixzel title bar on every window: the app's name on the left, and
-// minimise, maximise and close on the right. Hyprland draws it in v0 (the
-// hyprbars plugin, themed from the tokens); this is the design it follows.
+// minimise, maximise and close on the right as full-height tiles flush with
+// the window edge (direction E, Aqeel, 2026-11-28). Hyprland draws it in v0
+// (hyprbars with our patch for tile buttons, themed from the tokens).
 import { Elevation, Theme, Type, Radius, Desktop, Motion, Icons, Label, Icon } from "../components/wx.slint";
 
 component WinButton inherits Rectangle {
@@ -8,11 +9,11 @@ component WinButton inherits Rectangle {
     in property <bool> danger;
     in property <bool> hot;          // forced hover, for previews
     in property <bool> focused: true;
+    in property <length> corner;     // the close tile follows the window's top-right corner
     callback clicked();
     property <bool> lit: hot || touch.has-hover;
-    width: 32px;
-    height: 26px;
-    border-radius: Radius.sm;
+    width: 46px;
+    border-top-right-radius: corner;
     background: lit ? (danger ? Theme.danger : Theme.bg-muted) : transparent;
     animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
     Icon {
@@ -31,11 +32,9 @@ export component TitleBar inherits Rectangle {
     callback minimise();
     callback maximise();
     callback close();
-    height: 36px;
+    height: 40px;
     HorizontalLayout {
         padding-left: 14px;
-        padding-right: 6px;
-        spacing: 2px;
         Label {
             text: root.title;
             spec: Type.caption;
@@ -45,18 +44,9 @@ export component TitleBar inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        VerticalLayout {
-            alignment: center;
-            WinButton { icon: Icons.minus-bold; focused: root.focused; hot: root.hover == 0; clicked => { root.minimise(); } }
-        }
-        VerticalLayout {
-            alignment: center;
-            WinButton { icon: root.maximized ? Icons.copy-bold : Icons.square-bold; focused: root.focused; hot: root.hover == 1; clicked => { root.maximise(); } }
-        }
-        VerticalLayout {
-            alignment: center;
-            WinButton { icon: Icons.x-bold; danger: true; focused: root.focused; hot: root.hover == 2; clicked => { root.close(); } }
-        }
+        WinButton { icon: Icons.minus-bold; focused: root.focused; hot: root.hover == 0; clicked => { root.minimise(); } }
+        WinButton { icon: root.maximized ? Icons.copy-bold : Icons.square-bold; focused: root.focused; hot: root.hover == 1; clicked => { root.maximise(); } }
+        WinButton { icon: Icons.x-bold; danger: true; corner: root.maximized ? 0 : Desktop.window-radius - Desktop.window-border; focused: root.focused; hot: root.hover == 2; clicked => { root.close(); } }
     }
 }
 
