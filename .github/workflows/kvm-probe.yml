@@ -1,0 +1,38 @@
+# Checks whether this repository's GitHub runners can run a VM with KVM,
+# for M2's system tests (docs/milestones/m2-ci.md). Run it by hand from the
+# Actions tab; it changes nothing.
+name: KVM probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Runner
+        run: |
+          nproc
+          free -m
+          grep -m1 'model name' /proc/cpuinfo || true
+          echo "virtualization flags: $(grep -cE 'vmx|svm' /proc/cpuinfo)"
+      - name: /dev/kvm
+        run: |
+          ls -l /dev/kvm || { echo "no /dev/kvm"; exit 1; }
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: A VM starts with KVM
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-x86
+          # No disk: the firmware starts and finds nothing to boot. Success is
+          # QEMU accepting -enable-kvm and running until the timeout.
+          set +e
+          timeout 10 qemu-system-x86_64 -enable-kvm -cpu host -m 512 -nographic -no-reboot
+          status=$?
+          set -e
+          echo "qemu exit status: $status (124 means it ran until the timeout)"
+          test "$status" -eq 124
