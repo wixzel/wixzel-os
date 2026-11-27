@@ -281,7 +281,9 @@ fn limits_past_the_ceiling_are_refused() {
         json!({ "seconds": 365 * 24 * 3600 }),
         json!({ "repeats": 0 }),
         json!({ "actions": "lots" }),
-        json!({ "tokens": 5 }),
+        json!({ "tokens": 2_000_000_000u64 }),
+        json!({ "spend_usd": 10_000 }),
+        json!({ "spend_usd": -1 }),
     ] {
         let e = b
             .client()

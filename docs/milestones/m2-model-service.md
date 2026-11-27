@@ -108,7 +108,7 @@ The service counts, per task: requests, prompt and completion tokens (from the e
 | `model.status` | | `{loaded, model, engine_pid, engine_rss_kb, service_rss_kb, idle_seconds}` |
 | `model.unload` | | stops the engine now |
 
-Every request is also a line in the activity log (`"event": "model"`, with agent, task, backend, model, tokens, spend and the decision), so `wx log` and `capd`'s audit can show it. §G's per-task limits read `model.usage` and set `model.limit`; the service enforces the limit on the next request.
+Every request is also a line in the activity log (`"event": "model"`, with agent, task, backend, model, tokens, spend and the decision), so `wx log` and `capd`'s audit can show it. For §G's per-task limits, the service reports each task's totals to `capd` with `task.charge` (main socket, before and after each request; `capd`'s socket is `capd` in the config or `--capd`). `capd` stops the task past its limit, and when `capd` says a task is stopped, for any reason, the service refuses it from then on. `model.limit` stays for setting a running task's limits here.
 
 ## Config
 

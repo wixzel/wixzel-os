@@ -225,6 +225,8 @@ pub struct Service {
     log: Option<Mutex<File>>,
     tasks_dir: PathBuf,
     open: Mutex<BTreeMap<String, Arc<UnixListener>>>,
+    /// `capd`'s main socket, told each task's totals.
+    capd: PathBuf,
 }
 
 impl Service {
@@ -249,6 +251,10 @@ impl Service {
             config.threads,
             config.sandbox_engine,
         );
+        let capd = config
+            .capd
+            .clone()
+            .unwrap_or_else(capd::client::default_socket);
         let service = Arc::new(Service {
             keys: config.read_keys(),
             config,
@@ -257,6 +263,7 @@ impl Service {
             log,
             tasks_dir,
             open: Mutex::new(BTreeMap::new()),
+            capd,
         });
         let watcher = Arc::downgrade(&service);
         std::thread::spawn(move || {
@@ -285,6 +292,34 @@ impl Service {
             let why = if idle { "idle" } else { "memory pressure" };
             self.record(json!({ "event": "model.unload", "model": model, "reason": why }));
         }
+    }
+
+    /// Tells `capd` the task's totals so far (`task.charge`), which stops
+    /// the task past its token or spend limit. Returns why the task is
+    /// stopped, when it is (for any guardrail), and then refuses it here
+    /// too. A task `capd` doesn't know, or no `capd`, changes nothing: the
+    /// service's own limits still apply.
+    fn charge(&self, task: &str) -> Option<String> {
+        let (tokens, spend) = {
+            let usage = lock(&self.usage);
+            let u = usage.get(task)?;
+            (u.tokens(), u.spend_microusd)
+        };
+        let mut c = capd::client::Client::connect(&self.capd).ok()?;
+        let status = c
+            .request(
+                "task.charge",
+                json!({ "task": task, "tokens": tokens, "spend_microusd": spend }),
+                &[],
+            )
+            .ok()?;
+        if status["state"] != "stopped" {
+            return None;
+        }
+        if let Some(u) = lock(&self.usage).get_mut(task) {
+            u.limit_tokens = Some(0);
+        }
+        Some(status["reason"].as_str().unwrap_or("its limit").to_owned())
     }
 
     fn record(&self, mut entry: Value) {
@@ -592,6 +627,13 @@ impl Service {
         pid: i32,
     ) -> Result<(String, Value, bool), Refusal> {
         let target = route(&self.config, agent, &call.model)?;
+        if let Some(reason) = self.charge(task) {
+            return Err(Refusal::new(
+                429,
+                "task_stopped",
+                format!("Stopped by Wixzel OS: this task was stopped ({reason})."),
+            ));
+        }
         let left = lock(&self.usage)
             .get(task)
             .map(Usage::check)
@@ -668,6 +710,7 @@ impl Service {
             u.completion_tokens += completion;
             u.spend_microusd += spend;
         }
+        self.charge(task);
         self.record(
             json!({ "event": "model", "agent": agent, "task": task, "pid": pid,
             "backend": backend, "model": model, "prompt_tokens": prompt,
@@ -726,7 +769,7 @@ impl Service {
 
 // --- the command line -------------------------------------------------------
 
-const USAGE: &str = "usage: wx-model serve [--config FILE] [--socket PATH]\n       \
+const USAGE: &str = "usage: wx-model serve [--config FILE] [--socket PATH] [--capd SOCKET]\n       \
 wx-model status|unload [--socket PATH]\n       wx-model usage [TASK] [--socket PATH]";
 
 pub fn cli_main() -> ExitCode {
@@ -743,12 +786,14 @@ pub fn cli_main() -> ExitCode {
 fn cli(args: &[String]) -> Result<(), String> {
     let mut socket = default_socket();
     let mut config_path = None;
+    let mut capd_socket = None;
     let mut positional = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--socket" => socket = it.next().ok_or(USAGE)?.into(),
             "--config" => config_path = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
+            "--capd" => capd_socket = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
             a if a.starts_with('-') => return Err(USAGE.into()),
             a => positional.push(a.to_owned()),
         }
@@ -770,7 +815,7 @@ fn cli(args: &[String]) -> Result<(), String> {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["serve"] => serve(config_path, &socket),
+        ["serve"] => serve(config_path, capd_socket, &socket),
         ["status"] => ask("model.status", json!({})),
         ["unload"] => ask("model.unload", json!({})),
         ["usage"] => ask("model.usage", json!({})),
@@ -779,7 +824,11 @@ fn cli(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn serve(config_path: Option<PathBuf>, socket: &Path) -> Result<(), String> {
+fn serve(
+    config_path: Option<PathBuf>,
+    capd_socket: Option<PathBuf>,
+    socket: &Path,
+) -> Result<(), String> {
     let path = config_path.clone().or_else(|| {
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/wixzel/models.json"))
     });
@@ -798,6 +847,10 @@ fn serve(config_path: Option<PathBuf>, socket: &Path) -> Result<(), String> {
         wx_ipc::listen(socket).map_err(|e| format!("can't listen on {}: {e}", socket.display()))?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))
         .map_err(|e| e.to_string())?;
+    let mut config = config;
+    if capd_socket.is_some() {
+        config.capd = capd_socket;
+    }
     let service = Service::new(config, state).map_err(|e| e.to_string())?;
     eprintln!("wx-model: listening on {}", socket.display());
     service.serve(listener);

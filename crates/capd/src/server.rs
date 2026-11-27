@@ -326,6 +326,7 @@ impl Broker {
             "os.permission.request" => self.permission_request(who, &request.params),
             "os.command.suggest" => self.command_suggest(who, &request.params),
             "task.status" => self.task_status(who, &request.params),
+            "task.charge" => self.task_charge(who, &request.params),
             "plan.submit" => self.plan_submit(who, &request.params),
             "plan.run" => self.plan_run(who, &request.params),
             "undo.list" => self
@@ -422,7 +423,8 @@ impl Broker {
         let input = json!({ "agent": agent, "task": task, "project": params.get("project"),
                             "plan_only": plan_only,
                             "limits": { "actions": limits.actions, "seconds": limits.seconds,
-                                        "repeats": limits.repeats } });
+                                        "repeats": limits.repeats, "tokens": limits.tokens,
+                                        "spend_microusd": limits.spend_microusd } });
         self.log(Record::new(who, "agent.start", &input).finish("ok", None));
         let value = json!({ "task": task, "socket": socket.display().to_string() });
         Ok((task, value))
@@ -920,6 +922,37 @@ impl Broker {
             .filter(|t| t.uid == who.uid)
             .ok_or_else(|| rpc::Error::new(rpc::INVALID_PARAMS, "no such task is running"))?;
         let newly = t.guard.check_time();
+        let mut status = t.guard.status();
+        status["agent"] = t.agent.clone().into();
+        let (agent, pid, uid) = (t.agent.clone(), t.pid, t.uid);
+        drop(tasks);
+        if newly {
+            let reason = status["reason"].as_str().unwrap_or("").to_owned();
+            self.log_stopped(&agent, task, pid, uid, &reason);
+        }
+        Ok(status)
+    }
+
+    /// `task.charge {task, tokens, spend_microusd}`: the model service's
+    /// totals for a task. Owner only: the model service runs as the user,
+    /// and no sandbox has the main socket. Stops the task past its token or
+    /// spend limit; answers with its status, so the service can refuse a
+    /// task that's stopped for any reason.
+    fn task_charge(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        self.owner_only(who, "task.charge")?;
+        let task = params.get("task").and_then(Value::as_str).unwrap_or("");
+        let number = |key: &str| {
+            params.get(key).and_then(Value::as_u64).ok_or_else(|| {
+                rpc::Error::new(rpc::INVALID_PARAMS, format!("{key} must be a whole number"))
+            })
+        };
+        let (tokens, spend) = (number("tokens")?, number("spend_microusd")?);
+        let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        let t = tasks
+            .get_mut(task)
+            .filter(|t| t.uid == who.uid)
+            .ok_or_else(|| rpc::Error::new(rpc::INVALID_PARAMS, "no such task is running"))?;
+        let newly = t.guard.charge(tokens, spend) | t.guard.check_time();
         let mut status = t.guard.status();
         status["agent"] = t.agent.clone().into();
         let (agent, pid, uid) = (t.agent.clone(), t.pid, t.uid);

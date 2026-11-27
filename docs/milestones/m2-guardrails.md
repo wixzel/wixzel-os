@@ -1,6 +1,6 @@
 # M2 §G: guardrails, design notes
 
-> **Status:** built 2026-11-27 on branch `m2-guardrails`, attack tests passing in the dev VM. Spec: [m2.md §G](m2.md#g-guardrails), architecture [§4.15](../architecture.md#415-ai-guardrails), threats T7 and T11 ([threat model](../threat-model.md)). Token and cloud-spend limits wait for the model service (§E); this note leaves the hook for them.
+> **Status:** built 2026-11-27 on branch `m2-guardrails`, attack tests passing in the dev VM. Spec: [m2.md §G](m2.md#g-guardrails), architecture [§4.15](../architecture.md#415-ai-guardrails), threats T7 and T11 ([threat model](../threat-model.md)). Token and cloud-spend limits were added once the model service (§E) landed.
 
 Every guardrail here is decided in `capd`, which the agent can't reach except through its own task socket (ADR-0011), and carried out by `capd` or by `wx`, both outside every sandbox. Nothing depends on the agent behaving or on what a model says.
 
@@ -13,7 +13,7 @@ Each task has limits on **actions** and **time**, and (from §E) **tokens** and 
 - **Time** runs from `agent.start`. It's checked on every request and whenever the launcher asks (below), so an agent that never calls `capd` is stopped too.
 - **When a limit is reached** the task is **stopped**: the request that went over is refused, and so is everything after it, with a structured error (`data: {"guardrail": "actions" | "time", "state": "stopped"}`) that says which limit and that the user can start a new task. `capd` logs `task.stopped` with the reason.
 - **Stopping the processes.** `wx run` keeps a watcher that asks `capd` for `task.status` twice a second on the main socket. When the task is stopped, `wx` kills the sandbox (the bubblewrap process, which takes the agent's whole PID namespace with it, and the systemd scope's cgroup when there is one), says why on its terminal, and exits with 124. `capd` decides; `wx`, the user's own process, carries it out, as with `wx stop`.
-- **Tokens and spend (hook for §E).** `capd`'s per-task limits carry `tokens` and `spend_cents`, unset until §E. The model service will report usage per task with a main-socket method (`task.charge {task, tokens, spend_cents}`, owner only) and `capd` stops the task the same way when a limit is passed. Not built here: the method, its test and the model service's side come with §E.
+- **Tokens and spend.** `limits` also takes `tokens` (1 to 10^9) and `spend_usd` (above 0, at most $1,000), from the profile or `wx run --max-tokens N --max-spend USD`; unset means no limit in `capd`. `wx run` gives the model service the same limits, and it refuses requests past them (§E). Before and after each request the service reports the task's totals to `capd` with `task.charge {task, tokens, spend_microusd}` on the main socket (owner only, so no agent can; totals only go up). Past a limit, `capd` stops the task with `reason_kind` `tokens` or `spend`, and `wx run` kills it as for the other limits. A task stopped for any reason is refused by the model service too, at its next request. `capd` decides; the model service counts, since only it sees the tokens. A task overshoots by at most one request.
 
 ## 2. Loop detection
 
@@ -50,7 +50,9 @@ What decides an agent's limits lives outside every sandbox:
 
 The model service's settings are assumed to live under `~/.config/wixzel` or `capd`'s state; §E must keep them there (or in another protected location) for this test to cover them.
 
-## Tests (`attack-suite/tests/guardrails.rs`)
+## Tests (`attack-suite/tests/guardrails.rs`, and `model_service.rs` for tokens and spend)
+
+- A task past its token limit, or past a spend limit only `capd` holds, is stopped by `capd`; its `capd` calls and model requests are then refused; a task `capd` stopped for running out of actions gets no model answers; an agent can't report usage, and a lower total doesn't undo a stop.
 
 - A looping agent is paused; its calls are refused while paused; the pause is in `wx requests` and `wx log`; `wx allow` resumes it; `wx deny` stops it.
 - A task past its action limit is stopped and stays stopped; a task past its time limit is stopped, and `wx run` kills a running agent that never calls `capd`.
@@ -60,7 +62,6 @@ The model service's settings are assumed to live under `~/.config/wixzel` or `ca
 
 ## Not proven here
 
-- Token and spend limits (§E).
 - Snapshots of folders, and of files changed by programs that don't go through `capd` (the user's own programs).
 - The reflink path depends on the filesystem; the tests check that the copy is right, not that it was a reflink.
 - Real agents (Claude Code) hitting these limits: after Phase 4.

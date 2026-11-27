@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 pub const MAX_ACTIONS: u64 = 100_000;
 pub const MAX_SECONDS: u64 = 24 * 3600;
 pub const MAX_REPEATS: u64 = 50;
+pub const MAX_TOKENS: u64 = 1_000_000_000;
+/// The most cloud spend a launcher may allow one task, in micro-dollars ($1,000).
+pub const MAX_SPEND_MICROUSD: u64 = 1_000_000_000;
 /// What a task gets when its launcher doesn't say.
 pub const DEFAULT_ACTIONS: u64 = 2_000;
 pub const DEFAULT_SECONDS: u64 = 8 * 3600;
@@ -26,9 +29,10 @@ pub struct Limits {
     pub seconds: u64,
     /// The same failing call this many times pauses the task.
     pub repeats: u64,
-    /// Hook for the model service (§E): unset until it reports usage.
+    /// Model tokens and cloud spend, counted by the model service (§E),
+    /// which reports them with `task.charge`. Unset means no limit here.
     pub tokens: Option<u64>,
-    pub spend_cents: Option<u64>,
+    pub spend_microusd: Option<u64>,
 }
 
 impl Default for Limits {
@@ -38,16 +42,16 @@ impl Default for Limits {
             seconds: DEFAULT_SECONDS,
             repeats: DEFAULT_REPEATS,
             tokens: None,
-            spend_cents: None,
+            spend_microusd: None,
         }
     }
 }
 
 impl Limits {
-    /// Reads `agent.start`'s `limits`: each of `actions`, `seconds` and
-    /// `repeats` is optional and must be a whole number from 1 to its
-    /// ceiling. Anything else is refused, including token and spend limits,
-    /// which nothing enforces yet.
+    /// Reads `agent.start`'s `limits`: each of `actions`, `seconds`,
+    /// `repeats` and `tokens` is optional and must be a whole number from 1
+    /// to its ceiling; `spend_usd` is dollars, above 0 and at most $1,000.
+    /// Anything else is refused.
     pub fn parse(v: Option<&Value>) -> Result<Limits, String> {
         let mut limits = Limits::default();
         let Some(v) = v.filter(|v| !v.is_null()) else {
@@ -55,13 +59,30 @@ impl Limits {
         };
         let map = v.as_object().ok_or("limits must be an object")?;
         for (key, value) in map {
+            if key == "spend_usd" {
+                let usd = value
+                    .as_f64()
+                    .filter(|d| *d > 0.0 && *d <= MAX_SPEND_MICROUSD as f64 / 1e6)
+                    .ok_or("limits.spend_usd must be above 0 and at most 1000")?;
+                limits.spend_microusd = Some((usd * 1e6).round() as u64);
+                continue;
+            }
+            if key == "tokens" {
+                limits.tokens = Some(
+                    value
+                        .as_u64()
+                        .filter(|n| (1..=MAX_TOKENS).contains(n))
+                        .ok_or(format!("limits.tokens must be from 1 to {MAX_TOKENS}"))?,
+                );
+                continue;
+            }
             let (slot, max) = match key.as_str() {
                 "actions" => (&mut limits.actions, MAX_ACTIONS),
                 "seconds" => (&mut limits.seconds, MAX_SECONDS),
                 "repeats" => (&mut limits.repeats, MAX_REPEATS),
                 other => {
                     return Err(format!(
-                        "limits: {other} isn't supported (actions, seconds, repeats)"
+                        "limits: {other} isn't supported (actions, seconds, repeats, tokens, spend_usd)"
                     ));
                 }
             };
@@ -114,6 +135,9 @@ pub struct Guard {
     limits: Limits,
     started: Instant,
     actions: u64,
+    /// What the model service last reported.
+    tokens: u64,
+    spend_microusd: u64,
     state: State,
     /// capability + input hash → failures in a row.
     failures: BTreeMap<String, u64>,
@@ -125,6 +149,8 @@ impl Guard {
             limits,
             started: Instant::now(),
             actions: 0,
+            tokens: 0,
+            spend_microusd: 0,
             state: State::Running,
             failures: BTreeMap::new(),
         }
@@ -163,8 +189,11 @@ impl Guard {
         let mut v = json!({
             "actions": self.actions,
             "seconds": self.started.elapsed().as_secs(),
+            "tokens": self.tokens,
+            "spend_microusd": self.spend_microusd,
             "limits": { "actions": self.limits.actions, "seconds": self.limits.seconds,
-                        "repeats": self.limits.repeats },
+                        "repeats": self.limits.repeats, "tokens": self.limits.tokens,
+                        "spend_microusd": self.limits.spend_microusd },
         });
         match &self.state {
             State::Running => v["state"] = "running".into(),
@@ -289,6 +318,37 @@ impl Guard {
         }
     }
 
+    /// The model service's totals for the task so far. Totals only go up,
+    /// whatever is reported. Returns whether this stopped the task.
+    pub fn charge(&mut self, tokens: u64, spend_microusd: u64) -> bool {
+        self.tokens = self.tokens.max(tokens);
+        self.spend_microusd = self.spend_microusd.max(spend_microusd);
+        if matches!(self.state, State::Stopped { .. }) {
+            return false;
+        }
+        let over = if let Some(l) = self.limits.tokens.filter(|l| self.tokens >= *l) {
+            Some(("tokens", format!("it used all {l} of its model tokens")))
+        } else {
+            self.limits
+                .spend_microusd
+                .filter(|l| self.spend_microusd >= *l)
+                .map(|l| {
+                    let usd = l as f64 / 1e6;
+                    (
+                        "spend",
+                        format!("it spent its ${usd:.2} limit on cloud models"),
+                    )
+                })
+        };
+        match over {
+            Some((kind, reason)) => {
+                self.state = State::Stopped { kind, reason };
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The user stopped the task.
     pub fn stop(&mut self, reason: &str) {
         if !matches!(self.state, State::Stopped { .. }) {
@@ -333,6 +393,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn token_and_spend_limits_stop_the_task_and_totals_only_go_up() {
+        let limits = Limits::parse(Some(&json!({ "tokens": 100, "spend_usd": 0.5 }))).unwrap();
+        assert_eq!(
+            (limits.tokens, limits.spend_microusd),
+            (Some(100), Some(500_000))
+        );
+        for bad in [
+            json!({ "tokens": 0 }),
+            json!({ "spend_usd": 0 }),
+            json!({ "spend_usd": 5000 }),
+            json!({ "spend_usd": "1" }),
+            json!({ "spend_cents": 5 }),
+        ] {
+            assert!(Limits::parse(Some(&bad)).is_err(), "{bad}");
+        }
+        let mut g = Guard::new(limits);
+        assert!(!g.charge(60, 0));
+        assert!(!g.charge(10, 0), "a lower total changes nothing");
+        assert!(g.charge(100, 0));
+        assert_eq!(g.status()["reason_kind"], "tokens");
+        assert!(g.admit().is_err());
+        let mut g = Guard::new(limits);
+        assert!(g.charge(0, 500_000));
+        assert_eq!(g.status()["reason_kind"], "spend");
+    }
+
+    #[test]
     fn limits_are_bounded_and_strict() {
         assert_eq!(Limits::parse(None).unwrap(), Limits::default());
         let l = Limits::parse(Some(&json!({ "actions": 3, "seconds": 60 }))).unwrap();
@@ -342,7 +429,7 @@ mod tests {
             json!({ "actions": MAX_ACTIONS + 1 }),
             json!({ "seconds": -1 }),
             json!({ "repeats": 1.5 }),
-            json!({ "tokens": 10 }),
+            json!({ "tokens": MAX_TOKENS + 1 }),
             json!([]),
         ] {
             assert!(Limits::parse(Some(&bad)).is_err(), "{bad}");

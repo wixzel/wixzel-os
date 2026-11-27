@@ -29,8 +29,10 @@ commands:
                  --net-wait MS (how long a new host waits for you; default 10000)
                  --no-caps (no systemd scope; tests and containers)
                  --dev-container (its own /usr, /etc and /var; on in shipped profiles)
-                 --max-actions N, --max-seconds S (the task's limits; capd stops
-                 it past them. Defaults: the profile's task_limits, then capd's)
+                 --max-actions N, --max-seconds S, --max-tokens N, --max-spend USD
+                 (the task's limits; capd stops it past them. Defaults: the
+                 profile's task_limits, then capd's; tokens and spend: the
+                 model service's config)
         options: --os-mcp PATH (default: next to wx, then /usr/libexec/wixzel)
   do REQUEST [--capd SOCKET] [--models SOCKET] [--no-caps]
         ask the orchestrator: it plans the request, capd checks the plan, and
@@ -175,7 +177,7 @@ pub struct Profile {
     pub hosts: Vec<String>,
     pub env: Vec<(String, String)>,
     pub limits: Limits,
-    /// `task_limits`: actions, seconds and repeats, checked by capd.
+    /// `task_limits`: actions, seconds, repeats, tokens and spend_usd, checked by capd.
     pub task_limits: serde_json::Map<String, Value>,
 }
 
@@ -351,6 +353,8 @@ fn run(args: &[String]) -> Result<i32> {
     let mut dev_container = false;
     let mut max_actions: Option<u64> = None;
     let mut max_seconds: Option<u64> = None;
+    let mut max_tokens: Option<u64> = None;
+    let mut max_spend: Option<f64> = None;
     let mut models_socket = default_models_socket();
     let mut plan_only = false;
     let mut orchestrator_bin: Option<PathBuf> = None;
@@ -385,6 +389,20 @@ fn run(args: &[String]) -> Result<i32> {
                     value()?
                         .parse()
                         .map_err(|_| "--max-seconds takes seconds")?,
+                )
+            }
+            "--max-tokens" => {
+                max_tokens = Some(
+                    value()?
+                        .parse()
+                        .map_err(|_| "--max-tokens takes a number")?,
+                )
+            }
+            "--max-spend" => {
+                max_spend = Some(
+                    value()?
+                        .parse()
+                        .map_err(|_| "--max-spend takes dollars, like 2.50")?,
                 )
             }
             "--models" => models_socket = value()?.into(),
@@ -458,6 +476,12 @@ fn run(args: &[String]) -> Result<i32> {
     if let Some(n) = max_seconds {
         limits.insert("seconds".into(), n.into());
     }
+    if let Some(n) = max_tokens {
+        limits.insert("tokens".into(), n.into());
+    }
+    if let Some(usd) = max_spend {
+        limits.insert("spend_usd".into(), usd.into());
+    }
     let started = launcher
         .request(
             "agent.start",
@@ -490,7 +514,14 @@ fn run(args: &[String]) -> Result<i32> {
         config.binds.push((bin, INSIDE_ORCHESTRATOR.into()));
     }
     // The model service's socket for this task, open as long as `models` is.
-    let models = open_models(&models_socket, &agent, &task);
+    // The same token and spend limits for the model service, which refuses
+    // past them; capd stops the task when it reports passing them.
+    let model_limits: serde_json::Map<String, Value> = limits
+        .iter()
+        .filter(|(k, _)| matches!(k.as_str(), "tokens" | "spend_usd"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let models = open_models(&models_socket, &agent, &task, model_limits);
     if let Some((_, socket)) = &models {
         config.models = Some(socket.clone());
     }
@@ -680,7 +711,12 @@ fn home_uid() -> String {
 /// Asks the model service for the task's socket. The task's socket lasts as
 /// long as the returned connection. Without the service the agent runs
 /// anyway, and `127.0.0.1:11434` doesn't answer.
-fn open_models(socket: &Path, agent: &str, task: &str) -> Option<(Client, PathBuf)> {
+fn open_models(
+    socket: &Path,
+    agent: &str,
+    task: &str,
+    limits: serde_json::Map<String, Value>,
+) -> Option<(Client, PathBuf)> {
     let mut c = match Client::connect(socket) {
         Ok(c) => c,
         Err(_) => {
@@ -688,7 +724,8 @@ fn open_models(socket: &Path, agent: &str, task: &str) -> Option<(Client, PathBu
             return None;
         }
     };
-    match c.request("model.open", json!({ "agent": agent, "task": task }), &[]) {
+    let params = json!({ "agent": agent, "task": task, "limits": limits });
+    match c.request("model.open", params, &[]) {
         Ok(v) => v["socket"].as_str().map(|s| (c, PathBuf::from(s))),
         Err(e) => {
             eprintln!(

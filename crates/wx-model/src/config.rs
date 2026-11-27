@@ -36,6 +36,10 @@ pub struct Config {
     pub keys: Option<PathBuf>,
     #[serde(default)]
     pub threads: Option<u32>,
+    /// `capd`'s main socket, where each task's usage is reported (`task.charge`);
+    /// `capd`'s default socket when unset.
+    #[serde(default)]
+    pub capd: Option<PathBuf>,
     /// Runs the engine in bubblewrap when it's installed.
     #[serde(default = "yes")]
     pub sandbox_engine: bool,

@@ -307,7 +307,15 @@ fn stop_freezes_and_kills_a_running_agent() {
         std::thread::sleep(Duration::from_millis(10));
     }
     eprintln!("stopped in {:?}", started.elapsed());
-    let ps = text(&Command::new(WX).arg("ps").output().unwrap());
+    // Its systemd scope can take a moment to go once the agent is dead.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let ps = loop {
+        let ps = text(&Command::new(WX).arg("ps").output().unwrap());
+        if !ps.contains("holder") || Instant::now() > deadline {
+            break ps;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert!(!ps.contains("holder"), "{ps}");
 }
 

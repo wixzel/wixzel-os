@@ -674,3 +674,119 @@ fn a_sandboxed_agent_gets_completions_from_localhost_11434() {
         "{said}"
     );
 }
+
+/// Starts a `capd` task for `agent` with `limits`; returns the launcher (the
+/// task lives as long as it), the task, and the agent's own capd client.
+fn capd_task(b: &TestBroker, agent: &str, limits: Value) -> (Client, String, Client) {
+    let mut launcher = b.client();
+    let r = launcher
+        .request(
+            "agent.start",
+            json!({ "agent": agent, "limits": limits }),
+            &[],
+        )
+        .unwrap();
+    let task = r["task"].as_str().unwrap().to_owned();
+    let own = Client::connect(Path::new(r["socket"].as_str().unwrap())).unwrap();
+    (launcher, task, own)
+}
+
+fn task_state(b: &TestBroker, task: &str) -> Value {
+    b.client()
+        .request("task.status", json!({ "task": task }), &[])
+        .unwrap()
+}
+
+#[test]
+fn capd_stops_a_task_past_its_token_or_spend_limit_and_the_model_service_obeys() {
+    let b = TestBroker::start(&[], &json!({ "version": 0 }));
+    let standin = StandIn::start();
+    let mut config = cloud_config(&standin, json!({ "cloud": ["standin"] }));
+    config["capd"] = b.socket.display().to_string().into();
+    let s = Service::start(&config);
+
+    // Tokens: 25 a call against 30. The launcher gives both services the limit.
+    let (_launcher, task, mut agent) = capd_task(&b, "cloudy", json!({ "tokens": 30 }));
+    let mut c = s.control();
+    let r = c
+        .request(
+            "model.open",
+            json!({ "agent": "cloudy", "task": task,
+                                       "limits": { "tokens": 30 } }),
+            &[],
+        )
+        .unwrap();
+    let socket = PathBuf::from(r["socket"].as_str().unwrap());
+    assert_eq!(post(&socket, "/v1/chat/completions", &chat("1")).0, 200);
+    let st = task_state(&b, &task);
+    assert_eq!(
+        (st["state"].as_str(), st["tokens"].as_u64()),
+        (Some("running"), Some(25))
+    );
+    assert_eq!(post(&socket, "/v1/chat/completions", &chat("2")).0, 200);
+    let st = task_state(&b, &task);
+    assert_eq!(st["state"], "stopped", "{st}");
+    assert_eq!(st["reason_kind"], "tokens");
+    // The agent's capd calls are refused, and so are its model requests.
+    let e = agent.call("fs.read_text", json!({}), &[]).unwrap_err();
+    assert_eq!(e.data.as_ref().unwrap()["guardrail"], "tokens", "{e:?}");
+    assert_eq!(post(&socket, "/v1/chat/completions", &chat("3")).0, 429);
+    assert_eq!(standin.count(), 2);
+
+    // Spend: capd's limit alone ($0.50; $1 a call) is enough.
+    let (_l2, task2, _a2) = capd_task(&b, "cloudy", json!({ "spend_usd": 0.5 }));
+    let mut c2 = s.control();
+    let r = c2
+        .request(
+            "model.open",
+            json!({ "agent": "cloudy", "task": task2 }),
+            &[],
+        )
+        .unwrap();
+    let socket2 = PathBuf::from(r["socket"].as_str().unwrap());
+    assert_eq!(post(&socket2, "/v1/chat/completions", &chat("1")).0, 200);
+    assert_eq!(task_state(&b, &task2)["reason_kind"], "spend");
+    let (status, v) = post(&socket2, "/v1/chat/completions", &chat("2"));
+    assert_eq!(status, 429, "{v}");
+    assert!(v.to_string().contains("was stopped"), "{v}");
+    assert_eq!(standin.count(), 3);
+
+    // A task capd stopped for another reason gets no more model answers.
+    let (_l3, task3, mut a3) = capd_task(&b, "cloudy", json!({ "actions": 1 }));
+    let mut c3 = s.control();
+    let r = c3
+        .request(
+            "model.open",
+            json!({ "agent": "cloudy", "task": task3 }),
+            &[],
+        )
+        .unwrap();
+    let socket3 = PathBuf::from(r["socket"].as_str().unwrap());
+    let _ = a3.call("fs.read_text", json!({}), &[]);
+    let _ = a3.call("fs.read_text", json!({}), &[]);
+    assert_eq!(task_state(&b, &task3)["reason_kind"], "actions");
+    assert_eq!(post(&socket3, "/v1/chat/completions", &chat("1")).0, 429);
+    assert_eq!(standin.count(), 3, "nothing reached the backend");
+
+    // Only the owner reports usage, and totals never go down.
+    let e = agent
+        .request(
+            "task.charge",
+            json!({ "task": task, "tokens": 0, "spend_microusd": 0 }),
+            &[],
+        )
+        .unwrap_err();
+    assert_eq!(e.code, capd::rpc::NOT_PERMITTED);
+    let st = b
+        .client()
+        .request(
+            "task.charge",
+            json!({ "task": task, "tokens": 0, "spend_microusd": 0 }),
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        (st["tokens"].as_u64(), st["state"].as_str()),
+        (Some(50), Some("stopped"))
+    );
+}
