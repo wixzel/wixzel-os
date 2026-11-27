@@ -43,10 +43,17 @@ systemd-nspawn -q --register=no --volatile=overlay -D "$r" --bind-ro="$mnt/first
   --pipe /bin/sh /run/firstuser.sh && ok "the first-account prompt makes a working account, once" || no "the first-account prompt"
 
 # The desktop's config loads in the image's own Hyprland (it can't draw
-# here: no GPU).
-systemd-nspawn -q --register=no --volatile=overlay -D "$r" --pipe \
-  /usr/bin/Hyprland --verify-config --config /etc/skel/.config/hypr/hyprland.lua 2>&1 | grep -q '^config ok' \
-  && ok "the desktop's config loads in Hyprland" || no "Hyprland rejects the desktop's config"
+# here: no GPU). Hyprland refuses root and needs a runtime folder, as on
+# the Pi, where a logged-in user runs it.
+hl=$(systemd-nspawn -q --register=no --volatile=overlay -D "$r" --pipe --user=nobody \
+  --setenv=HOME=/tmp --setenv=XDG_RUNTIME_DIR=/tmp \
+  /usr/bin/Hyprland --verify-config --config /etc/skel/.config/hypr/hyprland.lua 2>&1)
+if echo "$hl" | grep -q '^config ok'; then
+  ok "the desktop's config loads in Hyprland"
+else
+  no "Hyprland rejects the desktop's config"
+  echo "$hl" | grep -vE '^\s*$' | tail -15 | sed 's/^/     /'
+fi
 
 # Boot the root in a container and look at its units.
 out=$(mktemp -d)
