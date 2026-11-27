@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 jobs=${CARGO_BUILD_JOBS:-$(( $(nproc) > 2 ? 2 : $(nproc) ))}
-sudo podman build --build-arg CARGO_BUILD_JOBS="$jobs" \
+sudo podman build --build-arg JOBS="$jobs" \
   -f image/Containerfile -t localhost/wixzel-os:latest .
 sudo podman build -f image/dev/Containerfile -t localhost/wixzel-os-dev:latest .
 sudo podman image ls localhost/wixzel-os localhost/wixzel-os-dev

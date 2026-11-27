@@ -14,12 +14,13 @@ RUN dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ bzip2 curl rpm-b
 ENV PATH=/root/.cargo/bin:$PATH
 WORKDIR /src
 COPY . .
-ARG CARGO_BUILD_JOBS=
+# Parallel compile jobs (empty: cargo decides). The dev VM passes 2 to fit 3 GB.
+ARG JOBS=
 RUN --mount=type=cache,id=wixzel-cargo-registry,target=/root/.cargo/registry \
     --mount=type=cache,id=wixzel-target,target=/src/target \
     set -eu; \
     dev/fetch-sherpa-onnx.sh; \
-    [ -z "$CARGO_BUILD_JOBS" ] || export CARGO_BUILD_JOBS; \
+    [ -z "$JOBS" ] || export CARGO_BUILD_JOBS="$JOBS"; \
     cargo build --release --locked \
       -p capd -p wxctl -p os-mcp -p wx -p wx-sys -p wx-sandbox -p orchestrator \
       -p wx-model -p wx-voice -p wx-providers --bins; \
