@@ -70,8 +70,19 @@ jobs:
     container:
       image: fedora:44
       options: --privileged
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
+      # The compositor: the wx-hyprland RPM from the hyprland workflow
+      # (packaging/hyprland), from a known good run until it's a release.
+      - uses: actions/download-artifact@v4
+        with:
+          name: wx-hyprland-aarch64
+          path: /tmp/extra-rpms
+          run-id: 46028777150
+          github-token: ${{ github.token }}
       - name: Install tools
         run: |
           # mkosi with what it recommends (distribution-gpg-keys among them).
@@ -81,6 +92,8 @@ jobs:
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Build the image
+        env:
+          WX_EXTRA_RPMS: /tmp/extra-rpms
         run: image/rpi5/build.sh /wxout
       - name: Check the image (without the Pi)
         run: image/rpi5/check.sh /wxout/wixzel-os-rpi5.img

@@ -36,10 +36,17 @@ id -nG wxfirst | grep -qw wheel || exit 1
 printf 'ab12\0' | /usr/sbin/unix_chkpwd wxfirst nullok || exit 1
 printf 'wrong\0' | /usr/sbin/unix_chkpwd wxfirst nullok && exit 1
 /usr/libexec/wixzel/firstboot-user </dev/null | grep -q Welcome && { echo "asked again"; exit 1; }
+[ -f /home/wxfirst/.config/hypr/hyprland.lua ] || { echo "the new account has no Hyprland config"; exit 1; }
 exit 0
 FU
 systemd-nspawn -q --register=no --volatile=overlay -D "$r" --bind-ro="$mnt/firstuser.sh:/run/firstuser.sh" \
   --pipe /bin/sh /run/firstuser.sh && ok "the first-account prompt makes a working account, once" || no "the first-account prompt"
+
+# The desktop's config loads in the image's own Hyprland (it can't draw
+# here: no GPU).
+systemd-nspawn -q --register=no --volatile=overlay -D "$r" --pipe \
+  /usr/bin/Hyprland --verify-config --config /etc/skel/.config/hypr/hyprland.lua 2>&1 | grep -q '^config ok' \
+  && ok "the desktop's config loads in Hyprland" || no "Hyprland rejects the desktop's config"
 
 # Boot the root in a container and look at its units.
 out=$(mktemp -d)

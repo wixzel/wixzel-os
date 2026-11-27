@@ -41,3 +41,23 @@ done
 b=brcm/brcmfmac43455-sdio.raspberrypi
 [ -e "$b,5-model-b.txt" ] || ln -s "${b#brcm/},4-model-b.txt" "$b,5-model-b.txt"
 cd /
+# The desktop's default config for new users, from Hyprland's own example
+# (Hyprland 0.57 reads ~/.config/hypr/hyprland.lua): foot for the terminal
+# (the example's kitty, dolphin and hyprlauncher aren't installed), a
+# terminal opened at start, and Super+Enter for another.
+ex=/usr/lib/wixzel/hyprland/share/hypr/hyprland.lua
+if [ -f "$ex" ]; then
+  mkdir -p /etc/skel/.config/hypr
+  sed -e 's/^local terminal *= *"kitty"/local terminal    = "foot"/' \
+      -e 's/^local fileManager *= *"dolphin"/local fileManager = "foot"/' \
+      -e 's/^local menu *= *"hyprlauncher"/local menu        = "foot"/' "$ex" > /etc/skel/.config/hypr/hyprland.lua
+  cat >> /etc/skel/.config/hypr/hyprland.lua <<'LUA'
+
+-- Wixzel OS: a terminal when the desktop starts, Super+Enter for another.
+hl.on("hyprland.start", function()
+    hl.exec_cmd(terminal)
+end)
+hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal))
+LUA
+  grep -q '^local terminal    = "foot"' /etc/skel/.config/hypr/hyprland.lua
+fi
