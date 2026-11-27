@@ -11,6 +11,7 @@ A Linux-based desktop operating system where you speak or type what you want, AI
 - [Decision records](docs/decisions/): choices made, and why
 - [Roadmap](docs/roadmap.md): every phase and milestone, from first demos to v1.0
 - [Threat model](docs/threat-model.md): what we defend against
+- [Use cases](docs/use-cases.md): real problems Wixzel solves, each marked built, planned or idea
 - [Milestones](docs/milestones/): what we build next ([M1](docs/milestones/m1.md))
 - [Original brief](docs/original-brief.md): the starting document, kept for history
 
