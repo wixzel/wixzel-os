@@ -157,7 +157,7 @@ component MakeTile inherits Rectangle {
                 background: Theme.surface;
                 border-width: 1px;
                 border-color: Theme.border;
-                Icon { source: root.icon; size: 18px; }
+                Icon { source: root.icon; }
                 Rectangle {
                     x: 22px;
                     y: 22px;
@@ -258,7 +258,6 @@ export component WixzelHome inherits Rectangle {
 
         col := VerticalLayout {
             padding: 12px;
-            spacing: 0px;
 
             field := AskField {
                 query <=> root.query;
@@ -322,7 +321,6 @@ export component WixzelHome inherits Rectangle {
             // All apps: the grid, inside Home. Typing still filters it
             // through the same results list.
             if root.mode == HomeMode.apps && root.query == "": VerticalLayout {
-                spacing: 0px;
                 HorizontalLayout {
                     padding-left: 2px;
                     padding-right: 6px;
@@ -340,7 +338,6 @@ export component WixzelHome inherits Rectangle {
                 }
                 for row in ceil(root.apps.length / 8): HorizontalLayout {
                     padding-bottom: 10px;
-                    spacing: 0px;
                     for c in 8: Rectangle {
                         width: (root.width - 24px) / 8;
                         height: 78px;
@@ -355,7 +352,6 @@ export component WixzelHome inherits Rectangle {
 
             // Home
             if root.mode == HomeMode.home || (root.mode == HomeMode.typing && root.query == ""): VerticalLayout {
-                spacing: 0px;
                 // Pinned apps
                 HorizontalLayout {
                     padding-left: 6px;
@@ -454,7 +450,7 @@ export component WixzelHome inherits Rectangle {
                         HorizontalLayout {
                             padding-left: 4px;
                             spacing: 10px;
-                            VerticalLayout { alignment: center; Avatar { initial: root.user-initial; size: 32px; } }
+                            VerticalLayout { alignment: center; Avatar { initial: root.user-initial; } }
                             VerticalLayout {
                                 alignment: center;
                                 Label { text: root.user-name; spec: Type.body-sm; font-weight: 700; }

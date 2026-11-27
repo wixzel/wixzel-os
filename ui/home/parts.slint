@@ -173,7 +173,7 @@ export component AgentRow inherits Rectangle {
             Rectangle {
                 width: 32px;
                 height: 32px;
-                Avatar { initial: root.agent.initial; size: 32px; ink: true; }
+                Avatar { initial: root.agent.initial; ink: true; }
                 Rectangle {
                     x: 22px;
                     y: 22px;
@@ -182,7 +182,6 @@ export component AgentRow inherits Rectangle {
                     border-radius: 6px;
                     background: Theme.surface-overlay;
                     StatusDot {
-                        size: 8px;
                         tone: root.agent.state == 0 ? Tone.success : root.agent.state == 1 ? Tone.warning : Tone.neutral;
                         pulse: root.agent.state == 0;
                     }

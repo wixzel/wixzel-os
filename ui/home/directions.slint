@@ -35,7 +35,7 @@ export component LauncherPanel inherits Rectangle {
             spacing: 10px;
             Avatar { initial: "A"; size: 30px; }
             Label { text: "Aqeel"; spec: Type.body-sm; font-weight: 700; horizontal-stretch: 1; }
-            Rectangle { width: 34px; Icon { source: Icons.power; size: 18px; tint: Theme.fg-muted; } }
+            Rectangle { width: 34px; Icon { source: Icons.power; tint: Theme.fg-muted; } }
         }
     }
 }
@@ -136,7 +136,6 @@ export component OverviewScreen inherits Rectangle {
         background: Theme.surface-overlay;
         apps := HorizontalLayout {
             padding-top: 12px;
-            spacing: 0px;
             alignment: center;
             for a in FakeHome.pinned: AppTileLabeled { app: a; size: 44px; }
         }
