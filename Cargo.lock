@@ -1248,6 +1248,7 @@ dependencies = [
 name = "wx-sandbox"
 version = "0.0.1"
 dependencies = [
+ "rustix",
  "serde_json",
 ]
 

@@ -9,10 +9,12 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     # Privileged so bubblewrap can create namespaces: the end-to-end tests and
-    # the attack suite run real providers in real sandboxes.
+    # the attack suite run real providers in real sandboxes. /tmp is a tmpfs
+    # because the container's own overlay filesystem can't hold the agents'
+    # home layers (an overlay can't be another overlay's upper layer).
     container:
       image: fedora:44
-      options: --privileged
+      options: --privileged --tmpfs /tmp:rw,exec,size=2g
     steps:
       - uses: actions/checkout@v5
       - name: Install tools

@@ -39,7 +39,11 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
+    let tasks = socket
+        .parent()
+        .map_or_else(|| PathBuf::from("tasks"), |dir| dir.join("tasks"));
     let config = Config {
+        tasks,
         socket,
         manifests,
         policy,

@@ -1,6 +1,7 @@
 //! The broker: one JSON-RPC 2.0 request per packet, one thread per connection.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -38,6 +39,8 @@ pub struct Config {
     pub policy: PathBuf,
     pub state: PathBuf,
     pub homes: Homes,
+    /// Where each agent task's socket goes (ADR-0011), one folder per task.
+    pub tasks: PathBuf,
 }
 
 pub struct Broker {
@@ -46,6 +49,26 @@ pub struct Broker {
     audit: Mutex<Audit>,
     homes: Homes,
     own_uid: u32,
+    tasks_dir: PathBuf,
+    tasks: Mutex<BTreeMap<String, Task>>,
+}
+
+/// A running agent task.
+struct Task {
+    agent: String,
+    /// The user who started it; only they may connect to its socket.
+    uid: u32,
+    /// The launcher's process, for the audit log.
+    pid: i32,
+    listener: Arc<OwnedFd>,
+    dir: PathBuf,
+}
+
+/// Which socket a connection came in on, which decides who the caller is.
+#[derive(Clone)]
+enum Origin {
+    Main,
+    Task { agent: String, task: String },
 }
 
 pub struct Server {
@@ -79,6 +102,11 @@ impl Server {
             .map_err(|e| format!("{}: {e}", config.socket.display()))?;
         std::fs::set_permissions(&config.socket, std::fs::Permissions::from_mode(0o600))
             .map_err(|e| format!("{}: {e}", config.socket.display()))?;
+        std::fs::create_dir_all(&config.tasks)
+            .and_then(|()| {
+                std::fs::set_permissions(&config.tasks, std::fs::Permissions::from_mode(0o700))
+            })
+            .map_err(|e| format!("{}: {e}", config.tasks.display()))?;
 
         let broker = Broker {
             registry,
@@ -86,6 +114,8 @@ impl Server {
             audit: Mutex::new(audit),
             homes: config.homes.clone(),
             own_uid: rustix::process::getuid().as_raw(),
+            tasks_dir: config.tasks.clone(),
+            tasks: Mutex::new(BTreeMap::new()),
         };
         Ok(Server {
             listener,
@@ -117,11 +147,18 @@ impl Server {
             let broker = Arc::clone(&self.broker);
             let active = Arc::clone(&self.active);
             std::thread::spawn(move || {
-                broker.serve(conn);
+                broker.serve(conn, Origin::Main);
                 active.fetch_sub(1, Ordering::SeqCst);
             });
         }
     }
+}
+
+/// A new task ID: 128 random bits as hex, so one task can't guess another's.
+fn new_task_id() -> std::io::Result<String> {
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn now() -> u64 {
@@ -140,13 +177,30 @@ fn not_permitted(capability: &str) -> rpc::Error {
 }
 
 impl Broker {
-    fn serve(&self, conn: OwnedFd) {
+    fn serve(self: &Arc<Self>, conn: OwnedFd, origin: Origin) {
         let Ok(peer) = wx_ipc::peer(&conn) else {
             return;
         };
-        let who = identity::subject_for(peer.pid, peer.uid);
+        let who = match &origin {
+            Origin::Main => Subject::user(peer.pid, peer.uid),
+            Origin::Task { agent, task } => {
+                if self.task_owner(task) != Some(peer.uid) {
+                    return;
+                }
+                Subject::agent(agent, task, peer.pid, peer.uid)
+            }
+        };
+        // Tasks started on this connection end when it closes.
+        let mut started = Vec::new();
+        self.serve_messages(&conn, &who, &mut started);
+        for task in started {
+            self.end_task(&task);
+        }
+    }
+
+    fn serve_messages(self: &Arc<Self>, conn: &OwnedFd, who: &Subject, started: &mut Vec<String>) {
         loop {
-            let message = match wx_ipc::recv(&conn) {
+            let message = match wx_ipc::recv(conn) {
                 Ok(Some(m)) => m,
                 Ok(None) => return,
                 Err(_) => {
@@ -154,21 +208,31 @@ impl Broker {
                         &Value::Null,
                         rpc::Error::new(rpc::INVALID_REQUEST, "message too large"),
                     );
-                    if wx_ipc::send(&conn, reply.as_bytes(), &[]).is_err() {
+                    if wx_ipc::send(conn, reply.as_bytes(), &[]).is_err() {
                         return;
                     }
                     continue;
                 }
             };
-            let reply = self.handle(&who, &message.bytes, message.handles);
-            if wx_ipc::send(&conn, reply.as_bytes(), &[]).is_err() {
+            // An agent's connection stops working when its task ends.
+            if who.is_agent() && self.task_owner(&who.task).is_none() {
+                return;
+            }
+            let reply = self.handle(who, &message.bytes, message.handles, started);
+            if wx_ipc::send(conn, reply.as_bytes(), &[]).is_err() {
                 return;
             }
         }
     }
 
     /// Handles one request and returns the serialized reply.
-    pub fn handle(&self, who: &Subject, bytes: &[u8], handles: Vec<OwnedFd>) -> String {
+    fn handle(
+        self: &Arc<Self>,
+        who: &Subject,
+        bytes: &[u8],
+        handles: Vec<OwnedFd>,
+        started: &mut Vec<String>,
+    ) -> String {
         let request = match rpc::Request::parse(bytes) {
             Ok(r) => r,
             Err((id, err)) => return rpc::error_reply(&id, err),
@@ -181,6 +245,10 @@ impl Broker {
             "capabilities.call" => self.call(who, &request.params, handles),
             "audit.tail" => self.audit_tail(who, &request.params),
             "audit.verify" => self.audit_verify(who),
+            "agent.start" => self.start_task(who, &request.params).map(|(task, value)| {
+                started.push(task);
+                value
+            }),
             other => Err(rpc::Error::new(
                 rpc::METHOD_NOT_FOUND,
                 format!("no method {other}"),
@@ -190,6 +258,89 @@ impl Broker {
             Ok(value) => rpc::result_reply(&request.id, value),
             Err(err) => rpc::error_reply(&request.id, err),
         }
+    }
+
+    /// `agent.start`: a new task for an agent, with its own socket. Only
+    /// answered for users: no sandbox contains the main socket, and an agent
+    /// on its task socket is refused, so agents can't start agents.
+    fn start_task(
+        self: &Arc<Self>,
+        who: &Subject,
+        params: &Value,
+    ) -> Result<(String, Value), rpc::Error> {
+        if who.is_agent() {
+            return Err(rpc::Error::new(
+                rpc::NOT_PERMITTED,
+                "agents can't start agents",
+            ));
+        }
+        let agent = params.get("agent").and_then(Value::as_str).unwrap_or("");
+        if !identity::valid_agent_name(agent) {
+            return Err(rpc::Error::new(
+                rpc::INVALID_PARAMS,
+                "agent must be 1 to 32 lowercase letters, digits and -, starting with a letter",
+            ));
+        }
+        let internal = |e: std::io::Error| {
+            rpc::Error::new(rpc::INTERNAL, format!("can't start the task: {e}"))
+        };
+        let task = new_task_id().map_err(internal)?;
+        let dir = self.tasks_dir.join(&task);
+        std::fs::create_dir(&dir).map_err(internal)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(internal)?;
+        let socket = dir.join("capd.sock");
+        let listener = wx_ipc::listen(&socket).map_err(internal)?;
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))
+            .map_err(internal)?;
+        let listener = Arc::new(listener);
+        self.tasks.lock().unwrap_or_else(|p| p.into_inner()).insert(
+            task.clone(),
+            Task {
+                agent: agent.to_owned(),
+                uid: who.uid,
+                pid: who.pid,
+                listener: Arc::clone(&listener),
+                dir,
+            },
+        );
+        let broker = Arc::clone(self);
+        let origin = Origin::Task {
+            agent: agent.to_owned(),
+            task: task.clone(),
+        };
+        std::thread::spawn(move || {
+            // Ends when the task ends: shutting the listener down wakes accept.
+            while let Ok(conn) = wx_ipc::accept(&*listener) {
+                let broker = Arc::clone(&broker);
+                let origin = origin.clone();
+                std::thread::spawn(move || broker.serve(conn, origin));
+            }
+        });
+        let input = json!({ "agent": agent, "task": task, "project": params.get("project") });
+        self.log(Record::new(who, "agent.start", &input).finish("ok", None));
+        let value = json!({ "task": task, "socket": socket.display().to_string() });
+        Ok((task, value))
+    }
+
+    /// The user who started `task`, if it's still running.
+    fn task_owner(&self, task: &str) -> Option<u32> {
+        let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        tasks.get(task).map(|t| t.uid)
+    }
+
+    /// Ends a task: its socket goes, and its agent's connections stop working.
+    fn end_task(&self, task: &str) {
+        let removed = self
+            .tasks
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(task);
+        let Some(t) = removed else { return };
+        let _ = rustix::net::shutdown(&*t.listener, rustix::net::Shutdown::Both);
+        let _ = std::fs::remove_dir_all(&t.dir);
+        let who = Subject::user(t.pid, t.uid);
+        let input = json!({ "agent": t.agent, "task": task });
+        self.log(Record::new(&who, "agent.end", &input).finish("ok", None));
     }
 
     fn list(&self, who: &Subject) -> Value {

@@ -29,16 +29,17 @@ All of it is Rust without `unsafe`, using `rustix` for the system calls. The onl
 
 - A Unix socket of type `SOCK_SEQPACKET`, so each packet is exactly one JSON-RPC 2.0 message and handles arrive with the message they belong to. The limits are 64 KiB and 8 handles per message.
 - Default path: `$XDG_RUNTIME_DIR/wixzel/capd.sock`, mode `0600`. The system service moves to `/run/wixzel/` later.
-- **Caller identity** comes from `SO_PEERCRED` (pid, uid) and the pid's cgroup:
-  - `/wx.slice/wx-agents.slice/wx-agent-<agent>-<task>.scope` → subject `agent/<agent>`, task `<task>`. Only the system manager can create units there, so a process can't name itself an agent.
-  - Anything else under the agents slice → `unidentified`, which matches no grant.
-  - Everything else → `uid/<uid>`: the user's own unsandboxed processes.
+- **Caller identity** comes from the socket a connection arrives on ([ADR-0011](../decisions/0011-agent-identity.md), which replaced the cgroup rule in M2):
+  - The main socket → `uid/<uid>` from `SO_PEERCRED`: the user's own unsandboxed processes.
+  - A task's socket, `tasks/<task>/capd.sock` next to the main socket (folder `0700`, socket `0600`) → subject `agent/<agent>`, task `<task>`. `agent.start`, answered only on the main socket, creates it; only that socket is mounted in the agent's sandbox, so nothing the agent sends changes who it is.
+  - The task ends when the connection that started it closes: its socket is removed and its agent's open connections stop working. Starts and ends are audited.
 
 ## Methods
 
 | Method | Params | Result |
 |---|---|---|
 | `capd.hello` | — | broker version, caller's subject and task |
+| `agent.start` | `agent` (1–32 of `a-z`, `0-9`, `-`, starting with a letter), `project`? | task ID and its socket path. Main socket only; agents get `NOT_PERMITTED` |
 | `capabilities.list` | — | only the capabilities the caller holds a grant for |
 | `capabilities.call` | `capability`, `input` (+ handles) | `output` and `provenance` |
 | `audit.tail` | `limit` | recent audit entries; only for the broker's own uid |
@@ -152,8 +153,8 @@ The minimal bridge from architecture §4.3: a command an MCP client starts over 
 |---|---|---|
 | A seccomp filter on providers | Namespaces, no privileges and `no-new-privileges` still apply | M2, with the agent sandbox |
 | Memory limits on providers | Providers are ours and short-lived | M2, with cgroups |
-| Agent scopes | Nothing launches agents yet; the identity rule is in place and tested | M2 launcher |
+| Agent scopes | `agent.start` and task sockets are done and tested; `wx run` doesn't use them yet | M2 launcher, step 3 |
 | `project` location | Needs the task's project from the launcher | M2 |
 | `capd` as its own system user | v0 runs as the logged-in user in the dev VM, which is also why it can open that user's Desktop. How a system-user broker opens user folders is open question 12 in the architecture | Before v0.1 |
-| A race-free peer identity (pidfd) | A pid could in theory be reused between `connect` and reading its cgroup. `SO_PEERPIDFD` closes this | M2 |
+| A race-free peer identity (pidfd) | No longer needed for identity: subjects come from the socket, not the pid. The pid is only logged | Not planned |
 | Provenance labels beyond "from this caller" | No untrusted inputs reach v0 capabilities yet | M3 |

@@ -139,6 +139,17 @@ impl Config {
             std::fs::create_dir_all(absolute.join(sub))
                 .map_err(|e| format!("can't make the home layer: {e}"))?;
         }
+        // The kernel refuses an overlay filesystem as the upper layer, which
+        // happens when the home itself is in a container's overlay.
+        const OVERLAYFS_MAGIC: u64 = 0x794c_7630;
+        if let Ok(fs) = rustix::fs::statfs(absolute.join("home"))
+            && fs.f_type as u64 & 0xffff_ffff == OVERLAYFS_MAGIC
+        {
+            return Err(format!(
+                "~/{LAYERS} is on an overlay filesystem (as in a container), which can't hold \
+                 an agent's home layer; run on a real disk or tmpfs"
+            ));
+        }
         let private = std::fs::Permissions::from_mode(0o700);
         std::fs::set_permissions(&absolute, private)
             .map_err(|e| format!("can't make the home layer private: {e}"))?;

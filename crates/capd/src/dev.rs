@@ -80,6 +80,7 @@ impl TestBroker {
             policy: policy_path,
             state: dir.join("state"),
             homes: Homes::Fixed(home.clone()),
+            tasks: dir.join("tasks"),
         };
         let server = Server::bind(&config).unwrap_or_else(|e| panic!("capd: {e}"));
         let refused = server.refused().to_vec();

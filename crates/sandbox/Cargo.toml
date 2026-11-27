@@ -14,4 +14,5 @@ name = "wx-sandbox"
 path = "src/main.rs"
 
 [dependencies]
+rustix.workspace = true
 serde_json.workspace = true

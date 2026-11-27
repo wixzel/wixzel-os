@@ -345,16 +345,8 @@ fn capd_send(sock: &std::os::fd::OwnedFd, bytes: &[u8]) {
 
 // --- Identity ---------------------------------------------------------------
 
-#[test]
-fn processes_cant_claim_to_be_agents() {
-    // Any user can create a user-level scope with this name; it must not count.
-    let fake =
-        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/wx-agent-claude-t1.scope";
-    assert_eq!(
-        capd::identity::from_cgroup(Some(fake), 1, 1000).id,
-        "uid/1000"
-    );
-}
+// Agents are identified by the task socket they connect on (ADR-0011); the
+// attacks on that are in tasks.rs.
 
 // --- The audit log -----------------------------------------------------------
 
