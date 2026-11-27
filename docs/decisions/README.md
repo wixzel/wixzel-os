@@ -1,0 +1,35 @@
+# Architecture decision records
+
+Each record captures one important decision: its context, the choice made and its consequences. Records are never deleted. A changed decision gets a new record that supersedes the old one.
+
+**Status values:** Proposed · Accepted · Superseded
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-build-on-linux.md) | Build on the Linux kernel and an existing base distribution | Accepted |
+| [0002](0002-terminology.md) | Meanings of capability, provider, grant, handle | Proposed |
+| [0003](0003-rust-for-trusted-services.md) | Rust for trusted system services | Accepted |
+| [0004](0004-mcp-at-the-agent-edge.md) | MCP as the protocol agents use to reach the OS | Accepted |
+| [0005](0005-base-distribution.md) | Fedora Atomic as the base distribution | Proposed |
+| [0006](0006-ui-toolkit.md) | UI toolkit for the shell and system surfaces (Slint vs Flutter spike) | Proposed |
+
+## Template
+
+```markdown
+# NNNN. Title
+
+- **Status:** Proposed
+- **Date:** YYYY-MM-DD
+
+## Context
+What forces the decision.
+
+## Decision
+What we chose.
+
+## Alternatives considered
+What else we looked at, and why not.
+
+## Consequences
+What gets easier, what gets harder, what we must now do.
+```
