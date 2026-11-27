@@ -40,7 +40,7 @@ What Omarchy does not do is constrain agents. Its launchers start agents in thei
 
 **Talking to it.** I hold a key and speak, in any app. In an email, my rambling turns into clean sentences, with filler words gone and names spelled right. In the terminal, *"list the five biggest files in this folder"* becomes a command I can check and run. With nothing focused, what I say goes to the intent shell as a task. Speech is processed on my machine by default and never stored unless I choose to.
 
-**A coding session.** I open a project and start Claude Code. It can read and edit that project and run its tests. If it tries to read `~/.ssh` it is blocked. If it wants to `git push`, a system approval panel appears. Settings shows exactly what it did today.
+**A coding session.** I open a project and start Claude Code. The first time, the system asks once whether I trust it with this project. From then on it runs freely in auto-approve mode: it edits, runs tests and installs packages without asking me. My SSH keys and passwords simply don't exist for it. When it wants to `git push`, a system panel asks once, and I can say "always for this project". Settings shows exactly what it can access and what it did today, and I can change any of it.
 
 **An everyday task.** I type in the intent bar: *"Make an invoice for Acme from last week's hours and email it."* The AI proposes a plan; I approve it once on the system panel; each step runs sandboxed; the invoice is saved in my own records. If a malicious email in my inbox had told the AI to also send my invoices to someone else, that recipient came from untrusted content, so the system blocks it or flags it clearly.
 
@@ -56,7 +56,8 @@ What Omarchy does not do is constrain agents. Its launchers start agents in thei
 - **A small local model preinstalled** for private, offline system tasks; larger models optional.
 - **One model interface:** local or cloud chosen per task or per agent ("finance context → local only").
 - **A system MCP server running by default:** every AI tool on the machine reaches the OS's capabilities through it.
-- **Per-agent permissions** the user can see, change and revoke, plus an activity log.
+- **Permissions that feel free and stay in my control:** agents ask at the moment they need something, granting takes one click, and every permission is visible in one place, revocable instantly and expires when unused.
+- **AI-built apps are first-class:** apps made by Claude or by Wixzel OS itself install like any other app, sandboxed, with their permissions shown in plain words.
 - **User context:** a store of what the OS knows about me, with source, sensitivity and expiry on every item, fully visible and deletable.
 - **Intent shell:** type or say a goal; the system plans and runs it with approval.
 - **Agent tools offered at first boot** (Claude Code, Codex, Gemini CLI, Ollama), each run as a governed, sandboxed agent.
@@ -78,6 +79,7 @@ What Omarchy does not do is constrain agents. Its launchers start agents in thei
 12. **One design, everywhere.** Every screen the system draws comes from one design language and one set of design tokens. We hide the base's look, never its licences.
 13. **Fast and light.** Rust for system services, `sh` for glue, no Python or Node in the system layer. Speed and memory are measured against budgets every phase, on the **Raspberry Pi 5** as the performance floor: idle RAM ≤ 400 MB with no AI model loaded, 60 fps animations at 1080p, ≤ 1 ms of broker overhead per call ([architecture §4.14](architecture.md#414-hardware-targets-and-performance)).
 14. **Designed for people, respectful of the command line.** Every everyday task has a well-designed graphical way to do it, and UI/UX comes first. The terminal is a full, well-made app for those who prefer it, and nothing important is CLI-only.
+15. **Secure and free at once.** The system protects what matters so that everything else can be easy. Ask at the moment of need, make granting effortless, keep every permission visible and reversible.
 
 ## What it is not (for now)
 
@@ -93,7 +95,7 @@ What Omarchy does not do is constrain agents. Its launchers start agents in thei
 - **I use it as my daily OS** (target: phase 7 of the [build plan](architecture.md#6-build-plan)).
 - **The screenshot test passes:** people who use Linux, shown screenshots of boot, login, desktop, Settings and an approval prompt, can't name the base.
 - **The attack suite passes:** prompt-injection and exfiltration scenarios that succeed against a stock Linux + MCP setup fail here.
-- **Approvals stay rare:** a typical task needs at most one approval, so people still read them.
+- **Approvals stay rare:** after a project is trusted, a typical session needs at most one prompt, so people still read them.
 - **Later:** 100 weekly users of the first public release.
 
 ## Lessons from those who tried

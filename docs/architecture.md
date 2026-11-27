@@ -116,23 +116,42 @@ Runs by default and is how every agent on the machine reaches the OS. It transla
 - **What it exposes:** MCP **tools** for capabilities, MCP **resources** for readable user context. Both are filtered by the caller's grants.
 - **Approvals never use MCP elicitation.** Elicitation is drawn by the client, which could fake or auto-answer it. Approvals always go to the compositor's trusted surface (§4.6).
 
+**Gateway for third-party MCP servers.** Today agents connect to MCP servers (GitHub, Slack, databases …) directly, and those servers run with the user's full rights. On Wixzel OS, third-party MCP servers are installed behind `os-mcp`: each runs sandboxed as a provider, its tools are offered only to agents allowed to use them, and every call goes through `capd` with the same effect classes, provenance, approvals and audit as our own capabilities. Their self-declared annotations ("read-only") are recorded but never trusted.
+
+**Where `os-mcp` sits in the guardrails.** `os-mcp` is the front door where agents ask; `capd` is where the system decides; the sandbox makes sure agents can't go around both with their own built-in tools (§4.15).
+
 **Initial tool set:** scoped files, user context, notifications, opening apps, read-only system information. Later: calendar, email, devices. **Clipboard and screenshots** are off by default because they often contain secrets.
 
 ### 4.4 Agents: identity, sandbox and profiles
 
-Every agent, whether ours or third-party, runs in an OS-enforced sandbox with a **profile**:
+**Goal: security and freedom at the same time.** Agents should feel *less* restricted than on other OSs. The system protects what matters, so agents can safely run in their auto-approve modes. Everything else is a permission the user can grant easily and see and revoke at any time (§4.16).
 
-```text
-Claude Code
-  Files     ~/code/myapp        read+write   always
-  Files     everything else     —            ask
-  Context   Projects            read         this session
-  Context   Finance             —            blocked
-  Email     send                —            ask every time
-  Network   github.com          allowed      always
-```
+**Sandbox** (mechanism in [ADR-0009](decisions/0009-agent-sandbox.md), proposed): each agent runs in its own systemd scope (identity, CPU and memory caps) with a bubblewrap filesystem view, its own process namespace, a seccomp filter, `no-new-privileges`, an SELinux label, and network traffic through an egress filter. The `os-mcp` socket is its only way to reach OS capabilities. When the task ends, the scope is stopped and its grants expire.
 
-**Defaults:** read the opened project folder: allowed. Writes outside it: ask. Anything external: ask every time. Finance, health, identity and secrets: blocked until granted. Users manage profiles in Settings → AI & Agents, with an activity view built from the audit log.
+**Permission levels,** chosen per agent and per project:
+
+| Level | For | What it means |
+|---|---|---|
+| **Strict** | Sensitive work | Project folder only. Every new folder, host or capability is asked about |
+| **Balanced** (default) | Everyday use | The developer defaults below; anything beyond them is asked about once and remembered |
+| **Full access** | When you want no limits | Behaves like other OSs. A visible indicator shows it's on, and the audit log still records everything |
+
+**Balanced developer defaults:**
+
+| | Default |
+|---|---|
+| Project folder | Read and write, after a one-time "Trust Claude Code with ~/code/app?" |
+| Rest of the home folder | Readable, except protected locations |
+| Protected locations | Never visible: `~/.ssh`, keyrings, password managers, browser profiles, cloud credentials (`~/.aws`, `~/.config/gcloud`, …), other apps' private data. The `ssh-agent` socket isn't passed in |
+| Toolchains, compilers, package caches | Available as normal |
+| Installing packages | Freely, inside the agent's own dev container (`sudo dnf install` works there without touching the system) |
+| Network | Model APIs and a visible, editable list of common developer hosts (package registries, GitHub, docs sites). New hosts are asked about once |
+| Consequential actions (`git push`, send, delete outside the project) | One approval on the trusted panel, with "Always for this project" available |
+| Context | Projects readable; finance, health and identity blocked until granted |
+
+**Agent-friendly refusals.** When an agent hits something outside its permissions, it gets a clear, structured error ("not permitted, request it via os-mcp") instead of a silent failure, so it asks instead of flailing.
+
+**Friction budget:** after a project is trusted, a typical session should need at most one prompt. It's measured in testing like the speed budgets.
 
 Agent tools offered at first boot (Claude Code, Codex, Gemini CLI, Ollama) are installed on demand, never bundled, until their licences are checked.
 
@@ -286,13 +305,53 @@ Show screenshots of boot, login, desktop, Settings and an approval prompt to peo
 
 ### 4.12 Compatibility
 
-- **Flatpak** for traditional desktop apps, so they're sandboxed with portals.
+- **Flatpak** for traditional desktop apps, so they're sandboxed with portals, installed through the Wixzel Store (§4.13).
 - **Waydroid** for Android apps.
 - **Unsandboxed native apps** still work and keep normal user rights. They get no access to the context store except through portal-style APIs.
 
-### 4.13 Packaging and updates
+### 4.13 Software, packages and updates
 
-Image-based updates with rollback (`bootc`). Our services ship as RPM packages in the image. Development builds run in the ARM64 VM; images for every target are built on cloud CI.
+The model is the same as on macOS or a phone: **the system can't break, apps are independent of it, and updates happen quietly.** There are four layers.
+
+**1. System: the OS image.**
+- The whole OS is one image, built by our CI and signed (sigstore/cosign). Devices verify the signature before installing.
+- Image-based updates with rollback (`bootc`). Our services ship as RPM packages inside the image.
+- Updates download in the background, fetching only the layers that changed, and respect metered networks and battery.
+- They apply on the next restart, or at a time the user picks ("Update tonight"). Nothing changes while the user is working.
+- **Automatic rollback:** if the new image fails its boot health checks, the device returns to the previous one by itself. **Manual rollback** is one click in Settings.
+- Channels: Stable, Beta, Dev. Changelogs are in plain words, not package lists.
+- Rebasing onto each new Fedora release is just another Wixzel update. Users never see `dnf` or Fedora.
+- **Firmware** (laptop UEFI, the Pi's bootloader EEPROM) updates through `fwupd` or the Pi's own tool, always with an approval (effect class `firmware`).
+
+**2. Apps: the Wixzel Store.**
+- Our own UI (GNOME Software would give the base away).
+- One store for everything:
+  - regular apps
+  - AI-built apps (§4.17)
+  - agents
+  - MCP servers (§4.3)
+  - local AI models (§4.8)
+  - capability providers
+- Regular apps are **Flatpaks** (Flathub plus a Wixzel remote): sandboxed, portal-based, updated in the background, independent of the base.
+- Permissions are shown at install in plain words. If an update asks for more, the user is asked again.
+- Trust labels: verified developer, unverified, made by AI on this device.
+
+**3. Developer and command-line tools.**
+- Per-project **dev containers** (Distrobox/Toolbx) where `dnf`, `apt` and `sudo` work normally without touching the system.
+- **Homebrew** for command-line tools in the home folder, as Bluefin and Bazzite do on image-based Fedora.
+- **`mise`** for language runtimes.
+- The **`wx`** command for terminal users: `wx install`, `wx update`, `wx rollback`, `wx apps`.
+- Layering packages into the system image is possible but discouraged, kept for rare cases such as a special driver.
+
+**4. Agents and software.**
+- Inside its dev container, an agent installs packages freely.
+- Installing an app on the system is `consequential`: one approval.
+- Agents, MCP servers and providers are pinned by hash. A new version that asks for more permissions is asked about again.
+- Local models are downloaded, verified and updated by the AI model service.
+
+**Pi 5 and SD cards:** two images (current and previous) fit easily in 128 GB, and updates are written once in the background to limit SD wear.
+
+**Builds:** development builds run in the ARM64 VM; images for every target are built on cloud CI.
 
 Three image variants share one userspace:
 
@@ -308,12 +367,14 @@ Three image variants share one userspace:
 
 **Minimum Pi 5 setup:** 4 GB RAM (8 GB recommended for local AI), the official active cooler, the official 27 W power supply. SD cards work; an NVMe SSD is recommended for full speed.
 
+**SD cards are a first-class case,** because most Pi owners use one. They are slow at random reads and wear out with writes, so the system keeps writes low: logs are kept mostly in memory with small persistent limits, swap is compressed RAM (zram) and never the card, caches and model files are written once and read many times, and the audit log batches its writes. Apps and models load from a compact, compressed image to cut read time.
+
 **Budgets, measured on the Pi 5:**
 
 | What | Budget |
 |---|---|
 | Idle RAM (no AI model loaded) | ≤ 400 MB |
-| Boot to desktop (from NVMe) | ≤ 10 s |
+| Boot to desktop | ≤ 10 s from NVMe, ≤ 20 s from a good (A2-rated) SD card |
 | Shell and compositor animations at 1080p | 60 fps, no dropped frames |
 | App launcher open | ≤ 100 ms |
 | Approval panel appears | ≤ 100 ms |
@@ -345,6 +406,8 @@ Three image variants share one userspace:
 | Runaway agents | Loops, cost, slowdowns | Per-task limits on actions, time, tokens and cloud spend; loop detection (the same failing call repeated); CPU and memory caps per agent | `capd` + cgroups |
 | Guardrails themselves | An agent disabling them | Agents can't change policy, permissions, settings, the audit log or installed providers. Those change only through Settings on a trusted surface | `capd` + SELinux |
 | Hardware | Physical effects | `hardware_actuation` always asks; adapters enforce safe limits | Hardware adapters, §8 |
+| AI-built apps (Claude's installed apps, Wixzel apps) | Untrusted code | Sandboxed, permissions from a manifest shown at install, access only through portals and capabilities, memory cap per app | App runtime, §4.17 |
+| Third-party MCP servers | Full user rights, unreviewed tools | Run sandboxed behind the `os-mcp` gateway, under the same policy | `os-mcp` + `capd`, §4.3 |
 | Generated software (later) | Unsafe code | Declarative UI drawn by a trusted renderer first; generated code reviewed; never kernel or firmware | §8 |
 | Voice | Spoofed or overheard speech | Push-to-talk, wake word off by default, destructive voice commands need confirmation | Voice service, §4.9 |
 | Content safety | Harmful output from the OS assistant | Cloud providers' safety policies; local models chosen for safety tuning; parental controls possible later | AI model service |
@@ -355,6 +418,62 @@ Three image variants share one userspace:
 - The **activity timeline** in Settings shows what each AI did, read and sent, from the audit log.
 
 **Tested, not assumed:** the attack suite (prompt injection, exfiltration, guardrail tampering, runaway loops) runs in CI on every change. A guardrail without a test that tries to break it doesn't count as done.
+
+### 4.16 Permissions: control and transparency
+
+The balance comes from three things together: **ask at the moment of need, make granting effortless, keep every permission visible and reversible.**
+
+**Asking.** When an agent needs something beyond its permissions, a prompt appears then, never as a batch upfront:
+
+```text
+┌───────────────────────────────────────────────────┐
+│  Claude Code wants to connect to registry.npmjs.org│
+│  To install packages for ~/code/app                │
+│                                                    │
+│  [Allow once]  [Allow for this project]  [Always]  │
+│                                     [Don't allow]  │
+└───────────────────────────────────────────────────┘
+```
+
+- Who, what and why, in plain words. The "why" is the agent's stated reason; if it came from untrusted content, it's flagged.
+- Choices: once, for this task, for this project, always for this agent, or don't allow. Choices are remembered, and a whole plan is asked about once.
+- **Everyday access** (a folder, a host) uses a small, non-blocking prompt. **Consequential actions** use the dimmed trusted approval panel (§4.6).
+
+**Control.** Settings → Privacy & AI shows every permission:
+
+- **By agent:** each folder, host, capability and context category, with when it was granted and when it was last used.
+- **By resource:** "Who can access Documents?"
+- One-click revoke, effective immediately. Any default can be made stricter or freer.
+- **Unused permissions expire** (default 30 days), with a notice and one-click restore.
+
+**Transparency.**
+
+- A live indicator shows which agent is acting now. Tapping it shows what it's doing.
+- The activity timeline shows what each AI read, changed, sent and was refused, in plain language, built from the audit log.
+- Refusals are visible ("Blocked: Claude Code tried to read ~/.ssh"), so the protection is seen working.
+
+**Secrets are never offered in a prompt.** A prompt can be triggered by a manipulated agent and is easy to click through. Access to protected locations can still be granted, but only in Settings, deliberately and with a clear warning.
+
+### 4.17 AI-built apps
+
+AI-built apps are first-class: they install, appear in the launcher and behave like any other app. Their code is untrusted, whoever generated it.
+
+**Vendor platforms (for example Claude's installed artifact apps).** As of late 2026, "Install as app" exists in Claude Desktop for Mac and Windows only (beta since 24 Nov 2026), and Claude Desktop for Linux is an official beta packaged for Ubuntu and Debian. Wixzel OS's side:
+
+- Run Claude Desktop sandboxed as an agent, in a Debian container (Distrobox) until a Fedora or Flatpak package exists ([ADR-0005](decisions/0005-base-distribution.md)).
+- Full XDG desktop integration: installed apps (most likely `.desktop` entries and icons) are first-class in our launcher.
+- Map vendor permission levels onto our grants: global shortcuts through the GlobalShortcuts portal; always-on-top through a permissioned request to our compositor, since Wayland has no standard protocol for it.
+- Test every Claude Desktop release and publish the results on a compatibility page.
+
+"100% compatible" depends partly on vendors shipping Linux support. What we control is being the best Linux target the day they do.
+
+**Wixzel apps.** "Make me an app that tracks my invoices" → the OS builds and installs it.
+
+- An app is a web bundle (HTML/JS) plus a manifest listing what it needs (files, notifications, AI, network).
+- It runs in one shared, lightweight web runtime, sandboxed, with its own icon and window. The shared runtime keeps memory within the Pi 5 budget, and each app has its own memory cap.
+- Its AI calls go through the AI model service (local or cloud), under all the guardrails.
+- Its permissions are shown once at install in plain words, then managed like any other (§4.16).
+- This brings part of the dynamic software engine (§8) forward as the AI-first core.
 
 ## 5. End-to-end example
 
@@ -390,8 +509,8 @@ The voice service doesn't depend on our shell. A speech-to-text prototype can be
 2. Local runtime: Ollama vs `llama.cpp` server.
 3. Preinstalled model and its licence.
 4. Speech-to-text engine: benchmark candidates on the dev VM and real hardware.
-5. Broker IPC: JSON-RPC vs Varlink; whether to use Binder ideas directly.
-6. Sandbox mechanism: bubblewrap vs systemd transient units.
+5. ~~Broker IPC~~: JSON-RPC over a Unix socket (ADR-0007, accepted).
+6. Sandbox mechanism: bubblewrap + seccomp inside systemd scopes, with SELinux (ADR-0009, proposed).
 7. UI toolkit: Slint vs Flutter, settled by a spike (ADR-0006, proposed).
 8. How agents are launched so their identity is reliable (wrapper command, desktop integration, or both).
 9. Wake word: whether to support it at all, and how to make the always-on mic acceptable.

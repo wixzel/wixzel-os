@@ -22,6 +22,9 @@ Use Fedora Atomic / `bootc` image-based builds.
 ## Open consideration: Omarchy's users
 Omarchy (on Arch) already has a large audience that wants an AI-heavy Linux desktop, but it has no agent sandboxing or permissions. If our system layer stays distro-agnostic, it could also ship as a package Omarchy/Arch users install, which would be a fast route to first users while our own OS image matures. That would favour keeping Arch packaging in mind even if Fedora is our base.
 
+## Open consideration: Claude Desktop packaging
+As of late 2026, the official Claude Desktop for Linux (beta) is packaged only for Ubuntu and Debian. On a Fedora base it would run in a Debian container (Distrobox) until a Fedora or Flatpak package exists. That works, and Claude Desktop runs sandboxed as an agent anyway, but a Debian base would get vendor packages like this directly. Weigh this when accepting this ADR (architecture §4.17).
+
 ## To validate before accepting
 - Build and boot a minimal `bootc` image in the ARM64 VM.
 - Confirm our services package cleanly as RPMs.

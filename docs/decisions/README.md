@@ -12,6 +12,9 @@ Each record captures one important decision: its context, the choice made and it
 | [0004](0004-mcp-at-the-agent-edge.md) | MCP as the protocol agents use to reach the OS | Accepted |
 | [0005](0005-base-distribution.md) | Fedora Atomic as the base distribution | Proposed |
 | [0006](0006-ui-toolkit.md) | UI toolkit for the shell and system surfaces (Slint vs Flutter spike) | Proposed |
+| [0007](0007-broker-ipc.md) | JSON-RPC over a Unix socket for broker IPC | Accepted |
+| [0008](0008-licence.md) | Apache-2.0 licence for our own code | Accepted |
+| [0009](0009-agent-sandbox.md) | Agent sandbox: bubblewrap and seccomp inside systemd scopes | Proposed |
 
 ## Template
 
