@@ -1,0 +1,557 @@
+// The Wixzel context menu (right-click menu).
+//
+// Place ContextMenu over the whole surface it may open on (the screen's
+// layer, or a window) and call show-at(x, y) with the pointer position.
+// It flips at the edges, opens one level of submenus on hover or with the
+// arrow keys, and closes on Esc, a click outside or a pick.
+//
+// Items marked `ai` are Wixzel's own actions on whatever was right-clicked
+// (ask about it, summarise it, hand it to an agent). They sit together
+// at the top of the menu. Their styling sets them apart; nothing labels
+// them "AI", since the whole OS is.
+//
+// Keyboard: Up/Down move, Home/End jump to the ends, Right or Enter opens
+// a submenu, Left or Esc closes it, Enter or Space picks, and typing
+// jumps to the next item starting with what was typed.
+//
+// Limits: one level of submenus, and at most 24 items per level (the
+// keyboard search is unrolled because Slint functions can't loop).
+import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon } from "wx.slint";
+
+export enum MenuKind { action, separator, header, check, radio, submenu }
+
+// One row of a submenu.
+export struct MenuLeaf {
+    kind: MenuKind,
+    id: string,         // what activated() reports
+    label: string,
+    icon: image,
+    shortcut: string,   // hint only, e.g. "Ctrl+C"
+    checked: bool,      // check and radio items
+    disabled: bool,
+    destructive: bool,  // drawn in red
+    ai: bool,           // a Wixzel AI action (or the AI section's header)
+}
+
+// One row of the menu; a submenu row carries its rows in `children`.
+export struct MenuItem {
+    kind: MenuKind,
+    id: string,
+    label: string,
+    icon: image,
+    shortcut: string,
+    checked: bool,
+    disabled: bool,
+    destructive: bool,
+    ai: bool,
+    children: [MenuLeaf],
+}
+
+component MenuRow inherits Rectangle {
+    in property <MenuLeaf> item;
+    in property <bool> current;      // under the pointer or the keyboard
+    in property <bool> keyboard;     // current came from the keyboard
+    in property <bool> expanded;     // its submenu is open
+    in property <bool> ai-above;     // the row above is part of the AI group
+    in property <bool> ai-below;
+    callback hovered();
+    callback picked();
+
+    property <bool> sep: item.kind == MenuKind.separator;
+    property <bool> head: item.kind == MenuKind.header;
+    property <bool> live: !sep && !head && !item.disabled;
+    property <bool> lit: live && (current || expanded);
+    property <color> ink: item.disabled ? Theme.fg-disabled
+        : item.destructive ? Theme.danger-ink : Theme.fg;
+    property <color> quiet: item.disabled ? Theme.fg-disabled : Theme.fg-subtle;
+    // The hover tint: one step up from what's under it, in both themes.
+    property <color> hover-fill: Theme.dark ? Theme.fg.with-alpha(0.09)
+        : item.ai ? Theme.surface.with-alpha(0.8) : Theme.bg-muted;
+
+    height: sep ? 9px : head ? 28px : 32px;
+    accessible-role: list-item;
+    accessible-label: item.label;
+    accessible-enabled: !item.disabled;
+    accessible-checked: item.checked;
+    accessible-checkable: item.kind == MenuKind.check || item.kind == MenuKind.radio;
+    accessible-expanded: expanded;
+    accessible-action-default => { root.picked(); }
+
+    // The AI rows share one tinted block.
+    if item.ai: Rectangle {
+        y: root.ai-above ? -1px : 0;
+        height: parent.height + (root.ai-above ? 1px : 0) + (root.ai-below ? 1px : 0);
+        background: Theme.dark ? Theme.bg-subtle : Theme.accent-subtle;
+        border-top-left-radius: root.ai-above ? 0 : Radius.md;
+        border-top-right-radius: root.ai-above ? 0 : Radius.md;
+        border-bottom-left-radius: root.ai-below ? 0 : Radius.md;
+        border-bottom-right-radius: root.ai-below ? 0 : Radius.md;
+    }
+
+    if sep: Rectangle {
+        x: 10px;
+        width: parent.width - 20px;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    face := Rectangle {
+        visible: !root.sep && !root.head;
+        border-radius: Radius.sm + 2px;
+        background: !root.lit ? transparent
+            : root.item.destructive ? Theme.danger-subtle
+            : root.hover-fill;
+        transform-scale: touch.pressed && root.live ? 0.98 : 1;
+        animate background { duration: Motion.instant; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate transform-scale { duration: Motion.instant; }
+        // Keyboard focus: the Wixzel 2px solid edge, drawn inside the row.
+        if root.lit && root.keyboard: Rectangle {
+            border-radius: parent.border-radius;
+            border-width: 2px;
+            border-color: root.item.destructive ? Theme.danger : Theme.accent-edge;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.live;
+        moved => { if !root.current { root.hovered(); } }
+        changed has-hover => { if self.has-hover { root.hovered(); } }
+        clicked => { root.picked(); }
+    }
+
+    if head: HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        Label { text: root.item.label; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+    }
+
+    if !sep && !head: HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        // Leading slot: the icon, a check, or a radio dot.
+        Rectangle {
+            width: 18px;
+            if root.item.kind == MenuKind.check && root.item.checked: Icon {
+                source: Icons.check-bold; size: 14px; tint: root.ink;
+            }
+            if root.item.kind == MenuKind.radio && root.item.checked: Rectangle {
+                width: 7px; height: 7px; border-radius: 3.5px; background: root.ink;
+            }
+            if root.item.kind != MenuKind.check && root.item.kind != MenuKind.radio && root.item.icon.width > 0: Icon {
+                source: root.item.icon;
+                size: 17px;
+                tint: root.item.disabled ? Theme.fg-disabled
+                    : root.item.destructive ? root.ink
+                    : root.item.ai ? Theme.accent-ink : Theme.fg-muted;
+            }
+        }
+        Label {
+            text: root.item.label;
+            spec: Type.body-sm;
+            font-weight: root.item.ai ? 600 : 500;
+            color: root.ink;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.item.shortcut != "": Label { text: root.item.shortcut; spec: Type.caption; color: root.quiet; }
+        if root.item.kind == MenuKind.submenu: Icon {
+            source: Icons.caret-right;
+            size: 13px;
+            tint: root.quiet;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+}
+
+// The floating panel that holds rows.
+component Panel inherits Rectangle {
+    in property <bool> shown;
+    in property <bool> from-right;   // grew leftwards (flipped at the right edge)
+    in property <bool> from-bottom;  // grew upwards
+    in property <length> natural-width;
+    border-radius: Radius.lg;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.rim;
+    drop-shadow-blur: Elevation.xl-blur * 2;
+    drop-shadow-offset-y: Elevation.xl-y * 1.5;
+    drop-shadow-color: Theme.shadow;
+    opacity: shown ? 1 : 0;
+    transform-origin: { x: from-right ? self.width : 0, y: from-bottom ? self.height : 0 };
+    transform-scale: shown ? 1 : 0.96;
+    animate opacity { duration: shown ? Motion.base : Motion.fast; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    animate transform-scale { duration: shown ? Motion.slow : Motion.fast; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    visible: self.opacity > 0.01;
+    // Swallow clicks on the padding so they don't count as "outside".
+    TouchArea { }
+    VerticalLayout {
+        padding: 6px;
+        @children
+    }
+}
+
+export component ContextMenu inherits Rectangle {
+    in property <[MenuItem]> items;
+    // Where the menu opens, in this element's coordinates.
+    in-out property <length> anchor-x;
+    in-out property <length> anchor-y;
+    in-out property <bool> open;
+    // Kept clear between the menu and the surface's edges.
+    in property <length> edge: 8px;
+    // Preview only: start with this row lit, from the keyboard, and this
+    // submenu open (index into items), so screenshots show those states.
+    in property <int> preview-current: -1;
+    in property <int> preview-sub: -1;
+    in property <int> preview-sub-current: -1;
+
+    callback activated(string /* id */);
+    callback closed();
+
+    public function show-at(x: length, y: length) {
+        root.anchor-x = x;
+        root.anchor-y = y;
+        root.current = -1;
+        root.sub-of = -1;
+        root.in-sub = false;
+        root.keyboard = false;
+        root.typed = "";
+        root.open = true;
+        keys.focus();
+    }
+    public function close() {
+        if root.open {
+            root.open = false;
+            root.sub-of = -1;
+            root.in-sub = false;
+            root.closed();
+        }
+    }
+
+    // State.
+    property <int> current: preview-current;
+    property <bool> keyboard: preview-current >= 0;
+    property <int> sub-of: preview-sub;           // index of the row whose submenu is open
+    property <int> sub-current: preview-sub-current;
+    property <bool> in-sub: preview-sub-current >= 0; // the keyboard is in the submenu
+    property <length> sub-row-y;                  // y of that row inside the panel
+    property <int> hover-target: -1;              // where the pointer rests, for the delay
+    property <string> typed;
+
+    property <[MenuLeaf]> sub-items: sub-of >= 0 && sub-of < items.length ? items[sub-of].children : [];
+
+    // Placement: open down and right of the pointer; flip when that would
+    // cross an edge, and never leave the surface.
+    property <length> pw: clamp(list.preferred-width + 12px, 208px, 340px);
+    property <length> ph: list.preferred-height + 12px;
+    property <bool> flip-x: anchor-x + pw + edge > root.width;
+    property <bool> flip-y: anchor-y + ph + edge > root.height;
+    property <length> px: flip-x ? max(edge, anchor-x - pw) : anchor-x;
+    property <length> py: flip-y ? max(edge, anchor-y - ph) : anchor-y;
+
+    property <length> sw: clamp(sub-list.preferred-width + 12px, 236px, 320px);
+    property <length> sh: sub-list.preferred-height + 12px;
+    property <bool> sub-flip: px + pw + 2px + sw + edge > root.width;
+    property <length> sx: sub-flip ? max(edge, px - sw - 2px) : px + pw + 2px;
+    property <length> sy: clamp(py + sub-row-y - 6px, edge, max(edge, root.height - sh - edge));
+
+    // Helpers ------------------------------------------------------------
+    function wrap(i: int, n: int) -> int { return mod(i + n * 26, max(n, 1)); }
+    function ok-main(i: int) -> bool {
+        return i >= 0 && i < items.length && items[i].kind != MenuKind.separator
+            && items[i].kind != MenuKind.header && !items[i].disabled;
+    }
+    function ok-sub(i: int) -> bool {
+        return i >= 0 && i < sub-items.length && sub-items[i].kind != MenuKind.separator
+            && sub-items[i].kind != MenuKind.header && !sub-items[i].disabled;
+    }
+    function match-main(i: int, s: string) -> bool { return ok-main(i) && items[i].label.to-lowercase().starts-with(s); }
+    function match-sub(i: int, s: string) -> bool { return ok-sub(i) && sub-items[i].label.to-lowercase().starts-with(s); }
+    // Next selectable row from `from` in direction d (unrolled, up to 24 rows).
+    function step-main(from: int, d: int) -> int {
+        let n = items.length;
+        if n == 0 { return -1; }
+        if ok-main(wrap(from + d * 1, n)) { return wrap(from + d * 1, n); }
+        if ok-main(wrap(from + d * 2, n)) { return wrap(from + d * 2, n); }
+        if ok-main(wrap(from + d * 3, n)) { return wrap(from + d * 3, n); }
+        if ok-main(wrap(from + d * 4, n)) { return wrap(from + d * 4, n); }
+        if ok-main(wrap(from + d * 5, n)) { return wrap(from + d * 5, n); }
+        if ok-main(wrap(from + d * 6, n)) { return wrap(from + d * 6, n); }
+        if ok-main(wrap(from + d * 7, n)) { return wrap(from + d * 7, n); }
+        if ok-main(wrap(from + d * 8, n)) { return wrap(from + d * 8, n); }
+        if ok-main(wrap(from + d * 9, n)) { return wrap(from + d * 9, n); }
+        if ok-main(wrap(from + d * 10, n)) { return wrap(from + d * 10, n); }
+        if ok-main(wrap(from + d * 11, n)) { return wrap(from + d * 11, n); }
+        if ok-main(wrap(from + d * 12, n)) { return wrap(from + d * 12, n); }
+        if ok-main(wrap(from + d * 13, n)) { return wrap(from + d * 13, n); }
+        if ok-main(wrap(from + d * 14, n)) { return wrap(from + d * 14, n); }
+        if ok-main(wrap(from + d * 15, n)) { return wrap(from + d * 15, n); }
+        if ok-main(wrap(from + d * 16, n)) { return wrap(from + d * 16, n); }
+        if ok-main(wrap(from + d * 17, n)) { return wrap(from + d * 17, n); }
+        if ok-main(wrap(from + d * 18, n)) { return wrap(from + d * 18, n); }
+        if ok-main(wrap(from + d * 19, n)) { return wrap(from + d * 19, n); }
+        if ok-main(wrap(from + d * 20, n)) { return wrap(from + d * 20, n); }
+        if ok-main(wrap(from + d * 21, n)) { return wrap(from + d * 21, n); }
+        if ok-main(wrap(from + d * 22, n)) { return wrap(from + d * 22, n); }
+        if ok-main(wrap(from + d * 23, n)) { return wrap(from + d * 23, n); }
+        if ok-main(wrap(from + d * 24, n)) { return wrap(from + d * 24, n); }
+        return from;
+    }
+    // First row at or after `start` whose label starts with s (wraps).
+    function jump-main(start: int, s: string) -> int {
+        let n = items.length;
+        if n == 0 { return -1; }
+        if match-main(wrap(start + 0, n), s) { return wrap(start + 0, n); }
+        if match-main(wrap(start + 1, n), s) { return wrap(start + 1, n); }
+        if match-main(wrap(start + 2, n), s) { return wrap(start + 2, n); }
+        if match-main(wrap(start + 3, n), s) { return wrap(start + 3, n); }
+        if match-main(wrap(start + 4, n), s) { return wrap(start + 4, n); }
+        if match-main(wrap(start + 5, n), s) { return wrap(start + 5, n); }
+        if match-main(wrap(start + 6, n), s) { return wrap(start + 6, n); }
+        if match-main(wrap(start + 7, n), s) { return wrap(start + 7, n); }
+        if match-main(wrap(start + 8, n), s) { return wrap(start + 8, n); }
+        if match-main(wrap(start + 9, n), s) { return wrap(start + 9, n); }
+        if match-main(wrap(start + 10, n), s) { return wrap(start + 10, n); }
+        if match-main(wrap(start + 11, n), s) { return wrap(start + 11, n); }
+        if match-main(wrap(start + 12, n), s) { return wrap(start + 12, n); }
+        if match-main(wrap(start + 13, n), s) { return wrap(start + 13, n); }
+        if match-main(wrap(start + 14, n), s) { return wrap(start + 14, n); }
+        if match-main(wrap(start + 15, n), s) { return wrap(start + 15, n); }
+        if match-main(wrap(start + 16, n), s) { return wrap(start + 16, n); }
+        if match-main(wrap(start + 17, n), s) { return wrap(start + 17, n); }
+        if match-main(wrap(start + 18, n), s) { return wrap(start + 18, n); }
+        if match-main(wrap(start + 19, n), s) { return wrap(start + 19, n); }
+        if match-main(wrap(start + 20, n), s) { return wrap(start + 20, n); }
+        if match-main(wrap(start + 21, n), s) { return wrap(start + 21, n); }
+        if match-main(wrap(start + 22, n), s) { return wrap(start + 22, n); }
+        if match-main(wrap(start + 23, n), s) { return wrap(start + 23, n); }
+        return -1;
+    }
+    // Next selectable row from `from` in direction d (unrolled, up to 24 rows).
+    function step-sub(from: int, d: int) -> int {
+        let n = sub-items.length;
+        if n == 0 { return -1; }
+        if ok-sub(wrap(from + d * 1, n)) { return wrap(from + d * 1, n); }
+        if ok-sub(wrap(from + d * 2, n)) { return wrap(from + d * 2, n); }
+        if ok-sub(wrap(from + d * 3, n)) { return wrap(from + d * 3, n); }
+        if ok-sub(wrap(from + d * 4, n)) { return wrap(from + d * 4, n); }
+        if ok-sub(wrap(from + d * 5, n)) { return wrap(from + d * 5, n); }
+        if ok-sub(wrap(from + d * 6, n)) { return wrap(from + d * 6, n); }
+        if ok-sub(wrap(from + d * 7, n)) { return wrap(from + d * 7, n); }
+        if ok-sub(wrap(from + d * 8, n)) { return wrap(from + d * 8, n); }
+        if ok-sub(wrap(from + d * 9, n)) { return wrap(from + d * 9, n); }
+        if ok-sub(wrap(from + d * 10, n)) { return wrap(from + d * 10, n); }
+        if ok-sub(wrap(from + d * 11, n)) { return wrap(from + d * 11, n); }
+        if ok-sub(wrap(from + d * 12, n)) { return wrap(from + d * 12, n); }
+        if ok-sub(wrap(from + d * 13, n)) { return wrap(from + d * 13, n); }
+        if ok-sub(wrap(from + d * 14, n)) { return wrap(from + d * 14, n); }
+        if ok-sub(wrap(from + d * 15, n)) { return wrap(from + d * 15, n); }
+        if ok-sub(wrap(from + d * 16, n)) { return wrap(from + d * 16, n); }
+        if ok-sub(wrap(from + d * 17, n)) { return wrap(from + d * 17, n); }
+        if ok-sub(wrap(from + d * 18, n)) { return wrap(from + d * 18, n); }
+        if ok-sub(wrap(from + d * 19, n)) { return wrap(from + d * 19, n); }
+        if ok-sub(wrap(from + d * 20, n)) { return wrap(from + d * 20, n); }
+        if ok-sub(wrap(from + d * 21, n)) { return wrap(from + d * 21, n); }
+        if ok-sub(wrap(from + d * 22, n)) { return wrap(from + d * 22, n); }
+        if ok-sub(wrap(from + d * 23, n)) { return wrap(from + d * 23, n); }
+        if ok-sub(wrap(from + d * 24, n)) { return wrap(from + d * 24, n); }
+        return from;
+    }
+    // First row at or after `start` whose label starts with s (wraps).
+    function jump-sub(start: int, s: string) -> int {
+        let n = sub-items.length;
+        if n == 0 { return -1; }
+        if match-sub(wrap(start + 0, n), s) { return wrap(start + 0, n); }
+        if match-sub(wrap(start + 1, n), s) { return wrap(start + 1, n); }
+        if match-sub(wrap(start + 2, n), s) { return wrap(start + 2, n); }
+        if match-sub(wrap(start + 3, n), s) { return wrap(start + 3, n); }
+        if match-sub(wrap(start + 4, n), s) { return wrap(start + 4, n); }
+        if match-sub(wrap(start + 5, n), s) { return wrap(start + 5, n); }
+        if match-sub(wrap(start + 6, n), s) { return wrap(start + 6, n); }
+        if match-sub(wrap(start + 7, n), s) { return wrap(start + 7, n); }
+        if match-sub(wrap(start + 8, n), s) { return wrap(start + 8, n); }
+        if match-sub(wrap(start + 9, n), s) { return wrap(start + 9, n); }
+        if match-sub(wrap(start + 10, n), s) { return wrap(start + 10, n); }
+        if match-sub(wrap(start + 11, n), s) { return wrap(start + 11, n); }
+        if match-sub(wrap(start + 12, n), s) { return wrap(start + 12, n); }
+        if match-sub(wrap(start + 13, n), s) { return wrap(start + 13, n); }
+        if match-sub(wrap(start + 14, n), s) { return wrap(start + 14, n); }
+        if match-sub(wrap(start + 15, n), s) { return wrap(start + 15, n); }
+        if match-sub(wrap(start + 16, n), s) { return wrap(start + 16, n); }
+        if match-sub(wrap(start + 17, n), s) { return wrap(start + 17, n); }
+        if match-sub(wrap(start + 18, n), s) { return wrap(start + 18, n); }
+        if match-sub(wrap(start + 19, n), s) { return wrap(start + 19, n); }
+        if match-sub(wrap(start + 20, n), s) { return wrap(start + 20, n); }
+        if match-sub(wrap(start + 21, n), s) { return wrap(start + 21, n); }
+        if match-sub(wrap(start + 22, n), s) { return wrap(start + 22, n); }
+        if match-sub(wrap(start + 23, n), s) { return wrap(start + 23, n); }
+        return -1;
+    }
+
+    function open-sub(i: int, from-keys: bool) {
+        if i >= 0 && i < items.length && items[i].kind == MenuKind.submenu && !items[i].disabled {
+            root.sub-of = i;
+            if from-keys {
+                root.in-sub = true;
+                root.sub-current = step-sub(-1, 1);
+            } else {
+                root.sub-current = -1;
+            }
+        }
+    }
+    function close-sub() {
+        root.sub-of = -1;
+        root.in-sub = false;
+        root.sub-current = -1;
+    }
+    function pick-main(i: int) {
+        if !ok-main(i) { return; }
+        if items[i].kind == MenuKind.submenu { open-sub(i, root.keyboard); return; }
+        root.activated(items[i].id);
+        root.close();
+    }
+    function pick-sub(i: int) {
+        if !ok-sub(i) { return; }
+        root.activated(sub-items[i].id);
+        root.close();
+    }
+
+    // Clicking anywhere outside the menu closes it.
+    if open: TouchArea {
+        clicked => { root.close(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.close(); }
+        }
+    }
+
+    // The pointer resting on a submenu row opens it; resting elsewhere
+    // closes the open one. The pause lets the pointer cross other rows on
+    // its way into an open submenu.
+    hover-timer := Timer {
+        interval: 180ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if root.in-sub { return; }
+            if root.hover-target >= 0 && root.hover-target < root.items.length
+                && root.items[root.hover-target].kind == MenuKind.submenu {
+                root.open-sub(root.hover-target, false);
+            } else if root.hover-target != root.sub-of {
+                root.close-sub();
+            }
+        }
+    }
+    // Typed letters build a short search; it resets after a pause.
+    type-timer := Timer {
+        interval: 800ms;
+        running: false;
+        triggered => { self.running = false; root.typed = ""; }
+    }
+
+    keys := FocusScope {
+        enabled: root.open;
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                if root.sub-of >= 0 { root.close-sub(); } else { root.close(); }
+                return accept;
+            }
+            if root.in-sub {
+                if e.text == Key.DownArrow { root.sub-current = step-sub(root.sub-current, 1); return accept; }
+                if e.text == Key.UpArrow { root.sub-current = step-sub(root.sub-current < 0 ? root.sub-items.length : root.sub-current, -1); return accept; }
+                if e.text == Key.Home { root.sub-current = step-sub(-1, 1); return accept; }
+                if e.text == Key.End { root.sub-current = step-sub(root.sub-items.length, -1); return accept; }
+                if e.text == Key.LeftArrow { root.close-sub(); return accept; }
+                if e.text == Key.Return || e.text == Key.Space { root.pick-sub(root.sub-current); return accept; }
+            } else {
+                if e.text == Key.DownArrow { root.keyboard = true; root.current = step-main(root.current, 1); root.close-sub(); return accept; }
+                if e.text == Key.UpArrow { root.keyboard = true; root.current = step-main(root.current < 0 ? root.items.length : root.current, -1); root.close-sub(); return accept; }
+                if e.text == Key.Home { root.keyboard = true; root.current = step-main(-1, 1); root.close-sub(); return accept; }
+                if e.text == Key.End { root.keyboard = true; root.current = step-main(root.items.length, -1); root.close-sub(); return accept; }
+                if e.text == Key.RightArrow { root.keyboard = true; root.open-sub(root.current, true); return accept; }
+                if e.text == Key.Return || e.text == Key.Space { root.keyboard = true; root.pick-main(root.current); return accept; }
+            }
+            // Type to jump: printable text only.
+            if e.text.character-count == 1 && (e.text.to-lowercase() != e.text.to-uppercase() || e.text.is-float()) {
+                if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+                // One letter pressed again moves on to the next match.
+                let again = root.typed == e.text.to-lowercase();
+                root.typed = again ? root.typed : root.typed + e.text.to-lowercase();
+                type-timer.running = false;
+                type-timer.running = true;
+                if root.in-sub {
+                    let hit = jump-sub(root.sub-current + (again || root.typed.character-count == 1 ? 1 : 0), root.typed);
+                    if hit >= 0 { root.sub-current = hit; }
+                } else {
+                    let hit = jump-main(root.current + (again || root.typed.character-count == 1 ? 1 : 0), root.typed);
+                    if hit >= 0 { root.keyboard = true; root.current = hit; root.close-sub(); }
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    panel := Panel {
+        x: root.px;
+        y: root.py;
+        width: root.pw;
+        height: root.ph;
+        shown: root.open;
+        from-right: root.flip-x;
+        from-bottom: root.flip-y;
+        list := VerticalLayout {
+            for item[i] in root.items: MenuRow {
+                item: { kind: item.kind, id: item.id, label: item.label, icon: item.icon, shortcut: item.shortcut,
+                        checked: item.checked, disabled: item.disabled, destructive: item.destructive, ai: item.ai };
+                current: i == root.current;
+                keyboard: root.keyboard && !root.in-sub;
+                expanded: i == root.sub-of;
+                ai-above: i > 0 && root.items[i - 1].ai && root.items[i - 1].kind != MenuKind.separator;
+                ai-below: i + 1 < root.items.length && root.items[i + 1].ai && root.items[i + 1].kind != MenuKind.separator;
+                // Track the open submenu's row so the submenu lines up with it.
+                property <bool> anchors-sub: i == root.sub-of;
+                init => { if self.anchors-sub { root.sub-row-y = self.y; } }
+                changed anchors-sub => { if self.anchors-sub { root.sub-row-y = self.y; } }
+                hovered => {
+                    root.keyboard = false;
+                    root.in-sub = false;
+                    root.current = i;
+                    root.hover-target = i;
+                    hover-timer.running = false;
+                    hover-timer.running = true;
+                }
+                picked => {
+                    root.current = i;
+                    if item.kind == MenuKind.submenu { root.open-sub(i, false); } else { root.pick-main(i); }
+                }
+            }
+        }
+    }
+
+    sub := Panel {
+        x: root.sx;
+        y: root.sy;
+        width: root.sw;
+        height: root.sh;
+        shown: root.open && root.sub-of >= 0;
+        from-right: root.sub-flip;
+        sub-list := VerticalLayout {
+            for leaf[j] in root.sub-items: MenuRow {
+                item: leaf;
+                current: j == root.sub-current;
+                keyboard: root.keyboard && root.in-sub;
+                ai-above: j > 0 && root.sub-items[j - 1].ai;
+                ai-below: j + 1 < root.sub-items.length && root.sub-items[j + 1].ai;
+                hovered => {
+                    root.keyboard = false;
+                    root.in-sub = true;
+                    root.current = root.sub-of;
+                    root.sub-current = j;
+                    hover-timer.running = false;
+                }
+                picked => { root.pick-sub(j); }
+            }
+        }
+    }
+}
