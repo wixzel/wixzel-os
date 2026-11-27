@@ -128,6 +128,13 @@ const FLOWS = [
     { file: "03-desktop-windows", title: "Windows", note: "Two terminals side by side, each with a title bar: the app's name, then minimise, maximise and close. 10 px corners, 2 px border; the focused window has the stronger border and title.", tag: "New: title bars" },
     { file: "03b-window-controls", title: "Window buttons", note: "Every state: focused, not focused, pointer on each button (close turns red), and maximised, where the middle button restores. Minimise hides the window; type its name in the ask bar to bring it back.", tag: "New" },
   ]},
+  { id: "buttons", name: "Window buttons", about: "Five directions for minimise, maximise and close, each in the same states. Pick one, or mix. Under each: whether Hyprland's title-bar plugin (hyprbars) can draw it in v0, or it has to wait for our own compositor.", screens: [
+    { file: "03c-buttons-0", title: "A · Ghost icons", note: "Plain icons; a soft square under the pointer, red for close. The current design. v0: the icons yes; the hover square probably not." },
+    { file: "03c-buttons-1", title: "B · Soft circles", note: "Small filled circles with the icons always visible; close fills red under the pointer. v0: yes, hyprbars draws circle buttons natively. The closest fit." },
+    { file: "03c-buttons-2", title: "C · One pill", note: "The three buttons share one rounded pill with thin dividers. v0: no; needs our own compositor (M5) or a custom plugin." },
+    { file: "03c-buttons-3", title: "D · Quiet dots", note: "Small dots that show their icon only under the pointer. Calmest, least obvious. v0: the dots yes; the icon appearing on hover is uncertain." },
+    { file: "03c-buttons-4", title: "E · Full-height tiles", note: "Wide buttons the full height of the title bar, flush with the edge. Biggest targets. v0: no; hyprbars only draws circles." },
+  ]},
   { id: "ask", name: "Ask bar", about: "Super Space opens it from anywhere. It finds apps and settings, and runs anything else as a request with wx do.", numbered: true, screens: [
     { file: "04-ask-suggest", title: "Typing", note: "Matching apps and settings, and a last row that asks Wixzel." },
     { file: "05-ask-running", title: "Working", note: "The plan's steps tick off as they run. Esc hides the bar and the work carries on." },

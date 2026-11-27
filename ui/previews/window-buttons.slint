@@ -1,0 +1,122 @@
+// Directions for the window buttons, each in the same states.
+//   slint-viewer -p ui --load-data '{"style":1}' ui/previews/window-buttons.slint
+//   style: 0 ghost icons, 1 soft circles, 2 one pill, 3 quiet dots, 4 full-height tiles
+import { Theme, Type, Radius, Desktop, Motion, Icons, Label, Icon } from "../components/wx.slint";
+
+component Btn inherits Rectangle {
+    in property <int> style;
+    in property <image> icon;
+    in property <bool> danger;
+    in property <bool> lit;
+    in property <bool> focused: true;
+    // Size and shape by style
+    width: style == 1 ? 22px : style == 2 ? 30px : style == 3 ? 14px : style == 4 ? 46px : 32px;
+    height: style == 1 ? 22px : style == 2 ? 24px : style == 3 ? 14px : style == 4 ? 40px : 26px;
+    border-radius: style == 1 || style == 3 ? self.width / 2 : style == 2 || style == 4 ? 0 : Radius.sm;
+    background:
+        style == 1 ? (lit ? (danger ? Theme.danger : Theme.border-strong) : Theme.bg-muted)
+        : style == 3 ? (lit ? (danger ? Theme.danger : Theme.fg-muted) : focused ? Theme.border-strong : Theme.border)
+        : (lit ? (danger ? Theme.danger : Theme.bg-muted) : transparent);
+    // Quiet dots show their icon only under the pointer.
+    if root.style != 3 || root.lit: Icon {
+        source: root.icon;
+        size: root.style == 3 ? 9px : root.style == 1 ? 11px : 14px;
+        tint: root.lit && root.danger ? Theme.danger-fg
+            : root.style == 3 ? Theme.bg
+            : root.lit ? Theme.fg
+            : root.focused ? Theme.fg-muted : Theme.fg-subtle;
+    }
+}
+
+component Buttons inherits HorizontalLayout {
+    in property <int> style;
+    in property <int> hover: -1;
+    in property <bool> focused: true;
+    in property <bool> maximized;
+    property <image> mid: maximized ? Icons.copy-bold : Icons.square-bold;
+    spacing: style == 1 ? 8px : style == 3 ? 9px : style == 2 || style == 4 ? 0 : 2px;
+    alignment: end;
+    VerticalLayout { alignment: center; Btn { style: root.style; icon: Icons.minus-bold; lit: root.hover == 0; focused: root.focused; } }
+    if style == 2: Rectangle { width: 1px; height: 14px; y: (parent.height - self.height) / 2; background: Theme.border-strong; }
+    VerticalLayout { alignment: center; Btn { style: root.style; icon: root.mid; lit: root.hover == 1; focused: root.focused; } }
+    if style == 2: Rectangle { width: 1px; height: 14px; y: (parent.height - self.height) / 2; background: Theme.border-strong; }
+    VerticalLayout { alignment: center; Btn { style: root.style; icon: Icons.x-bold; danger: true; lit: root.hover == 2; focused: root.focused; } }
+}
+
+component Bar inherits Rectangle {
+    in property <int> style;
+    in property <int> hover: -1;
+    in property <bool> focused: true;
+    in property <bool> maximized;
+    border-radius: maximized ? 0 : Desktop.window-radius;
+    border-width: maximized ? 0 : Desktop.window-border;
+    border-color: focused ? Theme.border-strong : Theme.border;
+    background: Theme.bg;
+    clip: true;
+    height: 84px;
+    VerticalLayout {
+        Rectangle {
+            height: style == 4 ? 40px : 36px;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: style == 4 ? 0 : style == 3 ? 14px : 6px;
+                Label {
+                    text: "Terminal — ~/Documents";
+                    spec: Type.caption;
+                    font-weight: 600;
+                    color: root.focused ? Theme.fg : Theme.fg-subtle;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if style == 2: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        border-radius: Radius.sm;
+                        background: Theme.bg-muted;
+                        clip: true;
+                        height: 24px;
+                        width: 92px;
+                        Buttons { style: root.style; hover: root.hover; focused: root.focused; maximized: root.maximized; }
+                    }
+                }
+                if style != 2: Buttons { style: root.style; hover: root.hover; focused: root.focused; maximized: root.maximized; }
+            }
+        }
+        Rectangle { }
+    }
+}
+
+export component WindowButtonDirections inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> style: 0;
+    property <[string]> names: ["A · Ghost icons", "B · Soft circles", "C · One pill", "D · Quiet dots", "E · Full-height tiles"];
+    property <[string]> notes: [
+        "Plain icons; a soft square appears under the pointer, red for close. The current design.",
+        "Three small filled circles with icons always visible; close fills red under the pointer.",
+        "The three buttons share one rounded pill with thin dividers, like a segmented control.",
+        "Three small dots that show their icon only under the pointer. The calmest; the least obvious.",
+        "Wide buttons the full height of the title bar, flush with the window edge. The biggest targets.",
+    ];
+    preferred-width: 1100px;
+    background: Theme.bg-subtle;
+    VerticalLayout {
+        padding: 36px;
+        spacing: 18px;
+        VerticalLayout {
+            spacing: 4px;
+            Label { text: names[style]; spec: Type.heading-md; }
+            Label { text: notes[style]; spec: Type.body-sm; color: Theme.fg-muted; }
+        }
+        for row in [
+            { t: "Focused", f: true, m: false, h: -1 },
+            { t: "Pointer on close", f: true, m: false, h: 2 },
+            { t: "Pointer on maximise", f: true, m: false, h: 1 },
+            { t: "Not focused", f: false, m: false, h: -1 },
+            { t: "Maximised", f: true, m: true, h: -1 },
+        ]: HorizontalLayout {
+            spacing: 20px;
+            Label { text: row.t; spec: Type.body-sm; color: Theme.fg-muted; width: 170px; vertical-alignment: center; }
+            Bar { style: root.style; hover: row.h; focused: row.f; maximized: row.m; horizontal-stretch: 1; }
+        }
+    }
+}
