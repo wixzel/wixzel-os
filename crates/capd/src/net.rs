@@ -1,8 +1,14 @@
-//! Network decisions for agents' egress filters (docs/milestones/m2-levels.md).
-//! The filter asks about each host not on its own list; a host with no
-//! answer becomes a pending request that the user answers with `wx allow` or
-//! `wx deny`, for the waiting connection, the task, the project or always.
-//! The most specific answer wins. Answers unused for 30 days expire.
+//! Requests waiting for the user, and remembered answers
+//! (docs/milestones/m2-levels.md, m2-os-mcp.md). Kinds:
+//!
+//! - `net`: a host the egress filter asks about;
+//! - `call`: a consequential capability an agent calls;
+//! - `ask`: a permission an agent asks for in words;
+//! - `suggest`: a command an agent suggests the user runs (never remembered).
+//!
+//! The user answers with `wx allow` or `wx deny`, for the waiting call, the
+//! task, the project or always. The most specific answer wins. Answers unused
+//! for 30 days expire.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -13,6 +19,8 @@ use serde_json::{Value, json};
 
 /// Most requests waiting for the user at once.
 const MAX_PENDING: usize = 100;
+/// Most from one task, so one agent can't crowd out the rest.
+const MAX_PENDING_TASK: usize = 20;
 /// Longest a filter may wait for an answer.
 pub const MAX_WAIT: Duration = Duration::from_secs(30);
 /// Remembered answers not used for this long are forgotten.
@@ -36,6 +44,7 @@ struct Inner {
 /// A remembered answer: for one project, or (`project` empty) everywhere.
 #[derive(Clone, Debug, PartialEq)]
 struct Rule {
+    kind: String,
     agent: String,
     project: String,
     host: String,
@@ -44,6 +53,9 @@ struct Rule {
 }
 
 struct Pending {
+    kind: String,
+    /// What the agent said, and the call's input: shown to the user.
+    detail: Value,
     agent: String,
     project: String,
     task: String,
@@ -99,6 +111,10 @@ impl Net {
             for r in v["rules"].as_array().into_iter().flatten() {
                 let s = |k: &str| r[k].as_str().unwrap_or("").to_owned();
                 let rule = Rule {
+                    kind: match s("kind").as_str() {
+                        "" => "net".to_owned(),
+                        k => k.to_owned(),
+                    },
                     agent: s("agent"),
                     project: s("project"),
                     host: s("host"),
@@ -118,29 +134,57 @@ impl Net {
     }
 
     /// The most specific answer, or a pending request waited on for up to
-    /// `wait`.
+    /// `wait`. `host` is what's asked about: a host for `net`, a capability
+    /// for `call`, the permission for `ask`, the command for `suggest`; a
+    /// suggestion is never answered from memory.
+    #[allow(clippy::too_many_arguments)]
     pub fn decide(
         &self,
+        kind: &str,
         agent: &str,
         project: &str,
         task: &str,
         host: &str,
+        detail: Value,
         now: u64,
         wait: Duration,
     ) -> Verdict {
+        let key = format!("{kind}:{host}");
+        let remember = kind != "suggest";
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(&allowed) = inner.task_rules.get(task).and_then(|h| h.get(host)) {
-            return verdict(allowed);
+        if remember {
+            if let Some(&allowed) = inner.task_rules.get(task).and_then(|h| h.get(&key)) {
+                return verdict(allowed);
+            }
+            if let Some(allowed) = inner.remembered(kind, agent, project, host, now) {
+                return verdict(allowed);
+            }
         }
-        if let Some(allowed) = inner.remembered(agent, project, host, now) {
-            return verdict(allowed);
+        let same = |p: &Pending| {
+            p.kind == kind
+                && p.agent == agent
+                && p.project == project
+                && p.task == task
+                && p.host == host
+                && p.detail == detail
+        };
+        // A call refused while it waited is made again once the user has
+        // answered: that answer (even `once`) is for this repeat, and used up.
+        if kind != "net" {
+            let answered = inner
+                .pending
+                .iter()
+                .find(|(_, p)| same(p) && p.answer.is_some())
+                .map(|(id, p)| (*id, p.answer));
+            if let Some((id, Some(allowed))) = answered {
+                inner.pending.remove(&id);
+                return verdict(allowed);
+            }
         }
         let existing = inner
             .pending
             .iter()
-            .find(|(_, p)| {
-                p.agent == agent && p.project == project && p.host == host && p.answer.is_none()
-            })
+            .find(|(_, p)| same(p) && p.answer.is_none())
             .map(|(id, _)| *id);
         let id = match existing {
             Some(id) => id,
@@ -150,7 +194,12 @@ impl Net {
                     .values()
                     .filter(|p| p.answer.is_none())
                     .count();
-                if waiting >= MAX_PENDING {
+                let this_task = inner
+                    .pending
+                    .values()
+                    .filter(|p| p.answer.is_none() && p.task == task)
+                    .count();
+                if waiting >= MAX_PENDING || this_task >= MAX_PENDING_TASK {
                     return Verdict::Deny;
                 }
                 let id = inner.next;
@@ -158,6 +207,8 @@ impl Net {
                 inner.pending.insert(
                     id,
                     Pending {
+                        kind: kind.into(),
+                        detail,
                         agent: agent.into(),
                         project: project.into(),
                         task: task.into(),
@@ -172,18 +223,23 @@ impl Net {
         let deadline = Instant::now() + wait.min(MAX_WAIT);
         loop {
             if let Some(allowed) = inner.pending.get(&id).and_then(|p| p.answer) {
+                if kind != "net" {
+                    inner.pending.remove(&id); // used up by this call
+                }
                 return verdict(allowed);
             }
             // An answer for the task, project or agent also counts.
-            let task_answer = inner
-                .task_rules
-                .get(task)
-                .and_then(|h| h.get(host))
-                .copied();
-            if let Some(allowed) =
-                task_answer.or_else(|| inner.remembered(agent, project, host, now))
-            {
-                return verdict(allowed);
+            if remember {
+                let task_answer = inner
+                    .task_rules
+                    .get(task)
+                    .and_then(|h| h.get(&key))
+                    .copied();
+                if let Some(allowed) =
+                    task_answer.or_else(|| inner.remembered(kind, agent, project, host, now))
+                {
+                    return verdict(allowed);
+                }
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -204,21 +260,22 @@ impl Net {
             .iter()
             .filter(|(_, p)| p.answer.is_none())
             .map(|(id, p)| {
-                json!({ "id": id, "agent": p.agent, "project": p.project, "task": p.task,
-                        "host": p.host, "ts": p.ts })
+                json!({ "id": id, "kind": p.kind, "agent": p.agent, "project": p.project,
+                        "task": p.task, "host": p.host, "detail": p.detail, "ts": p.ts })
             })
             .collect();
         json!({ "requests": list })
     }
 
-    /// Answers request `id` with `scope`. Returns (agent, project, host).
+    /// Answers request `id` with `scope` (a suggestion only ever `once`).
+    /// Returns (kind, agent, project, host).
     pub fn answer(
         &self,
         id: u64,
         allowed: bool,
         scope: Scope,
         now: u64,
-    ) -> Result<(String, String, String), String> {
+    ) -> Result<(String, String, String, String), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let p = inner
             .pending
@@ -226,12 +283,18 @@ impl Net {
             .filter(|p| p.answer.is_none())
             .ok_or(format!("no request {id} is waiting"))?;
         p.answer = Some(allowed);
-        let (agent, project, task, host) = (
+        let (kind, agent, project, task, host) = (
+            p.kind.clone(),
             p.agent.clone(),
             p.project.clone(),
             p.task.clone(),
             p.host.clone(),
         );
+        let scope = if kind == "suggest" {
+            Scope::Once
+        } else {
+            scope
+        };
         match scope {
             Scope::Once => {}
             Scope::Task => {
@@ -239,10 +302,10 @@ impl Net {
                     .task_rules
                     .entry(task)
                     .or_default()
-                    .insert(host.clone(), allowed);
+                    .insert(format!("{kind}:{host}"), allowed);
             }
-            Scope::Project => inner.set(&agent, &project, &host, allowed, now),
-            Scope::Always => inner.set(&agent, "", &host, allowed, now),
+            Scope::Project => inner.set(&kind, &agent, &project, &host, allowed, now),
+            Scope::Always => inner.set(&kind, &agent, "", &host, allowed, now),
         }
         if matches!(scope, Scope::Project | Scope::Always) {
             self.save(&inner)?;
@@ -253,12 +316,13 @@ impl Net {
             .pending
             .retain(|id, p| p.answer.is_none() || *id > cutoff);
         self.changed.notify_all();
-        Ok((agent, project, host))
+        Ok((kind, agent, project, host))
     }
 
     /// Sets an answer ahead of any request: `project` empty for everywhere.
     pub fn set(
         &self,
+        kind: &str,
         agent: &str,
         project: &str,
         host: &str,
@@ -266,7 +330,7 @@ impl Net {
         now: u64,
     ) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        inner.set(agent, project, host, allowed, now);
+        inner.set(kind, agent, project, host, allowed, now);
         self.save(&inner)?;
         self.changed.notify_all();
         Ok(())
@@ -274,15 +338,25 @@ impl Net {
 
     /// Removes remembered answers for `agent` and `host` (in `project`, or
     /// everywhere when `project` is None). Returns how many went.
-    pub fn revoke(&self, agent: &str, host: &str, project: Option<&str>) -> Result<usize, String> {
+    pub fn revoke(
+        &self,
+        kind: &str,
+        agent: &str,
+        host: &str,
+        project: Option<&str>,
+    ) -> Result<usize, String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let before = inner.rules.len();
         inner.rules.retain(|r| {
-            !(r.agent == agent && r.host == host && project.is_none_or(|p| r.project == p))
+            !(r.kind == kind
+                && r.agent == agent
+                && r.host == host
+                && project.is_none_or(|p| r.project == p))
         });
         let gone = before - inner.rules.len();
+        let key = format!("{kind}:{host}");
         for hosts in inner.task_rules.values_mut() {
-            hosts.remove(host);
+            hosts.remove(&key);
         }
         self.save(&inner)?;
         Ok(gone)
@@ -295,8 +369,8 @@ impl Net {
             .iter()
             .filter(|r| agent.is_none_or(|a| r.agent == a))
             .map(|r| {
-                json!({ "agent": r.agent, "project": r.project, "host": r.host,
-                        "allowed": r.allowed, "used": r.used })
+                json!({ "kind": r.kind, "agent": r.agent, "project": r.project,
+                        "host": r.host, "allowed": r.allowed, "used": r.used })
             })
             .collect();
         json!({ "permissions": list })
@@ -313,8 +387,8 @@ impl Net {
             .rules
             .iter()
             .map(|r| {
-                json!({ "agent": r.agent, "project": r.project, "host": r.host,
-                        "allowed": r.allowed, "used": r.used })
+                json!({ "kind": r.kind, "agent": r.agent, "project": r.project,
+                        "host": r.host, "allowed": r.allowed, "used": r.used })
             })
             .collect();
         let text = json!({ "rules": rules }).to_string();
@@ -327,21 +401,30 @@ impl Net {
 
 impl Inner {
     /// The project's answer, else the agent's everywhere answer; marks it used.
-    fn remembered(&mut self, agent: &str, project: &str, host: &str, now: u64) -> Option<bool> {
+    fn remembered(
+        &mut self,
+        kind: &str,
+        agent: &str,
+        project: &str,
+        host: &str,
+        now: u64,
+    ) -> Option<bool> {
         let found = self
             .rules
             .iter_mut()
-            .filter(|r| r.agent == agent && r.host == host)
+            .filter(|r| r.kind == kind && r.agent == agent && r.host == host)
             .filter(|r| r.project == project || r.project.is_empty())
             .max_by_key(|r| !r.project.is_empty())?;
         found.used = now;
         Some(found.allowed)
     }
 
-    fn set(&mut self, agent: &str, project: &str, host: &str, allowed: bool, now: u64) {
-        self.rules
-            .retain(|r| !(r.agent == agent && r.project == project && r.host == host));
+    fn set(&mut self, kind: &str, agent: &str, project: &str, host: &str, allowed: bool, now: u64) {
+        self.rules.retain(|r| {
+            !(r.kind == kind && r.agent == agent && r.project == project && r.host == host)
+        });
         self.rules.push(Rule {
+            kind: kind.into(),
             agent: agent.into(),
             project: project.into(),
             host: host.into(),
@@ -372,7 +455,16 @@ mod tests {
     }
 
     fn ask(n: &Net, project: &str, task: &str) -> &'static str {
-        match n.decide("claude", project, task, "x.example", 1000, Duration::ZERO) {
+        match n.decide(
+            "net",
+            "claude",
+            project,
+            task,
+            "x.example",
+            Value::Null,
+            1000,
+            Duration::ZERO,
+        ) {
             Verdict::Allow => "allow",
             Verdict::Deny => "deny",
             Verdict::Pending(_) => "pending",
@@ -415,7 +507,7 @@ mod tests {
     #[test]
     fn answers_persist_and_expire() {
         let (n, file) = net("persist");
-        n.set("claude", "", "x.example", true, 1000).unwrap();
+        n.set("net", "claude", "", "x.example", true, 1000).unwrap();
         let again = Net::open(file.clone(), 1000 + EXPIRY_SECS - 1).unwrap();
         assert_eq!(ask(&again, "/a", "t"), "allow");
         let later = Net::open(file, 1000 + EXPIRY_SECS + 1).unwrap();
@@ -423,13 +515,57 @@ mod tests {
     }
 
     #[test]
+    fn kinds_keep_their_own_answers_and_suggestions_are_never_remembered() {
+        let (n, _) = net("kinds");
+        n.set("call", "claude", "", "x.example", true, 1000)
+            .unwrap();
+        assert_eq!(
+            ask(&n, "/a", "t"),
+            "pending",
+            "a call answer isn't a host answer"
+        );
+        let suggest = |task: &str| {
+            n.decide(
+                "suggest",
+                "claude",
+                "/a",
+                task,
+                "rm -rf build",
+                json!({}),
+                1000,
+                Duration::ZERO,
+            )
+        };
+        let Verdict::Pending(id) = suggest("t") else {
+            panic!("not pending")
+        };
+        n.answer(id, true, Scope::Always, 1000).unwrap();
+        assert!(
+            matches!(suggest("t"), Verdict::Allow),
+            "the answer, used up"
+        );
+        assert!(matches!(suggest("t"), Verdict::Pending(_)), "asked again");
+        assert!(
+            n.permissions(None)["permissions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["kind"] != "suggest")
+        );
+    }
+
+    #[test]
     fn revoke_removes_answers() {
         let (n, _) = net("revoke");
-        n.set("claude", "/a", "x.example", true, 1000).unwrap();
-        n.set("claude", "", "x.example", true, 1000).unwrap();
-        assert_eq!(n.revoke("claude", "x.example", Some("/a")).unwrap(), 1);
+        n.set("net", "claude", "/a", "x.example", true, 1000)
+            .unwrap();
+        n.set("net", "claude", "", "x.example", true, 1000).unwrap();
+        assert_eq!(
+            n.revoke("net", "claude", "x.example", Some("/a")).unwrap(),
+            1
+        );
         assert_eq!(ask(&n, "/a", "t"), "allow");
-        assert_eq!(n.revoke("claude", "x.example", None).unwrap(), 1);
+        assert_eq!(n.revoke("net", "claude", "x.example", None).unwrap(), 1);
         assert_eq!(ask(&n, "/a", "t"), "pending");
     }
 }

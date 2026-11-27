@@ -737,21 +737,54 @@ fn requests(args: &[String]) -> Result<i32> {
         println!("no requests waiting");
     }
     for q in list {
+        let target = shown(q["host"].as_str().unwrap_or("?"));
+        let what = match q["kind"].as_str().unwrap_or("net") {
+            "call" => format!(
+                "wants to call {target} with {}",
+                shown(&q["detail"]["input"].to_string())
+            ),
+            "suggest" => format!("suggests you run: {target}"),
+            _ => format!("wants {target}"),
+        };
         println!(
-            "{:>4}  {:<16} wants {}",
+            "{:>4}  {:<16} {what}",
             q["id"],
-            q["agent"].as_str().unwrap_or("?"),
-            q["host"].as_str().unwrap_or("?")
+            q["agent"].as_str().unwrap_or("?")
         );
+        if let Some(reason) = q["detail"]["reason"].as_str().filter(|r| !r.is_empty()) {
+            println!("      because: {}", shown(reason));
+        }
     }
     Ok(0)
+}
+
+/// Agent-written text, made safe for a terminal: no control characters
+/// (escape sequences could rewrite what the user sees), at most 300 chars.
+fn shown(text: &str) -> String {
+    let mut out: String = text
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .take(300)
+        .collect();
+    if text.chars().count() > 300 {
+        out.push('…');
+    }
+    out
+}
+
+/// `call:CAPABILITY` names a capability; anything else is a host.
+fn kind_target(target: &str) -> (&'static str, &str) {
+    match target.strip_prefix("call:") {
+        Some(capability) => ("call", capability),
+        None => ("net", target),
+    }
 }
 
 fn answer(args: &[String], allowed: bool) -> Result<i32> {
     let verb = if allowed { "allow" } else { "deny" };
     let usage = || {
         format!(
-            "usage: wx {verb} N [--once|--task|--project|--always] | AGENT HOST [--project DIR]"
+            "usage: wx {verb} N [--once|--task|--project|--always] | AGENT HOST|call:CAPABILITY [--project DIR]"
         )
     };
     let (method, params) = match args {
@@ -767,14 +800,21 @@ fn answer(args: &[String], allowed: bool) -> Result<i32> {
             let id: u64 = n.parse().map_err(|_| usage())?;
             (format!("net.{verb}"), json!({ "id": id, "scope": scope }))
         }
-        [agent, host] => (
-            "net.set".to_owned(),
-            json!({ "agent": agent, "host": host, "allowed": allowed }),
-        ),
-        [agent, host, flag, dir] if flag == "--project" => (
-            "net.set".to_owned(),
-            json!({ "agent": agent, "host": host, "allowed": allowed, "project": canonical(dir)? }),
-        ),
+        [agent, target] => {
+            let (kind, host) = kind_target(target);
+            (
+                "net.set".to_owned(),
+                json!({ "kind": kind, "agent": agent, "host": host, "allowed": allowed }),
+            )
+        }
+        [agent, target, flag, dir] if flag == "--project" => {
+            let (kind, host) = kind_target(target);
+            (
+                "net.set".to_owned(),
+                json!({ "kind": kind, "agent": agent, "host": host, "allowed": allowed,
+                        "project": canonical(dir)? }),
+            )
+        }
         _ => return Err(usage()),
     };
     let r = capd_client()?
@@ -784,7 +824,7 @@ fn answer(args: &[String], allowed: bool) -> Result<i32> {
         "{} {} {}",
         if allowed { "allowed" } else { "denied" },
         r["agent"].as_str().unwrap_or("?"),
-        r["host"].as_str().unwrap_or("?")
+        shown(r["host"].as_str().unwrap_or("?"))
     );
     Ok(0)
 }
@@ -807,14 +847,15 @@ fn permissions(args: &[String]) -> Result<i32> {
             Some("") | None => "everywhere".to_owned(),
             Some(dir) => format!("in {dir}"),
         };
+        let verb = match (p["kind"].as_str(), p["allowed"] == true) {
+            (Some("call"), true) => "may call    ",
+            (Some("call"), false) => "may not call",
+            (_, true) => "may reach   ",
+            (_, false) => "may not reach",
+        };
         println!(
-            "{:<16} {} {} {place}",
+            "{:<16} {verb} {} {place}",
             p["agent"].as_str().unwrap_or("?"),
-            if p["allowed"] == true {
-                "may reach   "
-            } else {
-                "may not reach"
-            },
             p["host"].as_str().unwrap_or("?"),
         );
     }
@@ -823,11 +864,15 @@ fn permissions(args: &[String]) -> Result<i32> {
 
 fn revoke(args: &[String]) -> Result<i32> {
     let params = match args {
-        [agent, host] => json!({ "agent": agent, "host": host }),
-        [agent, host, flag, dir] if flag == "--project" => {
-            json!({ "agent": agent, "host": host, "project": canonical(dir)? })
+        [agent, target] => {
+            let (kind, host) = kind_target(target);
+            json!({ "kind": kind, "agent": agent, "host": host })
         }
-        _ => return Err("usage: wx revoke AGENT HOST [--project DIR]".into()),
+        [agent, target, flag, dir] if flag == "--project" => {
+            let (kind, host) = kind_target(target);
+            json!({ "kind": kind, "agent": agent, "host": host, "project": canonical(dir)? })
+        }
+        _ => return Err("usage: wx revoke AGENT HOST|call:CAPABILITY [--project DIR]".into()),
     };
     let r = capd_client()?
         .request("net.revoke", params, &[])

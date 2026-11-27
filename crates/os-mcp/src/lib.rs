@@ -22,6 +22,50 @@ const INSTRUCTIONS: &str = "Tools for acting on this Wixzel OS computer. Every c
 OS against what the user has granted you, and recorded in an audit log the user can read. A refusal \
 is the user's setting, not a bug: explain it or ask the user, rather than retrying another way.";
 
+/// Tools that ask the user rather than call a capability: `capd` methods.
+const ASK_TOOLS: &[(&str, &str)] = &[
+    ("os_permission_request", "os.permission.request"),
+    ("os_command_suggest", "os.command.suggest"),
+];
+
+fn ask_tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "os_permission_request",
+            "title": "Ask the user for a permission",
+            "description": "Ask the user to let you reach a host (kind \"net\") or use a capability that \
+        needs their approval (kind \"call\"), saying why. Waits briefly; if the answer is \"pending\", \
+        tell the user they can run `wx allow <id>`. You can't answer it yourself.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["net", "call"] },
+                    "target": { "type": "string", "description": "The host, or the capability id" },
+                    "reason": { "type": "string", "maxLength": 500 },
+                },
+                "required": ["kind", "target", "reason"],
+                "additionalProperties": false,
+            },
+        }),
+        json!({
+            "name": "os_command_suggest",
+            "title": "Suggest a command for the user to run",
+            "description": "For something you're not allowed to do yourself (installing system \
+        software, changing system settings), suggest the exact command for the user to run. Nothing \
+        runs; the answer says whether they accepted it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "maxLength": 2000 },
+                    "reason": { "type": "string", "maxLength": 500 },
+                },
+                "required": ["command", "reason"],
+                "additionalProperties": false,
+            },
+        }),
+    ]
+}
+
 /// One tool: a capability as `capd` described it.
 struct Tool {
     capability: String,
@@ -122,7 +166,7 @@ impl Bridge {
         for c in list["capabilities"].as_array().cloned().unwrap_or_default() {
             let Some(id) = c["id"].as_str() else { continue };
             let name = tool_name(id);
-            if tools.contains_key(&name) {
+            if tools.contains_key(&name) || ASK_TOOLS.iter().any(|(n, _)| *n == name) {
                 eprintln!("os-mcp: skipping {id}: its tool name {name} is already taken");
                 continue;
             }
@@ -136,6 +180,15 @@ impl Bridge {
             );
         }
         self.tools = tools;
+        // Asking is for agents, on their task's socket; capd refuses users.
+        let hello = self.capd("capd.hello", json!({}), &[]);
+        if hello.is_ok_and(|h| {
+            h["subject"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("agent/"))
+        }) {
+            described.extend(ask_tools());
+        }
         Ok(described)
     }
 
@@ -149,6 +202,26 @@ impl Bridge {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
+        if let Some((_, method)) = ASK_TOOLS.iter().find(|(n, _)| *n == name) {
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            return Ok(match self.capd(method, args, &[]) {
+                Ok(answer) => {
+                    let text = match (answer["decision"].as_str(), answer["id"].as_u64()) {
+                        (Some("pending"), Some(id)) => format!(
+                            "Request {id} is waiting for the user. They can run `wx allow {id}` or `wx deny {id}`."
+                        ),
+                        (Some("allow"), _) => "The user said yes.".to_owned(),
+                        _ => "The user said no.".to_owned(),
+                    };
+                    json!({ "content": [{ "type": "text", "text": text }],
+                            "structuredContent": answer, "isError": false })
+                }
+                Err(e) => tool_error(&refusal(&e)),
+            });
+        }
         if !self.tools.contains_key(&name) {
             self.refresh()?;
         }

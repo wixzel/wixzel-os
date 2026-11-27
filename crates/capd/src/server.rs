@@ -175,6 +175,30 @@ fn now() -> u64 {
 
 /// The error for a capability that doesn't exist or that the caller can't see.
 /// Both look the same, so calls can't be used to discover what's installed.
+/// How long a consequential call waits for the user before it's refused
+/// with the request's number.
+const CONFIRM_WAIT: Duration = Duration::from_secs(10);
+
+fn decision(verdict: Verdict) -> Value {
+    match verdict {
+        Verdict::Allow => json!({ "decision": "allow" }),
+        Verdict::Deny => json!({ "decision": "deny" }),
+        Verdict::Pending(id) => json!({ "decision": "pending", "id": id }),
+    }
+}
+
+/// A short text parameter, at most `max` bytes, without control characters.
+fn text_param(params: &Value, key: &str, max: usize) -> Result<String, rpc::Error> {
+    let text = params.get(key).and_then(Value::as_str).unwrap_or("");
+    if text.len() > max || text.chars().any(char::is_control) {
+        return Err(rpc::Error::new(
+            rpc::INVALID_PARAMS,
+            format!("{key}: at most {max} bytes, one line"),
+        ));
+    }
+    Ok(text.to_owned())
+}
+
 fn not_permitted(capability: &str) -> rpc::Error {
     rpc::Error::new(
         rpc::NOT_PERMITTED,
@@ -265,6 +289,8 @@ impl Broker {
                 self.net.permissions(agent)
             }),
             "net.revoke" => self.net_revoke(who, &request.params),
+            "os.permission.request" => self.permission_request(who, &request.params),
+            "os.command.suggest" => self.command_suggest(who, &request.params),
             other => Err(rpc::Error::new(
                 rpc::METHOD_NOT_FOUND,
                 format!("no method {other}"),
@@ -371,18 +397,113 @@ impl Broker {
             .and_then(Value::as_u64)
             .unwrap_or(10_000);
         let verdict = self.net.decide(
+            "net",
             &agent,
             &project,
             task,
             &host,
+            Value::Null,
             now(),
             Duration::from_millis(wait),
         );
-        Ok(match verdict {
-            Verdict::Allow => json!({ "decision": "allow" }),
-            Verdict::Deny => json!({ "decision": "deny" }),
-            Verdict::Pending(id) => json!({ "decision": "pending", "id": id }),
-        })
+        Ok(decision(verdict))
+    }
+
+    /// The agent and project of an agent caller's task.
+    fn agent_task(&self, who: &Subject) -> Option<(String, String)> {
+        if !who.is_agent() {
+            return None;
+        }
+        let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        tasks
+            .get(&who.task)
+            .map(|t| (t.agent.clone(), t.project.clone()))
+    }
+
+    /// `os.permission.request`: an agent asks the user, in words, for a host
+    /// (`kind` net) or a consequential capability (`kind` call) ahead of
+    /// needing it. The answer is the same rule the filter and `call` check,
+    /// and only the user can give it.
+    fn permission_request(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        let (agent, project) = self
+            .agent_task(who)
+            .ok_or_else(|| not_permitted("os.permission.request"))?;
+        let kind = params.get("kind").and_then(Value::as_str).unwrap_or("");
+        let target = params
+            .get("target")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let ok = match kind {
+            "net" => net::valid_host(&target),
+            "call" => self
+                .registry
+                .capabilities
+                .get(&target)
+                .is_some_and(|c| c.manifest.confirmation == "always"),
+            _ => false,
+        };
+        if !ok {
+            return Err(rpc::Error::new(
+                rpc::INVALID_PARAMS,
+                "kind is net (target a host) or call (target a capability that needs approval)",
+            ));
+        }
+        let reason = text_param(params, "reason", 500)?;
+        let detail = json!({ "reason": reason });
+        self.ask_user(who, kind, &agent, &project, &target, detail, params)
+    }
+
+    /// `os.command.suggest`: an agent suggests a command for the user to run
+    /// themself. Nothing runs; the answer only says whether the user took it.
+    fn command_suggest(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        let (agent, project) = self
+            .agent_task(who)
+            .ok_or_else(|| not_permitted("os.command.suggest"))?;
+        let command = text_param(params, "command", 2000)?;
+        if command.is_empty() {
+            return Err(rpc::Error::new(rpc::INVALID_PARAMS, "command is missing"));
+        }
+        let reason = text_param(params, "reason", 500)?;
+        let detail = json!({ "reason": reason });
+        self.ask_user(who, "suggest", &agent, &project, &command, detail, params)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ask_user(
+        &self,
+        who: &Subject,
+        kind: &str,
+        agent: &str,
+        project: &str,
+        target: &str,
+        detail: Value,
+        params: &Value,
+    ) -> Result<Value, rpc::Error> {
+        let wait = params
+            .get("wait_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(10_000);
+        let input = json!({ "kind": kind, "target": target, "detail": detail });
+        let verdict = self.net.decide(
+            kind,
+            agent,
+            project,
+            &who.task,
+            target,
+            detail,
+            now(),
+            Duration::from_millis(wait),
+        );
+        let reply = decision(verdict);
+        let method = if kind == "suggest" {
+            "os.command.suggest"
+        } else {
+            "os.permission.request"
+        };
+        let outcome = reply["decision"].as_str().unwrap_or("").to_owned();
+        self.log(Record::new(who, method, &input).finish(&outcome, None));
+        Ok(reply)
     }
 
     /// `net.allow` / `net.deny`: the owner answers request `id`, for
@@ -409,26 +530,27 @@ impl Broker {
                 "scope must be once, task, project or always",
             )
         })?;
-        let (agent, project, host) = self
+        let (kind, agent, project, host) = self
             .net
             .answer(id, allowed, scope, now())
             .map_err(|e| rpc::Error::new(rpc::INVALID_PARAMS, e))?;
-        let input = json!({ "agent": agent, "project": project, "host": host,
+        let input = json!({ "kind": kind, "agent": agent, "project": project, "host": host,
                             "scope": format!("{scope:?}").to_lowercase() });
         self.log(Record::new(who, method, &input).finish("ok", None));
-        Ok(json!({ "agent": agent, "project": project, "host": host }))
+        Ok(json!({ "kind": kind, "agent": agent, "project": project, "host": host }))
     }
 
     /// `net.set`: the owner allows or denies a host ahead of any request.
     fn net_set(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
         self.owner_only(who, "net.set")?;
-        let (agent, host, project) = Self::agent_host(params)?;
+        let (kind, agent, host, project) = self.agent_host(params)?;
         let allowed = params
             .get("allowed")
             .and_then(Value::as_bool)
             .unwrap_or(true);
         self.net
             .set(
+                &kind,
                 &agent,
                 project.as_deref().unwrap_or(""),
                 &host,
@@ -436,7 +558,8 @@ impl Broker {
                 now(),
             )
             .map_err(|e| rpc::Error::new(rpc::INTERNAL, e))?;
-        let input = json!({ "agent": agent, "project": project, "host": host, "allowed": allowed });
+        let input = json!({ "kind": kind, "agent": agent, "project": project, "host": host,
+                            "allowed": allowed });
         self.log(Record::new(who, "net.set", &input).finish("ok", None));
         Ok(json!({ "agent": agent, "host": host }))
     }
@@ -444,31 +567,45 @@ impl Broker {
     /// `net.revoke`: the owner forgets remembered answers.
     fn net_revoke(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
         self.owner_only(who, "net.revoke")?;
-        let (agent, host, project) = Self::agent_host(params)?;
+        let (kind, agent, host, project) = self.agent_host(params)?;
         let gone = self
             .net
-            .revoke(&agent, &host, project.as_deref())
+            .revoke(&kind, &agent, &host, project.as_deref())
             .map_err(|e| rpc::Error::new(rpc::INTERNAL, e))?;
-        let input = json!({ "agent": agent, "project": project, "host": host });
+        let input = json!({ "kind": kind, "agent": agent, "project": project, "host": host });
         self.log(Record::new(who, "net.revoke", &input).finish("ok", None));
         Ok(json!({ "revoked": gone }))
     }
 
-    fn agent_host(params: &Value) -> Result<(String, String, Option<String>), rpc::Error> {
+    /// (kind, agent, host, project): `host` is a capability for kind `call`.
+    #[allow(clippy::type_complexity)]
+    fn agent_host(
+        &self,
+        params: &Value,
+    ) -> Result<(String, String, String, Option<String>), rpc::Error> {
+        let kind = params.get("kind").and_then(Value::as_str).unwrap_or("net");
         let agent = params.get("agent").and_then(Value::as_str).unwrap_or("");
         let host = params
             .get("host")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_lowercase();
-        if !identity::valid_agent_name(agent) || !net::valid_host(&host) {
-            return Err(rpc::Error::new(rpc::INVALID_PARAMS, "bad agent or host"));
+        let host_ok = match kind {
+            "net" => net::valid_host(&host),
+            "call" => self.registry.capabilities.contains_key(&host),
+            _ => false,
+        };
+        if !identity::valid_agent_name(agent) || !host_ok {
+            return Err(rpc::Error::new(
+                rpc::INVALID_PARAMS,
+                "bad kind, agent or host",
+            ));
         }
         let project = params
             .get("project")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        Ok((agent.to_owned(), host, project))
+        Ok((kind.to_owned(), agent.to_owned(), host, project))
     }
 
     fn owner_only(&self, who: &Subject, method: &str) -> Result<(), rpc::Error> {
@@ -578,6 +715,9 @@ impl Broker {
         if let Decision::Deny(reason) = self.policy.decide(who, capability, input, now) {
             return Err(rpc::Error::new(rpc::NOT_PERMITTED, reason));
         }
+        if m.confirmation == "always" {
+            self.confirm(who, capability, input)?;
+        }
 
         // Gather exactly the handles the manifest declares, and nothing else.
         record.outcome = "invalid";
@@ -655,6 +795,42 @@ impl Broker {
             "output_trust": m.output_trust,
         });
         Ok(json!({ "output": output, "provenance": provenance }))
+    }
+
+    /// A consequential call from an agent waits for the user's answer, as a
+    /// `call` request they see in `wx requests`. Users calling themselves
+    /// have already decided.
+    fn confirm(&self, who: &Subject, capability: &str, input: &Value) -> Result<(), rpc::Error> {
+        if !who.is_agent() {
+            return Ok(());
+        }
+        let (agent, project) = self
+            .agent_task(who)
+            .ok_or_else(|| not_permitted(capability))?;
+        let verdict = self.net.decide(
+            "call",
+            &agent,
+            &project,
+            &who.task,
+            capability,
+            json!({ "input": input }),
+            now(),
+            CONFIRM_WAIT,
+        );
+        match verdict {
+            Verdict::Allow => Ok(()),
+            Verdict::Deny => Err(rpc::Error::new(
+                rpc::NOT_PERMITTED,
+                format!("the user said no to {capability}"),
+            )),
+            Verdict::Pending(id) => Err(rpc::Error::with_data(
+                rpc::NOT_PERMITTED,
+                format!(
+                    "{capability} needs the user's approval; they can run `wx allow {id}`, then call again"
+                ),
+                json!({ "request": id }),
+            )),
+        }
     }
 
     fn home(&self, uid: u32) -> Result<PathBuf, String> {

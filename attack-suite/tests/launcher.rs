@@ -851,9 +851,21 @@ fn trust_can_be_given_and_taken_back_ahead_of_time() {
 
 /// One dev container base for every test, on the build folder's disk (a
 /// reflink on btrfs), not in each test's temporary home.
+/// Next to the build, where a reflink copy is cheap, unless the build is on
+/// an overlay filesystem (CI's container), which can't be an overlay's lower
+/// layer in a user namespace: then /tmp.
 fn test_bases() -> PathBuf {
     let exe = PathBuf::from(WX);
-    exe.ancestors().nth(2).unwrap().join("wx-test-bases")
+    let target = exe.ancestors().nth(2).unwrap();
+    let on_overlay = Command::new("stat")
+        .args(["-f", "-c", "%T"])
+        .arg(target)
+        .output()
+        .is_ok_and(|o| o.stdout.starts_with(b"overlay"));
+    match on_overlay {
+        true => std::env::temp_dir().join("wx-test-bases"),
+        false => target.join("wx-test-bases"),
+    }
 }
 
 #[test]

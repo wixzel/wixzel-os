@@ -40,8 +40,10 @@ All of it is Rust without `unsafe`, using `rustix` for the system calls. The onl
 |---|---|---|
 | `capd.hello` | — | broker version, caller's subject and task |
 | `net.decide` | `task`, `host`, `wait_ms`? | `allow`, `deny`, or `pending` with a request number. The launcher's egress filter asks; only the task's owner, never an agent |
-| `net.requests`, `net.allow`, `net.deny` | `id`, `scope`? (`once`, `task`, `project` (default), `always`) | the user answers waiting hosts. Owner only; answers are audited |
-| `net.set`, `net.permissions`, `net.revoke` | `agent`, `host`, `project`?, `allowed`? | answers ahead of time, the list, and forgetting one. Owner only; changes are audited. Answers unused for 30 days expire |
+| `net.requests`, `net.allow`, `net.deny` | `id`, `scope`? (`once`, `task`, `project` (default), `always`) | the user answers waiting requests of every kind (hosts, consequential calls, asks, suggestions). Owner only; answers are audited |
+| `net.set`, `net.permissions`, `net.revoke` | `kind`? (`net` (default) or `call`), `agent`, `host` (a capability for `call`), `project`?, `allowed`? | answers ahead of time, the list, and forgetting one. Owner only; changes are audited. Answers unused for 30 days expire |
+| `os.permission.request` | `kind` (`net` or `call`), `target`, `reason`, `wait_ms`? | an agent asks the user ahead of time; `allow`, `deny` or `pending` with a number. Agents only ([m2-os-mcp.md](m2-os-mcp.md)) |
+| `os.command.suggest` | `command`, `reason`, `wait_ms`? | an agent suggests a command the user runs; nothing runs, never remembered. Agents only |
 | `agent.start` | `agent` (1–32 of `a-z`, `0-9`, `-`, starting with a letter), `project`? | task ID and its socket path. Main socket only; agents get `NOT_PERMITTED` |
 | `capabilities.list` | — | only the capabilities the caller holds a grant for |
 | `capabilities.call` | `capability`, `input` (+ handles) | `output` and `provenance` |

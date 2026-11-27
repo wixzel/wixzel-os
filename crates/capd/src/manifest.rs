@@ -270,8 +270,8 @@ pub fn check(m: &Manifest) -> Result<(), String> {
             class_name(m.effect_class)
         ));
     }
-    if m.confirmation != "never" {
-        return Err("v0 supports only `confirmation: never`".into());
+    if !matches!(m.confirmation.as_str(), "never" | "always") {
+        return Err("confirmation must be `never` or `always`".into());
     }
     if !(1..=30_000).contains(&m.limits.timeout_ms) {
         return Err("limits.timeout_ms must be 1–30000".into());
