@@ -1,0 +1,239 @@
+// Icon set directions, for review (2026-11-28). One board per direction:
+// apps, status, files, and the same icons on the desktop and in the dock.
+//   0 · Duotone on quiet tiles (today)  1 · Line  2 · Solid ink  3 · Soft colour
+//   slint-viewer --load-data p.json ui/previews/icon-sets.slint   (p.json: {"dark":false,"dir":0})
+// Shapes are Phosphor (MIT) in three weights, copied to icon-sets/.
+import { Theme, Type, Label } from "../components/wx.slint";
+import { Wallpapers } from "../wallpapers/photos.slint";
+
+struct Glyph { line: image, fill: image, duo: image }
+// hue: 0 ink, 1 amber, 2 blue, 3 neutral, 4 yellow, 5 rose, 6 green, 7 violet
+struct Item { name: string, g: Glyph, hue: int }
+
+global Set {
+    out property <[Item]> apps: [
+        { name: "Terminal", hue: 0, g: { line: @image-url("icon-sets/regular/terminal-window.svg"), fill: @image-url("icon-sets/fill/terminal-window.svg"), duo: @image-url("icon-sets/duotone/terminal-window.svg") } },
+        { name: "Files", hue: 1, g: { line: @image-url("icon-sets/regular/folder.svg"), fill: @image-url("icon-sets/fill/folder.svg"), duo: @image-url("icon-sets/duotone/folder.svg") } },
+        { name: "Web", hue: 2, g: { line: @image-url("icon-sets/regular/globe.svg"), fill: @image-url("icon-sets/fill/globe.svg"), duo: @image-url("icon-sets/duotone/globe.svg") } },
+        { name: "Settings", hue: 3, g: { line: @image-url("icon-sets/regular/gear.svg"), fill: @image-url("icon-sets/fill/gear.svg"), duo: @image-url("icon-sets/duotone/gear.svg") } },
+        { name: "Notes", hue: 4, g: { line: @image-url("icon-sets/regular/note.svg"), fill: @image-url("icon-sets/fill/note.svg"), duo: @image-url("icon-sets/duotone/note.svg") } },
+        { name: "Photos", hue: 5, g: { line: @image-url("icon-sets/regular/image.svg"), fill: @image-url("icon-sets/fill/image.svg"), duo: @image-url("icon-sets/duotone/image.svg") } },
+        { name: "Calculator", hue: 6, g: { line: @image-url("icon-sets/regular/calculator.svg"), fill: @image-url("icon-sets/fill/calculator.svg"), duo: @image-url("icon-sets/duotone/calculator.svg") } },
+        { name: "Music", hue: 7, g: { line: @image-url("icon-sets/regular/music-notes.svg"), fill: @image-url("icon-sets/fill/music-notes.svg"), duo: @image-url("icon-sets/duotone/music-notes.svg") } },
+    ];
+    out property <[Item]> status: [
+        { name: "Wi-Fi", g: { line: @image-url("icon-sets/regular/wifi-high.svg"), fill: @image-url("icon-sets/fill/wifi-high.svg"), duo: @image-url("icon-sets/duotone/wifi-high.svg") } },
+        { name: "Bluetooth", g: { line: @image-url("icon-sets/regular/bluetooth.svg"), fill: @image-url("icon-sets/fill/bluetooth.svg"), duo: @image-url("icon-sets/duotone/bluetooth.svg") } },
+        { name: "Sound", g: { line: @image-url("icon-sets/regular/speaker-high.svg"), fill: @image-url("icon-sets/fill/speaker-high.svg"), duo: @image-url("icon-sets/duotone/speaker-high.svg") } },
+        { name: "Microphone", g: { line: @image-url("icon-sets/regular/microphone.svg"), fill: @image-url("icon-sets/fill/microphone.svg"), duo: @image-url("icon-sets/duotone/microphone.svg") } },
+        { name: "Battery", g: { line: @image-url("icon-sets/regular/battery-medium.svg"), fill: @image-url("icon-sets/fill/battery-medium.svg"), duo: @image-url("icon-sets/duotone/battery-medium.svg") } },
+        { name: "Alerts", g: { line: @image-url("icon-sets/regular/bell.svg"), fill: @image-url("icon-sets/fill/bell.svg"), duo: @image-url("icon-sets/duotone/bell.svg") } },
+    ];
+    out property <[Item]> files: [
+        { name: "invoices", hue: 1, g: { line: @image-url("icon-sets/regular/folder-simple.svg"), fill: @image-url("icon-sets/fill/folder-simple.svg"), duo: @image-url("icon-sets/duotone/folder-simple.svg") } },
+        { name: "march.pdf", hue: 5, g: { line: @image-url("icon-sets/regular/file-pdf.svg"), fill: @image-url("icon-sets/fill/file-pdf.svg"), duo: @image-url("icon-sets/duotone/file-pdf.svg") } },
+        { name: "beach.jpg", hue: 2, g: { line: @image-url("icon-sets/regular/file-image.svg"), fill: @image-url("icon-sets/fill/file-image.svg"), duo: @image-url("icon-sets/duotone/file-image.svg") } },
+        { name: "notes.txt", hue: 3, g: { line: @image-url("icon-sets/regular/file-text.svg"), fill: @image-url("icon-sets/fill/file-text.svg"), duo: @image-url("icon-sets/duotone/file-text.svg") } },
+        { name: "photos.zip", hue: 7, g: { line: @image-url("icon-sets/regular/file-zip.svg"), fill: @image-url("icon-sets/fill/file-zip.svg"), duo: @image-url("icon-sets/duotone/file-zip.svg") } },
+        { name: "voice.m4a", hue: 6, g: { line: @image-url("icon-sets/regular/file-audio.svg"), fill: @image-url("icon-sets/fill/file-audio.svg"), duo: @image-url("icon-sets/duotone/file-audio.svg") } },
+    ];
+    // Soft colour: tile and glyph per hue, flat, no gradients.
+    out property <[color]> tile-light: [#191815, #FBEFD5, #E3ECFD, #E7E6E3, #FAF1C8, #FCE4E4, #E2F3E7, #EEE7FB];
+    out property <[color]> ink-light:  [#FCFCFB, #8A5300, #1D4ED8, #3F3D39, #7A5D00, #B42318, #166534, #5B21B6];
+    out property <[color]> tile-dark:  [#F4F3F2, #2E2408, #15233F, #2A2925, #2C2709, #351614, #102A1B, #241A3B];
+    out property <[color]> ink-dark:   [#0F0E0C, #F5C451, #93B4FB, #D6D5D1, #EBCB5A, #F97066, #4ADE80, #C4B5FD];
+}
+
+global Dir {
+    in-out property <int> n: 0;
+    out property <[string]> titles: ["A · Duotone on quiet tiles", "B · Line", "C · Solid ink", "D · Soft colour"];
+    out property <[string]> about: [
+        "Today's set. Two-tone Phosphor shapes in ink; apps sit on a muted tile, Terminal in ink.",
+        "One thin line, nothing filled. Apps on paper tiles with a hairline. The lightest and calmest.",
+        "Filled shapes. Every app is a solid ink tile with the shape cut out. Bold and graphic, one colour.",
+        "Each app and file type gets its own soft hue: a pale tile with the shape in the deep tone. Status stays ink.",
+    ];
+}
+
+component Glyph inherits Image {
+    in property <Glyph> g;
+    in property <length> size: 24px;
+    in property <color> tint: Theme.fg;
+    width: size;
+    height: size;
+    image-fit: contain;
+    colorize: tint;
+    source: Dir.n == 1 ? g.line : Dir.n == 2 ? g.fill : g.duo;
+}
+
+component AppTile inherits Rectangle {
+    in property <Item> item;
+    in property <length> size: 64px;
+    width: size;
+    height: size;
+    border-radius: size * 0.28;
+    background: Dir.n == 0 ? (item.hue == 0 ? Theme.bg-inverse : Theme.bg-muted)
+        : Dir.n == 1 ? Theme.surface
+        : Dir.n == 2 ? Theme.bg-inverse
+        : (Theme.dark ? Set.tile-dark[item.hue] : Set.tile-light[item.hue]);
+    border-width: Dir.n == 1 || (Dir.n == 0 && item.hue != 0) ? 1px : 0;
+    border-color: Theme.border;
+    Glyph {
+        g: item.g;
+        size: root.size * 0.56;
+        tint: Dir.n == 0 ? (item.hue == 0 ? Theme.fg-inverse : Theme.fg)
+            : Dir.n == 1 ? Theme.fg
+            : Dir.n == 2 ? Theme.fg-inverse
+            : (Theme.dark ? Set.ink-dark[item.hue] : Set.ink-light[item.hue]);
+    }
+}
+
+component FileGlyph inherits Glyph {
+    in property <int> hue;
+    tint: Dir.n == 3 ? (Theme.dark ? Set.ink-dark[hue] : Set.ink-light[hue]) : Theme.fg;
+}
+
+component Heading inherits Label {
+    spec: Type.overline;
+    color: Theme.fg-subtle;
+    height: 16px;
+}
+
+// A name plate under an icon on the photo, as on the desktop.
+component Plate inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    width: t.preferred-width + 14px;
+    border-radius: 7px;
+    background: Theme.dark ? #0F0E0CB3 : #FCFCFBD9;
+    t := Label { text: root.text; spec: Type.caption; font-weight: 600; }
+}
+
+export component IconSets inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in-out property <int> dir <=> Dir.n;
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    background: Theme.bg;
+
+    // Left: the set itself.
+    Label { x: 64px; y: 56px; text: Dir.titles[Dir.n]; spec: Type.heading-xl; height: 38px; }
+    Label { x: 64px; y: 100px; width: 680px; text: Dir.about[Dir.n]; spec: Type.body-md; color: Theme.fg-muted; wrap: word-wrap; height: 48px; vertical-alignment: top; }
+
+    Heading { x: 64px; y: 176px; text: "APPS"; }
+    for a[i] in Set.apps: Rectangle {
+        x: 64px + i * 88px;
+        y: 204px;
+        width: 64px;
+        height: 92px;
+        AppTile { y: 0; item: a; }
+        Label { y: 72px; text: a.name; spec: Type.caption; color: Theme.fg-muted; height: 18px; }
+    }
+
+    Heading { x: 64px; y: 340px; text: "STATUS"; }
+    // As in the dock's status area, and larger.
+    Rectangle {
+        x: 64px;
+        y: 368px;
+        width: 236px;
+        height: 44px;
+        border-radius: 22px;
+        background: Theme.card;
+        HorizontalLayout {
+            padding-left: 18px;
+            spacing: 16px;
+            alignment: start;
+            for s in Set.status: Glyph { y: 12px; g: s.g; size: 20px; }
+        }
+    }
+    for s[i] in Set.status: Rectangle {
+        x: 332px + i * 72px;
+        y: 368px;
+        width: 64px;
+        height: 72px;
+        Glyph { y: 4px; g: s.g; size: 32px; }
+        Label { y: 46px; text: s.name; spec: Type.caption; color: Theme.fg-subtle; height: 18px; }
+    }
+
+    Heading { x: 64px; y: 484px; text: "FILES AND FOLDERS"; }
+    for f[i] in Set.files: Rectangle {
+        x: 64px + i * 112px;
+        y: 512px;
+        width: 88px;
+        height: 96px;
+        FileGlyph { y: 4px; g: f.g; hue: f.hue; size: 56px; }
+        Label { y: 70px; text: f.name; spec: Type.caption; color: Theme.fg-muted; height: 18px; }
+    }
+
+    Heading { x: 64px; y: 652px; text: "SMALL, AS IN MENUS AND LISTS"; }
+    Rectangle {
+        x: 64px;
+        y: 680px;
+        width: 680px;
+        height: 152px;
+        border-radius: 26px;
+        background: Theme.card;
+        VerticalLayout {
+            padding: 16px;
+            padding-left: 24px;
+            spacing: 4px;
+            for r in [{ i: Set.apps[1], t: "Open in Files" }, { i: Set.files[3], t: "New text file" }, { i: Set.apps[3], t: "Display settings" }]: HorizontalLayout {
+                spacing: 14px;
+                height: 36px;
+                Rectangle { width: 20px; FileGlyph { g: r.i.g; hue: r.i.hue; size: 20px; } }
+                Label { text: r.t; spec: Type.body-sm; }
+            }
+        }
+    }
+
+    // Right: on the desktop and in the dock, over a photo.
+    Rectangle {
+        x: 820px;
+        y: 56px;
+        width: 716px;
+        height: 776px;
+        border-radius: 26px;
+        clip: true;
+        Image { width: parent.width; height: parent.height; source: Wallpapers.photos[0].full; image-fit: cover; }
+        for d[i] in [Set.apps[0], Set.apps[1], Set.apps[2], Set.apps[3]]: Rectangle {
+            x: 28px;
+            y: 28px + i * 112px;
+            width: 96px;
+            height: 100px;
+            AppTile { y: 4px; item: d; size: 60px; }
+            Plate { y: 72px; text: d.name; }
+        }
+        for f[i] in [Set.files[0], Set.files[1], Set.files[3], Set.files[2]]: Rectangle {
+            x: 136px;
+            y: 28px + i * 112px;
+            width: 96px;
+            height: 100px;
+            // Files sit on a quiet plate so they read on any photo.
+            Rectangle {
+                y: 4px;
+                width: 60px;
+                height: 60px;
+                border-radius: 17px;
+                background: Theme.dark ? #0F0E0C99 : #FCFCFBCC;
+                FileGlyph { g: f.g; hue: f.hue; size: 36px; }
+            }
+            Plate { y: 72px; text: f.name; }
+        }
+        // The dock.
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - 84px;
+            width: dock.preferred-width;
+            height: 60px;
+            border-radius: 22px;
+            background: Theme.surface-overlay;
+            border-width: 1px;
+            border-color: Theme.rim;
+            dock := HorizontalLayout {
+                padding: 8px;
+                spacing: 8px;
+                for a in Set.apps: AppTile { item: a; size: 44px; }
+            }
+        }
+    }
+}
