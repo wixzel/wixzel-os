@@ -1,0 +1,271 @@
+// The ask bar (Super+Space): one field to type what you want. Typing
+// filters apps; Enter on anything else runs it as a request (`wx do`),
+// and the answer, the steps being run and the result show inline.
+import { Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Spinner, Button, ButtonKind, Badge, Tone, ListRow, Divider, SectionHeader } from "../components/wx.slint";
+
+export enum AskPhase { suggest, running, done, failed }
+
+export struct Suggestion {
+    icon: image,
+    title: string,
+    subtitle: string,
+    kind: string,       // "app", "ask", "file", "setting"
+}
+
+export struct AskStep {
+    text: string,
+    status: int,        // 0 waiting, 1 running, 2 done, 3 failed
+}
+
+component StepRow inherits HorizontalLayout {
+    in property <AskStep> step;
+    spacing: 10px;
+    height: 26px;
+    Rectangle {
+        width: 18px;
+        if step.status == 1: Spinner { size: 14px; }
+        if step.status == 2: Icon { source: Icons.check-circle; size: 17px; tint: Theme.success-ink; }
+        if step.status == 3: Icon { source: Icons.warning; size: 17px; tint: Theme.danger-ink; }
+        if step.status == 0: Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.border-strong; }
+    }
+    Label {
+        text: step.text;
+        spec: Type.body-sm;
+        color: step.status == 0 ? Theme.fg-subtle : Theme.fg;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+}
+
+export component AskBar inherits Rectangle {
+    in-out property <string> query;
+    in property <AskPhase> phase: suggest;
+    in property <[Suggestion]> suggestions;
+    in property <string> answer;
+    in property <[AskStep]> steps;
+    in property <string> result-title;
+    in property <string> result-detail;
+    in property <bool> can-undo;
+    in property <bool> open: true;
+    in-out property <int> selected: 0;
+    callback submit(string);
+    callback pick(int);
+    callback edited(string);
+    callback dismiss();
+    callback undo();
+    public function focus-field() { input.focus(); }
+
+    width: 680px;
+    height: col.preferred-height;
+    border-radius: Radius.xl;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.dark ? Theme.border : transparent;
+    drop-shadow-blur: 44px;
+    drop-shadow-offset-y: 20px;
+    drop-shadow-color: Theme.shadow;
+    clip: true;
+    // Arrives like a Wixzel overlay: settles in from 98% as it fades up.
+    opacity: open ? 1 : 0;
+    transform-scale: open ? 1 : 0.98;
+    animate opacity { duration: Motion.enter; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    animate transform-scale { duration: Motion.enter; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.dismiss(); return accept; }
+            if (e.text == Key.DownArrow) { root.selected = min(root.selected + 1, suggestions.length - 1); return accept; }
+            if (e.text == Key.UpArrow) { root.selected = max(root.selected - 1, 0); return accept; }
+            reject
+        }
+
+        col := VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+
+            // The field
+            Rectangle {
+                height: 56px;
+                border-radius: max(Radius.sm, Radius.xl - 10px);
+                background: Theme.bg-muted;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Rectangle {
+                        width: 22px;
+                        if phase == AskPhase.running: Spinner { size: 20px; }
+                        if phase != AskPhase.running: Icon { source: Icons.magnifying-glass; size: 22px; tint: input.has-focus ? Theme.accent-ink : Theme.fg-subtle; }
+                    }
+                    Rectangle {
+                        if query == "": Label {
+                            x: 0;
+                            width: parent.width;
+                            text: "Ask anything, open an app, or say what to do";
+                            spec: Type.body-lg;
+                            color: Theme.fg-subtle;
+                        }
+                        input := TextInput {
+                            x: 0;
+                            width: parent.width;
+                            text <=> root.query;
+                            font-family: Type.sans;
+                            font-size: Type.body-lg.size;
+                            color: Theme.fg;
+                            vertical-alignment: center;
+                            selection-background-color: Theme.accent-subtle;
+                            accepted => {
+                                if (root.phase == AskPhase.suggest && root.suggestions.length > 0 && root.selected < root.suggestions.length && root.suggestions[root.selected].kind != "ask") {
+                                    root.pick(root.selected);
+                                } else {
+                                    root.submit(self.text);
+                                }
+                            }
+                            edited => { root.selected = 0; root.edited(self.text); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 24px;
+                            width: esc.preferred-width + 14px;
+                            border-radius: 7px;
+                            border-width: 1px;
+                            border-color: Theme.border-strong;
+                            esc := Label { text: "esc"; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; }
+                        }
+                    }
+                }
+            }
+
+            // Suggestions: apps and "ask"
+            if phase == AskPhase.suggest && suggestions.length > 0: VerticalLayout {
+                padding-top: 4px;
+                spacing: 2px;
+                for s[i] in suggestions: ListRow {
+                    icon: s.icon;
+                    title: s.title;
+                    subtitle: s.subtitle;
+                    selected: i == root.selected;
+                    clicked => { root.selected = i; root.pick(i); }
+                    if i == root.selected: Label { text: s.kind == "ask" ? "Ask  ↵" : "Open  ↵"; spec: Type.caption; font-weight: 600; color: Theme.fg-muted; }
+                }
+            }
+
+            // Answer, steps and result
+            if phase != AskPhase.suggest: VerticalLayout {
+                padding: 10px;
+                padding-top: 8px;
+                spacing: 12px;
+                if answer != "": Label {
+                    text: answer;
+                    spec: Type.body-md;
+                    wrap: word-wrap;
+                    vertical-alignment: top;
+                }
+                if steps.length > 0: VerticalLayout {
+                    spacing: 2px;
+                    for st in steps: StepRow { step: st; }
+                }
+                if phase == AskPhase.done || phase == AskPhase.failed: Rectangle {
+                    border-radius: max(Radius.sm, Radius.xl - 10px);
+                    background: phase == AskPhase.failed ? Theme.danger-subtle : Theme.card;
+                    height: rc.preferred-height;
+                    rc := HorizontalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+                        Rectangle {
+                            width: 34px;
+                            Rectangle {
+                                width: 34px;
+                                height: 34px;
+                                border-radius: Radius.sm;
+                                background: phase == AskPhase.failed ? Theme.danger : Theme.success-subtle;
+                                Icon {
+                                    source: phase == AskPhase.failed ? Icons.warning : Icons.check;
+                                    tint: phase == AskPhase.failed ? Theme.danger-fg : Theme.success-ink;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Label { text: result-title; spec: Type.body-sm; font-weight: 700; }
+                            if result-detail != "": Label { text: result-detail; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; }
+                        }
+                        if can-undo: VerticalLayout {
+                            alignment: center;
+                            Button { text: "Undo"; kind: ButtonKind.secondary; size: Control.sm; icon: Icons.arrow-clockwise; clicked => { root.undo(); } }
+                        }
+                    }
+                }
+            }
+
+            // Footer hint
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-bottom: 2px;
+                height: 26px;
+                spacing: 14px;
+                Label {
+                    text: phase == AskPhase.running ? "Working on it. Esc hides this; it keeps going."
+                        : phase == AskPhase.suggest ? "↑↓ to choose · ↵ to open or ask · esc to close"
+                        : "Ask something else, or esc to close";
+                    spec: Type.caption;
+                    color: Theme.fg-subtle;
+                    horizontal-stretch: 1;
+                }
+                Badge { text: "On this device"; tone: Tone.neutral; }
+            }
+        }
+    }
+}
+
+// Previews of the three states, with fake data.
+export component AskBarPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> show: 0;
+    preferred-width: 760px;
+    preferred-height: 520px;
+    background: Theme.bg-subtle;
+    VerticalLayout {
+        padding: 40px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: center;
+            if show == 0: AskBar {
+                query: "ter";
+                suggestions: [
+                    { icon: Icons.terminal-window, title: "Terminal", subtitle: "App", kind: "app" },
+                    { icon: Icons.gear, title: "Settings › Terminal font", subtitle: "Setting", kind: "setting" },
+                    { icon: Icons.folder, title: "terraform-notes.md", subtitle: "~/Documents", kind: "file" },
+                    { icon: Icons.chat-circle, title: "Ask Wixzel: \"ter\"", subtitle: "Answer or do it with AI", kind: "ask" },
+                ];
+            }
+            if show == 1: AskBar {
+                query: "make a folder called invoices and move my PDFs from Downloads into it";
+                phase: AskPhase.running;
+                answer: "I'll create ~/Documents/invoices and move the 6 PDFs from Downloads.";
+                steps: [
+                    { text: "Create ~/Documents/invoices", status: 2 },
+                    { text: "Move 6 PDFs from ~/Downloads", status: 1 },
+                    { text: "Check nothing was left behind", status: 0 },
+                ];
+            }
+            if show == 2: AskBar {
+                query: "make a folder called invoices and move my PDFs from Downloads into it";
+                phase: AskPhase.done;
+                answer: "Done. Your invoices are together now.";
+                steps: [
+                    { text: "Create ~/Documents/invoices", status: 2 },
+                    { text: "Move 6 PDFs from ~/Downloads", status: 2 },
+                    { text: "Check nothing was left behind", status: 2 },
+                ];
+                result-title: "6 files moved to invoices";
+                result-detail: "~/Documents/invoices · snapshot kept, so this can be undone";
+                can-undo: true;
+            }
+        }
+    }
+}

@@ -97,11 +97,12 @@ fn slint(t: &Value) -> Result<String, String> {
     }
     writeln!(s, "}}\n").unwrap();
 
-    for (name, path) in [("Radius", "radius"), ("Control", "control")] {
+    // Radius is in-out so previews can try other corner sizes live.
+    for (name, path, access) in [("Radius", "radius", "in-out"), ("Control", "control", "out")] {
         writeln!(s, "export global {name} {{").unwrap();
         for (k, v) in entries(obj(t, path)?) {
             let x = v.as_f64().ok_or_else(|| format!("tokens: {path}.{k}"))?;
-            writeln!(s, "    out property <length> {k}: {}px;", fmt_num(x)).unwrap();
+            writeln!(s, "    {access} property <length> {k}: {}px;", fmt_num(x)).unwrap();
         }
         writeln!(s, "}}\n").unwrap();
     }
@@ -155,7 +156,7 @@ fn slint(t: &Value) -> Result<String, String> {
     writeln!(s, "export global Desktop {{").unwrap();
     for (k, v) in entries(obj(t, "desktop")?) {
         let x = v.as_f64().ok_or_else(|| format!("tokens: desktop.{k}"))?;
-        writeln!(s, "    out property <length> {k}: {}px;", fmt_num(x)).unwrap();
+        writeln!(s, "    in-out property <length> {k}: {}px;", fmt_num(x)).unwrap();
     }
     writeln!(s, "}}").unwrap();
     Ok(s)

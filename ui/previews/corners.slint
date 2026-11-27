@@ -1,0 +1,89 @@
+// Corner directions: the same desktop slice at different corner sizes.
+// slint-viewer -p ui --load-data <direction>.json ui/previews/corners.slint
+import {
+    Theme, Type, Radius, Desktop, Icons, Label, Icon, Button, ButtonKind, IconButton,
+    TextField, SearchField, Switch, ListRow, Card, Badge, Tone, SectionHeader,
+} from "../components/wx.slint";
+import { AskBar, AskPhase } from "../shell/ask-bar.slint";
+import { TopBar } from "../shell/top-bar.slint";
+
+export component Corners inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in-out property <length> r-xs <=> Radius.xs;
+    in-out property <length> r-sm <=> Radius.sm;
+    in-out property <length> r-md <=> Radius.md;
+    in-out property <length> r-lg <=> Radius.lg;
+    in-out property <length> r-xl <=> Radius.xl;
+    in-out property <length> r-window <=> Desktop.window-radius;
+    in property <string> name: "Now";
+    in property <string> note: "";
+    preferred-width: 1400px;
+    preferred-height: 760px;
+    background: Theme.bg-subtle;
+
+    TopBar { x: 0; y: 0; width: root.width; }
+
+    // A window frame as Hyprland would draw it.
+    Rectangle {
+        x: 12px;
+        y: 48px;
+        width: 560px;
+        height: root.height - 60px;
+        border-radius: Desktop.window-radius;
+        border-width: 2px;
+        border-color: Theme.border-strong;
+        background: Theme.bg;
+        clip: true;
+        VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            alignment: start;
+            HorizontalLayout {
+                Label { text: name; spec: Type.display-md; horizontal-stretch: 1; }
+            }
+            Label { text: note; spec: Type.body-md; color: Theme.fg-muted; wrap: word-wrap; }
+            Label {
+                text: "controls " + (Radius.md / 1px) + " · cards " + (Radius.lg / 1px) + " · overlays " + (Radius.xl / 1px) + " · windows " + (Desktop.window-radius / 1px) + " px";
+                spec: Type.caption;
+                color: Theme.fg-subtle;
+            }
+            Card {
+                SectionHeader { title: "ACCOUNT"; }
+                TextField { placeholder: "Your name"; text: "Aqeel"; }
+                TextField { placeholder: "Password"; password: true; icon: Icons.lock-key; text: "secret"; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    Button { text: "Continue"; end-icon: Icons.arrow-right; }
+                    Button { text: "Back"; kind: ButtonKind.secondary; }
+                    Button { text: "Skip"; kind: ButtonKind.ghost; }
+                }
+            }
+            Card {
+                ListRow {
+                    icon: Icons.robot; title: "Claude Code"; subtitle: "Signed in · ready";
+                    Badge { text: "Running"; tone: Tone.success; }
+                }
+                ListRow {
+                    icon: Icons.wifi-high; title: "Wi-Fi"; subtitle: "Home-5G";
+                    Rectangle { width: 40px; Switch { checked: true; } }
+                }
+            }
+        }
+    }
+
+    AskBar {
+        x: 620px;
+        y: 90px;
+        query: "make a folder called invoices and move my PDFs into it";
+        phase: AskPhase.done;
+        answer: "Done. Your invoices are together now.";
+        steps: [
+            { text: "Create ~/Documents/invoices", status: 2 },
+            { text: "Move 6 PDFs from ~/Downloads", status: 2 },
+        ];
+        result-title: "6 files moved to invoices";
+        result-detail: "Snapshot kept, so this can be undone";
+        can-undo: true;
+    }
+}

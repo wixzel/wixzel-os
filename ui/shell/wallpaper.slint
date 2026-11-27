@@ -1,0 +1,51 @@
+// The Wixzel default wallpaper, light and dark: tonal planes, the Wixzel
+// way of layering (tinted paper on tinted paper, no lines, no gloss).
+// Rendered once to PNG (dev/render-wallpapers.sh) and shown by swaybg, so
+// the desktop spends no GPU or memory drawing it.
+import { Theme, Type } from "../components/wx.slint";
+
+export component Wallpaper inherits Rectangle {
+    background: Theme.bg;
+    clip: true;
+    property <length> u: min(self.width, self.height);
+    // Three large squircle planes, each a step up the tonal ladder.
+    Rectangle {
+        x: root.width * 0.42;
+        y: -root.height * 0.32;
+        width: u * 1.25;
+        height: u * 1.25;
+        border-radius: u * 0.36;
+        background: Theme.bg-subtle;
+    }
+    Rectangle {
+        x: root.width * 0.56;
+        y: root.height * 0.18;
+        width: u * 0.95;
+        height: u * 0.95;
+        border-radius: u * 0.28;
+        background: Theme.card;
+    }
+    Rectangle {
+        x: root.width * 0.68;
+        y: root.height * 0.52;
+        width: u * 0.62;
+        height: u * 0.62;
+        border-radius: u * 0.19;
+        background: Theme.bg-muted.with-alpha(Theme.dark ? 0.7 : 0.55);
+    }
+    Rectangle {
+        x: -u * 0.35;
+        y: root.height * 0.62;
+        width: u * 0.8;
+        height: u * 0.8;
+        border-radius: u * 0.24;
+        background: Theme.bg-subtle;
+    }
+}
+
+export component WallpaperPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    Wallpaper { }
+}

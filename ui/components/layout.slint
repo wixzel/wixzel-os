@@ -61,7 +61,7 @@ export component Badge inherits Rectangle {
         : Theme.fg-muted;
     height: 22px;
     width: row.preferred-width;
-    border-radius: 11px;
+    border-radius: min(11px, Radius.sm);
     background: tone == Tone.success ? Theme.success-subtle
         : tone == Tone.warning ? Theme.warning-subtle
         : tone == Tone.danger ? Theme.danger-subtle

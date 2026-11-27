@@ -1,0 +1,96 @@
+// The basic voice overlay: a pill at the bottom of the screen that shows
+// you're being heard, the words so far, then "doing it".
+import { Theme, Type, Radius, Motion, Icons, Label, Icon, Spinner } from "../components/wx.slint";
+
+export enum VoicePhase { listening, thinking, doing, done }
+
+// Bars that move with the voice level (0..1); idle bars breathe slowly.
+component Waveform inherits HorizontalLayout {
+    in property <float> level: 0.5;
+    in property <color> tint: Theme.fg;
+    property <float> t: animation-tick() / 1ms;
+    spacing: 3px;
+    alignment: center;
+    for i in 7: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 3px;
+            height: 4px + 18px * max(0.08, level * (0.5 + 0.5 * sin((t / 140 + i * 1.3) * 1rad)) * (1 - abs(i - 3) / 5));
+            border-radius: 1.5px;
+            background: tint;
+        }
+    }
+}
+
+export component VoiceOverlay inherits Rectangle {
+    in property <VoicePhase> phase: listening;
+    in property <string> transcript;
+    in property <float> level: 0.6;
+    in property <string> status-text;
+    in property <bool> open: true;
+    callback stop();
+
+    width: min(640px, max(320px, row.preferred-width));
+    height: 60px;
+    border-radius: 30px;
+    background: Theme.bg-inverse;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: Theme.shadow;
+    opacity: open ? 1 : 0;
+    transform-scale: open ? 1 : 0.96;
+    animate opacity, transform-scale { duration: Motion.enter; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    animate width { duration: Motion.base; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 22px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: phase == VoicePhase.listening ? Theme.danger : Theme.fg-inverse.with-alpha(0.12);
+                animate background { duration: Motion.fast; }
+                if phase == VoicePhase.listening: Icon { source: Icons.microphone; size: 20px; tint: Theme.danger-fg; }
+                if phase == VoicePhase.thinking || phase == VoicePhase.doing: Spinner { size: 20px; tint: Theme.fg-inverse; }
+                if phase == VoicePhase.done: Icon { source: Icons.check; size: 20px; tint: Theme.fg-inverse; }
+                TouchArea { clicked => { root.stop(); } }
+            }
+        }
+        if phase == VoicePhase.listening: Waveform { level: root.level; tint: Theme.fg-inverse; horizontal-stretch: 0; }
+        Label {
+            text: transcript != "" ? transcript
+                : phase == VoicePhase.listening ? "Listening…"
+                : status-text;
+            spec: Type.body-md;
+            font-weight: 500;
+            color: Theme.fg-inverse;
+            overflow: elide;
+            max-width: 480px;
+            horizontal-stretch: 1;
+        }
+        if phase != VoicePhase.listening && status-text != "" && transcript != "": Label {
+            text: status-text;
+            spec: Type.caption;
+            color: Theme.fg-inverse.with-alpha(0.6);
+        }
+    }
+}
+
+export component VoiceOverlayPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 760px;
+    preferred-height: 300px;
+    background: Theme.bg-subtle;
+    VerticalLayout {
+        padding: 30px;
+        spacing: 24px;
+        alignment: center;
+        HorizontalLayout { alignment: center; VoiceOverlay { phase: VoicePhase.listening; transcript: ""; } }
+        HorizontalLayout { alignment: center; VoiceOverlay { phase: VoicePhase.listening; transcript: "open the terminal and show me disk usage"; level: 0.8; } }
+        HorizontalLayout { alignment: center; VoiceOverlay { phase: VoicePhase.doing; transcript: "open the terminal and show me disk usage"; status-text: "Doing it"; } }
+    }
+}

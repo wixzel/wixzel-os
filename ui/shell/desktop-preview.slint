@@ -1,0 +1,80 @@
+// The whole v0 desktop in one preview: wallpaper, top bar, a terminal in a
+// Wixzel window frame (Hyprland draws the real one), the ask bar and voice.
+//   slint-viewer --auto-reload ui/shell/desktop-preview.slint
+import { Theme, Type, Desktop, Radius, Icons, Label } from "../components/wx.slint";
+import { TopBar } from "top-bar.slint";
+import { AskBar, AskPhase } from "ask-bar.slint";
+import { VoiceOverlay, VoicePhase } from "voice-overlay.slint";
+import { Wallpaper } from "wallpaper.slint";
+
+component FakeTerminal inherits Rectangle {
+    // Mirrors design/generated/foot-*.ini and the Hyprland frame.
+    border-radius: Desktop.window-radius;
+    border-width: Desktop.window-border;
+    border-color: Theme.border-strong;
+    background: Theme.bg;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 5px;
+    drop-shadow-color: Theme.shadow;
+    clip: true;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 2px;
+        alignment: start;
+        for line in [
+            "aqeel@wixzel ~ $ wx ps",
+            "AGENT         TASK                    STATE",
+            "claude-code   tidy ~/Downloads        running",
+            "aqeel@wixzel ~ $ df -h /",
+            "Filesystem   Size  Used Avail Use% Mounted on",
+            "/dev/mmcblk0p2  58G  6.1G   51G  11% /",
+            "aqeel@wixzel ~ $ ▍",
+        ]: Text {
+            text: line;
+            font-family: "JetBrains Mono";
+            font-size: 13px;
+            color: Theme.fg;
+        }
+    }
+}
+
+export component DesktopPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <bool> ask-open: true;
+    in property <bool> voice-open: true;
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    Wallpaper { }
+    FakeTerminal {
+        x: Desktop.window-gap-outer;
+        y: Desktop.bar-height + Desktop.window-gap-outer - 4px;
+        width: root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
+        height: root.height - self.y - Desktop.window-gap-outer;
+    }
+    FakeTerminal {
+        x: root.width / 2 + Desktop.window-gap-inner / 2;
+        y: Desktop.bar-height + Desktop.window-gap-outer - 4px;
+        width: root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
+        height: root.height - self.y - Desktop.window-gap-outer;
+        border-color: Theme.border;
+    }
+    TopBar { x: 0; y: 0; width: root.width; }
+    if ask-open: Rectangle {
+        background: Theme.overlay.with-alpha(0.25);
+    }
+    if ask-open: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "what's using my disk?";
+        phase: AskPhase.done;
+        answer: "Your disk is 11% full: 6.1 GB of 58 GB. Most of it is the system (4.2 GB) and the local model (1.4 GB).";
+        result-title: "51 GB free";
+        result-detail: "Nothing needs cleaning up.";
+    }
+    if voice-open: VoiceOverlay {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 40px;
+        transcript: "open the terminal and show me disk usage";
+        phase: VoicePhase.listening;
+    }
+}
