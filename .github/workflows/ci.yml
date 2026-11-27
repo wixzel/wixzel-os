@@ -9,12 +9,14 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     # Privileged so bubblewrap can create namespaces: the end-to-end tests and
-    # the attack suite run real providers in real sandboxes. /tmp is a tmpfs
-    # because the container's own overlay filesystem can't hold the agents'
-    # home layers (an overlay can't be another overlay's upper layer).
+    # the attack suite run real providers in real sandboxes. The tests' temp
+    # folders are on the runner's own disk (/wxtmp, ext4), because the
+    # container's overlay filesystem can't hold the agents' home layers (an
+    # overlay can't be another overlay's upper layer), and on this kernel a
+    # tmpfs upper layer refused the dev container's directory copy-ups.
     container:
       image: fedora:44
-      options: --privileged --tmpfs /tmp:rw,exec,size=2g
+      options: --privileged --tmpfs /tmp:rw,exec,size=2g -v /mnt/wxtmp:/wxtmp
     steps:
       - uses: actions/checkout@v5
       - name: Install tools
@@ -31,5 +33,6 @@ jobs:
       - name: Test and attack suite
         run: cargo test --workspace --no-fail-fast
         env:
+          TMPDIR: /wxtmp
           WX_VOICE_REQUIRE_MODELS: "1"
           WX_REQUIRE_SSH: "1"

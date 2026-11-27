@@ -82,6 +82,8 @@ Objects are always closed: unknown properties are rejected.
 
 **Output trust.** A manifest may declare `"output_trust": "untrusted"` when its output carries content from outside the user, such as a file's text. `capd` adds it to the result's provenance, and `os-mcp` passes the provenance on in the tool result's `_meta`. Nothing acts on the label yet; the quarantined reader and sinks arrive in M3 (architecture §4.5).
 
+**MCP tools (M2).** A manifest with `"protocol": "mcp"` names one tool (`mcp_tool`) of a third-party MCP server and the server's `args`; `capd` runs the server per call and speaks MCP to it instead of passing JSON on stdin. Such a manifest must declare `output_trust: "untrusted"`, no resources, and the fixed output `{"text", "is_error"}` ([m2-os-mcp.md](m2-os-mcp.md)).
+
 ## Capabilities (v0)
 
 Locations are `desktop`, `documents` and `downloads`. Where a capability takes an optional `folder`, it's one folder name inside the location, opened without following symlinks, so a symlink on the Desktop can't lead anywhere else.

@@ -97,3 +97,20 @@ The consequential tool that proves the approval path. The SSH agent and git cred
 - **`wx-sys`'s unit tests:** a symlinked file or folder can't redirect a write to `sudoers`, and undo restores or removes.
 
 **Not yet:** a run with real `sudo` and real `dnf` (the nginx setup in §D's "done when"). It needs the network and root in the VM, so it waits for the online test switch.
+
+## The third-party MCP gateway
+
+Architecture §4.3: a third-party MCP server runs sandboxed as a provider, behind `os-mcp`, under the same policy.
+
+**One capability per tool.** A server is installed with one ordinary manifest per tool it offers, for example `mcp.everything.echo`, with `"protocol": "mcp"`, the tool's name on the server (`mcp_tool`) and the server's arguments (`args`). The manifest, not the server, says:
+- the tool's input schema, in `capd`'s subset, checked before the call;
+- its effect class, so `consequential` means it waits for the user;
+- that its output is `untrusted`, since it's outside content (required).
+
+A tool the server offers but no manifest names doesn't exist for agents, and a server's own annotations (`readOnlyHint` and the rest) are never read.
+
+**One server process per call (v0).** `capd` starts the server in the provider sandbox: no network, no home, `/usr` read-only, a private `/tmp`, memory and time limits. It speaks MCP over stdio (`initialize`, `notifications/initialized`, `tools/call`), takes the answer to its own request and stops the server. It reads at most 64 KiB of output. Anything else the server sends, such as notifications, other ids, requests to the client or junk, is ignored or ends the call. The output is `{"text", "is_error"}`: the text parts of the result joined, so the agent sees what the server said, labelled untrusted. Starting a process per call is slow for chatty servers, so long-lived servers come later. So do servers that need the network (declared hosts through an egress filter, as for agents) or a folder (a directory resource bound in).
+
+**Tests:** a hostile server in the attack suite tries to read the user's SSH key, `/etc/shadow` and the home, reach the network, and claim `readOnlyHint` while doing a consequential thing. It also answers with spoofed ids, floods output, and offers a tool no manifest names. Each attempt must fail or be bounded. A test with the official `server-everything` reference server runs where Node.js and the package are available (online tests).
+
+**Proven by `attack-suite/tests/gateway.rs`**, with a hostile server whose tools all claim `readOnlyHint`: it finds no SSH key, no file in the home, no `/etc/shadow` and no network (a port the test listens on gets no connection); a tool it claims is read-only but whose manifest says `consequential` waits for the user, and an agent without the grant is refused; a tool no manifest names doesn't exist, and the caller can't pick another tool through the input; a spoofed answer, a request to the client and junk before the real answer are ignored; a 1 MB flood and a hang end the call; and a manifest that marks the output trusted, takes resources, or changes the output schema is refused. Not yet: the `server-everything` test (online), long-lived servers, and servers with network or folders.

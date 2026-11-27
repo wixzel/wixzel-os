@@ -57,6 +57,25 @@ pub enum Trust {
     Untrusted,
 }
 
+/// How `capd` talks to the provider: its own one-request protocol, or MCP
+/// over stdio for a third-party server behind the gateway (m2-os-mcp.md).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    #[default]
+    Wx,
+    Mcp,
+}
+
+/// Every gateway tool's output: the text the server returned, untrusted.
+pub fn mcp_output_schema() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": { "text": { "type": "string" }, "is_error": { "type": "boolean" } },
+        "required": ["text", "is_error"]
+    })
+}
+
 /// Who carries out a call: a provider `capd` runs, or the user, who applies
 /// an approved system change with `sudo` (m2-os-mcp.md, option A).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -131,6 +150,14 @@ pub struct Manifest {
     pub output_trust: Trust,
     #[serde(default)]
     pub applied_by: AppliedBy,
+    #[serde(default)]
+    pub protocol: Protocol,
+    /// For `mcp`: the tool's name on the server.
+    #[serde(default)]
+    pub mcp_tool: String,
+    /// For `mcp`: the server's arguments.
+    #[serde(default)]
+    pub args: Vec<String>,
 }
 
 impl Manifest {
@@ -317,6 +344,33 @@ pub fn check(m: &Manifest) -> Result<(), String> {
             "applied_by user needs effect class consequential, `confirmation: always` and no resources"
                 .into(),
         );
+    }
+    match m.protocol {
+        Protocol::Wx if !m.mcp_tool.is_empty() || !m.args.is_empty() => {
+            return Err("mcp_tool and args are for `protocol: mcp`".into());
+        }
+        Protocol::Wx => {}
+        Protocol::Mcp => {
+            let tool_ok = (1..=128).contains(&m.mcp_tool.len())
+                && m.mcp_tool
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'));
+            if !tool_ok {
+                return Err("mcp_tool must be the tool's plain name".into());
+            }
+            if m.args.len() > 16 || m.args.iter().any(|a| a.len() > 256 || a.contains('\0')) {
+                return Err("args: at most 16, each at most 256 bytes".into());
+            }
+            if m.output_trust != Trust::Untrusted
+                || !m.resources.is_empty()
+                || m.applied_by != AppliedBy::Capd
+                || m.output_schema != mcp_output_schema()
+            {
+                return Err(
+                    "an mcp tool's output is untrusted {text, is_error}, with no resources".into(),
+                );
+            }
+        }
     }
     if !(1..=30_000).contains(&m.limits.timeout_ms) {
         return Err("limits.timeout_ms must be 1–30000".into());

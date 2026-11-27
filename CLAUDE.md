@@ -27,7 +27,7 @@ A Linux-based OS with its own Wixzel-designed interface. You speak or type what 
 - Write tests before features for `capd`, `os-mcp` and the sandbox.
 - Ask Aqeel before changing an accepted ADR, the thesis, or anything user-visible in the design.
 - Development happens in a headless Fedora VM in Lima on an M2 Mac (8 GB RAM). Keep builds light, and use CI for heavy ones.
-- From the Mac, `dev/vm-cargo.sh test --workspace` runs cargo in the VM (it first fetches the hash-checked sherpa-onnx library that `crates/voice` links; elsewhere run `dev/fetch-sherpa-onnx.sh`). Inside the VM, `dev/capd-dev.sh` runs `capd` with the in-repo providers, and `dev/attack-demo.sh` runs the attack demo.
+- From the Mac, `dev/vm-cargo.sh test --workspace` runs cargo in the VM (from the main checkout or a worktree under `.claude/worktrees/`, each with its own build folder in the VM) (it first fetches the hash-checked sherpa-onnx library that `crates/voice` links; elsewhere run `dev/fetch-sherpa-onnx.sh`). Inside the VM, `dev/capd-dev.sh` runs `capd` with the in-repo providers, and `dev/attack-demo.sh` runs the attack demo.
 
 ## Layout
 

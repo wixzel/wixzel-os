@@ -194,6 +194,148 @@ fn exchange(
     }
 }
 
+/// Most a gateway server may write before its answer, in bytes.
+pub const MCP_OUTPUT_LIMIT: usize = 64 * 1024;
+/// Most of the answer's text passed on to the agent.
+const MCP_TEXT_LIMIT: usize = 48 * 1024;
+
+/// Calls `tool` on a third-party MCP server, started once in the provider
+/// sandbox with `args` (m2-os-mcp.md). Only the answer to our own request
+/// counts; the output is `{"text", "is_error"}`.
+pub fn run_mcp(
+    exec: &Path,
+    args: &[String],
+    tool: &str,
+    input: &Value,
+    extras: &Extras,
+    timeout: Duration,
+) -> Result<Value, Failure> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let mut child = Command::new(BWRAP)
+        .args(bwrap_args(exec, extras))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| Failure::Sandbox(format!("can't start {BWRAP}: {e}")))?;
+    let messages = [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "wixzel-capd", "version": crate::VERSION } } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": tool, "arguments": input } }),
+    ];
+    let mut stdin = child.stdin.take().expect("piped");
+    let mut text = String::new();
+    for m in messages {
+        text.push_str(&m.to_string());
+        text.push('\n');
+    }
+    // Written from a thread, so a server that doesn't read can't block us.
+    // stdin comes back to stay open until the call's done: some servers
+    // stop at end of input before they answer.
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(text.as_bytes());
+        stdin
+    });
+
+    // Lines from the server, at most MCP_OUTPUT_LIMIT bytes in all.
+    let stdout = child.stdout.take().expect("piped");
+    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout.take(MCP_OUTPUT_LIMIT as u64 + 1));
+        let mut used = 0;
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => {
+                    let _ = tx.send(Err(if used > MCP_OUTPUT_LIMIT {
+                        "the server wrote too much".into()
+                    } else {
+                        "the server exited without answering".into()
+                    }));
+                    return;
+                }
+                Ok(n) => {
+                    used += n;
+                    if used > MCP_OUTPUT_LIMIT {
+                        let _ = tx.send(Err("the server wrote too much".into()));
+                        return;
+                    }
+                    if tx.send(Ok(line)).is_err() {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    let _ = tx.send(Err("the server's output isn't text".into()));
+                    return;
+                }
+            }
+        }
+    });
+
+    let deadline = Instant::now() + timeout;
+    let result = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let line = match rx.recv_timeout(left) {
+            Ok(Ok(line)) => line,
+            Ok(Err(e)) => break Err(Failure::BadReply(e)),
+            Err(_) => break Err(Failure::Timeout),
+        };
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue; // not JSON-RPC: ignored, like a log line
+        };
+        // Only a response (no method) to our tools/call counts.
+        if message.get("method").is_some() || message.get("id") != Some(&json!(2)) {
+            continue;
+        }
+        break mcp_result(&message);
+    };
+    finish(&mut child, true);
+    drop(writer.join());
+    result
+}
+
+fn mcp_result(message: &Value) -> Result<Value, Failure> {
+    if let Some(err) = message.get("error") {
+        let text: String = err["message"]
+            .as_str()
+            .unwrap_or("error")
+            .chars()
+            .take(200)
+            .collect();
+        return Err(Failure::Provider {
+            code: "mcp_error".into(),
+            message: text,
+        });
+    }
+    let result = message
+        .get("result")
+        .ok_or_else(|| Failure::BadReply("the answer has no result".into()))?;
+    let mut text = String::new();
+    for part in result["content"].as_array().into_iter().flatten() {
+        if part["type"] == "text"
+            && let Some(t) = part["text"].as_str()
+        {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(t);
+        }
+    }
+    if text.len() > MCP_TEXT_LIMIT {
+        let mut cut = MCP_TEXT_LIMIT;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push_str("\n[truncated]");
+    }
+    Ok(json!({ "text": text, "is_error": result["isError"] == true }))
+}
+
 /// Reaps the sandbox. A provider that failed or won't exit is killed.
 fn finish(child: &mut Child, kill_now: bool) {
     if !kill_now {

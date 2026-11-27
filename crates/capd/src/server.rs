@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::audit::{self, Audit};
 use crate::identity::{self, Subject};
-use crate::manifest::{AppliedBy, Registry, ResourceKind, class_name};
+use crate::manifest::{AppliedBy, Protocol, Registry, ResourceKind, class_name};
 use crate::net::{self, Net, Scope, Verdict};
 use crate::policy::{Decision, Policy};
 use crate::rpc;
@@ -836,19 +836,22 @@ impl Broker {
             system: m.needs_system(),
             ssh,
         };
-        let output =
-            sandbox::run(&cap.exec, input, granted, &extras, timeout).map_err(|f| match f {
-                Failure::Provider { code, message } => {
-                    rpc::Error::with_data(rpc::PROVIDER_FAILED, message, json!({ "code": code }))
-                }
-                Failure::Timeout => rpc::Error::new(
-                    rpc::PROVIDER_FAILED,
-                    format!("timed out after {} ms", m.limits.timeout_ms),
-                ),
-                Failure::BadReply(e) | Failure::Sandbox(e) => {
-                    rpc::Error::new(rpc::PROVIDER_FAILED, e)
-                }
-            })?;
+        let output = match m.protocol {
+            Protocol::Mcp => {
+                sandbox::run_mcp(&cap.exec, &m.args, &m.mcp_tool, input, &extras, timeout)
+            }
+            Protocol::Wx => sandbox::run(&cap.exec, input, granted, &extras, timeout),
+        }
+        .map_err(|f| match f {
+            Failure::Provider { code, message } => {
+                rpc::Error::with_data(rpc::PROVIDER_FAILED, message, json!({ "code": code }))
+            }
+            Failure::Timeout => rpc::Error::new(
+                rpc::PROVIDER_FAILED,
+                format!("timed out after {} ms", m.limits.timeout_ms),
+            ),
+            Failure::BadReply(e) | Failure::Sandbox(e) => rpc::Error::new(rpc::PROVIDER_FAILED, e),
+        })?;
         schema::validate(&m.output_schema, &output).map_err(|e| {
             rpc::Error::new(
                 rpc::PROVIDER_FAILED,
