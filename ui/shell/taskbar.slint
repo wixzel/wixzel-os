@@ -164,6 +164,8 @@ export component Taskbar inherits Rectangle {
     in property <int> style: 0;
     in property <BarState> state;
     in property <[AppItem]> apps;
+    callback app-clicked(int);
+    callback ask-clicked();
     // Height the bar takes from the screen (windows stop above it).
     out property <length> reserve: style == 0 ? 52px : style == 3 ? 56px : 72px;
     height: reserve;
@@ -257,11 +259,25 @@ export component Taskbar inherits Rectangle {
             spacing: 2px;
             Rectangle { width: 22px; WixzelMark { size: 18px; ink: Theme.fg; } }
             Rectangle { width: 12px; }
-            for a in root.apps: VerticalLayout { alignment: end; AppTile { app: a; size: 38px; } }
+            for a[i] in root.apps: VerticalLayout {
+                alignment: end;
+                AppTile {
+                    app: a;
+                    size: 38px;
+                    hover: ta.has-hover;
+                    ta := TouchArea { mouse-cursor: pointer; clicked => { root.app-clicked(i); } }
+                }
+            }
             Rectangle { width: 10px; }
             Divider { y: (parent.height - self.height) / 2; }
             Rectangle { width: 10px; }
-            VerticalLayout { alignment: center; AskButton { compact: true; } }
+            VerticalLayout {
+                alignment: center;
+                AskButton {
+                    compact: true;
+                    TouchArea { mouse-cursor: pointer; clicked => { root.ask-clicked(); } }
+                }
+            }
             Rectangle { width: 14px; }
             if root.state.agents-busy > 0: AgentsChip { state: root.state; }
             if root.state.agents-busy > 0: Rectangle { width: 14px; }

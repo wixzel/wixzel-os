@@ -56,9 +56,19 @@ Sway 1.11 from Fedora runs in the dev VM with its headless backend and the softw
 Flutter isn't built: Aqeel chose Slint on memory, language and licence (ADR-0006). The approval panel in Slint, reading `design/tokens.json`, as a layer-shell surface on headless Sway in the VM, then on `wx-hyprland`. Checked, in order of risk:
 
 1. **Layer-shell.** Slint has none built in. Try a maintained community crate first; otherwise a small window backend of our own on Slint's platform API (`smithay-client-toolkit` for the layer surface, Slint's renderer on top). Done when the panel anchors, takes keyboard focus exclusively and blocks input below it.
+   **Decided 2026-11-28 (Aqeel): our own backend.** The one community crate, layer-shika 0.3, is AGPL-3.0-or-later and draws with femtovg on the GPU. Its network clause would reach the shell, against ADR-0006, and GPU drawing has an unknown memory cost on the Pi. Ours is a few hundred lines in `crates/wx-shell`: smithay-client-toolkit opens the layer surface and a shared-memory buffer, Slint's `MinimalSoftwareWindow` renders into it, and pointer and keyboard events are passed through. Images and glyphs are pre-rendered at build time (`EmbedForSoftwareRenderer`), so the shell decodes no SVG or font at run time.
 2. **Accessibility.** The panel's AT-SPI tree, read with a screen-reader tool, names every control and the action text.
 3. **Input methods.** Text entry through `zwp_text_input_v3`, which voice dictation (§4.9) needs.
 4. **Memory and start-up.** Resident memory with the panel shown, and launch to first frame (software rendering in the VM, so a ceiling, not the Pi figure).
 5. **Fidelity.** Screenshots next to the Wixzel reference.
 
 Results go here. A blocker that can't be worked around goes to a new ADR (iced first, Flutter second).
+
+## Stage 1 results
+
+**Layer-shell: works (2026-11-28).** `wx-shell` puts the dock (direction C) on a wlr-layer-shell surface with our own backend (`crates/wx-shell/src/layer.rs`): anchored bottom, left and right, a 72 px exclusive zone, transparent outside the pill, pointer events passed to Slint, and a live clock. On headless Sway in the VM (pixman, 1600×900) it draws the dock as designed (`ui/previews/screens/16-shell-dock-sway.png`).
+
+- **Memory:** 14.7 MB resident, debug build, VM. A ceiling, not the Pi figure.
+- **Fonts:** glyphs are embedded at build time, but the bold weights (the clock) come out lighter than in `slint-viewer`. To fix before v0.
+- **Not done yet:** keyboard focus (the ask bar needs it), the pointer image (we set none, so the compositor's default shows; the Wixzel pointer is being designed), scale factors above 1, accessibility, input methods, and running on wx-hyprland.
+- **Status icons** show placeholder values until NetworkManager, PipeWire and `wx ps` are wired in.

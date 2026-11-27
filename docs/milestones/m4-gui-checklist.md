@@ -137,3 +137,5 @@ This is what the next Pi image shows:
 - Wixzel wallpaper
 - Wixzel window frames
 - a themed terminal that no longer opens on login
+
+**Pointer (added 2026-11-28).** A Wixzel cursor set, so the stock Linux theme (Adwaita) never shows: pointer, link, text, busy, move, resize, grab, not allowed, in ink with a white edge, drawn from Phosphor fill shapes. Three directions for the arrow are up for review (`ui/previews/pointers.slint`); after approval, built as an XCursor theme and set by Hyprland and wx-shell. v0.

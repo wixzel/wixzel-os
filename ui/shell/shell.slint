@@ -1,0 +1,31 @@
+// What wx-shell runs: the one dock (direction C, approved 2026-11-28) on a
+// layer surface across the bottom of the screen. The strip is the dock's
+// reserve; everything outside the floating pill is transparent.
+import { Theme, Icons } from "../components/wx.slint";
+import { Taskbar, AppItem } from "taskbar.slint";
+import { BarState } from "top-bar.slint";
+export { BarState, AppItem }
+
+export component Dock inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <BarState> state;
+    // v0 ships one app; the dock lists only apps that exist.
+    in property <[AppItem]> apps: [
+        { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
+    ];
+    out property <length> reserve: tb.reserve;
+    callback app-clicked(int);
+    callback ask-clicked();
+    preferred-width: 1280px;
+    preferred-height: 72px;
+    background: transparent;
+    tb := Taskbar {
+        width: root.width;
+        height: root.height;
+        style: 2;
+        state: root.state;
+        apps: root.apps;
+        app-clicked(i) => { root.app-clicked(i); }
+        ask-clicked => { root.ask-clicked(); }
+    }
+}

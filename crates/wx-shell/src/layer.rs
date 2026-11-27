@@ -1,0 +1,298 @@
+//! Slint on a Wayland layer surface, drawn in software.
+//!
+//! Slint has no layer-shell support, so this is our own small backend
+//! (m4-toolkit.md, decided 2026-11-28): smithay-client-toolkit opens a
+//! wlr-layer-shell surface and a shared-memory buffer, Slint's
+//! `MinimalSoftwareWindow` renders into it, and pointer events are passed
+//! through to Slint. One surface per process for now; the ask bar and voice
+//! pill will each get their own.
+
+use std::{error::Error, rc::Rc, time::Duration};
+
+use slint::{
+    platform::{
+        software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType},
+        Platform, PointerEventButton, WindowAdapter, WindowEvent,
+    },
+    LogicalPosition, PhysicalSize, PlatformError,
+};
+use smithay_client_toolkit::{
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
+    delegate_registry,
+    output::{OutputHandler, OutputState},
+    reexports::{
+        calloop::EventLoop,
+        calloop_wayland_source::WaylandSource,
+        client::{
+            globals::registry_queue_init,
+            protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
+            Connection, QueueHandle,
+        },
+    },
+    registry::{ProvidesRegistryState, RegistryState},
+    registry_handlers,
+    seat::{
+        pointer::{PointerEvent, PointerEventKind, PointerHandler},
+        Capability, SeatHandler, SeatState,
+    },
+    shell::{
+        wlr_layer::{
+            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+            LayerSurfaceConfigure,
+        },
+        WaylandSurface,
+    },
+    shm::{slot::SlotPool, Shm, ShmHandler},
+};
+
+/// Where a surface sits and how much of the screen it keeps for itself.
+pub struct Placement {
+    pub namespace: &'static str,
+    pub layer: Layer,
+    pub anchor: Anchor,
+    /// Requested size; 0 means "stretch along the anchored edges".
+    pub width: u32,
+    pub height: u32,
+    /// Pixels other windows keep clear of (the dock's reserve).
+    pub exclusive_zone: i32,
+    pub keyboard: KeyboardInteractivity,
+}
+
+/// The Slint platform: every component gets the one software window.
+struct LayerPlatform {
+    window: Rc<MinimalSoftwareWindow>,
+}
+
+impl Platform for LayerPlatform {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        Ok(self.window.clone())
+    }
+}
+
+/// Install the platform. Call before creating any Slint component.
+pub fn install() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
+    // NewBuffer: we hand Slint a fresh buffer each frame and it paints all of
+    // it. Fine for a 72 px strip; damage tracking can come with the overlays.
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(LayerPlatform { window: window.clone() }))
+        .map_err(|e| PlatformError::Other(e.to_string()))?;
+    Ok(window)
+}
+
+struct Surface {
+    registry_state: RegistryState,
+    seat_state: SeatState,
+    output_state: OutputState,
+    shm: Shm,
+    pool: SlotPool,
+    layer: LayerSurface,
+    pointer: Option<wl_pointer::WlPointer>,
+    window: Rc<MinimalSoftwareWindow>,
+    pixels: Vec<PremultipliedRgbaColor>,
+    width: u32,
+    height: u32,
+    configured: bool,
+    /// A frame callback is outstanding: the compositor hasn't shown the last
+    /// frame yet, so drawing now would be wasted.
+    waiting_for_frame: bool,
+    closed: bool,
+}
+
+/// Open the surface and run until the compositor closes it.
+pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Box<dyn Error>> {
+    let conn = Connection::connect_to_env()?;
+    let (globals, event_queue) = registry_queue_init(&conn)?;
+    let qh: QueueHandle<Surface> = event_queue.handle();
+
+    let compositor = CompositorState::bind(&globals, &qh)?;
+    let layer_shell = LayerShell::bind(&globals, &qh)?;
+    let shm = Shm::bind(&globals, &qh)?;
+
+    let wl_surface = compositor.create_surface(&qh);
+    let layer = layer_shell.create_layer_surface(&qh, wl_surface, place.layer, Some(place.namespace), None);
+    layer.set_anchor(place.anchor);
+    layer.set_size(place.width, place.height);
+    layer.set_exclusive_zone(place.exclusive_zone);
+    layer.set_keyboard_interactivity(place.keyboard);
+    // The first commit has no buffer; the compositor answers with a configure.
+    layer.commit();
+
+    let pool = SlotPool::new((place.width.max(1) * place.height.max(1) * 4) as usize, &shm)?;
+    let mut surface = Surface {
+        registry_state: RegistryState::new(&globals),
+        seat_state: SeatState::new(&globals, &qh),
+        output_state: OutputState::new(&globals, &qh),
+        shm,
+        pool,
+        layer,
+        pointer: None,
+        window: window.clone(),
+        pixels: Vec::new(),
+        width: 0,
+        height: 0,
+        configured: false,
+        waiting_for_frame: false,
+        closed: false,
+    };
+
+    let mut event_loop: EventLoop<Surface> = EventLoop::try_new()?;
+    WaylandSource::new(conn, event_queue)
+        .insert(event_loop.handle())
+        .map_err(|e| e.error)?;
+
+    while !surface.closed {
+        slint::platform::update_timers_and_animations();
+        surface.draw(&qh)?;
+        // Sleep until Wayland has something for us or a Slint timer is due;
+        // while something animates, wake for the next frame.
+        let timeout = if window.has_active_animations() {
+            Some(Duration::from_millis(16))
+        } else {
+            slint::platform::duration_until_next_timer_update()
+        };
+        event_loop.dispatch(timeout, &mut surface)?;
+    }
+    Ok(())
+}
+
+impl Surface {
+    fn draw(&mut self, qh: &QueueHandle<Self>) -> Result<(), Box<dyn Error>> {
+        if !self.configured || self.waiting_for_frame || self.width == 0 || self.height == 0 {
+            return Ok(());
+        }
+        let (w, h) = (self.width as usize, self.height as usize);
+        self.pixels.resize(w * h, PremultipliedRgbaColor::default());
+        let pixels = &mut self.pixels;
+        let drawn = self.window.draw_if_needed(|renderer| {
+            pixels.fill(PremultipliedRgbaColor::default());
+            renderer.render(pixels, w);
+        });
+        if !drawn {
+            return Ok(());
+        }
+
+        let stride = self.width as i32 * 4;
+        let (buffer, canvas) =
+            self.pool
+                .create_buffer(self.width as i32, self.height as i32, stride, wl_shm::Format::Argb8888)?;
+        // wl_shm ARGB8888 is premultiplied and little-endian: B, G, R, A in memory.
+        for (out, p) in canvas.chunks_exact_mut(4).zip(self.pixels.iter()) {
+            out.copy_from_slice(&[p.blue, p.green, p.red, p.alpha]);
+        }
+        let s = self.layer.wl_surface();
+        s.damage_buffer(0, 0, self.width as i32, self.height as i32);
+        s.frame(qh, FrameCallbackData(s.clone()));
+        buffer.attach_to(s)?;
+        self.layer.commit();
+        self.waiting_for_frame = true;
+        Ok(())
+    }
+}
+
+impl CompositorHandler for Surface {
+    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
+    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
+        self.waiting_for_frame = false;
+    }
+    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+}
+
+impl OutputHandler for Surface {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+}
+
+impl LayerShellHandler for Surface {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
+        self.closed = true;
+    }
+
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
+        let (w, h) = configure.new_size;
+        if (w, h) != (self.width, self.height) {
+            self.width = w;
+            self.height = h;
+            self.window.set_size(PhysicalSize::new(w, h));
+            self.window.request_redraw();
+        }
+        self.configured = true;
+        // A configure can arrive while we wait for a frame; the next frame
+        // callback still comes, so there is nothing else to do here.
+    }
+}
+
+impl SeatHandler for Surface {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
+        }
+    }
+    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
+        if capability == Capability::Pointer {
+            if let Some(p) = self.pointer.take() {
+                p.release();
+            }
+        }
+    }
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+/// Linux input button codes (linux/input-event-codes.h).
+fn button(code: u32) -> PointerEventButton {
+    match code {
+        0x110 => PointerEventButton::Left,
+        0x111 => PointerEventButton::Right,
+        0x112 => PointerEventButton::Middle,
+        _ => PointerEventButton::Other,
+    }
+}
+
+impl PointerHandler for Surface {
+    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+        for event in events {
+            if &event.surface != self.layer.wl_surface() {
+                continue;
+            }
+            let position = LogicalPosition::new(event.position.0 as f32, event.position.1 as f32);
+            let e = match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => WindowEvent::PointerMoved { position },
+                PointerEventKind::Leave { .. } => WindowEvent::PointerExited,
+                PointerEventKind::Press { button: b, .. } => WindowEvent::PointerPressed { position, button: button(b) },
+                PointerEventKind::Release { button: b, .. } => WindowEvent::PointerReleased { position, button: button(b) },
+                PointerEventKind::Axis { horizontal, vertical, .. } => WindowEvent::PointerScrolled {
+                    position,
+                    delta_x: -horizontal.absolute as f32,
+                    delta_y: -vertical.absolute as f32,
+                },
+            };
+            self.window.dispatch_event(e);
+        }
+    }
+}
+
+impl ShmHandler for Surface {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+delegate_registry!(Surface);
+
+impl ProvidesRegistryState for Surface {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry_state
+    }
+    registry_handlers![OutputState, SeatState];
+}
+
+smithay_client_toolkit::delegate_dispatch2!(Surface);
