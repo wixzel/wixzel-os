@@ -46,7 +46,11 @@ pub(crate) fn mark_file() -> PathBuf {
 
 /// The pid of a Home that's open now, if any.
 pub(crate) fn open_pid() -> Option<u32> {
-    let pid: u32 = std::fs::read_to_string(pid_file()).ok()?.trim().parse().ok()?;
+    let pid: u32 = std::fs::read_to_string(pid_file())
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
     is_home(pid).then_some(pid)
 }
 
@@ -76,7 +80,10 @@ pub fn run(args: &[String]) -> crate::Result<()> {
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }
 
 fn show(quick: bool, mark_x: Option<f32>) -> crate::Result<()> {
@@ -89,13 +96,23 @@ fn show(quick: bool, mark_x: Option<f32>) -> crate::Result<()> {
     }
     let user = std::env::var("USER").unwrap_or_default();
     let name = full_name(&user).unwrap_or(user);
-    ui.set_user_initial(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into());
+    ui.set_user_initial(
+        name.chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_default()
+            .into(),
+    );
     ui.set_user_name(name.into());
 
     let icons = ui.global::<Icons>();
     let apps: Vec<HomeApp> = crate::APPS
         .iter()
-        .map(|(name, _)| HomeApp { icon: icons.get_terminal_window(), name: (*name).into(), ink: true })
+        .map(|(name, _)| HomeApp {
+            icon: icons.get_terminal_window(),
+            name: (*name).into(),
+            ink: true,
+        })
         .collect();
     ui.set_pinned(ModelRc::new(VecModel::from(apps.clone())));
     ui.set_apps(ModelRc::new(VecModel::from(apps)));
@@ -125,7 +142,12 @@ fn show(quick: bool, mark_x: Option<f32>) -> crate::Result<()> {
                 let rows: Vec<HomeAgent> = agents
                     .into_iter()
                     .map(|(agent, task, detail)| HomeAgent {
-                        initial: agent.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
+                        initial: agent
+                            .chars()
+                            .next()
+                            .map(|c| c.to_uppercase().to_string())
+                            .unwrap_or_default()
+                            .into(),
                         name: agent.into(),
                         task: task.into(),
                         detail: detail.into(),
@@ -144,7 +166,11 @@ fn show(quick: bool, mark_x: Option<f32>) -> crate::Result<()> {
         let Some(ui) = w.upgrade() else { return };
         let (rows, list) = results(&ui, &d, &q);
         *p.borrow_mut() = list;
-        ui.set_mode(if q.trim().is_empty() { HomeMode::Home } else { HomeMode::Typing });
+        ui.set_mode(if q.trim().is_empty() {
+            HomeMode::Home
+        } else {
+            HomeMode::Typing
+        });
         ui.set_results(ModelRc::new(VecModel::from(rows)));
     });
     let p = picks.clone();
@@ -170,7 +196,10 @@ fn show(quick: bool, mark_x: Option<f32>) -> crate::Result<()> {
         let Some(ui) = w.upgrade() else { return };
         let agents = ui.get_agents();
         if let Some(a) = slint::Model::row_data(&agents, i as usize) {
-            crate::spawn_args(&crate::request::wx_path().display().to_string(), &["stop", &a.name]);
+            crate::spawn_args(
+                &crate::request::wx_path().display().to_string(),
+                &["stop", &a.name],
+            );
         }
     });
     ui.on_new_app(|| open(&Pick::Make("Make an app that ".into())));
@@ -190,12 +219,16 @@ fn show(quick: bool, mark_x: Option<f32>) -> crate::Result<()> {
     // Open on the next frame, so the panel fades in, and take the keyboard.
     let w = ui.as_weak();
     let opener = Timer::default();
-    opener.start(slint::TimerMode::SingleShot, Duration::from_millis(16), move || {
-        if let Some(ui) = w.upgrade() {
-            ui.set_open(true);
-            ui.invoke_focus_field();
-        }
-    });
+    opener.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_millis(16),
+        move || {
+            if let Some(ui) = w.upgrade() {
+                ui.set_open(true);
+                ui.invoke_focus_field();
+            }
+        },
+    );
     crate::layer::run(
         window,
         crate::layer::Placement {
@@ -219,10 +252,14 @@ fn launch(i: usize) {
 }
 
 fn open(pick: &Pick) {
-    let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "wx-shell".into());
+    let me = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "wx-shell".into());
     match pick {
         Pick::App(cmd) => crate::spawn(cmd),
-        Pick::Path(p) if p.is_dir() => crate::spawn_args("foot", &["--working-directory", &p.display().to_string()]),
+        Pick::Path(p) if p.is_dir() => {
+            crate::spawn_args("foot", &["--working-directory", &p.display().to_string()])
+        }
         Pick::Path(p) => {
             if Path::new("/usr/bin/xdg-open").is_file() {
                 crate::spawn_args("xdg-open", &[&p.display().to_string()]);
@@ -252,13 +289,30 @@ fn results(ui: &HomeWindow, desk: &Path, q: &str) -> (Vec<HomeResult>, Vec<Pick>
     let icons = ui.global::<Icons>();
     let mut rows = Vec::new();
     let mut picks = Vec::new();
-    for (name, cmd) in crate::APPS.iter().filter(|(n, _)| n.to_lowercase().contains(&low)) {
-        rows.push(HomeResult { icon: icons.get_terminal_window(), title: (*name).into(), detail: "App".into(), kind: "app".into() });
+    for (name, cmd) in crate::APPS
+        .iter()
+        .filter(|(n, _)| n.to_lowercase().contains(&low))
+    {
+        rows.push(HomeResult {
+            icon: icons.get_terminal_window(),
+            title: (*name).into(),
+            detail: "App".into(),
+            kind: "app".into(),
+        });
         picks.push(Pick::App(cmd));
     }
-    for (name, _) in crate::desktop::desktop_files(desk).into_iter().filter(|(n, _)| n.to_lowercase().contains(&low)).take(5) {
+    for (name, _) in crate::desktop::desktop_files(desk)
+        .into_iter()
+        .filter(|(n, _)| n.to_lowercase().contains(&low))
+        .take(5)
+    {
         let path = desk.join(&name);
-        rows.push(HomeResult { icon: file_icon(ui, &path), title: name.into(), detail: "Desktop".into(), kind: "file".into() });
+        rows.push(HomeResult {
+            icon: file_icon(ui, &path),
+            title: name.into(),
+            detail: "Desktop".into(),
+            kind: "file".into(),
+        });
         picks.push(Pick::Path(path));
     }
     rows.push(HomeResult {
@@ -279,7 +333,9 @@ fn results(ui: &HomeWindow, desk: &Path, q: &str) -> (Vec<HomeResult>, Vec<Pick>
 }
 
 fn file_name(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn file_icon(ui: &HomeWindow, p: &Path) -> slint::Image {
@@ -319,7 +375,9 @@ fn recent_files(desk: &Path, n: usize) -> Vec<(PathBuf, String)> {
 
 /// Running tasks from `wx timeline --json`: (agent, what, latest step).
 fn running_agents() -> Vec<(String, String, String)> {
-    let out = Command::new(crate::request::wx_path()).args(["timeline", "--json"]).output();
+    let out = Command::new(crate::request::wx_path())
+        .args(["timeline", "--json"])
+        .output();
     let Ok(out) = out else { return Vec::new() };
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
     agents_from(&v)
@@ -338,8 +396,17 @@ fn agents_from(v: &Value) -> Vec<(String, String, String)> {
                 .filter(|t| t["state"] == "running")
                 .map(|t| {
                     let agent = t["agent"].as_str().unwrap_or("Agent").to_string();
-                    let what = t["request"].as_str().or(t["about"].as_str()).unwrap_or("Working").to_string();
-                    let step = t["items"].as_array().and_then(|i| i.last()).and_then(|i| i["text"].as_str()).unwrap_or("Working").to_string();
+                    let what = t["request"]
+                        .as_str()
+                        .or(t["about"].as_str())
+                        .unwrap_or("Working")
+                        .to_string();
+                    let step = t["items"]
+                        .as_array()
+                        .and_then(|i| i.last())
+                        .and_then(|i| i["text"].as_str())
+                        .unwrap_or("Working")
+                        .to_string();
                     (agent, what, step)
                 })
                 .collect()
@@ -366,7 +433,14 @@ mod tests {
             { "agent": "claude-code", "request": "Tidy Downloads", "state": "running", "items": [{ "text": "Moved 3 of 8" }] },
             { "agent": "codex", "request": "Old job", "state": "done", "items": [] },
         ]});
-        assert_eq!(agents_from(&v), vec![("claude-code".into(), "Tidy Downloads".into(), "Moved 3 of 8".into())]);
+        assert_eq!(
+            agents_from(&v),
+            vec![(
+                "claude-code".into(),
+                "Tidy Downloads".into(),
+                "Moved 3 of 8".into()
+            )]
+        );
         let mut t = v.clone();
         t["tampered"] = json!(true);
         assert!(agents_from(&t).is_empty());

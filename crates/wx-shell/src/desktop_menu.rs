@@ -22,33 +22,63 @@ pub enum Target {
 }
 
 fn row(id: &str, label: &str, icon: slint::Image) -> MenuItem {
-    MenuItem { kind: MenuKind::Action, id: id.into(), label: label.into(), icon, ..Default::default() }
+    MenuItem {
+        kind: MenuKind::Action,
+        id: id.into(),
+        label: label.into(),
+        icon,
+        ..Default::default()
+    }
 }
 
 fn leaf(id: &str, label: &str, icon: slint::Image) -> MenuLeaf {
-    MenuLeaf { kind: MenuKind::Action, id: id.into(), label: label.into(), icon, ..Default::default() }
+    MenuLeaf {
+        kind: MenuKind::Action,
+        id: id.into(),
+        label: label.into(),
+        icon,
+        ..Default::default()
+    }
 }
 
 fn separator() -> MenuItem {
-    MenuItem { kind: MenuKind::Separator, ..Default::default() }
+    MenuItem {
+        kind: MenuKind::Separator,
+        ..Default::default()
+    }
 }
 
 /// The rows for what was clicked. Rows that ask an agent come first and are
 /// marked `ai` only for their styling, never labelled.
 pub fn items(ui: &DesktopWindow, target: &Target) -> Vec<MenuItem> {
     let icons = ui.global::<crate::Icons>();
-    let ask = |id: &str, label: &str, icon| MenuItem { ai: true, ..row(id, label, icon) };
+    let ask = |id: &str, label: &str, icon| MenuItem {
+        ai: true,
+        ..row(id, label, icon)
+    };
     match target {
         Target::Desktop => vec![
-            MenuItem { shortcut: "Super+Space".into(), ..ask("ask", "Ask Wixzel…", icons.get_chat_teardrop_text()) },
+            MenuItem {
+                shortcut: "Super+Space".into(),
+                ..ask("ask", "Ask Wixzel…", icons.get_chat_teardrop_text())
+            },
             ask("tidy", "Tidy up the desktop", icons.get_magic_wand()),
             separator(),
             MenuItem {
                 kind: MenuKind::Submenu,
                 children: ModelRc::new(VecModel::from(vec![
-                    MenuLeaf { ai: true, ..leaf("new.app", "App…", icons.get_app_window()) },
-                    MenuLeaf { ai: true, ..leaf("new.widget", "Widget…", icons.get_squares_four()) },
-                    MenuLeaf { kind: MenuKind::Separator, ..Default::default() },
+                    MenuLeaf {
+                        ai: true,
+                        ..leaf("new.app", "App…", icons.get_app_window())
+                    },
+                    MenuLeaf {
+                        ai: true,
+                        ..leaf("new.widget", "Widget…", icons.get_squares_four())
+                    },
+                    MenuLeaf {
+                        kind: MenuKind::Separator,
+                        ..Default::default()
+                    },
                     leaf("new.folder", "Folder", icons.get_folder_plus()),
                     leaf("new.file", "Text file", icons.get_file_plus()),
                 ])),
@@ -58,13 +88,24 @@ pub fn items(ui: &DesktopWindow, target: &Target) -> Vec<MenuItem> {
         Target::App(_) => vec![row("open", "Open", icons.get_arrow_square_out())],
         Target::Path(p) => {
             let mut v = vec![
-                ask("ask.file", "Ask about this file", icons.get_chat_teardrop_text()),
+                ask(
+                    "ask.file",
+                    "Ask about this file",
+                    icons.get_chat_teardrop_text(),
+                ),
                 ask("summarise", "Summarise", icons.get_article()),
                 separator(),
-                MenuItem { shortcut: "Enter".into(), ..row("open", "Open", icons.get_arrow_square_out()) },
+                MenuItem {
+                    shortcut: "Enter".into(),
+                    ..row("open", "Open", icons.get_arrow_square_out())
+                },
                 row("terminal", "Open in Terminal", icons.get_terminal_window()),
                 separator(),
-                MenuItem { shortcut: "Delete".into(), destructive: true, ..row("trash", "Move to Trash", icons.get_trash()) },
+                MenuItem {
+                    shortcut: "Delete".into(),
+                    destructive: true,
+                    ..row("trash", "Move to Trash", icons.get_trash())
+                },
             ];
             if p.is_dir() {
                 // Folders aren't summarised; ask about them instead.
@@ -85,7 +126,11 @@ pub fn act(id: &str, target: &Target, desk: &Path) -> Option<Trashed> {
     let shown = |p: &Path| p.display().to_string();
     match (id, &path) {
         ("ask", _) => crate::me(&["ask"]),
-        ("tidy", _) => crate::me(&["ask", "--run", &format!("Tidy up the files on my Desktop ({})", shown(desk))]),
+        ("tidy", _) => crate::me(&[
+            "ask",
+            "--run",
+            &format!("Tidy up the files on my Desktop ({})", shown(desk)),
+        ]),
         ("new.app", _) => crate::me(&["ask", "--text", "Make an app that "]),
         ("new.widget", _) => crate::me(&["ask", "--text", "Make a widget that "]),
         ("new.folder", _) => {
@@ -98,16 +143,26 @@ pub fn act(id: &str, target: &Target, desk: &Path) -> Option<Trashed> {
                 eprintln!("wx-shell: couldn't make a file: {e}");
             }
         }
-        ("ask.file", Some(p)) => crate::me(&["ask", "--run", &format!("Tell me about {}", shown(p))]),
+        ("ask.file", Some(p)) => {
+            crate::me(&["ask", "--run", &format!("Tell me about {}", shown(p))])
+        }
         ("summarise", Some(p)) => crate::me(&["ask", "--run", &format!("Summarise {}", shown(p))]),
         ("open", _) => match target {
             Target::App(cmd) => crate::spawn(cmd),
-            Target::Path(p) if p.is_dir() => crate::spawn_args("foot", &["--working-directory", &shown(p)]),
-            Target::Path(p) if Path::new("/usr/bin/xdg-open").is_file() => crate::spawn_args("xdg-open", &[&shown(p)]),
+            Target::Path(p) if p.is_dir() => {
+                crate::spawn_args("foot", &["--working-directory", &shown(p)])
+            }
+            Target::Path(p) if Path::new("/usr/bin/xdg-open").is_file() => {
+                crate::spawn_args("xdg-open", &[&shown(p)])
+            }
             _ => {}
         },
         ("terminal", Some(p)) => {
-            let dir = if p.is_dir() { p.clone() } else { p.parent().unwrap_or(desk).to_path_buf() };
+            let dir = if p.is_dir() {
+                p.clone()
+            } else {
+                p.parent().unwrap_or(desk).to_path_buf()
+            };
             crate::spawn_args("foot", &["--working-directory", &shown(&dir)]);
         }
         ("trash", Some(p)) => match trash(p, &trash_dir(), &now_iso()) {
@@ -125,7 +180,10 @@ fn unique(dir: &Path, base: &str, ext: &str) -> PathBuf {
     if !first.exists() {
         return first;
     }
-    (2..).map(|n| dir.join(format!("{base} {n}{ext}"))).find(|p| !p.exists()).unwrap_or(first)
+    (2..)
+        .map(|n| dir.join(format!("{base} {n}{ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
 }
 
 /// Something moved to the Trash, kept so Undo can put it back.
@@ -138,13 +196,19 @@ pub struct Trashed {
 
 impl Trashed {
     pub fn name(&self) -> String {
-        self.from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        self.from
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     /// Put it back where it was, unless something new took its place.
     pub fn undo(&self) -> std::io::Result<()> {
         if self.from.exists() {
-            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "something else is there now"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "something else is there now",
+            ));
         }
         std::fs::rename(&self.to, &self.from)?;
         let _ = std::fs::remove_file(&self.info);
@@ -156,13 +220,18 @@ impl Trashed {
 fn trash_dir() -> PathBuf {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
+        });
     data.join("Trash")
 }
 
 fn now_iso() -> String {
-    let out = std::process::Command::new("date").arg("+%Y-%m-%dT%H:%M:%S").output();
-    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    let out = std::process::Command::new("date")
+        .arg("+%Y-%m-%dT%H:%M:%S")
+        .output();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
 }
 
 /// Move `p` into `trash`/files with its .trashinfo, per the freedesktop spec.
@@ -172,14 +241,27 @@ pub fn trash(p: &Path, trash: &Path, when: &str) -> std::io::Result<Trashed> {
     let info = trash.join("info");
     std::fs::create_dir_all(&files)?;
     std::fs::create_dir_all(&info)?;
-    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
     let abs = std::path::absolute(p)?;
-    let body = format!("[Trash Info]\nPath={}\nDeletionDate={when}\n", encode(&abs.to_string_lossy()));
+    let body = format!(
+        "[Trash Info]\nPath={}\nDeletionDate={when}\n",
+        encode(&abs.to_string_lossy())
+    );
     for n in 1.. {
-        let candidate = if n == 1 { name.clone() } else { format!("{name}.{n}") };
+        let candidate = if n == 1 {
+            name.clone()
+        } else {
+            format!("{name}.{n}")
+        };
         let info_path = info.join(format!("{candidate}.trashinfo"));
         // create_new: two trashers can't pick the same name.
-        let created = std::fs::OpenOptions::new().write(true).create_new(true).open(&info_path);
+        let created = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&info_path);
         match created {
             Ok(mut f) => {
                 use std::io::Write;
@@ -189,7 +271,11 @@ pub fn trash(p: &Path, trash: &Path, when: &str) -> std::io::Result<Trashed> {
                     let _ = std::fs::remove_file(&info_path);
                     return Err(e);
                 }
-                return Ok(Trashed { from: abs, to, info: info_path });
+                return Ok(Trashed {
+                    from: abs,
+                    to,
+                    info: info_path,
+                });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -234,7 +320,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&t.to).unwrap(), "hi");
         let info = std::fs::read_to_string(&t.info).unwrap();
         assert!(info.starts_with("[Trash Info]\nPath=/"), "{info}");
-        assert!(info.contains("my%20notes.txt\nDeletionDate=2026-11-28T14:00:00\n"), "{info}");
+        assert!(
+            info.contains("my%20notes.txt\nDeletionDate=2026-11-28T14:00:00\n"),
+            "{info}"
+        );
         t.undo().unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "hi");
         assert!(!t.info.exists());

@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
     process::{ChildStdin, Command, Stdio},
     rc::Rc,
-    sync::mpsc::{channel, Receiver},
+    sync::mpsc::{Receiver, channel},
     time::Duration,
 };
 
@@ -43,7 +43,11 @@ pub struct Job {
 
 impl Job {
     pub fn new(ui: Weak<AskOverlay>) -> Self {
-        Job { ui, state: Rc::default(), timer: Rc::new(Timer::default()) }
+        Job {
+            ui,
+            state: Rc::default(),
+            timer: Rc::new(Timer::default()),
+        }
     }
 
     pub fn start(&self, request: &str) {
@@ -83,7 +87,11 @@ impl Job {
                 let _ = tx.send(Msg::Exit(ok));
             });
         }
-        *self.state.borrow_mut() = State { stdin, running: true, ..State::default() };
+        *self.state.borrow_mut() = State {
+            stdin,
+            running: true,
+            ..State::default()
+        };
 
         ui.set_phase(AskPhase::Running);
         ui.set_answer("Working out what to do…".into());
@@ -93,21 +101,24 @@ impl Job {
 
         let me = self.clone();
         let rx = Rc::new(rx);
-        self.timer.start(TimerMode::Repeated, Duration::from_millis(50), move || me.drain(&rx));
+        self.timer
+            .start(TimerMode::Repeated, Duration::from_millis(50), move || {
+                me.drain(&rx)
+            });
     }
 
     /// Run (true) or Cancel (false) on the plan waiting in the bar.
     pub fn answer(&self, allow: bool) {
         let mut st = self.state.borrow_mut();
-        let (Some(id), Some(stdin)) = (st.plan.take(), st.stdin.as_mut()) else { return };
+        let (Some(id), Some(stdin)) = (st.plan.take(), st.stdin.as_mut()) else {
+            return;
+        };
         let word = if allow { "allow" } else { "deny" };
         let _ = writeln!(stdin, "{word} {id}");
         let _ = stdin.flush();
-        if allow {
-            if let Some(ui) = self.ui.upgrade() {
-                ui.set_phase(AskPhase::Running);
-                ui.set_answer("Running the plan…".into());
-            }
+        if allow && let Some(ui) = self.ui.upgrade() {
+            ui.set_phase(AskPhase::Running);
+            ui.set_answer("Running the plan…".into());
         }
     }
 
@@ -152,14 +163,29 @@ impl Job {
         st.stdin = None;
         let text = st.text.join("\n").trim().to_string();
         if ok {
-            let done: Vec<AskStep> = st.steps.iter().map(|s| AskStep { status: 2, ..s.clone() }).collect();
+            let done: Vec<AskStep> = st
+                .steps
+                .iter()
+                .map(|s| AskStep {
+                    status: 2,
+                    ..s.clone()
+                })
+                .collect();
             ui.set_steps(ModelRc::new(VecModel::from(done)));
             ui.set_phase(AskPhase::Done);
-            ui.set_answer(if text.is_empty() { "Done.".into() } else { text.into() });
+            ui.set_answer(if text.is_empty() {
+                "Done.".into()
+            } else {
+                text.into()
+            });
             ui.set_result_title("Done".into());
             ui.set_result_detail("".into());
         } else {
-            let why = if st.last_err.is_empty() { "wx do stopped without saying why".to_string() } else { st.last_err.clone() };
+            let why = if st.last_err.is_empty() {
+                "wx do stopped without saying why".to_string()
+            } else {
+                st.last_err.clone()
+            };
             ui.set_answer(text.into());
             failed(ui, "That didn't work", &why);
         }
@@ -218,11 +244,21 @@ fn plan_steps(e: &Value) -> Vec<AskStep> {
                 .find(|f| f["step"].as_u64() == Some(i as u64))
                 .map(|f| {
                     let why = f["why"].as_str().unwrap_or("").trim();
-                    if why.is_empty() { "From outside content".to_string() } else { clip(why, 40) }
+                    if why.is_empty() {
+                        "From outside content".to_string()
+                    } else {
+                        clip(why, 40)
+                    }
                 })
                 .unwrap_or_default();
             AskStep {
-                text: format!("{} {}", s["capability"].as_str().unwrap_or("?"), values.join(" · ")).trim().into(),
+                text: format!(
+                    "{} {}",
+                    s["capability"].as_str().unwrap_or("?"),
+                    values.join(" · ")
+                )
+                .trim()
+                .into(),
                 status: 0,
                 flag: flag.into(),
             }
@@ -238,7 +274,10 @@ fn short(v: &Value) -> String {
 }
 
 fn clip(s: &str, n: usize) -> String {
-    let clean: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let clean: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     if clean.chars().count() <= n {
         clean
     } else {
@@ -265,13 +304,24 @@ mod tests {
         assert_eq!(s[0].text.as_str(), "fs.mkdir ~/Documents/invoices");
         assert_eq!(s[0].flag.as_str(), "");
         assert!(s[1].text.contains("sam@x.co"));
-        assert!(!s[1].text.contains('\n'), "control characters are shown as spaces");
+        assert!(
+            !s[1].text.contains('\n'),
+            "control characters are shown as spaces"
+        );
         assert_eq!(s[1].flag.as_str(), "from an email you got");
     }
 
     #[test]
     fn every_effect_class_has_plain_words() {
-        for c in ["read", "local_write", "external", "consequential", "hardware_actuation", "kernel", "firmware"] {
+        for c in [
+            "read",
+            "local_write",
+            "external",
+            "consequential",
+            "hardware_actuation",
+            "kernel",
+            "firmware",
+        ] {
             assert_ne!(effect_line(c), "Makes a change.", "{c}");
         }
     }

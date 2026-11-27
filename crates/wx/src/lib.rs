@@ -1102,9 +1102,12 @@ fn approve_plans(capd: PathBuf, task: String, events: bool) {
                 if events {
                     emit(&plan_event(id, &q));
                     let mut line = String::new();
-                    let allowed = std::io::stdin().read_line(&mut line).is_ok() && answer_allows(&line, id);
+                    let allowed =
+                        std::io::stdin().read_line(&mut line).is_ok() && answer_allows(&line, id);
                     let method = if allowed { "net.allow" } else { "net.deny" };
-                    let sent = c.request(method, json!({ "id": id, "scope": "once" }), &[]).is_ok();
+                    let sent = c
+                        .request(method, json!({ "id": id, "scope": "once" }), &[])
+                        .is_ok();
                     emit(&json!({ "event": "answered", "id": id, "allowed": allowed && sent }));
                     continue;
                 }
@@ -1146,7 +1149,9 @@ fn plan_event(id: u64, q: &Value) -> Value {
 /// Only `allow N` for this plan's id allows; anything else denies.
 fn answer_allows(line: &str, id: u64) -> bool {
     let mut words = line.split_whitespace();
-    words.next() == Some("allow") && words.next().and_then(|n| n.parse().ok()) == Some(id) && words.next().is_none()
+    words.next() == Some("allow")
+        && words.next().and_then(|n| n.parse().ok()) == Some(id)
+        && words.next().is_none()
 }
 
 /// One event line on stdout, written whole so it can't interleave with the
@@ -2356,7 +2361,16 @@ mod tests {
     fn only_allow_with_this_plans_id_allows() {
         assert!(answer_allows("allow 7\n", 7));
         assert!(answer_allows("  allow   7 ", 7));
-        for no in ["deny 7", "allow 8", "allow", "allow 7 now", "ALLOW 7", "", "yes", "allow -7"] {
+        for no in [
+            "deny 7",
+            "allow 8",
+            "allow",
+            "allow 7 now",
+            "ALLOW 7",
+            "",
+            "yes",
+            "allow -7",
+        ] {
             assert!(!answer_allows(no, 7), "{no:?} allowed");
         }
     }
