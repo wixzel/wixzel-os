@@ -12,6 +12,12 @@ if getent passwd | {
 }; then
   exit 0
 fi
+# Drop keys pressed before this prompt (extra Enters at the earlier
+# prompts would otherwise answer these).
+if [ -t 0 ]; then
+  stty -icanon min 0 time 2 2>/dev/null && cat >/dev/null 2>&1
+  stty sane 2>/dev/null
+fi
 printf '\nWelcome to Wixzel OS. Create your account.\n\n'
 while :; do
   printf 'User name (lowercase letters and digits): '
@@ -19,7 +25,11 @@ while :; do
   case $name in
     '' | *[!a-z0-9_-]* | [!a-z]*) echo "Use lowercase letters, digits, - or _, starting with a letter." ;;
     root) echo "Pick another name." ;;
-    *) break ;;
+    *)
+      printf 'Create the account "%s"? (y/n): ' "$name"
+      read -r yes || exit 1
+      case $yes in y | Y | yes) break ;; esac
+      ;;
   esac
 done
 useradd -m -G wheel -c "$name" "$name" || exit 1

@@ -30,7 +30,7 @@ systemd-nspawn -q --register=no --volatile=overlay -D "$r" --bind-ro="$mnt/check
 # script does nothing once an account exists.
 cat > "$mnt/firstuser.sh" <<'FU'
 #!/bin/sh
-printf 'wxfirst\nWx-check-pass-42\nWx-check-pass-42\n' | /usr/libexec/wixzel/firstboot-user >/tmp/fb.out 2>&1 || { cat /tmp/fb.out; exit 1; }
+printf 'wxfirst\ny\nWx-check-pass-42\nWx-check-pass-42\n' | /usr/libexec/wixzel/firstboot-user >/tmp/fb.out 2>&1 || { cat /tmp/fb.out; exit 1; }
 grep -q 'BAD PASSWORD' /tmp/fb.out && { echo "passwd complained:"; cat /tmp/fb.out; exit 1; }
 id -nG wxfirst | grep -qw wheel || exit 1
 printf 'Wx-check-pass-42\0' | /usr/sbin/unix_chkpwd wxfirst nullok || exit 1
