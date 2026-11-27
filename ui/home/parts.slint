@@ -1,0 +1,267 @@
+// Wixzel Home: the data it shows and the small pieces it's built from.
+// Everything here reuses the shared tokens and components; nothing restyles them.
+import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon, StatusDot, Tone, Spinner } from "../components/wx.slint";
+
+export struct HomeApp {
+    icon: image,
+    name: string,
+    ink: bool,          // drawn as an ink tile (Terminal, Claude Code)
+}
+
+// Something Home thinks you'll want next.
+export struct HomeSuggestion {
+    icon: image,
+    title: string,
+    detail: string,
+    action: string,     // "Continue", "Open", "Undo"
+    kind: string,       // "continue", "file", "done"
+}
+
+export struct HomeAgent {
+    name: string,
+    initial: string,
+    task: string,
+    detail: string,     // "Step 3 of 5", "Waiting for you"
+    progress: float,    // 0..1, or -1 when unknown
+    state: int,         // 0 working, 1 waiting for you, 2 done
+}
+
+// One result while typing. kind: "app", "file", "setting", "ask", "make".
+export struct HomeResult {
+    icon: image,
+    title: string,
+    detail: string,
+    kind: string,
+}
+
+// An app tile with its name underneath.
+export component AppTileLabeled inherits Rectangle {
+    in property <HomeApp> app;
+    in property <length> size: 48px;
+    in property <bool> show-name: true;
+    callback clicked();
+    width: size + 28px;
+    height: show-name ? size + 30px : size;
+    tile := Rectangle {
+        y: 0;
+        width: root.size;
+        height: root.size;
+        border-radius: root.size * 0.26;
+        background: root.app.ink ? Theme.bg-inverse : Theme.surface;
+        border-width: root.app.ink ? 0 : 1px;
+        border-color: Theme.border;
+        transform-scale: ta.pressed ? Motion.press-scale : ta.has-hover ? 1.05 : 1;
+        animate transform-scale { duration: Motion.fast; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+        Icon { source: root.app.icon; size: root.size * 0.5; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+    }
+    if show-name: Label {
+        y: root.size + 6px;
+        width: root.width;
+        text: root.app.name;
+        spec: Type.caption;
+        font-weight: 500;
+        color: Theme.fg-muted;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A round avatar: initials on a tint (user or agent).
+export component Avatar inherits Rectangle {
+    in property <string> initial;
+    in property <length> size: 32px;
+    in property <bool> ink;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: ink ? Theme.bg-inverse : Theme.bg-muted;
+    Label {
+        text: root.initial;
+        font-size: root.size * 0.42;
+        font-weight: 700;
+        color: root.ink ? Theme.fg-inverse : Theme.fg;
+        horizontal-alignment: center;
+    }
+}
+
+// Bars that move like a voice; quiet bars breathe.
+export component Waveform inherits HorizontalLayout {
+    in property <float> level: 0.6;
+    in property <color> tint: Theme.fg;
+    in property <int> bars: 24;
+    in property <length> tall: 26px;
+    property <float> t: animation-tick() / 1ms;
+    spacing: 3px;
+    alignment: center;
+    for i in bars: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 3px;
+            height: 3px + root.tall * max(0.06, root.level * (0.5 + 0.5 * sin((root.t / 150 + i * 0.9) * 1rad)) * (1 - abs(i - root.bars / 2) / (root.bars * 0.62)));
+            border-radius: 1.5px;
+            background: root.tint;
+        }
+    }
+}
+
+// A small key cap, for shortcuts.
+export component KeyCap inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    width: k.preferred-width + 12px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    k := Label { text: root.text; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; }
+}
+
+// A text link with a caret: "All apps ›".
+export component LinkText inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: row.preferred-width;
+    height: 18px;
+    row := HorizontalLayout {
+        spacing: 2px;
+        Label { text: root.text; spec: Type.caption; font-weight: 600; color: ta.has-hover ? Theme.fg : Theme.fg-muted; }
+        Rectangle { width: 14px; Icon { source: Icons.caret-right; size: 12px; tint: ta.has-hover ? Theme.fg : Theme.fg-muted; } }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A small pill button for rows (Stop, Undo, Continue).
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> strong;
+    callback clicked();
+    height: 28px;
+    width: row.preferred-width;
+    border-radius: 14px;
+    background: strong ? (ta.has-hover ? Theme.accent-hover : Theme.accent) : ta.has-hover ? Theme.border : Theme.bg-muted;
+    transform-scale: ta.pressed ? Motion.press-scale : 1;
+    animate background { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.instant; }
+    row := HorizontalLayout {
+        padding-left: icon.width > 0 ? 9px : 12px;
+        padding-right: 12px;
+        spacing: 5px;
+        if icon.width > 0: Rectangle { width: 14px; Icon { source: root.icon; size: 14px; tint: root.strong ? Theme.accent-fg : Theme.fg; } }
+        Label { text: root.text; spec: Type.caption; font-weight: 600; color: root.strong ? Theme.accent-fg : Theme.fg; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A live agent row: who, what now, progress, and Stop or Undo.
+export component AgentRow inherits Rectangle {
+    in property <HomeAgent> agent;
+    callback stop();
+    callback undo();
+    callback open();
+    height: 64px;
+    border-radius: Radius.md;
+    background: ta.has-hover ? Theme.bg-muted : transparent;
+    animate background { duration: Motion.fast; }
+    ta := TouchArea { clicked => { root.open(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                Avatar { initial: root.agent.initial; ink: true; }
+                Rectangle {
+                    x: 22px;
+                    y: 22px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: Theme.surface-overlay;
+                    StatusDot {
+                        tone: root.agent.state == 0 ? Tone.success : root.agent.state == 1 ? Tone.warning : Tone.neutral;
+                        pulse: root.agent.state == 0;
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                Label { text: root.agent.name; spec: Type.caption; font-weight: 700; horizontal-stretch: 0; }
+                Label { horizontal-stretch: 1; text: "· " + root.agent.detail; spec: Type.caption; color: root.agent.state == 1 ? Theme.warning-ink : Theme.fg-subtle; overflow: elide; }
+            }
+            Label { text: root.agent.task; spec: Type.body-sm; font-weight: 500; overflow: elide; }
+            if root.agent.state == 0: Rectangle {
+                height: 4px;
+                Rectangle { border-radius: 2px; background: Theme.bg-muted; }
+                if root.agent.progress >= 0: Rectangle {
+                    x: 0;
+                    width: parent.width * root.agent.progress;
+                    border-radius: 2px;
+                    background: Theme.fg;
+                }
+                // Unknown length: a short bar slides across.
+                if root.agent.progress < 0: Rectangle {
+                    property <float> p: mod(animation-tick() / 1ms, 1400) / 1400;
+                    x: (parent.width + 40px) * p - 40px;
+                    width: 40px;
+                    border-radius: 2px;
+                    background: Theme.fg;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.agent.state == 0: PillButton { text: "Stop"; icon: Icons.stop; clicked => { root.stop(); } }
+            if root.agent.state == 1: PillButton { text: "Review"; strong: true; clicked => { root.open(); } }
+            if root.agent.state == 2: PillButton { text: "Undo"; icon: Icons.arrow-counter-clockwise; clicked => { root.undo(); } }
+        }
+    }
+}
+
+// A row for a suggestion.
+export component SuggestionRow inherits Rectangle {
+    in property <HomeSuggestion> item;
+    callback clicked();
+    height: 52px;
+    border-radius: Radius.md;
+    background: ta.has-hover ? Theme.bg-muted : transparent;
+    animate background { duration: Motion.fast; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: Radius.sm;
+                background: root.item.kind == "continue" ? Theme.bg-inverse : root.item.kind == "done" ? Theme.success-subtle : Theme.bg-muted;
+                Icon {
+                    source: root.item.icon;
+                    size: 17px;
+                    tint: root.item.kind == "continue" ? Theme.fg-inverse : root.item.kind == "done" ? Theme.success-ink : Theme.fg;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.item.title; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+            Label { text: root.item.detail; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+        if ta.has-hover || root.item.kind == "done": VerticalLayout {
+            alignment: center;
+            PillButton { text: root.item.action; icon: root.item.kind == "done" ? Icons.arrow-counter-clockwise : Icons.arrow-right; }
+        }
+    }
+}

@@ -1,0 +1,52 @@
+// Fake data for the Home previews. Nothing here is real.
+import { Icons } from "../components/wx.slint";
+import { HomeApp, HomeSuggestion, HomeAgent, HomeResult } from "parts.slint";
+
+export global FakeHome {
+    out property <[HomeApp]> pinned: [
+        { icon: Icons.terminal-window, name: "Terminal", ink: true },
+        { icon: Icons.robot, name: "Claude Code", ink: true },
+        { icon: Icons.globe, name: "Web", ink: false },
+        { icon: Icons.folder, name: "Files", ink: false },
+        { icon: Icons.note, name: "Notes", ink: false },
+        { icon: Icons.music-notes, name: "Music", ink: false },
+        { icon: Icons.timer, name: "Focus Timer", ink: false },
+        { icon: Icons.gear, name: "Settings", ink: false },
+    ];
+    out property <[HomeApp]> all-apps: [
+        { icon: Icons.calculator, name: "Calculator", ink: false },
+        { icon: Icons.calendar-blank, name: "Calendar", ink: false },
+        { icon: Icons.camera, name: "Camera", ink: false },
+        { icon: Icons.robot, name: "Claude Code", ink: true },
+        { icon: Icons.folder, name: "Files", ink: false },
+        { icon: Icons.timer, name: "Focus Timer", ink: false },
+        { icon: Icons.music-notes, name: "Music", ink: false },
+        { icon: Icons.note, name: "Notes", ink: false },
+        { icon: Icons.image, name: "Photos", ink: false },
+        { icon: Icons.gear, name: "Settings", ink: false },
+        { icon: Icons.terminal-window, name: "Terminal", ink: true },
+        { icon: Icons.chart-line-up, name: "Usage", ink: false },
+        { icon: Icons.globe, name: "Web", ink: false },
+        { icon: Icons.translate, name: "Translate", ink: false },
+        { icon: Icons.pulse, name: "Activity", ink: false },
+        { icon: Icons.note-pencil, name: "Writer", ink: false },
+    ];
+    out property <[HomeSuggestion]> suggestions: [
+        { icon: Icons.terminal-window, title: "Continue in Claude Code", detail: "ai-native-os · wx-shell tests · 12 min ago", action: "Continue", kind: "continue" },
+        { icon: Icons.file-pdf, title: "invoice-nov.pdf", detail: "Downloads · just now", action: "Open", kind: "file" },
+        { icon: Icons.file-text, title: "wixzel-home.md", detail: "Documents/design · edited 1 h ago", action: "Open", kind: "file" },
+        { icon: Icons.check-circle, title: "Downloads tidied", detail: "38 files moved into 4 folders", action: "Undo", kind: "done" },
+    ];
+    out property <[HomeAgent]> agents: [
+        { name: "Claude Code", initial: "C", task: "Writing tests for wx-shell", detail: "step 3 of 5", progress: 0.6, state: 0 },
+        { name: "Local model", initial: "L", task: "Sorting 214 photos into albums", detail: "on this device", progress: -1, state: 0 },
+        { name: "Codex", initial: "X", task: "Wants to install ffmpeg", detail: "waiting for you", progress: 0, state: 1 },
+    ];
+    out property <[HomeResult]> results: [
+        { icon: Icons.timer, title: "Focus Timer", detail: "App · 2 days old", kind: "app" },
+        { icon: Icons.file-text, title: "pomodoro-notes.md", detail: "Documents · 3 days ago", kind: "file" },
+        { icon: Icons.bell, title: "Do Not Disturb while focusing", detail: "Settings › Notifications", kind: "setting" },
+        { icon: Icons.chat-circle, title: "Ask: \"pomodoro\"", detail: "Answer it, or do it for me", kind: "ask" },
+        { icon: Icons.squares-four, title: "Make a pomodoro widget", detail: "New widget on your desktop", kind: "make" },
+    ];
+}
