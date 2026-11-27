@@ -17,8 +17,9 @@ pub const MODELS: &[&str] = &[
     "whisper-turbo",
 ];
 
-/// The model `wx-dictate` uses when none is named.
-pub const DEFAULT_MODEL: &str = "parakeet-0.6b";
+/// The model `wx-dictate` uses when none is named: the best balance of
+/// latency, memory and accuracy in docs/milestones/m1-voice-results.md.
+pub const DEFAULT_MODEL: &str = "parakeet-110m";
 
 /// The VAD model's file name inside the models folder.
 pub const VAD: &str = "vad";

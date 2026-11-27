@@ -1,0 +1,17 @@
+[package]
+name = "wx-sandbox"
+description = "Wixzel OS agent sandbox: bubblewrap with protected locations hidden and an egress filter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "wx-sandbox"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true

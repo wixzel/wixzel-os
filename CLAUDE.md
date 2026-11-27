@@ -27,7 +27,7 @@ A Linux-based OS with its own Wixzel-designed interface. You speak or type what 
 - Write tests before features for `capd`, `os-mcp` and the sandbox.
 - Ask Aqeel before changing an accepted ADR, the thesis, or anything user-visible in the design.
 - Development happens in a headless Fedora VM in Lima on an M2 Mac (8 GB RAM). Keep builds light, and use CI for heavy ones.
-- From the Mac, `dev/vm-cargo.sh test --workspace` runs cargo in the VM (it first fetches the hash-checked sherpa-onnx library that `crates/voice` links; elsewhere run `dev/fetch-sherpa-onnx.sh`). Inside the VM, `dev/capd-dev.sh` runs `capd` with the in-repo providers.
+- From the Mac, `dev/vm-cargo.sh test --workspace` runs cargo in the VM (it first fetches the hash-checked sherpa-onnx library that `crates/voice` links; elsewhere run `dev/fetch-sherpa-onnx.sh`). Inside the VM, `dev/capd-dev.sh` runs `capd` with the in-repo providers, and `dev/attack-demo.sh` runs the attack demo.
 
 ## Layout
 
@@ -36,7 +36,7 @@ crates/capd/        capability broker (and its client library)
 crates/wx-ipc/      socket transport shared by capd, clients and providers
 crates/wxctl/       command-line client for capd
 crates/os-mcp/      MCP bridge for agents (v0: stdio, tools only)
-crates/sandbox/     agent sandbox launcher (planned; providers use capd/src/sandbox.rs)
+crates/sandbox/     wx-sandbox: agent sandbox launcher and egress filter (providers use capd/src/sandbox.rs)
 crates/voice/       voice dictation engine and benchmark (M1 prototype)
 providers/          capability providers
 attack-suite/       adversarial tests, run in CI

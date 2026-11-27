@@ -28,6 +28,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "wx-providers",
+ "wx-sandbox",
 ]
 
 [[package]]
@@ -1241,6 +1242,13 @@ dependencies = [
  "rustix",
  "serde_json",
  "wx-ipc",
+]
+
+[[package]]
+name = "wx-sandbox"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

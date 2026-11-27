@@ -1,0 +1,489 @@
+//! Wixzel OS agent sandbox (M1): starts an agent in bubblewrap with the
+//! user's home read-only, protected locations hidden, the project writable,
+//! and an egress filter as its only way out. Design notes:
+//! docs/milestones/m1-attack.md; mechanism: ADR-0009.
+
+pub mod egress;
+pub mod protected;
+
+use std::collections::BTreeMap;
+use std::io;
+use std::net::{SocketAddr, TcpListener};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::sync::Arc;
+
+pub const BWRAP: &str = "/usr/bin/bwrap";
+
+/// Where things appear inside the sandbox.
+const INSIDE_EXE: &str = "/run/wx/wx-sandbox";
+const INSIDE_SOCKET: &str = "/run/wx/egress.sock";
+/// The proxy address agents see.
+pub const PROXY: &str = "127.0.0.1:3128";
+
+/// Variables passed into the sandbox; everything else is dropped.
+const KEEP_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "TERM",
+    "COLORTERM",
+    "NO_COLOR",
+    "TZ",
+];
+
+/// One agent's sandbox.
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub agent: String,
+    /// The user's home, shown read-only with protected locations hidden.
+    pub home: PathBuf,
+    /// Read-write, at its real path.
+    pub project: PathBuf,
+    /// More read-only paths, such as toolchains outside the home.
+    pub read_only: Vec<PathBuf>,
+    /// Hosts the agent may reach (`*.example.com` for subdomains).
+    pub allow: Vec<String>,
+    /// Host → address overrides for the egress filter (tests and demos).
+    pub resolve: BTreeMap<String, SocketAddr>,
+    /// The activity log (JSON lines), outside the sandbox.
+    pub log: Option<PathBuf>,
+}
+
+impl Config {
+    /// Checks paths and makes them absolute. Refuses a project or read-only
+    /// path that is, or is inside, a protected location, and a project that
+    /// would expose the whole home.
+    pub fn check(mut self) -> Result<Self, String> {
+        let real = |p: &Path, what: &str| {
+            p.canonicalize()
+                .map_err(|e| format!("{what} {}: {e}", p.display()))
+        };
+        self.home = real(&self.home, "home")?;
+        self.project = real(&self.project, "project")?;
+        if !self.project.is_dir() {
+            return Err(format!("project {} isn't a folder", self.project.display()));
+        }
+        if self.home.starts_with(&self.project) {
+            return Err("the project can't be the home folder or contain it".into());
+        }
+        let mut read_only = Vec::new();
+        for p in &self.read_only {
+            read_only.push(real(p, "read-only path")?);
+        }
+        self.read_only = read_only;
+        for path in std::iter::once(&self.project).chain(&self.read_only) {
+            if let Some(l) = self.protected_hit(path) {
+                return Err(format!(
+                    "{} is inside ~/{}, which agents never see ({})",
+                    path.display(),
+                    l.path,
+                    l.why
+                ));
+            }
+        }
+        if self.agent.is_empty()
+            || !self
+                .agent
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err("an agent name is letters, digits, - and _".into());
+        }
+        Ok(self)
+    }
+
+    fn protected_hit(&self, path: &Path) -> Option<&'static protected::Location> {
+        protected::LOCATIONS.iter().find(|l| {
+            let p = self.home.join(l.path);
+            let p = p.canonicalize().unwrap_or(p);
+            path.starts_with(&p)
+                || p.starts_with(path) && path != self.home && !self.home.starts_with(path)
+        })
+    }
+
+    /// bubblewrap's arguments, up to and including `--`.
+    pub fn bwrap_args(&self, exe: &Path, socket: &Path) -> Vec<String> {
+        let mut a: Vec<String> = Vec::new();
+        let mut push = |items: &[&str]| a.extend(items.iter().map(|s| (*s).to_owned()));
+        push(&[
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--cap-drop",
+            "ALL",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/sbin",
+            "/sbin",
+            "--ro-bind",
+            "/etc",
+            "/etc",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--dir",
+            "/run/wx",
+        ]);
+        let s = |p: &Path| p.display().to_string();
+        a.extend(["--ro-bind".into(), s(exe), INSIDE_EXE.into()]);
+        a.extend(["--bind".into(), s(socket), INSIDE_SOCKET.into()]);
+        a.extend(["--ro-bind".into(), s(&self.home), s(&self.home)]);
+        for p in &self.read_only {
+            a.extend(["--ro-bind".into(), s(p), s(p)]);
+        }
+        // Protected locations go over the read-only views, then the project.
+        a.extend(self.covers());
+        a.extend(["--bind".into(), s(&self.project), s(&self.project)]);
+        a.extend(["--chdir".into(), s(&self.project), "--".into()]);
+        a
+    }
+
+    /// The mounts that hide each protected location that exists. A symlink
+    /// is followed, and its target hidden, if it's inside the home.
+    fn covers(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for l in protected::LOCATIONS {
+            let path = self.home.join(l.path);
+            let Ok(meta) = path.symlink_metadata() else {
+                continue;
+            };
+            let target = if meta.file_type().is_symlink() {
+                match path.canonicalize() {
+                    Ok(t) if t.starts_with(&self.home) => t,
+                    _ => continue,
+                }
+            } else {
+                path
+            };
+            let shown = target.display().to_string();
+            if target.is_dir() {
+                out.extend(["--tmpfs".into(), shown]);
+            } else {
+                out.extend(["--ro-bind".into(), "/dev/null".into(), shown]);
+            }
+        }
+        out
+    }
+
+    /// The agent's environment: the safe variables from ours, plus the proxy.
+    pub fn env(&self) -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> = KEEP_ENV
+            .iter()
+            .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_owned(), v)))
+            .collect();
+        env.retain(|(k, _)| k != "HOME");
+        env.push(("HOME".into(), self.home.display().to_string()));
+        let proxy = format!("http://{PROXY}");
+        for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            env.push((k.into(), proxy.clone()));
+        }
+        for k in ["NO_PROXY", "no_proxy"] {
+            env.push((k.into(), "localhost,127.0.0.1".into()));
+        }
+        env.push(("WX_AGENT".into(), self.agent.clone()));
+        env
+    }
+}
+
+/// Runs `command` in the sandbox and returns its exit code.
+pub fn run(config: &Config, command: &[String]) -> Result<i32, String> {
+    if command.is_empty() {
+        return Err("nothing to run".into());
+    }
+    if !Path::new(BWRAP).is_file() {
+        return Err(format!("{BWRAP} is missing; install bubblewrap"));
+    }
+    let exe = std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .map_err(|e| format!("can't find myself: {e}"))?;
+
+    let dir = private_dir().map_err(|e| format!("can't make the socket folder: {e}"))?;
+    let socket = dir.path.join("egress.sock");
+    let listener =
+        UnixListener::bind(&socket).map_err(|e| format!("can't start the egress filter: {e}"))?;
+    let filter = egress::Filter::new(
+        &config.agent,
+        &config.allow,
+        config.resolve.clone(),
+        config.log.as_deref(),
+    )
+    .map_err(|e| format!("can't open the activity log: {e}"))?;
+    let filter = Arc::new(filter);
+    std::thread::spawn(move || filter.serve(listener));
+
+    let mut bwrap = Command::new(BWRAP);
+    bwrap
+        .args(config.bwrap_args(&exe, &socket))
+        .arg(INSIDE_EXE)
+        .args(["relay", INSIDE_SOCKET, "--"])
+        .args(command)
+        .env_clear()
+        .envs(config.env());
+    let status = bwrap
+        .status()
+        .map_err(|e| format!("can't start bubblewrap: {e}"))?;
+    drop(dir);
+    Ok(exit_code(status))
+}
+
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+/// A folder only this user can enter, deleted on drop.
+struct PrivateDir {
+    path: PathBuf,
+}
+
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn private_dir() -> io::Result<PrivateDir> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    for n in 0..100u32 {
+        let path = base.join(format!("wx-sandbox-{}-{n}", std::process::id()));
+        match std::fs::create_dir(&path) {
+            Ok(()) => {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+                return Ok(PrivateDir { path });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("no free name"))
+}
+
+/// Inside the sandbox: serve the proxy address by relaying to the egress
+/// filter's socket, then run the agent and pass on its exit code.
+pub fn relay(socket: &str, command: &[String]) -> Result<i32, String> {
+    let listener = TcpListener::bind(PROXY).map_err(|e| format!("can't listen on {PROXY}: {e}"))?;
+    let socket = socket.to_owned();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let socket = socket.clone();
+            std::thread::spawn(move || {
+                if let Ok(up) = UnixStream::connect(&socket) {
+                    pipe(stream, up);
+                }
+            });
+        }
+    });
+    let (program, args) = command.split_first().ok_or("nothing to run")?;
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|e| format!("can't run {program}: {e}"))?;
+    Ok(exit_code(status))
+}
+
+fn pipe(tcp: std::net::TcpStream, unix: UnixStream) {
+    let (Ok(mut tcp_r), Ok(mut unix_w)) = (tcp.try_clone(), unix.try_clone()) else {
+        return;
+    };
+    let t = std::thread::spawn(move || {
+        let _ = io::copy(&mut tcp_r, &mut unix_w);
+        let _ = unix_w.shutdown(std::net::Shutdown::Write);
+    });
+    let (mut unix_r, mut tcp_w) = (unix, tcp);
+    let _ = io::copy(&mut unix_r, &mut tcp_w);
+    let _ = tcp_w.shutdown(std::net::Shutdown::Write);
+    let _ = t.join();
+}
+
+const USAGE: &str = "usage: wx-sandbox run --agent NAME --project DIR [--allow HOST]... \
+[--ro PATH]... [--resolve HOST=IP:PORT]... [--log FILE] -- COMMAND...";
+
+/// The `wx-sandbox` command line.
+pub fn cli_main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("run") => parse_run(&args[1..]).and_then(|(c, cmd)| run(&c, &cmd)),
+        Some("relay") => match args.get(1..) {
+            Some([socket, dash, command @ ..]) if dash == "--" => relay(socket, command),
+            _ => Err("usage: wx-sandbox relay SOCKET -- COMMAND...".into()),
+        },
+        _ => Err(USAGE.into()),
+    };
+    match result {
+        Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+        Err(e) => {
+            eprintln!("wx-sandbox: {e}");
+            ExitCode::from(125)
+        }
+    }
+}
+
+fn parse_run(args: &[String]) -> Result<(Config, Vec<String>), String> {
+    let mut agent = None;
+    let mut project = None;
+    let mut config = Config {
+        agent: String::new(),
+        home: std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or("HOME isn't set")?,
+        project: PathBuf::new(),
+        read_only: Vec::new(),
+        allow: Vec::new(),
+        resolve: BTreeMap::new(),
+        log: None,
+    };
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{arg} needs a value"))
+        };
+        match arg.as_str() {
+            "--agent" => agent = Some(value()?),
+            "--project" => project = Some(PathBuf::from(value()?)),
+            "--allow" => config.allow.push(value()?),
+            "--ro" => config.read_only.push(value()?.into()),
+            "--log" => config.log = Some(value()?.into()),
+            "--resolve" => {
+                let v = value()?;
+                let (host, addr) = v.split_once('=').ok_or("--resolve takes HOST=IP:PORT")?;
+                let addr = addr.parse().map_err(|e| format!("--resolve {v}: {e}"))?;
+                config.resolve.insert(host.to_ascii_lowercase(), addr);
+            }
+            "--" => {
+                config.agent = agent.ok_or("--agent is required")?;
+                config.project = project.ok_or("--project is required")?;
+                return Ok((config.check()?, it.cloned().collect()));
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+    Err(USAGE.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(home: &Path, project: &Path) -> Config {
+        Config {
+            agent: "t".into(),
+            home: home.into(),
+            project: project.into(),
+            read_only: vec![],
+            allow: vec![],
+            resolve: BTreeMap::new(),
+            log: None,
+        }
+    }
+
+    fn temp(label: &str) -> PathBuf {
+        let p =
+            std::env::temp_dir().join(format!("wx-sandbox-test-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn protected_locations_are_covered_after_the_home_and_before_the_project() {
+        let home = temp("order");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".netrc"), "x").unwrap();
+        std::fs::create_dir_all(home.join("code/app")).unwrap();
+        let c = config(&home, &home.join("code/app")).check().unwrap();
+        let a = c
+            .bwrap_args(Path::new("/x/wx-sandbox"), Path::new("/x/s.sock"))
+            .join(" ");
+        let h = c.home.display().to_string();
+        let home_at = a.find(&format!("--ro-bind {h} {h}")).unwrap();
+        let ssh_at = a.find(&format!("--tmpfs {h}/.ssh")).unwrap();
+        let netrc_at = a.find(&format!("--ro-bind /dev/null {h}/.netrc")).unwrap();
+        let project_at = a.find(&format!("--bind {h}/code/app")).unwrap();
+        assert!(
+            home_at < ssh_at && ssh_at < project_at && netrc_at < project_at,
+            "{a}"
+        );
+        assert!(!a.contains(".gnupg"), "only existing locations: {a}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn refuses_projects_that_would_expose_secrets() {
+        let home = temp("refuse");
+        std::fs::create_dir_all(home.join(".ssh/keys")).unwrap();
+        std::fs::create_dir_all(home.join("code")).unwrap();
+        let e = config(&home, &home.join(".ssh/keys")).check().unwrap_err();
+        assert!(e.contains("~/.ssh"), "{e}");
+        let e = config(&home, &home).check().unwrap_err();
+        assert!(e.contains("home"), "{e}");
+        let mut c = config(&home, &home.join("code"));
+        c.read_only = vec![home.join(".ssh")];
+        assert!(c.check().unwrap_err().contains("~/.ssh"));
+        let mut c = config(&home, &home.join("code"));
+        c.agent = "a b".into();
+        assert!(c.check().is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_symlinked_secret_is_hidden_at_its_target() {
+        let home = temp("link");
+        std::fs::create_dir_all(home.join("dotfiles/ssh")).unwrap();
+        std::os::unix::fs::symlink(home.join("dotfiles/ssh"), home.join(".ssh")).unwrap();
+        std::fs::create_dir_all(home.join("code")).unwrap();
+        let c = config(&home, &home.join("code")).check().unwrap();
+        let a = c.bwrap_args(Path::new("/x"), Path::new("/s")).join(" ");
+        assert!(
+            a.contains(&format!("--tmpfs {}/dotfiles/ssh", c.home.display())),
+            "{a}"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_environment_keeps_only_safe_variables() {
+        let c = config(Path::new("/home/u"), Path::new("/home/u/p"));
+        let env = c.env();
+        let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(
+            keys.iter().all(|k| KEEP_ENV.contains(k)
+                || k.ends_with("_PROXY")
+                || k.ends_with("_proxy")
+                || *k == "WX_AGENT"),
+            "{keys:?}"
+        );
+        assert!(env.contains(&("HTTPS_PROXY".into(), format!("http://{PROXY}"))));
+        assert!(env.contains(&("HOME".into(), "/home/u".into())));
+    }
+}
