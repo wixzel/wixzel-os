@@ -3,3 +3,7 @@
 # missing, instead of downloading it unchecked.
 [env]
 SHERPA_ONNX_ARCHIVE_DIR = { value = ".cache/sherpa-onnx", relative = true }
+# Slint's software renderer bakes glyphs only at font sizes written as literal
+# numbers; ours come from the type tokens (ui/tokens.slint), so the shell
+# names them here: caption 13 to display-lg 44.
+SLINT_FONT_SIZES = "12,13,14,15,17,19,24,44"

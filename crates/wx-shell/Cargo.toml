@@ -16,6 +16,7 @@ workspace = true
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 serde_json.workspace = true
+rustix.workspace = true
 
 [build-dependencies]
 slint-build = "1.19"

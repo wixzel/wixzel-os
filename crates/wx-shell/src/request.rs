@@ -51,7 +51,7 @@ impl Job {
         if self.state.borrow().running {
             return;
         }
-        let spawned = Command::new(wx())
+        let spawned = Command::new(wx_path())
             .args(["do", "--events", "--", request.trim()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -174,7 +174,7 @@ fn failed(ui: &AskOverlay, title: &str, detail: &str) {
 
 /// `$WX` if set (tests point it at a stand-in), else `wx` next to this
 /// binary, else the installed one.
-fn wx() -> PathBuf {
+pub(crate) fn wx_path() -> PathBuf {
     if let Some(p) = std::env::var_os("WX") {
         return PathBuf::from(p);
     }

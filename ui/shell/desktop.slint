@@ -1,0 +1,417 @@
+// The desktop (direction A, Classic): apps, ~/Desktop files and widgets, each
+// in a cell of one grid, anywhere the user puts them (m4-toolkit.md, "The
+// desktop"). `wx-shell desktop` draws it on a transparent bottom-layer surface;
+// the compositor draws the wallpaper underneath.
+//   mode 0 · normal
+//   mode 1 · moving: one tile lifted under the pointer, the cells shown, the
+//            cell it would land in marked (refused in red when it's taken)
+//   mode 2 · edit: the cells shown; widgets and apps get a remove button,
+//            widgets a resize handle; a bar at the top with Add widget and Done
+//   mode 3 · edit, with the widget picker open
+import { Theme, Type, Radius, Elevation, Icons, Label, Icon, StatusDot, Tone, Button, ButtonKind } from "../components/wx.slint";
+
+export struct Tile {
+    kind: string,      // "app", "folder", "file", "photo", "widget"
+    widget: string,    // widgets: "clock", "agents", "device", "note"
+    name: string,
+    icon: image,
+    thumb: image,      // photos
+    ink: bool,         // apps: the solid tile, as in the dock
+    col: int,
+    row: int,
+    w: int,            // cells wide and high (icons 1 × 1)
+    h: int,
+}
+
+export struct AgentRow { what: string, when: string }
+
+// What the widgets show. The shell fills it in.
+export struct DeskData {
+    clock: string,
+    date: string,
+    working: string,         // "Tidying ~/Downloads"; empty when no agent works
+    working-detail: string,
+    done: [AgentRow],
+    storage: string,
+    storage-fill: float,
+    memory: string,
+    memory-fill: float,
+    device: string,
+    model: string,
+    note: [string],
+}
+
+export global Grid {
+    out property <length> cell-w: 100px;
+    out property <length> cell-h: 120px;
+    out property <length> gap: 12px;     // between widgets
+    out property <length> margin: 24px;
+}
+
+// The plate everything sits on: the dock's surface.
+component Plate inherits Rectangle {
+    border-radius: Radius.xl;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.md-blur;
+    drop-shadow-offset-y: Elevation.md-y;
+    drop-shadow-color: Theme.shadow;
+}
+
+// One icon. Apps use the dock's tile, folders and files a light tile, photos
+// the picture. The name sits on a small plate so it reads on any photo.
+// Selected: an ink block, the name reversed out.
+export component DeskIcon inherits Rectangle {
+    in property <Tile> item;
+    in property <bool> selected;
+    in property <length> tile: 56px;
+    width: 92px;
+    height: 116px;
+    Rectangle {
+        y: 2px;
+        width: root.tile + 12px;
+        height: root.tile + 12px;
+        border-radius: Radius.lg + 2px;
+        background: root.selected ? Theme.fg.with-alpha(0.14) : transparent;
+    }
+    Rectangle {
+        y: 8px;
+        width: root.tile;
+        height: root.tile;
+        border-radius: root.tile * 0.26;
+        clip: root.item.kind == "photo";
+        background: root.item.ink ? Theme.bg-inverse : Theme.surface-overlay;
+        border-width: root.item.ink ? 0 : 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: Elevation.sm-blur * 2;
+        drop-shadow-offset-y: Elevation.sm-y;
+        drop-shadow-color: Theme.shadow;
+        if root.item.kind != "photo": Icon {
+            source: root.item.icon;
+            size: root.tile * 0.54;
+            tint: root.item.ink ? Theme.fg-inverse : Theme.fg;
+        }
+        if root.item.kind == "photo": Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.thumb;
+            image-fit: cover;
+        }
+    }
+    Rectangle {
+        y: root.tile + 20px;
+        width: min(root.width - 4px, name.preferred-width + 14px);
+        height: name.height + 4px;
+        border-radius: 8px;
+        background: root.selected ? Theme.bg-inverse : Theme.surface-overlay.with-alpha(0.86);
+        name := Label {
+            width: min(root.width - 18px, self.preferred-width);
+            height: min(self.preferred-height, 36px);
+            text: root.item.name;
+            spec: Type.caption;
+            font-weight: 600;
+            color: root.selected ? Theme.fg-inverse : Theme.fg;
+            horizontal-alignment: center;
+            vertical-alignment: top;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+}
+
+component WidgetHead inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> aside;
+    spacing: 8px;
+    height: 22px;
+    Icon { source: root.icon; size: 16px; tint: Theme.fg-muted; y: (parent.height - self.height) / 2; }
+    Label { text: root.title; spec: Type.caption; font-weight: 700; color: Theme.fg-muted; horizontal-stretch: 1; }
+    if root.aside != "": Label { text: root.aside; spec: Type.caption; color: Theme.fg-subtle; }
+}
+
+component Meter inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <float> fill;
+    spacing: 5px;
+    HorizontalLayout {
+        Label { text: root.label; spec: Type.caption; color: Theme.fg-muted; horizontal-stretch: 1; }
+        Label { text: root.value; spec: Type.caption; font-weight: 600; }
+    }
+    Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.bg-muted;
+        Rectangle { x: 0; width: parent.width * clamp(root.fill, 0, 1); border-radius: 3px; background: Theme.fg; }
+    }
+}
+
+// One widget, by name, filling the size it's given.
+export component Widget inherits Plate {
+    in property <string> kind;
+    in property <DeskData> data;
+    if kind == "clock": VerticalLayout {
+        padding-left: 22px;
+        padding-right: 22px;
+        alignment: center;
+        Label { text: root.data.clock; spec: Type.display-lg; }
+        Label { text: root.data.date; spec: Type.body-md; color: Theme.fg-muted; }
+    }
+    if kind == "agents": VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        alignment: start;
+        WidgetHead { icon: Icons.robot; title: "Agents"; aside: root.data.working != "" ? "1 working" : "All quiet"; }
+        if root.data.working != "": HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout { alignment: center; StatusDot { tone: Tone.success; pulse: true; } }
+            VerticalLayout {
+                Label { text: root.data.working; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+                Label { text: root.data.working-detail; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+            }
+        }
+        if root.data.working == "" && root.data.done.length == 0: Label { text: "Nothing yet today. What agents do shows here."; spec: Type.caption; color: Theme.fg-subtle; wrap: word-wrap; }
+        for row in root.data.done: HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout { alignment: center; Icon { source: Icons.check-circle; size: 15px; tint: Theme.fg-subtle; } }
+            Label { text: row.what; spec: Type.caption; color: Theme.fg-muted; horizontal-stretch: 1; overflow: elide; }
+            Label { text: row.when; spec: Type.caption; color: Theme.fg-subtle; }
+        }
+    }
+    if kind == "device": VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        alignment: start;
+        WidgetHead { icon: Icons.hard-drives; title: "This device"; aside: root.data.device; }
+        Meter { label: "Storage"; value: root.data.storage; fill: root.data.storage-fill; }
+        Meter { label: "Memory"; value: root.data.memory; fill: root.data.memory-fill; }
+        if root.data.model != "": HorizontalLayout {
+            spacing: 8px;
+            Icon { source: Icons.brain; size: 15px; tint: Theme.fg-subtle; y: (parent.height - self.height) / 2; }
+            Label { text: root.data.model; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; horizontal-stretch: 1; }
+        }
+    }
+    if kind == "note": VerticalLayout {
+        padding: 18px;
+        spacing: 8px;
+        alignment: start;
+        WidgetHead { icon: Icons.note-pencil; title: "Note"; aside: ""; }
+        for line in root.data.note: Label { text: "·  " + line; spec: Type.body-sm; overflow: elide; }
+    }
+}
+
+// A small round button on a tile's corner in edit mode.
+component CornerButton inherits Rectangle {
+    in property <image> icon;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: Theme.bg-inverse;
+    drop-shadow-blur: Elevation.sm-blur * 2;
+    drop-shadow-offset-y: Elevation.sm-y;
+    drop-shadow-color: Theme.shadow;
+    Icon { source: root.icon; size: 12px; tint: Theme.fg-inverse; }
+}
+
+export struct PickerItem { kind: string, title: string, about: string, size: string, icon: image, on-desk: bool }
+
+// Add widget: a card per widget with what it shows and its size.
+export component WidgetPicker inherits Plate {
+    in property <[PickerItem]> items;
+    width: 784px;
+    height: 330px;
+    border-radius: Radius.xl + 4px;
+    VerticalLayout {
+        padding: 24px;
+        spacing: 18px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Label { text: "Add a widget"; spec: Type.heading-md; }
+                Label { text: "Click one to put it in the first free space, or drag it where you want it."; spec: Type.body-sm; color: Theme.fg-muted; }
+            }
+            VerticalLayout { alignment: start; Button { text: "Close"; kind: ButtonKind.ghost; } }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            for w in root.items: Rectangle {
+                width: 170px;
+                height: 196px;
+                border-radius: Radius.lg;
+                background: Theme.card;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+                    alignment: start;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 12px;
+                        background: Theme.surface-overlay;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Icon { source: w.icon; size: 24px; }
+                    }
+                    Rectangle { height: 4px; }
+                    Label { text: w.title; spec: Type.body-md; font-weight: 700; }
+                    Label { text: w.about; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; height: 54px; vertical-alignment: top; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Label { text: w.size; spec: Type.caption; font-weight: 600; }
+                        Label { text: w.on-desk ? "· on your desktop" : ""; spec: Type.caption; color: Theme.fg-subtle; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component DesktopSurface inherits Rectangle {
+    in property <[Tile]> tiles;
+    in property <DeskData> data;
+    in property <int> selected: -1;
+    in property <int> mode: 0;
+    // Moving: which tile, where the pointer holds it, and the target cell.
+    in property <int> moving: -1;
+    in property <length> hold-x;
+    in property <length> hold-y;
+    in property <int> drop-col;
+    in property <int> drop-row;
+    in property <bool> drop-ok: true;
+    // Edit: which widget shows its resize frame.
+    in property <int> resizing: -1;
+    callback clicked(int);
+    callback opened(int);
+    callback background-clicked();
+
+    out property <int> cols: floor((self.width - 2 * Grid.margin) / Grid.cell-w);
+    out property <int> rows: floor((self.height - 2 * Grid.margin) / Grid.cell-h);
+    // The grid sits in the middle of the space it has.
+    property <length> ox: (self.width - root.cols * Grid.cell-w) / 2;
+    property <length> oy: Grid.margin;
+    property <bool> show-cells: mode >= 1;
+
+    TouchArea { clicked => { root.background-clicked(); } }
+
+    // The cells, while moving or editing: a faint rounded square in each.
+    if root.show-cells: Rectangle {
+        for i in root.cols * root.rows: Rectangle {
+            x: root.ox + mod(i, root.cols) * Grid.cell-w + 6px;
+            y: root.oy + floor(i / root.cols) * Grid.cell-h + 6px;
+            width: Grid.cell-w - 12px;
+            height: Grid.cell-h - 12px;
+            border-radius: Radius.lg;
+            background: Theme.surface-overlay.with-alpha(Theme.dark ? 0.05 : 0.09);
+            border-width: 1px;
+            border-color: Theme.surface-overlay.with-alpha(Theme.dark ? 0.10 : 0.22);
+        }
+    }
+
+    // Where the moving tile would land.
+    if root.mode == 1 && root.moving >= 0: Rectangle {
+        x: root.ox + root.drop-col * Grid.cell-w + 3px;
+        y: root.oy + root.drop-row * Grid.cell-h + 3px;
+        width: root.tiles[root.moving].w * Grid.cell-w - 6px;
+        height: root.tiles[root.moving].h * Grid.cell-h - 6px;
+        border-radius: Radius.lg + 2px;
+        background: root.drop-ok ? Theme.surface-overlay.with-alpha(0.5) : Theme.danger.with-alpha(0.14);
+        border-width: 2px;
+        border-color: root.drop-ok ? Theme.fg : Theme.danger;
+    }
+
+    for t[i] in root.tiles: Rectangle {
+        property <bool> lifted: root.mode == 1 && i == root.moving;
+        property <bool> wiggle: root.mode >= 2;
+        x: lifted ? root.hold-x - self.width / 2 : root.ox + t.col * Grid.cell-w + (t.kind == "widget" ? Grid.gap / 2 : 4px);
+        y: lifted ? root.hold-y - 40px : root.oy + t.row * Grid.cell-h + (t.kind == "widget" ? Grid.gap / 2 : 0px);
+        width: t.kind == "widget" ? t.w * Grid.cell-w - Grid.gap : 92px;
+        height: t.kind == "widget" ? t.h * Grid.cell-h - Grid.gap : 116px;
+        opacity: lifted ? 0.94 : 1;
+        if t.kind == "widget": Widget {
+            kind: t.widget;
+            data: root.data;
+            drop-shadow-blur: lifted ? Elevation.lg-blur * 2 : Elevation.md-blur;
+        }
+        if t.kind != "widget": DeskIcon { item: t; selected: i == root.selected; }
+        TouchArea {
+            clicked => { root.clicked(i); }
+            double-clicked => { root.opened(i); }
+        }
+        // The resize frame: an ink edge and a handle on each side.
+        if root.mode >= 2 && i == root.resizing: Rectangle {
+            border-radius: Radius.xl + 4px;
+            x: -4px;
+            y: -4px;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-width: 2px;
+            border-color: Theme.fg;
+            for h in [{ x: 0.5, y: 0 }, { x: 1, y: 0.5 }, { x: 0.5, y: 1 }, { x: 0, y: 0.5 }]: Rectangle {
+                x: parent.width * h.x - self.width / 2;
+                y: parent.height * h.y - self.height / 2;
+                width: h.y == 0.5 ? 8px : 28px;
+                height: h.y == 0.5 ? 28px : 8px;
+                border-radius: 4px;
+                background: Theme.fg;
+                border-width: 2px;
+                border-color: Theme.surface-overlay;
+            }
+        }
+        // Edit mode: remove on apps and widgets (files stay; removing a file
+        // from the desktop would mean deleting it).
+        if root.mode >= 2 && (t.kind == "app" || t.kind == "widget"): CornerButton {
+            x: t.kind == "widget" ? -8px : 12px;
+            y: t.kind == "widget" ? -8px : 2px;
+            icon: Icons.x-bold;
+        }
+    }
+
+    // Edit mode: the bar at the bottom, above the dock.
+    if root.mode >= 2: Plate {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 14px;
+        width: edit-row.preferred-width;
+        height: 52px;
+        border-radius: Radius.lg;
+        edit-row := HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 8px;
+            spacing: 10px;
+            Label { text: "Drag anything to move it"; spec: Type.body-sm; color: Theme.fg-muted; }
+            Rectangle { width: 6px; }
+            VerticalLayout { alignment: center; Button { text: "Add widget"; kind: ButtonKind.secondary; } }
+            VerticalLayout { alignment: center; Button { text: "Done"; } }
+        }
+    }
+}
+
+// What `wx-shell desktop` shows: the grid on a transparent surface.
+export component DesktopWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <[Tile]> tiles;
+    in property <DeskData> data;
+    in property <int> selected: -1;
+    out property <int> cols: surface.cols;
+    out property <int> rows: surface.rows;
+    callback clicked(int);
+    callback opened(int);
+    callback background-clicked();
+    background: transparent;
+    preferred-width: 1600px;
+    preferred-height: 828px;
+    surface := DesktopSurface {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        tiles: root.tiles;
+        data: root.data;
+        selected: root.selected;
+        clicked(i) => { root.clicked(i); }
+        opened(i) => { root.opened(i); }
+        background-clicked => { root.background-clicked(); }
+    }
+}

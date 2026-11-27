@@ -2,6 +2,7 @@
 //!
 //!   wx-shell          the dock, across the bottom of the screen
 //!   wx-shell ask      the ask bar (Super+Space), until Esc or a pick
+//!   wx-shell desktop  apps, ~/Desktop and widgets, under every window
 //!
 //! Each runs as its own short process: the ask bar costs nothing while it's
 //! closed. The voice pill comes next.
@@ -10,6 +11,7 @@
 //!   WX_THEME=dark     dark theme (light is the default)
 //!   WX=path           the wx to run requests with (tests use a stand-in)
 
+mod desktop;
 mod layer;
 mod request;
 
@@ -31,9 +33,9 @@ fn main() {
     }
 }
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn dark() -> bool {
+pub(crate) fn dark() -> bool {
     std::env::var("WX_THEME").is_ok_and(|t| t == "dark")
 }
 
@@ -41,7 +43,8 @@ fn run() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         None => dock(),
         Some("ask") => ask(),
-        Some(other) => Err(format!("unknown mode {other:?}; use no argument for the dock, or ask").into()),
+        Some("desktop") => desktop::run(),
+        Some(other) => Err(format!("unknown mode {other:?}; use no argument for the dock, ask or desktop").into()),
     }
 }
 
@@ -225,11 +228,11 @@ fn suggestions(ui: &AskOverlay, q: &str) -> Vec<Suggestion> {
     out
 }
 
-fn spawn(program: &str) {
+pub(crate) fn spawn(program: &str) {
     spawn_args(program, &[]);
 }
 
-fn spawn_args(program: &str, args: &[&str]) {
+pub(crate) fn spawn_args(program: &str, args: &[&str]) {
     match Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         // Reap it when it exits, so no zombie is left behind.
         Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
