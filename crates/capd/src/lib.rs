@@ -10,6 +10,7 @@ pub mod guard;
 pub mod identity;
 pub mod manifest;
 pub mod net;
+pub mod plan;
 pub mod policy;
 pub mod rpc;
 pub mod sandbox;

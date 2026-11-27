@@ -15,8 +15,11 @@ use serde_json::{Map, Value, json};
 use crate::audit::{self, Audit};
 use crate::guard::{After, Guard, Limits};
 use crate::identity::{self, Subject};
-use crate::manifest::{AppliedBy, Protocol, Registry, ResourceKind, class_name};
+use crate::manifest::{
+    AppliedBy, EffectClass, MAX_V0_CLASS, Protocol, Registry, ResourceKind, class_name,
+};
 use crate::net::{self, Net, Scope, Verdict};
+use crate::plan::{self, Plan};
 use crate::policy::{Decision, Policy};
 use crate::rpc;
 use crate::sandbox::{self, Failure};
@@ -70,6 +73,8 @@ const ACTIONS: &[&str] = &[
     "capabilities.call",
     "os.permission.request",
     "os.command.suggest",
+    "plan.submit",
+    "plan.run",
 ];
 
 /// A running agent task.
@@ -85,6 +90,10 @@ struct Task {
     dir: PathBuf,
     /// Its limits, how far it has got, and whether it's paused or stopped.
     guard: Guard,
+    /// Started by `wx do`: it acts only through plans, for its user.
+    plan_only: bool,
+    /// The plans it submitted, by id.
+    plans: BTreeMap<String, Plan>,
 }
 
 /// Which socket a connection came in on, which decides who the caller is.
@@ -317,6 +326,8 @@ impl Broker {
             "os.permission.request" => self.permission_request(who, &request.params),
             "os.command.suggest" => self.command_suggest(who, &request.params),
             "task.status" => self.task_status(who, &request.params),
+            "plan.submit" => self.plan_submit(who, &request.params),
+            "plan.run" => self.plan_run(who, &request.params),
             "undo.list" => self
                 .owner_only(who, "undo.list")
                 .map(|()| self.snapshots.list()),
@@ -353,6 +364,16 @@ impl Broker {
                 "agent must be 1 to 32 lowercase letters, digits and -, starting with a letter",
             ));
         }
+        let plan_only = match params.get("plan_only") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => {
+                return Err(rpc::Error::new(
+                    rpc::INVALID_PARAMS,
+                    "plan_only is true or false",
+                ));
+            }
+        };
         let limits = Limits::parse(params.get("limits"))
             .map_err(|e| rpc::Error::new(rpc::INVALID_PARAMS, e))?;
         let internal = |e: std::io::Error| {
@@ -381,6 +402,8 @@ impl Broker {
                 listener: Arc::clone(&listener),
                 dir,
                 guard: Guard::new(limits),
+                plan_only,
+                plans: BTreeMap::new(),
             },
         );
         let broker = Arc::clone(self);
@@ -397,6 +420,7 @@ impl Broker {
             }
         });
         let input = json!({ "agent": agent, "task": task, "project": params.get("project"),
+                            "plan_only": plan_only,
                             "limits": { "actions": limits.actions, "seconds": limits.seconds,
                                         "repeats": limits.repeats } });
         self.log(Record::new(who, "agent.start", &input).finish("ok", None));
@@ -717,6 +741,14 @@ impl Broker {
 
     fn list(&self, who: &Subject) -> Value {
         let now = now();
+        // A plan-only task sees what its plans may use: its user's tools.
+        let user;
+        let who = if self.plan_only(who) {
+            user = Subject::user(who.pid, who.uid);
+            &user
+        } else {
+            who
+        };
         let caps: Vec<Value> = self
             .registry
             .capabilities
@@ -756,6 +788,14 @@ impl Broker {
         }
 
         let mut record = Record::new(who, capability, &input);
+        if self.plan_only(who) {
+            let e = rpc::Error::new(
+                rpc::NOT_PERMITTED,
+                "this task acts only through plans (plan.submit, then plan.run)",
+            );
+            self.log(record.finish("denied", Some(e.message.clone())));
+            return Err(e);
+        }
         let result = self.call_inner(who, capability, &input, handles, &mut record);
         let (outcome, reason) = match &result {
             Ok(_) => ("ok", None),
@@ -912,6 +952,216 @@ impl Broker {
         let input = json!({ "id": id, "path": path, "kept": kept });
         self.log(Record::new(who, "undo.restore", &input).finish("ok", None));
         Ok(json!({ "path": path, "kept": kept }))
+    }
+
+    /// Whether the caller is a plan-only task (`wx do`'s orchestrator).
+    fn plan_only(&self, who: &Subject) -> bool {
+        if !who.is_agent() {
+            return false;
+        }
+        let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        tasks.get(&who.task).is_some_and(|t| t.plan_only)
+    }
+
+    fn plans_here(&self, who: &Subject, method: &str) -> Result<(), rpc::Error> {
+        if self.plan_only(who) {
+            Ok(())
+        } else {
+            Err(rpc::Error::new(
+                rpc::NOT_PERMITTED,
+                format!("{method} is only for tasks `wx do` started"),
+            ))
+        }
+    }
+
+    /// `plan.submit {steps}`: checks a plan and keeps it with the task. Each
+    /// step must be a capability the task's user may use, with an input its
+    /// schema accepts; references must point back to strings.
+    fn plan_submit(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        self.plans_here(who, "plan.submit")?;
+        let invalid = |e: String| rpc::Error::new(rpc::INVALID_PARAMS, e);
+        let steps = plan::parse(params).map_err(invalid)?;
+        let user = Subject::user(who.pid, who.uid);
+        let now = now();
+        let mut outputs: Vec<&Value> = Vec::new();
+        let mut class = EffectClass::Read;
+        let mut confirm = false;
+        for (n, s) in steps.iter().enumerate() {
+            let cap = self
+                .registry
+                .capabilities
+                .get(&s.capability)
+                .filter(|_| self.policy.may_discover(&user, &s.capability, now))
+                .ok_or_else(|| not_permitted(&s.capability))?;
+            let m = &cap.manifest;
+            if m.applied_by == AppliedBy::User {
+                return Err(invalid(format!(
+                    "step {n}: {} is a system change the user applies; it can't be in a plan",
+                    s.capability
+                )));
+            }
+            if m.resources.iter().any(|r| r.kind == ResourceKind::File) {
+                return Err(invalid(format!(
+                    "step {n}: {} takes file handles, which plans can't pass",
+                    s.capability
+                )));
+            }
+            let checked = plan::check_references(&s.input, n, &outputs).map_err(invalid)?;
+            schema::validate(&m.input_schema, &checked)
+                .map_err(|e| invalid(format!("step {n}: {e}")))?;
+            outputs.push(&m.output_schema);
+            class = class.max(m.effect_class);
+            confirm |= m.confirmation == "always";
+        }
+        let needs_approval = class > MAX_V0_CLASS || confirm;
+        let id = plan::id(&steps);
+        let shown: Vec<Value> = steps
+            .iter()
+            .map(|s| json!({ "capability": s.capability, "input": s.input }))
+            .collect();
+        {
+            let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+            let t = tasks
+                .get_mut(&who.task)
+                .ok_or_else(|| rpc::Error::new(rpc::NOT_PERMITTED, "this task has ended"))?;
+            if !t.plans.contains_key(&id) {
+                if t.plans.len() >= plan::MAX_PLANS {
+                    return Err(invalid(format!(
+                        "a task keeps at most {} plans",
+                        plan::MAX_PLANS
+                    )));
+                }
+                t.plans.insert(
+                    id.clone(),
+                    Plan {
+                        steps,
+                        class,
+                        needs_approval,
+                        ran: false,
+                    },
+                );
+            }
+        }
+        let entry = json!({ "plan": id, "steps": shown, "effect_class": class_name(class) });
+        self.log(Record::new(who, "plan.submit", &entry).finish("ok", None));
+        Ok(
+            json!({ "plan": id, "steps": shown.len(), "effect_class": class_name(class),
+                   "needs_approval": needs_approval }),
+        )
+    }
+
+    /// `plan.run {plan}`: runs a plan this task submitted, once, after the
+    /// user's approval when it needs one. Steps run in order as calls by the
+    /// task's user; the first failure stops the plan.
+    fn plan_run(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        self.plans_here(who, "plan.run")?;
+        let invalid = |e: &str| rpc::Error::new(rpc::INVALID_PARAMS, e.to_owned());
+        if params
+            .as_object()
+            .is_some_and(|p| p.keys().any(|k| k != "plan" && k != "wait_ms"))
+        {
+            return Err(invalid("params are {plan, wait_ms}"));
+        }
+        let id = params.get("plan").and_then(Value::as_str).unwrap_or("");
+        let (agent, project) = self
+            .agent_task(who)
+            .ok_or_else(|| rpc::Error::new(rpc::NOT_PERMITTED, "this task has ended"))?;
+        let stored = {
+            let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+            tasks.get(&who.task).and_then(|t| t.plans.get(id)).cloned()
+        };
+        let p = stored.ok_or_else(|| invalid("this task has no such plan"))?;
+        if p.ran {
+            return Err(invalid("this plan already ran; a plan runs once"));
+        }
+        let entry = json!({ "plan": id });
+        if p.needs_approval {
+            let steps: Vec<Value> = p
+                .steps
+                .iter()
+                .map(|s| json!({ "capability": s.capability, "input": s.input }))
+                .collect();
+            let wait = params
+                .get("wait_ms")
+                .and_then(Value::as_u64)
+                .map_or(self.confirm_wait, Duration::from_millis)
+                .min(self.confirm_wait);
+            let detail = json!({ "steps": steps, "effect_class": class_name(p.class) });
+            let verdict =
+                self.net
+                    .decide("plan", &agent, &project, &who.task, id, detail, now(), wait);
+            match verdict {
+                Verdict::Allow(_) => {}
+                Verdict::Deny => {
+                    let reason = "the user said no to this plan";
+                    self.log(
+                        Record::new(who, "plan.run", &entry).finish("denied", Some(reason.into())),
+                    );
+                    return Err(rpc::Error::new(rpc::NOT_PERMITTED, reason));
+                }
+                Verdict::Pending(n) => {
+                    self.log(Record::new(who, "plan.run", &entry).finish("pending", None));
+                    return Err(rpc::Error::with_data(
+                        rpc::NOT_PERMITTED,
+                        format!(
+                            "this plan needs the user's approval; they can run `wx allow {n}`, then run it again"
+                        ),
+                        json!({ "request": n }),
+                    ));
+                }
+            }
+        }
+        // Claim the run, so the plan can't run twice even at the same time.
+        {
+            let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+            let stored = tasks
+                .get_mut(&who.task)
+                .and_then(|t| t.plans.get_mut(id))
+                .ok_or_else(|| invalid("this task has no such plan"))?;
+            if stored.ran {
+                return Err(invalid("this plan already ran; a plan runs once"));
+            }
+            stored.ran = true;
+        }
+        self.log(Record::new(who, "plan.run", &entry).finish("ok", None));
+
+        let user = Subject::user(who.pid, who.uid);
+        let mut outputs = Vec::new();
+        let mut results = Vec::new();
+        for (n, s) in p.steps.iter().enumerate() {
+            let input = match plan::fill(&s.input, &outputs) {
+                Ok(i) => i,
+                Err(e) => {
+                    results.push(json!({ "capability": s.capability, "ok": false, "error": e }));
+                    break;
+                }
+            };
+            let mut record = Record::new(who, &s.capability, &input);
+            record.entry.insert("plan".into(), id.into());
+            record.entry.insert("step".into(), n.into());
+            // The user's approval of the whole plan stands in for each step's.
+            let result = self.call_inner(&user, &s.capability, &input, Vec::new(), &mut record);
+            match result {
+                Ok(r) => {
+                    self.log(record.finish("ok", None));
+                    outputs.push(r["output"].clone());
+                    results.push(json!({ "capability": s.capability, "ok": true,
+                                         "output": r["output"], "provenance": r["provenance"] }));
+                }
+                Err(e) => {
+                    let outcome = record.outcome;
+                    self.log(record.finish(outcome, Some(e.message.clone())));
+                    results.push(
+                        json!({ "capability": s.capability, "ok": false, "error": e.message }),
+                    );
+                    break;
+                }
+            }
+        }
+        Ok(
+            json!({ "plan": id, "completed": outputs.len(), "of": p.steps.len(),
+                   "results": results }),
+        )
     }
 
     fn call_inner(

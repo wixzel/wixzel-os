@@ -22,4 +22,5 @@ wx-sys = { path = "../crates/wx-sys" }
 wx-model = { path = "../crates/wx-model" }
 
 [dev-dependencies]
+orchestrator = { path = "../crates/orchestrator" }
 rustix.workspace = true

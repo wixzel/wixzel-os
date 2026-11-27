@@ -32,6 +32,9 @@ commands:
                  --max-actions N, --max-seconds S (the task's limits; capd stops
                  it past them. Defaults: the profile's task_limits, then capd's)
         options: --os-mcp PATH (default: next to wx, then /usr/libexec/wixzel)
+  do REQUEST [--capd SOCKET] [--models SOCKET] [--no-caps]
+        ask the orchestrator: it plans the request, capd checks the plan, and
+        a plan that does more than local changes asks you here first
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
@@ -61,6 +64,8 @@ const PROFILES: &str = "/usr/share/wixzel/profiles";
 /// Where the agent finds `os-mcp` and its MCP config, inside the sandbox.
 const INSIDE_OS_MCP: &str = "/run/wx/os-mcp";
 const INSIDE_MCP_CONFIG: &str = "/run/wx/mcp.json";
+/// Where `wx do`'s orchestrator is, inside its sandbox.
+const INSIDE_ORCHESTRATOR: &str = "/run/wx/wx-orchestrator";
 
 /// What a user's own agent, with no profile, gets.
 const STRICT_LIMITS: Limits = Limits {
@@ -73,6 +78,7 @@ pub fn cli_main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("run") => run(&args[1..]),
+        Some("do") => do_cmd(&args[1..]),
         Some("ps") => ps(),
         Some("install-wrappers") => install_wrappers(&args[1..]),
         Some("stop") => stop(&args[1..]),
@@ -346,6 +352,8 @@ fn run(args: &[String]) -> Result<i32> {
     let mut max_actions: Option<u64> = None;
     let mut max_seconds: Option<u64> = None;
     let mut models_socket = default_models_socket();
+    let mut plan_only = false;
+    let mut orchestrator_bin: Option<PathBuf> = None;
     let mut positional = Vec::new();
     let mut command = Vec::new();
     let mut it = args.iter();
@@ -380,6 +388,9 @@ fn run(args: &[String]) -> Result<i32> {
                 )
             }
             "--models" => models_socket = value()?.into(),
+            // `wx do`'s own: a task that acts only through plans.
+            "--plan-only" => plan_only = true,
+            "--orchestrator" => orchestrator_bin = Some(value()?.into()),
             "--net-wait" => {
                 net_wait = value()?
                     .parse()
@@ -450,7 +461,8 @@ fn run(args: &[String]) -> Result<i32> {
     let started = launcher
         .request(
             "agent.start",
-            json!({ "agent": agent, "project": project_text, "limits": limits }),
+            json!({ "agent": agent, "project": project_text, "limits": limits,
+                    "plan_only": plan_only }),
             &[],
         )
         .map_err(|e| format!("capd refused to start {agent}: {e}"))?;
@@ -474,6 +486,9 @@ fn run(args: &[String]) -> Result<i32> {
     }
     .check()?;
     config.extra_env.push(("WX_TASK".into(), task.clone()));
+    if let Some(bin) = orchestrator_bin {
+        config.binds.push((bin, INSIDE_ORCHESTRATOR.into()));
+    }
     // The model service's socket for this task, open as long as `models` is.
     let models = open_models(&models_socket, &agent, &task);
     if let Some((_, socket)) = &models {
@@ -557,6 +572,9 @@ fn run(args: &[String]) -> Result<i32> {
     let ask = asker(capd_socket.clone(), task.clone(), net_wait);
     let unit = caps.then(|| unit_name(&agent, &task));
     let stopped = watch(capd_socket.clone(), task.clone(), unit);
+    if plan_only {
+        approve_plans(capd_socket.clone(), task.clone());
+    }
     let code = wx_sandbox::run_with(&config, &command, Some(ask));
     drop(models);
     drop(launcher);
@@ -927,6 +945,21 @@ fn requests(args: &[String]) -> Result<i32> {
             );
             continue;
         }
+        if q["kind"] == "plan" {
+            for (n, line) in plan_lines(&q).iter().enumerate() {
+                let id = if n == 0 {
+                    q["id"].to_string()
+                } else {
+                    String::new()
+                };
+                println!("{id:>4}  {line}");
+            }
+            println!(
+                "      `wx allow {0}` runs it once; `wx deny {0}` refuses it",
+                q["id"]
+            );
+            continue;
+        }
         let target = shown(q["host"].as_str().unwrap_or("?"));
         let what = match q["kind"].as_str().unwrap_or("net") {
             "call" => format!(
@@ -946,6 +979,126 @@ fn requests(args: &[String]) -> Result<i32> {
         }
     }
     Ok(0)
+}
+
+/// A plan waiting for the user, one line per step.
+fn plan_lines(q: &Value) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{} wants to run a plan ({}):",
+        q["agent"].as_str().unwrap_or("?"),
+        q["detail"]["effect_class"].as_str().unwrap_or("?")
+    )];
+    let steps = q["detail"]["steps"].as_array().cloned().unwrap_or_default();
+    for (n, s) in steps.iter().enumerate() {
+        lines.push(format!(
+            "  {}. {} {}",
+            n + 1,
+            shown(s["capability"].as_str().unwrap_or("?")),
+            shown(&s["input"].to_string())
+        ));
+    }
+    lines
+}
+
+/// `wx do`'s side of approval: shows this task's plan when capd asks for
+/// the user's yes, and asks in the terminal. The answer goes to capd on the
+/// main socket, which the orchestrator can't reach.
+fn approve_plans(capd: PathBuf, task: String) {
+    std::thread::spawn(move || {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut client = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if client.is_none() {
+                client = Client::connect(&capd).ok();
+            }
+            let Some(c) = client.as_mut() else { continue };
+            let Ok(r) = c.request("net.requests", json!({}), &[]) else {
+                client = None;
+                continue;
+            };
+            let list = r["requests"].as_array().cloned().unwrap_or_default();
+            for q in list {
+                let Some(id) = q["id"].as_u64() else { continue };
+                if q["kind"] != "plan" || q["task"] != task.as_str() || !seen.insert(id) {
+                    continue;
+                }
+                for line in plan_lines(&q) {
+                    eprintln!("wx: {line}");
+                }
+                let tty = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open("/dev/tty");
+                let Ok(mut tty) = tty else {
+                    eprintln!("wx: answer with `wx allow {id}` or `wx deny {id}`");
+                    continue;
+                };
+                let _ = write!(tty, "Run this plan? [y/N] ");
+                let mut answer = String::new();
+                let _ = std::io::BufReader::new(&tty).read_line(&mut answer);
+                let allowed = matches!(answer.trim(), "y" | "Y" | "yes");
+                let method = if allowed { "net.allow" } else { "net.deny" };
+                let _ = c.request(method, json!({ "id": id, "scope": "once" }), &[]);
+            }
+        }
+    });
+}
+
+/// `wx do "…"`: the orchestrator, in its sandbox, with a plan-only task.
+fn do_cmd(args: &[String]) -> Result<i32> {
+    let mut run_args = Vec::new();
+    let mut words = Vec::new();
+    let mut given = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--capd" | "--models" => {
+                run_args.push(arg.clone());
+                run_args.push(it.next().ok_or(format!("{arg} needs a value"))?.clone());
+            }
+            "--orchestrator" => {
+                given = Some(PathBuf::from(
+                    it.next().ok_or("--orchestrator needs a value")?,
+                ));
+            }
+            "--no-caps" => run_args.push(arg.clone()),
+            a if a.starts_with('-') => return Err(USAGE.into()),
+            a => words.push(a.to_owned()),
+        }
+    }
+    let request = words.join(" ");
+    if request.trim().is_empty() {
+        return Err("usage: wx do \"what you want done\"".into());
+    }
+    let bin = match given {
+        Some(p) => Some(p).filter(|p| p.is_file()),
+        None => {
+            let beside = std::env::current_exe()
+                .ok()
+                .map(|e| e.with_file_name("wx-orchestrator"));
+            beside
+                .into_iter()
+                .chain([PathBuf::from("/usr/libexec/wixzel/wx-orchestrator")])
+                .find(|p| p.is_file())
+        }
+    }
+    .ok_or("wx-orchestrator isn't installed")?;
+    // Its own empty folder to work in: plans act through capd, not files.
+    let work = home()?.join(wx_sandbox::LAYERS).join("orchestrator");
+    std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    run_args.extend([
+        "--plan-only".into(),
+        "--orchestrator".into(),
+        bin.display().to_string(),
+        "--trust".into(),
+        "orchestrator".into(),
+        work.display().to_string(),
+        "--".into(),
+        INSIDE_ORCHESTRATOR.into(),
+        request,
+    ]);
+    run(&run_args)
 }
 
 /// Agent-written text, made safe for a terminal: no control characters

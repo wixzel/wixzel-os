@@ -1,0 +1,22 @@
+[package]
+name = "orchestrator"
+description = "Wixzel OS orchestrator v0: a typed request to a plan, run by capd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "orchestrator"
+
+[[bin]]
+name = "wx-orchestrator"
+path = "src/main.rs"
+
+[dependencies]
+capd.workspace = true
+os-mcp = { path = "../os-mcp" }
+serde_json.workspace = true

@@ -39,6 +39,7 @@ crates/os-mcp/      MCP bridge for agents (v0: stdio, tools only)
 crates/sandbox/     agent sandbox library and egress filter; wx-sandbox CLI (providers use capd/src/sandbox.rs)
 crates/wx/          wx: run, ps and stop agents (M2 launcher)
 crates/wx-sys/      wx-sys: applies approved system changes under sudo, and their manifests
+crates/orchestrator/ wx-orchestrator: turns a request into a plan that capd runs (wx do)
 crates/wx-model/    wx-model: the AI model service (llama.cpp and cloud models behind per-task sockets)
 profiles/           one profile per known agent
 selinux/            wixzel_agent policy module (dev/selinux.sh loads it in the VM)

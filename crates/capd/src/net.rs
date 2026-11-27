@@ -155,7 +155,7 @@ impl Net {
         wait: Duration,
     ) -> Verdict {
         let key = format!("{kind}:{host}");
-        let remember = !matches!(kind, "suggest" | "pause");
+        let remember = !matches!(kind, "suggest" | "pause" | "plan");
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if remember {
             if let Some(&allowed) = inner.task_rules.get(task).and_then(|h| h.get(&key)) {
@@ -310,7 +310,7 @@ impl Net {
             p.task.clone(),
             p.host.clone(),
         );
-        let scope = if matches!(kind.as_str(), "suggest" | "pause") {
+        let scope = if matches!(kind.as_str(), "suggest" | "pause" | "plan") {
             Scope::Once
         } else {
             scope
@@ -419,7 +419,7 @@ impl Net {
         inner.task_rules.remove(task);
         inner
             .pending
-            .retain(|_, p| p.kind != "pause" || p.task != task);
+            .retain(|_, p| !matches!(p.kind.as_str(), "pause" | "plan") || p.task != task);
     }
 
     fn save(&self, inner: &Inner) -> Result<(), String> {
