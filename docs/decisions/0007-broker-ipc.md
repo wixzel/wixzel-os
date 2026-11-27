@@ -1,13 +1,13 @@
 # 0007. JSON-RPC over a Unix socket for broker IPC
 
-- **Status:** Accepted
+- **Status:** Accepted (identity amended by [ADR-0011](0011-agent-identity.md), 2026-11-27)
 - **Date:** 2026-11-27
 
 ## Context
 `capd` needs a protocol for its clients (`os-mcp`, the orchestrator, the shell, Settings) and for talking to providers. It must be fast enough for the ≤ 1 ms per-call budget on a Raspberry Pi 5, let the broker identify callers from kernel facts, and support passing file descriptors (handles).
 
 ## Decision
-JSON-RPC 2.0 over a Unix domain socket. Callers are identified with `SO_PEERCRED` and their cgroup, never by what they claim. Handles are passed as file descriptors with `SCM_RIGHTS`, referenced from the JSON message. The socket is never exposed over TCP.
+JSON-RPC 2.0 over a Unix domain socket. Callers are identified from kernel facts, never by what they claim: `SO_PEERCRED` for the user, and for agents the per-task socket they connect on ([ADR-0011](0011-agent-identity.md); this said "and their cgroup" until 2026-11-27). Handles are passed as file descriptors with `SCM_RIGHTS`, referenced from the JSON message. The socket is never exposed over TCP.
 
 ## Alternatives considered
 - **Varlink:** systemd's IPC, with typed interfaces and good tooling. But it's a second protocol next to MCP, and fd passing is less established.

@@ -72,12 +72,11 @@ Claude Code runs `sudo dnf install postgresql`.
 - **Normally:** the agent runs `sudo`, which means an AI with root: it could read every secret, switch off protections and erase the log.
 - **On Wixzel:** the agent asks through `os-mcp` to install nginx, write `/etc/nginx/conf.d/app.conf` and enable the service. You see the exact change (a diff) and approve it once. Only that file is written, it's logged, and it can be rolled back. The agent never holds root.
 
-### 14. When you really need the agent to do root work · **Idea** (decision open)
-Proposed routes, safest first:
-- Claude suggests the command and you run it.
-- One approved root command at a time: shown, snapshot first, fenced by SELinux away from the guardrails and your secrets, logged, never "always".
-- A time-limited root session, turned on only in Settings, with a red indicator.
-- Whether Full access may give real root is still to decide.
+### 14. When you really need the agent to do root work · **Planned** (M2 and M4, ADR-0012)
+An agent never holds unfenced root, at any level. The routes, safest first:
+- Claude suggests the command and you run it (M2).
+- One approved root command at a time: shown, snapshot first, fenced by SELinux away from the guardrails and your secrets, logged, never "always" (M4).
+- A time-limited root session, turned on only in Settings, with a red indicator (M4).
 
 ## The AI model service
 

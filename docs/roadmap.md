@@ -93,6 +93,7 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 - Design tokens (`design/tokens.json`), including motion
 - Shell: launcher and intent bar, dock or bar, notifications, control centre, lock screen
 - Approval panel and permission prompts (architecture §4.6, §4.16)
+- Root work for agents: one approved, fenced root command at a time, and time-limited root sessions from Settings, with snapshots ([ADR-0012](decisions/0012-agents-and-root.md))
 - Settings v0: Privacy & AI dashboard, default apps, updates
 - AI-first setup at first boot, with voice check, AI mode, browser choice and agent tools
 - Terminal: Wixzel UI on `alacritty_terminal`, with natural-language commands (§4.19)

@@ -112,7 +112,7 @@ The broker **derives** the minimum class from `resources` and refuses a manifest
 Runs by default and is how every agent on the machine reaches the OS. It translates MCP into broker calls and adds nothing the broker doesn't enforce.
 
 - **Transport:** a Unix socket, never a TCP port, because a localhost port is reachable by any local process and, through some attacks, by web pages. Agents use a small `os-mcp` bridge command over standard MCP stdio, so any MCP client works unmodified.
-- **Agent identity:** agents are launched through the OS, and each agent task reaches `capd` through its own socket, the only one inside its sandbox, so the socket a call arrives on says which agent made it. Peer credentials are checked too; nothing the agent claims counts ([ADR-0011](decisions/0011-agent-identity.md), proposed).
+- **Agent identity:** agents are launched through the OS, and each agent task reaches `capd` through its own socket, the only one inside its sandbox, so the socket a call arrives on says which agent made it. Peer credentials are checked too; nothing the agent claims counts ([ADR-0011](decisions/0011-agent-identity.md)).
 - **What it exposes:** MCP **tools** for capabilities, MCP **resources** for readable user context. Both are filtered by the caller's grants.
 - **Approvals never use MCP elicitation.** Elicitation is drawn by the client, which could fake or auto-answer it. Approvals always go to the compositor's trusted surface (§4.6).
 
@@ -134,7 +134,7 @@ Runs by default and is how every agent on the machine reaches the OS. It transla
 |---|---|---|
 | **Strict** | Sensitive work | Project folder only. Every new folder, host or capability is asked about |
 | **Balanced** (default) | Everyday use | The developer defaults below; anything beyond them is asked about once and remembered |
-| **Full access** | When you want no limits | Behaves like other OSs. A visible indicator shows it's on, and the audit log still records everything |
+| **Full access** | When you want no limits | Behaves like other OSs, except that an agent never holds unfenced root ([ADR-0012](decisions/0012-agents-and-root.md)). A visible indicator shows it's on, and the audit log still records everything |
 
 **Balanced developer defaults:**
 
@@ -443,6 +443,7 @@ Three image variants share one userspace:
 | Destructive local writes | Lost work | Snapshot before deleting or overwriting outside the project, so it can be undone | `capd` + filesystem snapshots |
 | Runaway agents | Loops, cost, slowdowns | Per-task limits on actions, time, tokens and cloud spend; loop detection (the same failing call repeated); CPU and memory caps per agent | `capd` + cgroups |
 | Guardrails themselves | An agent disabling them | Agents can't change policy, permissions, settings, the audit log or installed providers. Those change only through Settings on a trusted surface | `capd` + SELinux |
+| Root | An agent with root switches everything off | Agents never hold unfenced root: system changes through approved capabilities; root commands approved one at a time or in a time-limited session, fenced by SELinux away from the guardrails and secrets ([ADR-0012](decisions/0012-agents-and-root.md)) | `capd` + SELinux |
 | Hardware | Physical effects | `hardware_actuation` always asks; adapters enforce safe limits | Hardware adapters, §8 |
 | AI-built apps (Claude's installed apps, Wixzel apps) | Untrusted code | Sandboxed, permissions from a manifest shown at install, access only through portals and capabilities, memory cap per app | App runtime, §4.17 |
 | Third-party MCP servers | Full user rights, unreviewed tools | Run sandboxed behind the `os-mcp` gateway, under the same policy | `os-mcp` + `capd`, §4.3 |
@@ -693,7 +694,7 @@ The voice engine doesn't depend on the shell, so it starts in M1.
 5. ~~Broker IPC~~: JSON-RPC over a Unix socket (ADR-0007, accepted).
 6. Sandbox mechanism: bubblewrap + seccomp inside systemd scopes, with SELinux (ADR-0009, proposed).
 7. UI toolkit: Slint vs Flutter, settled by a spike (ADR-0006, proposed).
-8. How agents are launched so their identity is reliable (wrapper command, desktop integration, or both). Proposed in [ADR-0011](decisions/0011-agent-identity.md): `wx run` asks `capd` for a per-task socket, the only `capd` socket inside the agent's sandbox.
+8. How agents are launched so their identity is reliable (wrapper command, desktop integration, or both). Settled by [ADR-0011](decisions/0011-agent-identity.md): `wx run` asks `capd` for a per-task socket, the only `capd` socket inside the agent's sandbox.
 9. Wake word: whether to support it at all, and how to make the always-on mic acceptable.
 10. Approval-fatigue budget: how to keep it to at most one approval per typical task.
 11. Default browser shipped in the image: decided by the Pi 5 benchmark (§4.18).

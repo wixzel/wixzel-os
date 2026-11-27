@@ -1,6 +1,6 @@
 # 0011. Agent identity: each agent reaches `capd` through its own socket
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-11-27; amends ADR-0007)
 - **Date:** 2026-11-27
 
 ## Context
@@ -10,7 +10,7 @@ M1's `capd` reads identity from the caller's cgroup: a scope under `/wx.slice/wx
 
 The sandbox already decides what an agent can reach: it sees only the files and sockets that are mounted into it (M1's `wx-sandbox`). That's enough to carry identity.
 
-## Decision (proposed)
+## Decision
 **Each agent task gets its own `capd` socket, and only that socket is inside its sandbox.** A connection on a task's socket is that agent, in that task, whatever it says.
 
 Launching an agent (`wx run claude ~/code/app`):
@@ -34,7 +34,7 @@ Rules that make it hold:
 - **The executable path, or a token handed to the agent:** both are things the agent controls or can copy.
 
 ## Consequences
-- **Needs a change to ADR-0007 (accepted):** it says callers are identified with `SO_PEERCRED` and their cgroup. This ADR identifies agents by the socket they connect on, with `SO_PEERCRED` still checked. Accepting it supersedes that sentence of ADR-0007, with Aqeel's agreement.
+- **Amends ADR-0007:** its identity sentence said callers are identified with `SO_PEERCRED` and their cgroup. Agents are now identified by the socket they connect on, with `SO_PEERCRED` still checked; ADR-0007 was updated to say so, with Aqeel's agreement.
 - No new privilege. `capd` keeps running as the user, as in M1, and open question 12 stays where it was (before v0.1).
 - `capd`'s identity code changes from "which cgroup is the caller in" to "which socket did it connect on". The cgroup rule in `identity.rs` is removed with the launcher, and the `SO_PEERPIDFD` work for race-free cgroup reads is no longer needed for identity.
 - Identity is only as strong as the sandbox's view of the filesystem. A mount mistake that exposed another task's socket folder would let one agent act as another. Attack tests cover it: an agent looks for other tasks' sockets and `capd`'s main socket, and tries to connect to each (M2 §A).
