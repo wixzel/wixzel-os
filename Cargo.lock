@@ -1402,6 +1402,7 @@ dependencies = [
  "capd",
  "rustix",
  "serde_json",
+ "sha2 0.10.9",
  "sherpa-onnx",
 ]
 

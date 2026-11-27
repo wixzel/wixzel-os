@@ -1,0 +1,1 @@
+Open the Tauri project in the editor.

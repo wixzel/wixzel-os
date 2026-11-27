@@ -19,3 +19,6 @@ capd.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 sherpa-onnx = { version = "=2.0.1", default-features = false, features = ["static"] }
+
+[dev-dependencies]
+sha2.workspace = true
