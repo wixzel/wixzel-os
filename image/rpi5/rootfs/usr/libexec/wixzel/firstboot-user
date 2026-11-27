@@ -1,6 +1,8 @@
 #!/bin/sh
 # Asks for the first user's name and password on the console and creates
 # that user as an administrator (wheel). Does nothing once a user exists.
+# Kept to two plain questions: no password rules, no warnings, nothing to
+# confirm (found on the Pi: passwd's quality checks made this a mess).
 set -u
 # (No awk in the image.)
 if getent passwd | {
@@ -12,27 +14,40 @@ if getent passwd | {
 }; then
   exit 0
 fi
+tty=false
+[ -t 0 ] && tty=true
 # Drop keys pressed before this prompt (extra Enters at the earlier
 # prompts would otherwise answer these).
-if [ -t 0 ]; then
+if $tty; then
   stty -icanon min 0 time 2 2>/dev/null && cat >/dev/null 2>&1
   stty sane 2>/dev/null
 fi
 printf '\nWelcome to Wixzel OS. Create your account.\n\n'
 while :; do
-  printf 'User name (lowercase letters and digits): '
+  printf 'User name: '
   read -r name || exit 1
   case $name in
-    '' | *[!a-z0-9_-]* | [!a-z]*) echo "Use lowercase letters, digits, - or _, starting with a letter." ;;
-    root) echo "Pick another name." ;;
-    *)
-      printf 'Create the account "%s"? (y/n): ' "$name"
-      read -r yes || exit 1
-      case $yes in y | Y | yes) break ;; esac
-      ;;
+    '' | *[!a-z0-9_-]* | [!a-z]* | root) echo "Lowercase letters and digits, starting with a letter." ;;
+    *) break ;;
   esac
 done
+while :; do
+  printf 'Password: '
+  $tty && stty -echo
+  read -r pw1 || exit 1
+  $tty && { stty echo; echo; }
+  printf 'Password again: '
+  $tty && stty -echo
+  read -r pw2 || exit 1
+  $tty && { stty echo; echo; }
+  if [ -z "$pw1" ]; then
+    echo "The password can't be empty."
+  elif [ "$pw1" != "$pw2" ]; then
+    echo "They didn't match. Once more."
+  else
+    break
+  fi
+done
 useradd -m -G wheel -c "$name" "$name" || exit 1
-echo "Now its password (typed twice; nothing shows as you type):"
-until passwd "$name"; do echo "Try again."; done
-printf '\n%s can now log in. Administrator commands need sudo.\n\n' "$name"
+printf '%s:%s\n' "$name" "$pw1" | chpasswd || exit 1
+printf '\nDone. Log in as %s. Administrator commands need sudo.\n\n' "$name"
