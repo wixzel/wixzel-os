@@ -189,9 +189,7 @@ impl Server {
         if let Some(w) = context_warning {
             eprintln!("capd: {w}");
             let me = Subject::user(std::process::id() as i32, broker.own_uid);
-            broker.log(
-                Record::new(&me, "context.open", &json!({})).finish("failed", Some(w)),
-            );
+            broker.log(Record::new(&me, "context.open", &json!({})).finish("failed", Some(w)));
         }
         Ok(Server {
             listener,
@@ -1172,8 +1170,8 @@ impl Broker {
                     s.capability
                 )));
             }
-            let checked = plan::check_references(&s.input, n, &outputs, &check_context)
-                .map_err(invalid)?;
+            let checked =
+                plan::check_references(&s.input, n, &outputs, &check_context).map_err(invalid)?;
             schema::validate(&m.input_schema, &checked)
                 .map_err(|e| invalid(format!("step {n}: {e}")))?;
             flags.extend(plan::sink_flags(
@@ -1318,8 +1316,12 @@ impl Broker {
                 .read(&reader, id, &granted, now)
                 .map_err(|_| format!("context item {id} is gone or no longer readable"))?;
             self.log(
-                Record::new(who, "context.read", &json!({ "id": id, "plan": id_of_plan }))
-                    .finish("ok", None),
+                Record::new(
+                    who,
+                    "context.read",
+                    &json!({ "id": id, "plan": id_of_plan }),
+                )
+                .finish("ok", None),
             );
             item["value"]
                 .pointer(path)
@@ -1398,7 +1400,9 @@ impl Broker {
             && !m.sinks.is_empty()
             && self.check_sinks(who, capability, &m.sinks, input)?;
         let applied = match m.confirmation.as_str() {
-            "always" if !(asked && m.applied_by == AppliedBy::Capd) => self.confirm(who, capability, input, m.applied_by)?,
+            "always" if !(asked && m.applied_by == AppliedBy::Capd) => {
+                self.confirm(who, capability, input, m.applied_by)?
+            }
             _ => None,
         };
         if m.applied_by == AppliedBy::User {
@@ -1622,7 +1626,14 @@ impl Broker {
                              "tainted_by": by,
                              "why": format!("this task has read untrusted content ({by}), which may have chosen these values") });
         match self.net.decide(
-            "sink", &agent, &project, &who.task, &subject, detail, now(), self.confirm_wait,
+            "sink",
+            &agent,
+            &project,
+            &who.task,
+            &subject,
+            detail,
+            now(),
+            self.confirm_wait,
         ) {
             Verdict::Allow(_) => Ok(true),
             Verdict::Deny => Err(rpc::Error::new(
@@ -1774,7 +1785,12 @@ impl Broker {
     }
 
     /// The user's context methods (main socket only).
-    fn context_user(&self, who: &Subject, method: &str, params: &Value) -> Result<Value, rpc::Error> {
+    fn context_user(
+        &self,
+        who: &Subject,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value, rpc::Error> {
         let record = Record::new(who, method, &json!({}));
         if who.is_agent() {
             let e = rpc::Error::new(rpc::NOT_PERMITTED, format!("{method} is for the user only"));
@@ -1785,18 +1801,24 @@ impl Broker {
         let now = now();
         let id_of = |p: &Value| p.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
         let result = match method {
-            "context.add" => self
-                .context
-                .add(params, now)
-                .map(|(id, category)| (json!({ "id": id }), json!({ "id": id, "category": category }))),
-            "context.update" => self
-                .context
-                .update(params, now)
-                .map(|category| (json!({}), json!({ "id": id_of(params), "category": category }))),
-            "context.delete" => self
-                .context
-                .delete(&id_of(params), now)
-                .map(|category| (json!({}), json!({ "id": id_of(params), "category": category }))),
+            "context.add" => self.context.add(params, now).map(|(id, category)| {
+                (
+                    json!({ "id": id }),
+                    json!({ "id": id, "category": category }),
+                )
+            }),
+            "context.update" => self.context.update(params, now).map(|category| {
+                (
+                    json!({}),
+                    json!({ "id": id_of(params), "category": category }),
+                )
+            }),
+            "context.delete" => self.context.delete(&id_of(params), now).map(|category| {
+                (
+                    json!({}),
+                    json!({ "id": id_of(params), "category": category }),
+                )
+            }),
             _ => {
                 let category = params.get("category").and_then(Value::as_str);
                 self.context
@@ -1808,7 +1830,12 @@ impl Broker {
     }
 
     /// An agent's context methods (its task socket).
-    fn context_agent(&self, who: &Subject, method: &str, params: &Value) -> Result<Value, rpc::Error> {
+    fn context_agent(
+        &self,
+        who: &Subject,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value, rpc::Error> {
         let record = Record::new(who, method, &json!({}));
         let Some(agent) = who.id.strip_prefix("agent/") else {
             let e = rpc::Error::new(
@@ -1823,31 +1850,34 @@ impl Broker {
         let result = match method {
             "context.list" => {
                 let category = params.get("category").and_then(Value::as_str);
-                self.context.list(agent, category, &granted, now).map(|items| {
-                    if context::Store::any_untrusted(&items) {
-                        self.taint(who, "untrusted context items");
-                    }
-                    let ids: Vec<&Value> = items.iter().map(|i| &i["id"]).collect();
-                    let logged = json!({ "category": category, "ids": ids });
-                    (json!({ "items": items }), logged)
-                })
+                self.context
+                    .list(agent, category, &granted, now)
+                    .map(|items| {
+                        if context::Store::any_untrusted(&items) {
+                            self.taint(who, "untrusted context items");
+                        }
+                        let ids: Vec<&Value> = items.iter().map(|i| &i["id"]).collect();
+                        let logged = json!({ "category": category, "ids": ids });
+                        (json!({ "items": items }), logged)
+                    })
             }
             "context.read" => {
                 let id = params.get("id").and_then(Value::as_str).unwrap_or("");
-                self.context
-                    .read(agent, id, &granted, now)
-                    .map(|item| {
-                        if item["trust"] == "untrusted_content" {
-                            self.taint(who, &format!("context item {id}"));
-                        }
-                        (json!({ "item": item }), json!({ "id": id }))
-                    })
+                self.context.read(agent, id, &granted, now).map(|item| {
+                    if item["trust"] == "untrusted_content" {
+                        self.taint(who, &format!("context item {id}"));
+                    }
+                    (json!({ "item": item }), json!({ "id": id }))
+                })
             }
             _ => self
                 .context
                 .propose(agent, params, &granted, self.tainted_by(who).is_some(), now)
                 .map(|(id, category)| {
-                    (json!({ "id": id }), json!({ "id": id, "category": category }))
+                    (
+                        json!({ "id": id }),
+                        json!({ "id": id, "category": category }),
+                    )
                 }),
         };
         self.context_reply(record, result)
@@ -1869,10 +1899,15 @@ impl Broker {
             Err(e) => {
                 let e = match e {
                     context::Error::Invalid(m) => rpc::Error::new(rpc::INVALID_PARAMS, m),
-                    context::Error::NotFound => rpc::Error::new(rpc::NOT_FOUND, "no such context item"),
+                    context::Error::NotFound => {
+                        rpc::Error::new(rpc::NOT_FOUND, "no such context item")
+                    }
                     context::Error::Full => rpc::Error::new(
                         rpc::NOT_PERMITTED,
-                        format!("the context store holds at most {} items", context::MAX_ITEMS),
+                        format!(
+                            "the context store holds at most {} items",
+                            context::MAX_ITEMS
+                        ),
                     ),
                     context::Error::Internal(m) => rpc::Error::new(rpc::INTERNAL, m),
                 };
@@ -1927,7 +1962,10 @@ impl Broker {
         let now = now();
         let by = params.get("by").and_then(Value::as_str).unwrap_or("agent");
         if !matches!(by, "agent" | "resource") {
-            return Err(rpc::Error::new(rpc::INVALID_PARAMS, "by is agent or resource"));
+            return Err(rpc::Error::new(
+                rpc::INVALID_PARAMS,
+                "by is agent or resource",
+            ));
         }
         let agent = params.get("agent").and_then(Value::as_str);
         let resource = params.get("resource").and_then(Value::as_str);
@@ -1957,7 +1995,8 @@ impl Broker {
                 "last_used": r["used"], "expires": r["expires"],
             }));
         }
-        let trusted = std::fs::read_to_string(self.settings_dir.join("trusted")).unwrap_or_default();
+        let trusted =
+            std::fs::read_to_string(self.settings_dir.join("trusted")).unwrap_or_default();
         for line in trusted.lines() {
             if let Some((a, path)) = line.split_once('\t') {
                 list.push(json!({
@@ -2020,8 +2059,11 @@ impl Broker {
                     .iter()
                     .map(|(s, c)| json!({ "subject": s, "capability": c }))
                     .collect();
-                write_json(&self.state_dir.join("revoked.json"), &json!({ "revoked": list }))
-                    .map_err(internal)?;
+                write_json(
+                    &self.state_dir.join("revoked.json"),
+                    &json!({ "revoked": list }),
+                )
+                .map_err(internal)?;
                 n
             }
             ("permissions.revoke", "net" | "call" | "context" | "ask") => self
@@ -2106,7 +2148,10 @@ fn load_usage(file: &Path) -> BTreeMap<(String, String), u64> {
         .flatten()
         .filter_map(|g| {
             Some((
-                (g["subject"].as_str()?.to_owned(), g["capability"].as_str()?.to_owned()),
+                (
+                    g["subject"].as_str()?.to_owned(),
+                    g["capability"].as_str()?.to_owned(),
+                ),
                 g["used"].as_u64()?,
             ))
         })

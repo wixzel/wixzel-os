@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install tools
         run: |
-          dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ git bubblewrap bzip2 curl openssh-server openssh-clients
+          dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ git bubblewrap bzip2 curl openssh-server openssh-clients espeak-ng
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt --component clippy
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Fetch the voice and model engines and their test models (hash-checked)
@@ -30,6 +30,8 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build the voice names test set (synthetic speech, docs/milestones/m3-voice.md)
+        run: dev/voice-names-set.sh
       - name: Test and attack suite
         run: cargo test --workspace --no-fail-fast
         env:

@@ -563,8 +563,9 @@ impl Inner {
     /// expired ones past 14 days. Says whether anything moved.
     fn lapse(&mut self, now: u64) -> bool {
         let before = (self.rules.len(), self.expired.len());
-        let (live, stale): (Vec<Rule>, Vec<Rule>) =
-            std::mem::take(&mut self.rules).into_iter().partition(|r| r.live(now));
+        let (live, stale): (Vec<Rule>, Vec<Rule>) = std::mem::take(&mut self.rules)
+            .into_iter()
+            .partition(|r| r.live(now));
         self.rules = live;
         for r in stale {
             let at = r.used + EXPIRY_SECS;

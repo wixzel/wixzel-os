@@ -43,7 +43,7 @@ crates/orchestrator/ wx-orchestrator: turns a request into a plan that capd runs
 crates/wx-model/    wx-model: the AI model service (llama.cpp and cloud models behind per-task sockets)
 profiles/           one profile per known agent
 selinux/            wixzel_agent policy module (dev/selinux.sh loads it in the VM)
-crates/voice/       voice dictation engine and benchmark (M1 prototype)
+crates/voice/       voice engine (wx-voice, behind wx voice): modes, vocabulary, checked cleanup; benchmark
 providers/          capability providers
 attack-suite/       adversarial tests, run in CI
 docs/               vision, architecture, threat model, ADRs, milestones

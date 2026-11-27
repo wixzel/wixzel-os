@@ -554,7 +554,6 @@ fn check_sinks(m: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

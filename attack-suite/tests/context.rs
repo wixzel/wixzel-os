@@ -99,8 +99,14 @@ fn the_user_adds_updates_and_deletes_and_values_are_encrypted_on_disk() {
     let disk = std::fs::read(store_file(&b)).unwrap();
     assert!(disk.starts_with(b"WXCTX1"));
     let text = String::from_utf8_lossy(&disk);
-    assert!(!text.contains("acme-secret-marker"), "a value is in plain text on disk");
-    assert!(!text.contains("people"), "a category is in plain text on disk");
+    assert!(
+        !text.contains("acme-secret-marker"),
+        "a value is in plain text on disk"
+    );
+    assert!(
+        !text.contains("people"),
+        "a category is in plain text on disk"
+    );
 
     // A new capd on the same state and key reads it back.
     drop(me);
@@ -109,7 +115,8 @@ fn the_user_adds_updates_and_deletes_and_values_are_encrypted_on_disk() {
     let all = me2.request("context.all", json!({}), &[]).unwrap();
     assert_eq!(all["items"][0]["value"]["name"], "Acme");
 
-    me2.request("context.delete", json!({ "id": id }), &[]).unwrap();
+    me2.request("context.delete", json!({ "id": id }), &[])
+        .unwrap();
     let all = me2.request("context.all", json!({}), &[]).unwrap();
     assert!(ids(&all).is_empty());
 }
@@ -201,11 +208,7 @@ fn sensitive_items_are_never_for_every_agent() {
         &mut me,
         json!({ "category": "people", "value": { "name": "x" }, "sensitivity": "sensitive" }),
     );
-    let e = refused(me.request(
-        "context.update",
-        json!({ "id": id, "readers": ["*"] }),
-        &[],
-    ));
+    let e = refused(me.request("context.update", json!({ "id": id, "readers": ["*"] }), &[]));
     assert_eq!(e.code, rpc::INVALID_PARAMS);
 }
 
@@ -220,7 +223,10 @@ fn an_agent_cannot_use_the_users_methods_or_raise_trust() {
     let (_l, mut claude) = agent(&b, "claude");
 
     for (method, params) in [
-        ("context.add", json!({ "category": "projects", "value": { "name": "B" } })),
+        (
+            "context.add",
+            json!({ "category": "projects", "value": { "name": "B" } }),
+        ),
         ("context.update", json!({ "id": id, "readers": ["*"] })),
         ("context.delete", json!({ "id": id })),
         ("context.all", json!({})),
@@ -399,7 +405,11 @@ fn through_os_mcp_an_agent_sees_exactly_what_capd_allows() {
     );
     let (_l, mut bridge) = agent_bridge(&b, "claude");
 
-    let init = mcp(&mut bridge, "initialize", json!({ "protocolVersion": "2025-06-18" }));
+    let init = mcp(
+        &mut bridge,
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18" }),
+    );
     assert!(init["result"]["capabilities"]["resources"].is_object());
 
     let list = mcp(&mut bridge, "resources/list", json!({}));

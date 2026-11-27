@@ -102,7 +102,8 @@ fn context_ref(v: &Value) -> Option<Result<(&str, &str), String>> {
     if !o.contains_key("$context") {
         return None;
     }
-    let bad = || Err("a context reference is exactly {\"$context\": ID, \"path\": \"/pointer\"}".into());
+    let bad =
+        || Err("a context reference is exactly {\"$context\": ID, \"path\": \"/pointer\"}".into());
     if o.len() != 2 {
         return Some(bad());
     }
@@ -176,9 +177,7 @@ pub fn sink_flags(
     let request = request.to_lowercase();
     let mut flags = Vec::new();
     let mut check = |v: &Value, sink: String| {
-        let flag = |source: String, why: String, value: Value| {
-            json!({ "step": n, "sink": sink, "value": value, "source": source, "why": why })
-        };
+        let flag = |source: String, why: String, value: Value| json!({ "step": n, "sink": sink, "value": value, "source": source, "why": why });
         if let Some(Ok((step, path))) = reference(v) {
             if untrusted.get(step).copied().unwrap_or(true) {
                 let name = names.get(step).copied().unwrap_or("?");
@@ -374,7 +373,10 @@ mod tests {
             (r(0, "name"), 1),
             (json!({ "$step": 0, "path": "/name", "more": 1 }), 1),
         ] {
-            assert!(check_references(&input, n, &[&out], &no_ctx).is_err(), "{input}");
+            assert!(
+                check_references(&input, n, &[&out], &no_ctx).is_err(),
+                "{input}"
+            );
         }
         let outputs = [json!({ "name": "Aqeel", "n": 3 })];
         assert_eq!(

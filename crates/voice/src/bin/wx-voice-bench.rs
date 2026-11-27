@@ -1,19 +1,21 @@
-//! `wx-voice-bench --set DIR [--models a,b] [--threads N] [--beam] [--hotwords FILE [--hotwords-score N]] [--fast] [--verbose]`
+//! `wx-voice-bench --set DIR [--models a,b] [--threads N] [--beam] [--hotwords FILE [--hotwords-score N]] [--vocab FILE] [--fast] [--verbose]`
 //!
 //! Runs each model over every `DIR/*.wav` (16 kHz mono) with a matching
 //! `.txt` of the words said, and prints a Markdown table: load time, memory,
 //! release-to-text latency, real-time factor and word error rate. Each model
 //! runs in its own process, so load time and memory aren't skewed by the
-//! model before it.
+//! model before it. `--vocab FILE` applies the vocabulary correction (M3
+//! §F) to each transcript before it's scored.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use wx_voice::vocab::Vocabulary;
 use wx_voice::wer::Tally;
 use wx_voice::{Engine, VadSettings, dictate, duration, models, read_wav};
 
-const USAGE: &str = "usage: wx-voice-bench --set DIR [--models a,b] [--threads N] [--beam] [--hotwords FILE [--hotwords-score N]] [--fast] [--verbose]";
+const USAGE: &str = "usage: wx-voice-bench --set DIR [--models a,b] [--threads N] [--beam] [--hotwords FILE [--hotwords-score N]] [--vocab FILE] [--fast] [--verbose]";
 
 struct Recording {
     name: String,
@@ -38,6 +40,7 @@ fn run() -> Result<(), String> {
     let mut real_time = true;
     let mut verbose = false;
     let mut decoding = models::Decoding::Greedy;
+    let mut vocab: Option<PathBuf> = None;
     // Internal: run one model and print its row.
     let mut row_for = None;
     let mut args = std::env::args().skip(1);
@@ -63,6 +66,7 @@ fn run() -> Result<(), String> {
             "--beam" | "--hotwords" | "--hotwords-score" => {
                 models::parse_decoding(&arg, &mut args, &mut decoding)?
             }
+            "--vocab" => vocab = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
             "--row" => row_for = Some(args.next().ok_or(USAGE)?),
             _ => return Err(USAGE.into()),
         }
@@ -72,7 +76,19 @@ fn run() -> Result<(), String> {
     let audio: Duration = recordings.iter().map(|r| duration(&r.samples)).sum();
     if let Some(name) = row_for {
         let options = models::Options { threads, decoding };
-        return row(&name, &recordings, audio, &options, real_time, verbose);
+        let vocab = match &vocab {
+            Some(f) => Some(Vocabulary::load(f)?),
+            None => None,
+        };
+        return row(
+            &name,
+            &recordings,
+            audio,
+            &options,
+            vocab.as_ref(),
+            real_time,
+            verbose,
+        );
     }
 
     println!(
@@ -99,6 +115,9 @@ fn run() -> Result<(), String> {
             .arg("--threads")
             .arg(threads.to_string());
         child.arg("--row").arg(name).args(decoding.flags());
+        if let Some(f) = &vocab {
+            child.arg("--vocab").arg(f);
+        }
         if !real_time {
             child.arg("--fast");
         }
@@ -124,6 +143,7 @@ fn row(
     recordings: &[Recording],
     audio: Duration,
     options: &models::Options,
+    vocab: Option<&Vocabulary>,
     real_time: bool,
     verbose: bool,
 ) -> Result<(), String> {
@@ -131,7 +151,7 @@ fn row(
     let vad = dir.join(models::VAD).to_string_lossy().into_owned();
     let before = memory_mb("VmRSS");
     let loading = Instant::now();
-    let label = options.decoding.label();
+    let label = options.decoding.label() + if vocab.is_some() { " + vocab" } else { "" };
     let recognizer = match models::load(&dir, name, options) {
         Ok(r) => r,
         Err(e) => {
@@ -146,7 +166,10 @@ fn row(
     let mut decoding = Duration::ZERO;
     let mut tally = Tally::default();
     for r in recordings {
-        let d = dictate(&engine, &r.samples, real_time)?;
+        let mut d = dictate(&engine, &r.samples, real_time)?;
+        if let Some(v) = vocab {
+            d.transcript.text = v.correct(&d.transcript.text);
+        }
         let errors = tally.add(&r.text, &d.transcript.text);
         if verbose && errors > 0 {
             eprintln!(

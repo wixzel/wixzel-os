@@ -74,7 +74,11 @@ fn broker_at(root: Option<PathBuf>) -> TestBroker {
 fn agent(b: &TestBroker, name: &str) -> (Client, Client) {
     let mut launcher = b.client();
     let r = launcher
-        .request("agent.start", json!({ "agent": name, "project": "/p" }), &[])
+        .request(
+            "agent.start",
+            json!({ "agent": name, "project": "/p" }),
+            &[],
+        )
         .unwrap();
     let socket = Client::connect(Path::new(r["socket"].as_str().unwrap())).unwrap();
     (launcher, socket)
@@ -212,11 +216,17 @@ fn unused_answers_lapse_and_come_back_with_restore_across_restarts() {
     let mut me = b.client();
     let list = entries(&me.request("permissions.list", json!({}), &[]).unwrap());
     assert!(find(&list, "net", "claude", "fresh.example").is_some());
-    assert!(find(&list, "net", "claude", "stale.example").is_none(), "a lapsed answer still decides");
+    assert!(
+        find(&list, "net", "claude", "stale.example").is_none(),
+        "a lapsed answer still decides"
+    );
     let expired = me.request("permissions.expired", json!({}), &[]).unwrap();
     let lapsed = entries(&expired);
     assert!(find(&lapsed, "net", "claude", "stale.example").is_some());
-    assert!(find(&lapsed, "net", "claude", "ancient.example").is_none(), "kept past 14 days");
+    assert!(
+        find(&lapsed, "net", "claude", "ancient.example").is_none(),
+        "kept past 14 days"
+    );
 
     me.request(
         "permissions.restore",
@@ -229,7 +239,10 @@ fn unused_answers_lapse_and_come_back_with_restore_across_restarts() {
     let b2 = broker_at(Some(root));
     let mut me2 = b2.client();
     let list = entries(&me2.request("permissions.list", json!({}), &[]).unwrap());
-    assert!(find(&list, "net", "claude", "stale.example").is_some(), "restore didn't last");
+    assert!(
+        find(&list, "net", "claude", "stale.example").is_some(),
+        "restore didn't last"
+    );
     let expired = entries(&me2.request("permissions.expired", json!({}), &[]).unwrap());
     assert!(find(&expired, "net", "claude", "stale.example").is_none());
 }
@@ -257,12 +270,8 @@ fn a_context_category_is_asked_for_just_in_time() {
         )
         .unwrap();
     assert_eq!(r["decision"], "pending", "{r}");
-    me.request(
-        "net.allow",
-        json!({ "id": r["id"], "scope": "task" }),
-        &[],
-    )
-    .unwrap();
+    me.request("net.allow", json!({ "id": r["id"], "scope": "task" }), &[])
+        .unwrap();
     let list = claude.request("context.list", json!({}), &[]).unwrap();
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
 }
@@ -314,8 +323,14 @@ fn agents_cannot_see_or_change_permissions() {
     for (method, params) in [
         ("permissions.list", json!({})),
         ("permissions.expired", json!({})),
-        ("permissions.revoke", json!({ "kind": "grant", "agent": "codex", "target": "probe.read" })),
-        ("permissions.restore", json!({ "kind": "net", "agent": "claude", "target": "x.example" })),
+        (
+            "permissions.revoke",
+            json!({ "kind": "grant", "agent": "codex", "target": "probe.read" }),
+        ),
+        (
+            "permissions.restore",
+            json!({ "kind": "net", "agent": "claude", "target": "x.example" }),
+        ),
     ] {
         let e = claude.request(method, params, &[]).unwrap_err();
         assert_eq!(e.code, rpc::NOT_PERMITTED, "{method}");

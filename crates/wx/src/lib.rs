@@ -34,9 +34,13 @@ commands:
                  profile's task_limits, then capd's; tokens and spend: the
                  model service's config)
         options: --os-mcp PATH (default: next to wx, then /usr/libexec/wixzel)
-  do REQUEST [--capd SOCKET] [--models SOCKET] [--no-caps]
+  do REQUEST [--capd SOCKET] [--models SOCKET] [--no-caps] [-- REQUEST...]
         ask the orchestrator: it plans the request, capd checks the plan, and
         a plan that does more than local changes asks you here first
+        (after --, every word is the request, even ones starting with -)
+  voice [--mode dictation|command|intent] (--file WAV | --text TEXT)
+        one spoken utterance: text, a command, or a request for wx do
+        (wx voice --help for its options)
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
@@ -89,6 +93,7 @@ pub fn cli_main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("run") => run(&args[1..]),
         Some("do") => do_cmd(&args[1..]),
+        Some("voice") => voice(&args[1..]),
         Some("ps") => ps(),
         Some("install-wrappers") => install_wrappers(&args[1..]),
         Some("stop") => stop(&args[1..]),
@@ -1110,8 +1115,9 @@ fn approve_plans(capd: PathBuf, task: String) {
     });
 }
 
-/// `wx do "…"`: the orchestrator, in its sandbox, with a plan-only task.
-fn do_cmd(args: &[String]) -> Result<i32> {
+/// `wx do`'s arguments: those passed on to `wx run`, the request, and the
+/// orchestrator binary if one was named.
+fn do_args(args: &[String]) -> Result<(Vec<String>, String, Option<PathBuf>)> {
     let mut run_args = Vec::new();
     let mut words = Vec::new();
     let mut given = None;
@@ -1128,6 +1134,11 @@ fn do_cmd(args: &[String]) -> Result<i32> {
                 ));
             }
             "--no-caps" => run_args.push(arg.clone()),
+            // The rest is the request as given, as `wx voice` passes it.
+            "--" => {
+                words.extend(it.by_ref().cloned());
+                break;
+            }
             a if a.starts_with('-') => return Err(USAGE.into()),
             a => words.push(a.to_owned()),
         }
@@ -1136,6 +1147,12 @@ fn do_cmd(args: &[String]) -> Result<i32> {
     if request.trim().is_empty() {
         return Err("usage: wx do \"what you want done\"".into());
     }
+    Ok((run_args, request, given))
+}
+
+/// `wx do "…"`: the orchestrator, in its sandbox, with a plan-only task.
+fn do_cmd(args: &[String]) -> Result<i32> {
+    let (mut run_args, request, given) = do_args(args)?;
     let bin = match given {
         Some(p) => Some(p).filter(|p| p.is_file()),
         None => {
@@ -1166,6 +1183,26 @@ fn do_cmd(args: &[String]) -> Result<i32> {
         request,
     ]);
     run(&run_args)
+}
+
+/// `wx voice …`: the voice engine (crates/voice), which `wx` doesn't link.
+/// Intent mode comes back to this `wx` for `wx do`.
+fn voice(args: &[String]) -> Result<i32> {
+    use std::os::unix::process::CommandExt;
+    let me = std::env::current_exe().map_err(|e| format!("can't find wx: {e}"))?;
+    let bin = [
+        me.with_file_name("wx-voice"),
+        PathBuf::from("/usr/libexec/wixzel/wx-voice"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .ok_or("wx-voice isn't installed")?;
+    let mut cmd = Command::new(&bin);
+    if !args.iter().any(|a| a == "--wx") {
+        cmd.arg("--wx").arg(&me);
+    }
+    let e = cmd.args(args).exec();
+    Err(format!("couldn't run {}: {e}", bin.display()))
 }
 
 /// Agent-written text, made safe for a terminal: no control characters
@@ -1721,7 +1758,9 @@ fn context(args: &[String]) -> Result<i32> {
     };
     match args {
         [] => context_print(&call("context.all", json!({}))?),
-        [c] if !c.starts_with('-') && !["add", "show", "rm", "edit", "readers", "export"].contains(&c.as_str()) => {
+        [c] if !c.starts_with('-')
+            && !["add", "show", "rm", "edit", "readers", "export"].contains(&c.as_str()) =>
+        {
             context_print(&call("context.all", json!({ "category": c }))?)
         }
         [cmd, category, value, rest @ ..] if cmd == "add" => {
@@ -1742,7 +1781,10 @@ fn context(args: &[String]) -> Result<i32> {
                     _ => return Err(CONTEXT_USAGE.into()),
                 }
             }
-            println!("{}", call("context.add", params)?["id"].as_str().unwrap_or(""));
+            println!(
+                "{}",
+                call("context.add", params)?["id"].as_str().unwrap_or("")
+            );
         }
         [cmd, id] if cmd == "show" => {
             let all = call("context.all", json!({}))?;
@@ -1759,11 +1801,17 @@ fn context(args: &[String]) -> Result<i32> {
             println!("deleted {id}");
         }
         [cmd, id, value] if cmd == "edit" => {
-            call("context.update", json!({ "id": id, "value": json_arg(value)? }))?;
+            call(
+                "context.update",
+                json!({ "id": id, "value": json_arg(value)? }),
+            )?;
             println!("updated {id}; it now counts as entered by you");
         }
         [cmd, id, list] if cmd == "readers" => {
-            call("context.update", json!({ "id": id, "readers": readers(list) }))?;
+            call(
+                "context.update",
+                json!({ "id": id, "readers": readers(list) }),
+            )?;
             println!("updated {id}");
         }
         [cmd, file] if cmd == "export" => {
@@ -1776,8 +1824,12 @@ fn context(args: &[String]) -> Result<i32> {
                 .mode(0o600)
                 .open(file)
                 .map_err(|e| format!("{file}: {e}"))?;
-            f.write_all(serde_json::to_string_pretty(&all).unwrap_or_default().as_bytes())
-                .map_err(|e| format!("{file}: {e}"))?;
+            f.write_all(
+                serde_json::to_string_pretty(&all)
+                    .unwrap_or_default()
+                    .as_bytes(),
+            )
+            .map_err(|e| format!("{file}: {e}"))?;
             println!("wrote {file} (plain JSON: keep it somewhere safe)");
         }
         _ => return Err(CONTEXT_USAGE.into()),
@@ -1808,11 +1860,22 @@ fn context_print(all: &Value) {
             i["value"],
             i["trust"].as_str().unwrap_or("?"),
             i["sensitivity"].as_str().unwrap_or("?"),
-            if readers.is_empty() { "none".to_owned() } else { readers.join(",") },
+            if readers.is_empty() {
+                "none".to_owned()
+            } else {
+                readers.join(",")
+            },
             if read_by.is_empty() {
                 String::new()
             } else {
-                format!("  read by: {}", read_by.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","))
+                format!(
+                    "  read by: {}",
+                    read_by
+                        .iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
             },
         );
     }
@@ -1836,22 +1899,27 @@ fn permissions(args: &[String]) -> Result<i32> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
             let days = now.saturating_sub(t) / 86_400;
-            if days == 0 { "today".to_owned() } else { format!("{days}d ago") }
+            if days == 0 {
+                "today".to_owned()
+            } else {
+                format!("{days}d ago")
+            }
         }
         None => "never".to_owned(),
     };
-    let change = |method: &str, rest: &[String], call: &mut dyn FnMut(&str, Value) -> Result<Value>| {
-        let (kind, agent, target, place) = match rest {
-            [k, a, t] => (k, a, t, None),
-            [k, a, t, flag, dir] if flag == "--project" => (k, a, t, Some(canonical(dir)?)),
-            _ => return Err(PERMISSIONS_USAGE.to_owned()),
+    let change =
+        |method: &str, rest: &[String], call: &mut dyn FnMut(&str, Value) -> Result<Value>| {
+            let (kind, agent, target, place) = match rest {
+                [k, a, t] => (k, a, t, None),
+                [k, a, t, flag, dir] if flag == "--project" => (k, a, t, Some(canonical(dir)?)),
+                _ => return Err(PERMISSIONS_USAGE.to_owned()),
+            };
+            let r = call(
+                method,
+                json!({ "kind": kind, "agent": agent, "target": target, "where": place }),
+            )?;
+            Ok(r["changed"].as_u64().unwrap_or(0))
         };
-        let r = call(
-            method,
-            json!({ "kind": kind, "agent": agent, "target": target, "where": place }),
-        )?;
-        Ok(r["changed"].as_u64().unwrap_or(0))
-    };
     let params = match args {
         [] => json!({ "by": "agent" }),
         [flag, a] if flag == "--agent" => json!({ "by": "agent", "agent": a }),
@@ -1906,9 +1974,15 @@ fn permissions(args: &[String]) -> Result<i32> {
             (_, false) => "may not use",
         };
         let (first, second) = if by_resource {
-            (shown(p["target"].as_str().unwrap_or("?")), p["agent"].as_str().unwrap_or("?").to_owned())
+            (
+                shown(p["target"].as_str().unwrap_or("?")),
+                p["agent"].as_str().unwrap_or("?").to_owned(),
+            )
         } else {
-            (p["agent"].as_str().unwrap_or("?").to_owned(), shown(p["target"].as_str().unwrap_or("?")))
+            (
+                p["agent"].as_str().unwrap_or("?").to_owned(),
+                shown(p["target"].as_str().unwrap_or("?")),
+            )
         };
         println!(
             "{first:<24} {verb:<11} {second}{place}  (from {}, last used {})",
@@ -2277,6 +2351,19 @@ mod tests {
         assert_eq!(p.mcp, Mcp::Flag(args));
         let bad = r#"{"name":"x","mcp":{"kind":"toml","file":"../../etc/x"},"limits":{"memory_mb":1,"cpu_percent":1,"tasks":1}}"#;
         assert!(Profile::parse(bad).is_err());
+    }
+
+    #[test]
+    fn do_takes_the_request_after_a_double_dash_as_it_is() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (run, request, _) =
+            do_args(&args(&["--no-caps", "--", "--capd", "x", "make a folder"])).unwrap();
+        assert_eq!(run, ["--no-caps"]);
+        assert_eq!(request, "--capd x make a folder");
+        let (_, request, _) = do_args(&args(&["make", "a", "folder"])).unwrap();
+        assert_eq!(request, "make a folder");
+        assert!(do_args(&args(&["--bogus", "make"])).is_err());
+        assert!(do_args(&args(&["--"])).is_err());
     }
 
     #[test]

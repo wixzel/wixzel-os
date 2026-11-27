@@ -41,10 +41,12 @@ dependencies = [
  "rustix",
  "serde_json",
  "wx",
+ "wx-ipc",
  "wx-model",
  "wx-providers",
  "wx-sandbox",
  "wx-sys",
+ "wx-voice",
 ]
 
 [[package]]
@@ -1397,6 +1399,9 @@ dependencies = [
 name = "wx-voice"
 version = "0.0.1"
 dependencies = [
+ "capd",
+ "rustix",
+ "serde_json",
  "sherpa-onnx",
 ]
 

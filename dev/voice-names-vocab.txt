@@ -1,0 +1,31 @@
+# The vocabulary for the names test set: every name said in it, and some
+# that are never said, to catch false replacements.
+Siobhan
+Aoife
+Niamh
+Priya Raghunathan
+Joaquin
+Wixzel OS
+Raspberry Pi
+capd
+GitHub
+Saoirse
+Nguyen
+Kubernetes
+Mehmet
+Xochitl
+Grainne
+Figma
+Thandiwe
+Ezekiel
+Oluwaseun
+Tauri
+Dervla
+# Never said:
+Claude
+Callum
+Walker
+Booker
+Morrow
+Weatherby
+Artie

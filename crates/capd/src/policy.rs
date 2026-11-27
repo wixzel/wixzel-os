@@ -1,8 +1,8 @@
 //! Default-deny policy. In v0 it's a static file of grants.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::RwLock;
 use std::path::Path;
+use std::sync::RwLock;
 
 use serde::Deserialize;
 use serde_json::Value;

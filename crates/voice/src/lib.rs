@@ -1,9 +1,14 @@
-//! Wixzel OS voice dictation engine (M1 prototype): voice activity detection,
-//! local speech-to-text through sherpa-onnx, and the hold-to-talk session.
-//! Design notes: docs/milestones/m1-voice.md.
+//! Wixzel OS voice engine: voice activity detection, local speech-to-text
+//! through sherpa-onnx and the hold-to-talk session (M1), plus the user's
+//! vocabulary, the three modes and the checked cleanup pass (M3 §F).
+//! Design notes: docs/milestones/m1-voice.md, docs/milestones/m3-voice.md.
 
+pub mod cleanup;
+pub mod command;
 pub mod models;
 pub mod session;
+pub mod utterance;
+pub mod vocab;
 pub mod wer;
 
 use std::path::Path;

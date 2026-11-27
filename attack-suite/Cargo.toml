@@ -24,3 +24,5 @@ wx-model = { path = "../crates/wx-model" }
 
 [dev-dependencies]
 orchestrator = { path = "../crates/orchestrator" }
+wx-ipc.workspace = true
+wx-voice = { path = "../crates/voice" }

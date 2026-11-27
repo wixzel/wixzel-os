@@ -119,7 +119,9 @@ fn load_key(path: &Path) -> std::result::Result<[u8; 32], String> {
             .mode(0o600)
             .open(path)
             .map_err(show)?;
-        f.write_all(&key).and_then(|()| f.sync_all()).map_err(show)?;
+        f.write_all(&key)
+            .and_then(|()| f.sync_all())
+            .map_err(show)?;
         return Ok(key);
     }
     let meta = std::fs::metadata(path).map_err(show)?;
@@ -147,7 +149,8 @@ impl Store {
         let mut key_id = [0u8; 8];
         key_id.copy_from_slice(&Sha256::digest(key)[..8]);
         let store = Store {
-            cipher: XChaCha20Poly1305::new_from_slice(&key).map_err(|_| "bad context key".to_owned())?,
+            cipher: XChaCha20Poly1305::new_from_slice(&key)
+                .map_err(|_| "bad context key".to_owned())?,
             key_id,
             file,
             items: Mutex::new(Vec::new()),
@@ -258,7 +261,13 @@ impl Store {
     pub fn add(&self, params: &Value, now: u64) -> Result<(String, String)> {
         let p = fields(
             params,
-            &["category", "value", "sensitivity", "readers", "expires_unix"],
+            &[
+                "category",
+                "value",
+                "sensitivity",
+                "readers",
+                "expires_unix",
+            ],
         )?;
         let category = category(p.get("category"))?;
         let value = value(p.get("value"))?;
@@ -369,7 +378,9 @@ impl Store {
         self.with(now, |items| {
             let mut out = Vec::new();
             for i in items.iter_mut() {
-                if category.is_none_or(|c| i.category == c) && granted(&i.category) && i.names(agent)
+                if category.is_none_or(|c| i.category == c)
+                    && granted(&i.category)
+                    && i.names(agent)
                 {
                     i.read_by.insert(agent.to_owned(), now);
                     out.push(i.for_agent());
@@ -520,8 +531,15 @@ fn sensitivity(v: Option<&Value>) -> Result<Option<String>> {
 
 fn readers(v: Option<&Value>) -> Result<Option<Vec<String>>> {
     let Some(v) = v else { return Ok(None) };
-    let bad = || Error::Invalid(format!("readers is a list of up to {MAX_READERS} agent names or \"*\""));
-    let list = v.as_array().filter(|l| l.len() <= MAX_READERS).ok_or_else(bad)?;
+    let bad = || {
+        Error::Invalid(format!(
+            "readers is a list of up to {MAX_READERS} agent names or \"*\""
+        ))
+    };
+    let list = v
+        .as_array()
+        .filter(|l| l.len() <= MAX_READERS)
+        .ok_or_else(bad)?;
     let mut out: Vec<String> = Vec::new();
     for r in list {
         let r = r
@@ -576,7 +594,10 @@ mod tests {
         let d = dir("ctx-unit-rt");
         let s = store(&d);
         let (id, _) = s
-            .add(&json!({ "category": "notes", "value": { "t": "hello-marker" } }), 100)
+            .add(
+                &json!({ "category": "notes", "value": { "t": "hello-marker" } }),
+                100,
+            )
             .unwrap();
         let raw = std::fs::read(d.join("context")).unwrap();
         assert!(!String::from_utf8_lossy(&raw).contains("hello-marker"));
@@ -614,7 +635,10 @@ mod tests {
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0]["id"], a);
         assert!(seen[0].get("readers").is_none());
-        assert_eq!(s.read("claude", "nope", &projects, 100), Err(Error::NotFound));
+        assert_eq!(
+            s.read("claude", "nope", &projects, 100),
+            Err(Error::NotFound)
+        );
     }
 
     #[test]

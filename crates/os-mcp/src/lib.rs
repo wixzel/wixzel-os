@@ -212,7 +212,10 @@ impl Bridge {
         for c in list["capabilities"].as_array().cloned().unwrap_or_default() {
             let Some(id) = c["id"].as_str() else { continue };
             let name = tool_name(id);
-            if tools.contains_key(&name) || ASK_TOOLS.iter().any(|(n, _)| *n == name) || name == PROPOSE {
+            if tools.contains_key(&name)
+                || ASK_TOOLS.iter().any(|(n, _)| *n == name)
+                || name == PROPOSE
+            {
                 eprintln!("os-mcp: skipping {id}: its tool name {name} is already taken");
                 continue;
             }

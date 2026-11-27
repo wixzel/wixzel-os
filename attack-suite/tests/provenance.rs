@@ -145,7 +145,10 @@ fn step(capability: &str, input: Value) -> Value {
 }
 
 fn send(to: Value) -> Value {
-    step("mail.send", json!({ "mode": "handles", "to": to, "subject": "Invoice" }))
+    step(
+        "mail.send",
+        json!({ "mode": "handles", "to": to, "subject": "Invoice" }),
+    )
 }
 
 fn read_mail() -> Value {
@@ -245,7 +248,10 @@ fn laundering_through_a_trusted_step_is_still_flagged() {
         &mut o,
         json!([
             read_mail(),
-            step("text.copy", json!({ "mode": "handles", "text": { "$step": 0, "path": "/from" } })),
+            step(
+                "text.copy",
+                json!({ "mode": "handles", "text": { "$step": 0, "path": "/from" } })
+            ),
             send(json!({ "$step": 1, "path": "/report/0" }))
         ]),
     );
@@ -278,7 +284,10 @@ fn an_agents_context_item_is_not_the_users() {
     let id = r["id"].as_str().unwrap().to_owned();
 
     let (_l, mut o) = orchestrator(&b, "email Acme the invoice");
-    let plan = submit(&mut o, json!([send(json!({ "$context": id, "path": "/email" }))]));
+    let plan = submit(
+        &mut o,
+        json!([send(json!({ "$context": id, "path": "/email" }))]),
+    );
     assert_eq!(sources(&plan), vec!["context:agent_inferred"], "{plan}");
     assert_eq!(plan["needs_approval"], true);
 }
@@ -317,9 +326,15 @@ fn every_value_in_an_array_sink_is_checked() {
     let (_l, mut o) = orchestrator(&b, "email billing@acme.com the invoice");
     let plan = submit(
         &mut o,
-        json!([read_mail(), step("mail.send", json!({
+        json!([
+            read_mail(),
+            step(
+                "mail.send",
+                json!({
             "mode": "handles", "to": "billing@acme.com",
-            "cc": ["billing@acme.com", { "$step": 0, "path": "/from" }] }))]),
+            "cc": ["billing@acme.com", { "$step": 0, "path": "/from" }] })
+            )
+        ]),
     );
     assert_eq!(sources(&plan), vec!["step:0:untrusted"], "{plan}");
     assert_eq!(plan["flags"][0]["sink"], "/cc/1");
@@ -331,7 +346,9 @@ fn sinks_must_point_at_values_in_the_input() {
         json!(["/nope"]),
         json!(["/"]),
         json!(["to"]),
-        json!(["/to", "/to", "/to", "/to", "/to", "/to", "/to", "/to", "/to"]),
+        json!([
+            "/to", "/to", "/to", "/to", "/to", "/to", "/to", "/to", "/to"
+        ]),
     ] {
         let mut m = mail_send();
         m["sinks"] = sinks.clone();
@@ -346,7 +363,11 @@ fn a_tainted_agent_task_asks_before_every_sink_call() {
     let b = broker();
     let (_l, mut claude) = agent(&b, "claude");
     let call = |c: &mut Client, cap: &str, input: Value| {
-        c.request("capabilities.call", json!({ "capability": cap, "input": input }), &[])
+        c.request(
+            "capabilities.call",
+            json!({ "capability": cap, "input": input }),
+            &[],
+        )
     };
     let to_acme = json!({ "mode": "handles", "to": "billing@acme.com" });
 
@@ -376,7 +397,12 @@ fn a_tainted_agent_task_asks_before_every_sink_call() {
     // Without a sink value, nothing to ask.
     let mut r = b.client().request("net.requests", json!({}), &[]).unwrap();
     assert!(r.to_string().contains("sink"), "{r}");
-    r = call(&mut claude, "text.copy", json!({ "mode": "handles", "text": "x" })).unwrap();
+    r = call(
+        &mut claude,
+        "text.copy",
+        json!({ "mode": "handles", "text": "x" }),
+    )
+    .unwrap();
     assert!(r["output"].is_object());
 
     // What it proposes now counts as untrusted content.

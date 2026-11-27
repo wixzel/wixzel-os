@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use capd::server::{Config, Homes, Server};
 
-const USAGE: &str = "usage: capd --manifests DIR --policy FILE --state DIR [--socket PATH] [--context-key FILE]";
+const USAGE: &str =
+    "usage: capd --manifests DIR --policy FILE --state DIR [--socket PATH] [--context-key FILE]";
 
 fn main() -> ExitCode {
     let mut socket = capd::client::default_socket();
