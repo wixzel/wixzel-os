@@ -1,0 +1,25 @@
+# The names test set (docs/milestones/m3-voice.md#test-data): ID SPEAKER TEXT.
+# SPEAKER is a LibriTTS-R speaker of the Piper voice (0 to 903). IDs starting
+# with "n" have names, "p" are plain sentences, "cmd" go to commands/.
+n01 12 Send the draft to Siobhan before lunch.
+n02 47 Aoife and Niamh are joining the call at three.
+n03 88 Ask Priya Raghunathan to review the budget.
+n04 131 Joaquin moved the meeting to Thursday.
+n05 176 Wixzel OS runs on the Raspberry Pi.
+n06 203 The capd broker refused the request.
+n07 254 Push the branch to GitHub after the tests pass.
+n08 299 Saoirse wants the slides by Friday.
+n09 342 Call Nguyen about the Kubernetes cluster.
+n10 387 Mehmet booked a table for six.
+n11 431 Remind Xochitl to renew the passport.
+n12 478 Tell Grainne the invoice is paid.
+n13 512 Share the Figma file with Thandiwe.
+n14 566 Ezekiel and Oluwaseun will lead the demo.
+n15 611 Open the Tauri project in the editor.
+n16 655 Leave a note for Dervla about the release.
+p01 702 Please book a table for four people at seven thirty.
+p02 747 The weather looks great, so I am going for a walk.
+p03 791 Can you summarize this article in three short points?
+p04 836 Remind me to call the bank tomorrow morning.
+cmd-new-paragraph 101 New paragraph.
+cmd-send 222 Send it.

@@ -3,12 +3,14 @@
 # SHA-256, into $WX_VOICE_MODELS (default ~/.local/share/wixzel/voice/models).
 # Usage: dev/voice-models.sh [MODEL...]   (no arguments: all of them)
 # Models: vad parakeet-0.6b parakeet-110m moonshine-base moonshine-tiny whisper-turbo
+# Also: tts-libritts, the public voice that speaks the names test set
+# (dev/voice-names-set.sh); not fetched by default.
 set -eu
 
-BASE="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
+RELEASES="https://github.com/k2-fsa/sherpa-onnx/releases/download"
 DIR="${WX_VOICE_MODELS:-${XDG_DATA_HOME:-$HOME/.local/share}/wixzel/voice/models}"
 
-# name  file  sha256  folder inside the archive
+# name  file  sha256  folder inside the archive  [release, default asr-models]
 model() {
   case "$1" in
     vad) echo "silero_vad.onnx 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6 -" ;;
@@ -19,6 +21,7 @@ model() {
     # GitHub publishes no digest for this older asset: the hash was taken on
     # first download (trust on first use).
     whisper-turbo) echo "sherpa-onnx-whisper-turbo.tar.bz2 b11acbbcd660b44a8e0df33724feb5aaa709cf65668f2823d59f656312544f22 sherpa-onnx-whisper-turbo" ;;
+    tts-libritts) echo "vits-piper-en_US-libritts_r-medium-int8.tar.bz2 7e4552e239988f4896872822b56e99e0e9e00958164e3f6bdf5ee14391fbe829 vits-piper-en_US-libritts_r-medium-int8 tts-models" ;;
     *) return 1 ;;
   esac
 }
@@ -26,7 +29,7 @@ model() {
 fetch() {
   spec=$(model "$1") || { echo "unknown model: $1" >&2; exit 1; }
   set -- "$1" $spec
-  name=$1 file=$2 sha=$3 folder=$4
+  name=$1 file=$2 sha=$3 folder=$4 release=${5:-asr-models}
   if [ -e "$DIR/$name" ]; then
     echo "$name: already there"
     return
@@ -35,7 +38,7 @@ fetch() {
   tmp="$DIR/.$name.part"
   rm -rf "$tmp"
   echo "$name: downloading $file"
-  curl -fSL --retry 3 --progress-bar -o "$tmp" "$BASE/$file"
+  curl -fSL --retry 3 --progress-bar -o "$tmp" "$RELEASES/$release/$file"
   if ! echo "$sha  $tmp" | sha256sum -c --status; then
     rm -f "$tmp"
     echo "$name: SHA-256 mismatch, refusing it" >&2

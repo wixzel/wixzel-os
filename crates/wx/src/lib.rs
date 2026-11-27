@@ -34,9 +34,13 @@ commands:
                  profile's task_limits, then capd's; tokens and spend: the
                  model service's config)
         options: --os-mcp PATH (default: next to wx, then /usr/libexec/wixzel)
-  do REQUEST [--capd SOCKET] [--models SOCKET] [--no-caps]
+  do REQUEST [--capd SOCKET] [--models SOCKET] [--no-caps] [-- REQUEST...]
         ask the orchestrator: it plans the request, capd checks the plan, and
         a plan that does more than local changes asks you here first
+        (after --, every word is the request, even ones starting with -)
+  voice [--mode dictation|command|intent] (--file WAV | --text TEXT)
+        one spoken utterance: text, a command, or a request for wx do
+        (wx voice --help for its options)
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
@@ -81,6 +85,7 @@ pub fn cli_main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("run") => run(&args[1..]),
         Some("do") => do_cmd(&args[1..]),
+        Some("voice") => voice(&args[1..]),
         Some("ps") => ps(),
         Some("install-wrappers") => install_wrappers(&args[1..]),
         Some("stop") => stop(&args[1..]),
@@ -1082,8 +1087,9 @@ fn approve_plans(capd: PathBuf, task: String) {
     });
 }
 
-/// `wx do "…"`: the orchestrator, in its sandbox, with a plan-only task.
-fn do_cmd(args: &[String]) -> Result<i32> {
+/// `wx do`'s arguments: those passed on to `wx run`, the request, and the
+/// orchestrator binary if one was named.
+fn do_args(args: &[String]) -> Result<(Vec<String>, String, Option<PathBuf>)> {
     let mut run_args = Vec::new();
     let mut words = Vec::new();
     let mut given = None;
@@ -1100,6 +1106,11 @@ fn do_cmd(args: &[String]) -> Result<i32> {
                 ));
             }
             "--no-caps" => run_args.push(arg.clone()),
+            // The rest is the request as given, as `wx voice` passes it.
+            "--" => {
+                words.extend(it.by_ref().cloned());
+                break;
+            }
             a if a.starts_with('-') => return Err(USAGE.into()),
             a => words.push(a.to_owned()),
         }
@@ -1108,6 +1119,12 @@ fn do_cmd(args: &[String]) -> Result<i32> {
     if request.trim().is_empty() {
         return Err("usage: wx do \"what you want done\"".into());
     }
+    Ok((run_args, request, given))
+}
+
+/// `wx do "…"`: the orchestrator, in its sandbox, with a plan-only task.
+fn do_cmd(args: &[String]) -> Result<i32> {
+    let (mut run_args, request, given) = do_args(args)?;
     let bin = match given {
         Some(p) => Some(p).filter(|p| p.is_file()),
         None => {
@@ -1136,6 +1153,26 @@ fn do_cmd(args: &[String]) -> Result<i32> {
         request,
     ]);
     run(&run_args)
+}
+
+/// `wx voice …`: the voice engine (crates/voice), which `wx` doesn't link.
+/// Intent mode comes back to this `wx` for `wx do`.
+fn voice(args: &[String]) -> Result<i32> {
+    use std::os::unix::process::CommandExt;
+    let me = std::env::current_exe().map_err(|e| format!("can't find wx: {e}"))?;
+    let bin = [
+        me.with_file_name("wx-voice"),
+        PathBuf::from("/usr/libexec/wixzel/wx-voice"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .ok_or("wx-voice isn't installed")?;
+    let mut cmd = Command::new(&bin);
+    if !args.iter().any(|a| a == "--wx") {
+        cmd.arg("--wx").arg(&me);
+    }
+    let e = cmd.args(args).exec();
+    Err(format!("couldn't run {}: {e}", bin.display()))
 }
 
 /// Agent-written text, made safe for a terminal: no control characters
@@ -1944,6 +1981,19 @@ mod tests {
         assert_eq!(p.mcp, Mcp::Flag(args));
         let bad = r#"{"name":"x","mcp":{"kind":"toml","file":"../../etc/x"},"limits":{"memory_mb":1,"cpu_percent":1,"tasks":1}}"#;
         assert!(Profile::parse(bad).is_err());
+    }
+
+    #[test]
+    fn do_takes_the_request_after_a_double_dash_as_it_is() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (run, request, _) =
+            do_args(&args(&["--no-caps", "--", "--capd", "x", "make a folder"])).unwrap();
+        assert_eq!(run, ["--no-caps"]);
+        assert_eq!(request, "--capd x make a folder");
+        let (_, request, _) = do_args(&args(&["make", "a", "folder"])).unwrap();
+        assert_eq!(request, "make a folder");
+        assert!(do_args(&args(&["--bogus", "make"])).is_err());
+        assert!(do_args(&args(&["--"])).is_err());
     }
 
     #[test]
