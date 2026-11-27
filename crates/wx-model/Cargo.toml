@@ -1,0 +1,23 @@
+[package]
+name = "wx-model"
+description = "Wixzel OS AI model service: llama.cpp and cloud models behind per-agent sockets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "wx-model"
+path = "src/main.rs"
+
+[dependencies]
+capd.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq = "2.12"
+wx-ipc.workspace = true

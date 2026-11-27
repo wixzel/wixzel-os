@@ -19,6 +19,7 @@ wx = { path = "../crates/wx" }
 wx-providers = { path = "../providers" }
 wx-sandbox = { path = "../crates/sandbox" }
 wx-sys = { path = "../crates/wx-sys" }
+wx-model = { path = "../crates/wx-model" }
 
 [dev-dependencies]
 rustix.workspace = true

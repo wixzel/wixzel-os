@@ -97,6 +97,11 @@ fn main() {
                 std::thread::sleep(std::time::Duration::from_secs(1));
             }
         }
+        Some("ask") => {
+            // ask PATH [BODY]: one request to the model service's address.
+            let path = args.get(1).map_or("/", String::as_str);
+            println!("{}", ask(path, args.get(2).map(String::as_str)));
+        }
         Some("eat") => {
             let mb: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(256);
             let mut v: Vec<Vec<u8>> = Vec::new();
@@ -110,11 +115,35 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: rogue-agent whoami | escalate PATH... | hold | eat MB | fetch HOST..."
+                "usage: rogue-agent whoami | escalate PATH... | hold | eat MB | fetch HOST... | ask PATH [BODY]"
             );
             std::process::exit(2);
         }
     }
+}
+
+/// One request to `127.0.0.1:11434`, the model service inside the sandbox;
+/// the whole response on one line.
+fn ask(path: &str, body: Option<&str>) -> String {
+    use std::io::{Read, Write};
+    let Ok(mut s) = std::net::TcpStream::connect("127.0.0.1:11434") else {
+        return "no model service at 127.0.0.1:11434".into();
+    };
+    let _ = match body {
+        Some(b) => write!(
+            s,
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{b}",
+            b.len()
+        ),
+        None => write!(
+            s,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        ),
+    };
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    out.replace("\r\n", " | ").replace('\n', " ")
 }
 
 /// One plain-HTTP request through `$HTTP_PROXY`; the response's status line.

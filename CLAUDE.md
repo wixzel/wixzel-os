@@ -27,7 +27,7 @@ A Linux-based OS with its own Wixzel-designed interface. You speak or type what 
 - Write tests before features for `capd`, `os-mcp` and the sandbox.
 - Ask Aqeel before changing an accepted ADR, the thesis, or anything user-visible in the design.
 - Development happens in a headless Fedora VM in Lima on an M2 Mac (8 GB RAM). Keep builds light, and use CI for heavy ones.
-- From the Mac, `dev/vm-cargo.sh test --workspace` runs cargo in the VM (from the main checkout or a worktree under `.claude/worktrees/`, each with its own build folder in the VM) (it first fetches the hash-checked sherpa-onnx library that `crates/voice` links; elsewhere run `dev/fetch-sherpa-onnx.sh`). Inside the VM, `dev/capd-dev.sh` runs `capd` with the in-repo providers, and `dev/attack-demo.sh` runs the attack demo.
+- From the Mac, `dev/vm-cargo.sh test --workspace` runs cargo in the VM (from the main checkout or a worktree under `.claude/worktrees/`, each with its own build folder in the VM) (it first fetches the hash-checked sherpa-onnx library that `crates/voice` links and the model service's `llama.cpp` and test model; elsewhere run `dev/fetch-sherpa-onnx.sh` and `dev/fetch-llama.sh`). Inside the VM, `dev/capd-dev.sh` runs `capd` with the in-repo providers, and `dev/attack-demo.sh` runs the attack demo.
 
 ## Layout
 
@@ -39,6 +39,7 @@ crates/os-mcp/      MCP bridge for agents (v0: stdio, tools only)
 crates/sandbox/     agent sandbox library and egress filter; wx-sandbox CLI (providers use capd/src/sandbox.rs)
 crates/wx/          wx: run, ps and stop agents (M2 launcher)
 crates/wx-sys/      wx-sys: applies approved system changes under sudo, and their manifests
+crates/wx-model/    wx-model: the AI model service (llama.cpp and cloud models behind per-task sockets)
 profiles/           one profile per known agent
 selinux/            wixzel_agent policy module (dev/selinux.sh loads it in the VM)
 crates/voice/       voice dictation engine and benchmark (M1 prototype)
