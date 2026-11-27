@@ -62,3 +62,37 @@ jobs:
         run: podman run --rm -v "$PWD/image/check.sh:/check.sh:ro" localhost/wixzel-os:ci /check.sh
       - name: Image size
         run: podman image ls localhost/wixzel-os
+
+  # The Raspberry Pi 5 SD-card image (docs/milestones/m4-rpi5.md): mkosi on
+  # Fedora 44 arm64, checked without the Pi, uploaded as an artifact.
+  rpi5:
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: fedora:44
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install tools
+        run: |
+          dnf install -y --setopt=install_weak_deps=False mkosi systemd-container createrepo_c \
+            dosfstools e2fsprogs util-linux xz curl git gcc gcc-c++ bzip2 rpm-build systemd-rpm-macros
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build the image
+        run: image/rpi5/build.sh /wxout
+      - name: Check the image (without the Pi)
+        run: image/rpi5/check.sh /wxout/wixzel-os-rpi5.img
+      - name: Compress
+        run: |
+          cd /wxout
+          xz -T0 -6 wixzel-os-rpi5.img
+          sha256sum wixzel-os-rpi5.img.xz > wixzel-os-rpi5.img.xz.sha256
+          ls -l wixzel-os-rpi5.img.xz && cat wixzel-os-rpi5.img.xz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wixzel-os-rpi5
+          path: |
+            /wxout/wixzel-os-rpi5.img.xz
+            /wxout/wixzel-os-rpi5.img.xz.sha256
+          retention-days: 14
+          compression-level: 0

@@ -1,0 +1,2 @@
+# The root comes from cmdline.txt (root=PARTUUID=...).
+PARTLABEL=boot  /boot/firmware  vfat  umask=0077,noatime,nofail  0 2

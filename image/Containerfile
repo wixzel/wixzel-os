@@ -18,19 +18,7 @@ COPY . .
 ARG JOBS=
 RUN --mount=type=cache,id=wixzel-cargo-registry,target=/root/.cargo/registry \
     --mount=type=cache,id=wixzel-target,target=/src/target \
-    set -eu; \
-    dev/fetch-sherpa-onnx.sh; \
-    [ -z "$JOBS" ] || export CARGO_BUILD_JOBS="$JOBS"; \
-    cargo build --release --locked \
-      -p capd -p wxctl -p os-mcp -p wx -p wx-sys -p wx-sandbox -p orchestrator \
-      -p wx-model -p wx-voice -p wx-providers --bins; \
-    mkdir -p /out/bin; \
-    find target/release -maxdepth 1 -type f -perm -u+x -exec cp {} /out/bin/ \;
-RUN version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1) \
- && rpmbuild -bb image/wixzel-os.spec \
-      --define "_topdir /rpmbuild" --define "wx_version $version" \
-      --define "wx_bin /out/bin" --define "wx_src /src" \
- && mkdir -p /out/rpms && cp /rpmbuild/RPMS/*/*.rpm /out/rpms/
+    image/build-rpm.sh /out
 
 # Stage 2: the bootable image.
 FROM quay.io/fedora/fedora-bootc:${FEDORA}

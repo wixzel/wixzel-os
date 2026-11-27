@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs inside the image after the packages are installed: the same trims
+# and settings as the bootc image (image/Containerfile), for the Pi.
+set -eux
+. /etc/os-release
+# architecture §4.18: no firewalld, tuned, abrt or PackageKit.
+for p in firewalld tuned PackageKit gnome-software fedora-logos; do
+  if rpm -q --quiet "$p"; then rpm -e --nodeps "$p"; fi
+done
+for p in $(rpm -qa 'abrt*'); do rpm -e --nodeps "$p"; done
+mkdir -p /etc/nftables/wixzel.d
+systemctl enable nftables.service NetworkManager.service systemd-resolved.service chronyd.service
+systemctl disable sshd.service || true
+systemctl --global enable wixzel-capd.service
+systemctl enable wixzel-firstboot-user.service systemd-repart.service
+# Raspberry Pi's kernel modules (copied in by build.sh).
+for k in /usr/lib/modules/*; do depmod -a "$(basename "$k")"; done
+cp /usr/share/wixzel/os-release /usr/lib/os-release
+# No password in the image: root stays locked; the first user is made on
+# first boot and uses sudo.
+usermod -p '!*' root

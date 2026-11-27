@@ -38,5 +38,8 @@ check "capd is enabled for user sessions" systemctl --global is-enabled wixzel-c
 check "sshd is not enabled" sh -c '! systemctl is-enabled sshd.service'
 check "zram-generator is configured" grep -q '^\[zram0\]' /usr/lib/systemd/zram-generator.conf
 check "journald keeps logs in memory" grep -q '^Storage=volatile' /usr/lib/systemd/journald.conf.d/50-wixzel.conf
-check "quiet boot arguments" grep -q quiet /usr/lib/bootc/kargs.d/10-wixzel.toml
+# bootc images carry their kernel arguments; the Pi's are in cmdline.txt.
+if [ -d /usr/lib/bootc ]; then
+  check "quiet boot arguments" grep -q quiet /usr/lib/bootc/kargs.d/10-wixzel.toml
+fi
 exit $fail
