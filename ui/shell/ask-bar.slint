@@ -182,7 +182,7 @@ export component AskBar inherits Rectangle {
                                 border-radius: Radius.sm;
                                 background: phase == AskPhase.failed ? Theme.danger : Theme.success-subtle;
                                 Icon {
-                                    source: phase == AskPhase.failed ? Icons.warning : Icons.check;
+                                    source: phase == AskPhase.failed ? Icons.warning : Icons.check-bold;
                                     tint: phase == AskPhase.failed ? Theme.danger-fg : Theme.success-ink;
                                 }
                             }

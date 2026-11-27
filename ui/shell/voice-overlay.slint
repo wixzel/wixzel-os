@@ -56,7 +56,7 @@ export component VoiceOverlay inherits Rectangle {
                 animate background { duration: Motion.fast; }
                 if phase == VoicePhase.listening: Icon { source: Icons.microphone; size: 20px; tint: Theme.danger-fg; }
                 if phase == VoicePhase.thinking || phase == VoicePhase.doing: Spinner { size: 20px; tint: Theme.fg-inverse; }
-                if phase == VoicePhase.done: Icon { source: Icons.check; size: 20px; tint: Theme.fg-inverse; }
+                if phase == VoicePhase.done: Icon { source: Icons.check-bold; size: 20px; tint: Theme.fg-inverse; }
                 TouchArea { clicked => { root.stop(); } }
             }
         }

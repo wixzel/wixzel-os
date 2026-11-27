@@ -1,0 +1,488 @@
+// Welcome setup: the full-screen flow that runs once on first boot, after
+// the boot animation. Hello → language and keyboard → Wi-Fi → account →
+// AI agents → ready. Every screen but the account can be skipped.
+// wx-welcome feeds it real data and does the work; the defaults here are
+// fake data for the preview:
+//   slint-viewer --auto-reload ui/welcome/welcome.slint
+import {
+    Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Wordmark, MarkTile, Spinner,
+    Button, ButtonKind, TextField, ListRow, Card, Badge, Tone, ScrollArea, SectionHeader,
+} from "../components/wx.slint";
+
+export struct Language { name: string, native: string }
+export struct Network { name: string, strength: int, secure: bool, connected: bool }
+export struct Agent { id: string, name: string, vendor: string, about: string, selected: bool, signed-in: bool }
+
+// One screen: slides in from the side and fades up when it becomes current.
+component Page inherits Rectangle {
+    in property <int> index;
+    in property <int> current;
+    in property <int> came-from;
+    visible: index == current;
+    opacity: index == current ? 1 : 0;
+    x: index == current ? 0 : (index > came-from ? 40px : -40px);
+    animate opacity { duration: Motion.enter; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    animate x { duration: Motion.enter; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+}
+
+component Title inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 8px;
+    padding-bottom: 12px;
+    Label { text: title; spec: Type.heading-xl; wrap: word-wrap; }
+    if subtitle != "": Label { text: subtitle; spec: Type.body-lg; color: Theme.fg-muted; wrap: word-wrap; }
+}
+
+component Dots inherits HorizontalLayout {
+    in property <int> count;
+    in property <int> current;
+    spacing: 6px;
+    alignment: center;
+    for i in count: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: i == current ? 20px : 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: i == current ? Theme.fg : i < current ? Theme.fg-subtle : Theme.border-strong;
+            animate width, background { duration: Motion.base; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+        }
+    }
+}
+
+component AgentCard inherits Rectangle {
+    in property <Agent> agent;
+    callback toggle();
+    callback sign-in();
+    height: 76px;
+    border-radius: Radius.lg;
+    background: agent.selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : Theme.card;
+    border-width: agent.selected ? 2px : 0px;
+    border-color: Theme.accent-edge;
+    animate background { duration: Motion.fast; }
+    accessible-role: checkbox;
+    accessible-label: agent.name;
+    accessible-checked: agent.selected;
+    accessible-checkable: true;
+    touch := TouchArea { clicked => { root.toggle(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 40px;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: Radius.md;
+                background: agent.selected ? Theme.accent : Theme.bg-muted;
+                Icon { source: Icons.robot; size: 22px; tint: agent.selected ? Theme.accent-fg : Theme.fg; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: agent.name; spec: Type.body-md; font-weight: 700; }
+                Label { text: agent.vendor; spec: Type.caption; color: Theme.fg-subtle; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Label { text: agent.about; spec: Type.caption; color: Theme.fg-muted; overflow: elide; }
+        }
+        if agent.selected && agent.signed-in: VerticalLayout { alignment: center; Badge { text: "Signed in"; tone: Tone.success; } }
+        if agent.selected && !agent.signed-in: VerticalLayout {
+            alignment: center;
+            Button { text: "Sign in"; kind: ButtonKind.secondary; size: Control.sm; clicked => { root.sign-in(); } }
+        }
+        Rectangle {
+            width: 22px;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: Radius.xs;
+                background: agent.selected ? Theme.accent : transparent;
+                border-width: agent.selected ? 0px : 2px;
+                border-color: Theme.border-strong;
+                if agent.selected: Icon { source: Icons.check-bold; size: 15px; tint: Theme.accent-fg; }
+            }
+        }
+    }
+}
+
+export component Welcome inherits Window {
+    title: "Welcome to Wixzel OS";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: Theme.bg;
+    default-font-family: Type.sans;
+
+    in-out property <bool> dark <=> Theme.dark;
+    in-out property <int> page: 0;
+    property <int> came-from: 0;
+    property <int> pages: 6;
+
+    // Language and keyboard
+    in property <[Language]> languages: [
+        { name: "English (US)", native: "English" }, { name: "English (UK)", native: "English" },
+        { name: "Spanish", native: "Español" }, { name: "French", native: "Français" },
+        { name: "German", native: "Deutsch" }, { name: "Portuguese", native: "Português" },
+        { name: "Italian", native: "Italiano" }, { name: "Turkish", native: "Türkçe" },
+    ];
+    in-out property <int> language: 0;
+    in property <[string]> layouts: ["US", "UK", "Spanish", "French (AZERTY)", "German (QWERTZ)", "Portuguese"];
+    in-out property <int> layout: 0;
+
+    // Wi-Fi
+    in property <bool> wired;
+    in property <[Network]> networks: [
+        { name: "Home-5G", strength: 3, secure: true, connected: false },
+        { name: "Home", strength: 2, secure: true, connected: false },
+        { name: "Cafe Guest", strength: 1, secure: false, connected: false },
+    ];
+    in-out property <int> network: -1;
+    in-out property <string> wifi-password;
+    in property <bool> connecting;
+    in property <string> wifi-error;
+    in property <bool> online: wired;
+
+    // Account
+    in-out property <string> full-name;
+    in-out property <string> username;
+    in-out property <string> password;
+    in property <string> account-error;
+    in property <bool> creating;
+    property <bool> username-touched;
+
+    // Agents
+    in-out property <[Agent]> agents: [
+        { id: "claude-code", name: "Claude Code", vendor: "Anthropic", about: "Writes and runs code with you, in the terminal", selected: true, signed-in: false },
+        { id: "codex", name: "Codex", vendor: "OpenAI", about: "Coding agent for the terminal", selected: false, signed-in: false },
+        { id: "gemini-cli", name: "Gemini CLI", vendor: "Google", about: "Google's agent for the terminal", selected: false, signed-in: false },
+        { id: "opencode", name: "OpenCode", vendor: "Open source", about: "Works with any model, local or cloud", selected: false, signed-in: false },
+    ];
+
+    callback language-chosen(int);
+    callback layout-chosen(int);
+    callback connect(int, string);
+    // Returns "" when the account was made, or what to fix.
+    callback create-account(string, string, string) -> string;
+    callback derive-username(string) -> string;
+    callback sign-in(int);
+    callback finish();
+
+    derive-username(name) => { name.to-lowercase() }
+    create-account(n, u, p) => { "" }
+
+    function go(to: int) {
+        came-from = page;
+        page = max(0, min(pages - 1, to));
+        keys.focus();
+    }
+    function next() {
+        if (page == 3) {
+            if (full-name == "" || username == "" || password == "") { return; }
+            if (create-account(full-name, username, password) != "") { return; }
+        }
+        if (page == pages - 1) { finish(); return; }
+        go(page + 1);
+    }
+    function back() { if (page > 0 && page != 4 && page != 5) { go(page - 1); } }
+    property <bool> can-next: page != 3 || (full-name != "" && username != "" && password != "" && !creating);
+    property <string> next-label: page == 0 ? "Get started"
+        : page == 2 && !online ? "Skip for now"
+        : page == 3 ? "Create account"
+        : page == 5 ? "Start using Wixzel"
+        : "Continue";
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return && can-next) { next(); return accept; }
+            if (e.text == Key.Escape) { back(); return accept; }
+            if (e.text == Key.Tab && page == 0) { next(); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            // Top: wordmark and progress
+            HorizontalLayout {
+                height: 72px;
+                padding-left: 32px;
+                padding-right: 32px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    Rectangle { width: 24px; MarkTile { size: 24px; } }
+                    Wordmark { size: 17px; product: "OS"; }
+                }
+                Dots { count: pages; current: page; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            // Middle: the pages
+            Rectangle {
+                vertical-stretch: 1;
+
+                // 0 · Hello
+                Page {
+                    index: 0; current: page; came-from: came-from;
+                    property <[string]> hellos: ["Hello", "Hola", "Bonjour", "Hallo", "Ciao", "Olá", "Merhaba", "Hej"];
+                    property <int> cycle: 2200;
+                    property <float> tick: animation-tick() / 1ms + 700;
+                    property <int> n: mod(floor(tick / cycle), hellos.length);
+                    property <float> phase: mod(tick, cycle) / cycle;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 18px;
+                        Rectangle {
+                            height: 124px;
+                            Text {
+                                width: parent.width;
+                                text: hellos[n];
+                                font-family: Type.sans;
+                                font-size: 96px;
+                                font-weight: 800;
+                                letter-spacing: -3.4px;
+                                color: Theme.fg;
+                                horizontal-alignment: center;
+                                // Each word rises in, holds, then fades.
+                                opacity: phase < 0.15 ? phase / 0.15 : phase > 0.85 ? (1 - phase) / 0.15 : 1;
+                                y: (phase < 0.15 ? (1 - phase / 0.15) : 0) * 14px;
+                            }
+                        }
+                        Label {
+                            text: "Welcome to Wixzel OS. Setup takes about a minute.";
+                            spec: Type.body-lg;
+                            color: Theme.fg-muted;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                // 1 · Language and keyboard
+                Page {
+                    index: 1; current: page; came-from: came-from;
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            width: 760px;
+                            padding-top: 24px;
+                            Title { title: "Language and keyboard"; subtitle: "Pick what Wixzel speaks and how you type."; }
+                            HorizontalLayout {
+                                spacing: 16px;
+                                vertical-stretch: 1;
+                                Card {
+                                    pad: 8px;
+                                    SectionHeader { title: "  LANGUAGE"; }
+                                    ScrollArea {
+                                        vertical-stretch: 1;
+                                        for l[i] in languages: ListRow {
+                                            title: l.name;
+                                            subtitle: l.native;
+                                            selected: i == root.language;
+                                            clicked => { root.language = i; root.language-chosen(i); }
+                                            if i == root.language: Icon { source: Icons.check-bold; size: 16px; tint: Theme.fg; }
+                                        }
+                                    }
+                                }
+                                Card {
+                                    pad: 8px;
+                                    SectionHeader { title: "  KEYBOARD"; }
+                                    ScrollArea {
+                                        vertical-stretch: 1;
+                                        for k[i] in layouts: ListRow {
+                                            icon: Icons.keyboard;
+                                            title: k;
+                                            selected: i == root.layout;
+                                            clicked => { root.layout = i; root.layout-chosen(i); }
+                                        }
+                                    }
+                                    TextField { placeholder: "Type here to try it"; }
+                                }
+                            }
+                            Rectangle { height: 24px; }
+                        }
+                    }
+                }
+
+                // 2 · Wi-Fi
+                Page {
+                    index: 2; current: page; came-from: came-from;
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            width: 560px;
+                            padding-top: 24px;
+                            alignment: start;
+                            Title {
+                                title: "Connect to the internet";
+                                subtitle: wired ? "You're connected by cable. You can add Wi-Fi now or later." : "Pick your Wi-Fi network. You can also do this later.";
+                            }
+                            Card {
+                                pad: 8px;
+                                for w[i] in networks: VerticalLayout {
+                                    spacing: 6px;
+                                    ListRow {
+                                        icon: w.strength >= 3 ? Icons.wifi-high : w.strength == 2 ? Icons.wifi-medium : Icons.wifi-low;
+                                        title: w.name;
+                                        subtitle: w.connected ? "Connected" : w.secure ? "Secured" : "Open";
+                                        selected: i == root.network;
+                                        clicked => { root.network = i; root.wifi-password = ""; }
+                                        if w.connected: Badge { text: "Connected"; tone: Tone.success; }
+                                        if w.secure && !w.connected: Icon { source: Icons.lock; size: 15px; tint: Theme.fg-subtle; }
+                                    }
+                                    if i == root.network && !w.connected: HorizontalLayout {
+                                        padding-left: 54px;
+                                        padding-right: 10px;
+                                        padding-bottom: 8px;
+                                        spacing: 8px;
+                                        if w.secure: TextField {
+                                            placeholder: "Password";
+                                            password: true;
+                                            text <=> root.wifi-password;
+                                            accepted => { root.connect(i, root.wifi-password); }
+                                        }
+                                        Button {
+                                            text: "Connect";
+                                            loading: root.connecting;
+                                            clicked => { root.connect(i, root.wifi-password); }
+                                        }
+                                    }
+                                }
+                            }
+                            if wifi-error != "": Label { text: wifi-error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
+                        }
+                    }
+                }
+
+                // 3 · Account
+                Page {
+                    index: 3; current: page; came-from: came-from;
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            width: 480px;
+                            padding-top: 24px;
+                            alignment: start;
+                            spacing: 14px;
+                            Title { title: "Create your account"; subtitle: "This is you on this computer."; }
+                            VerticalLayout {
+                                spacing: 6px;
+                                Label { text: "Your name"; spec: Type.body-sm; font-weight: 600; }
+                                TextField {
+                                    size: Control.lg;
+                                    placeholder: "Aqeel Shamz";
+                                    text <=> root.full-name;
+                                    edited(t) => { if (!root.username-touched) { root.username = root.derive-username(t); } }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 6px;
+                                Label { text: "Username"; spec: Type.body-sm; font-weight: 600; }
+                                TextField {
+                                    size: Control.lg;
+                                    icon: Icons.user;
+                                    placeholder: "aqeel";
+                                    text <=> root.username;
+                                    edited => { root.username-touched = true; }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 6px;
+                                Label { text: "Password"; spec: Type.body-sm; font-weight: 600; }
+                                TextField {
+                                    size: Control.lg;
+                                    icon: Icons.lock-key;
+                                    password: true;
+                                    placeholder: "Any password you'll remember";
+                                    text <=> root.password;
+                                    accepted => { if (can-next) { next(); } }
+                                }
+                            }
+                            if account-error != "": Label { text: account-error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
+                        }
+                    }
+                }
+
+                // 4 · AI agents
+                Page {
+                    index: 4; current: page; came-from: came-from;
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            width: 620px;
+                            padding-top: 24px;
+                            alignment: start;
+                            spacing: 10px;
+                            Title { title: "Pick your AI agents"; subtitle: "Wixzel sets them up for you. Sign in now, or later from the terminal."; }
+                            for a[i] in agents: AgentCard {
+                                agent: a;
+                                toggle => { root.agents[i].selected = !root.agents[i].selected; }
+                                sign-in => { root.sign-in(i); }
+                            }
+                        }
+                    }
+                }
+
+                // 5 · Ready
+                Page {
+                    index: 5; current: page; came-from: came-from;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 18px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 72px;
+                                height: 72px;
+                                border-radius: Radius.lg;
+                                background: Theme.success-subtle;
+                                Icon {
+                                    source: Icons.check-bold;
+                                    size: page == 5 ? 38px : 10px;
+                                    tint: Theme.success-ink;
+                                    animate size { duration: Motion.enter; delay: 120ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+                                }
+                            }
+                        }
+                        Label { text: "Your OS is ready"; spec: Type.display-md; horizontal-alignment: center; }
+                        Label {
+                            text: full-name != "" ? "Welcome, " + full-name + ". Press Super+Space any time to ask for anything." : "Press Super+Space any time to ask for anything.";
+                            spec: Type.body-lg;
+                            color: Theme.fg-muted;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Bottom: back and next
+            HorizontalLayout {
+                height: 88px;
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-bottom: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    if page > 0 && page < 4: Button { text: "Back"; kind: ButtonKind.ghost; icon: Icons.arrow-left; clicked => { back(); } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: next-label;
+                        size: Control.lg;
+                        kind: page == 2 && !online ? ButtonKind.secondary : ButtonKind.primary;
+                        end-icon: Icons.arrow-right;
+                        enabled: can-next;
+                        loading: page == 3 && creating;
+                        clicked => { next(); }
+                    }
+                }
+            }
+        }
+    }
+}
