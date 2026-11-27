@@ -1,5 +1,12 @@
 // Text, icons and the focus edge: the pieces every other component uses.
-import "../../design/fonts/Manrope-Variable.ttf";
+// Manrope as static weights, cut from Manrope-Variable.ttf with fontTools'
+// instancer: the software renderer bakes glyphs at a font's default weight,
+// and the variable font's default is 200, so bold drew thin.
+import "../../design/fonts/Manrope-Regular.ttf";
+import "../../design/fonts/Manrope-Medium.ttf";
+import "../../design/fonts/Manrope-SemiBold.ttf";
+import "../../design/fonts/Manrope-Bold.ttf";
+import "../../design/fonts/Manrope-ExtraBold.ttf";
 import "../../design/fonts/JetBrainsMono-Regular.ttf";
 import { Theme, Type, TextSpec, Radius } from "../tokens.slint";
 
