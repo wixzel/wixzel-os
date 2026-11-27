@@ -1,0 +1,41 @@
+# Wixzel OS
+
+A Linux-based OS with its own Wixzel-designed interface. You speak or type what you want, AI agents act on it safely, and the system, not the AI, decides what each agent may touch. Claude writes most of the code; Aqeel steers, reviews and tests.
+
+## Read first
+
+- [docs/vision.md](docs/vision.md): what the OS is, and its principles
+- [docs/architecture.md](docs/architecture.md): components, guardrails (§4.15), budgets (§4.14), build plan (§6)
+- [docs/threat-model.md](docs/threat-model.md): what we defend against
+- [docs/decisions/](docs/decisions/): ADRs. Follow accepted ones; don't silently contradict proposed ones
+- The current milestone spec in [docs/milestones/](docs/milestones/)
+
+## Rules
+
+- **System layer in Rust.** POSIX `sh` for glue. No Python or Node in system services (vision principle 13).
+- **Enforcement lives in `capd` and the sandbox,** never in prompts or in trusting a model's output. Model output is never executed without validation.
+- **No guardrail counts as done without an attack-suite test** that tries to break it and fails.
+- **Budgets are requirements,** measured on the Raspberry Pi 5 (§4.14). A change that breaks a budget isn't done.
+- **The UI must not look like Linux** (§4.10). No GNOME/KDE apps or styling in anything users see.
+- **Terminology** follows architecture §1: capability, provider, grant, handle. "Capability" never means a Linux `CAP_*` bit.
+- **Honest claims.** Mark what's proven, proposed and hoped for. Don't fake demos.
+- **Design changes go in the docs first:** update the architecture doc or write an ADR, then the code.
+
+## How to work
+
+- Small, focused changes, each with tests. Run the tests and attack suite before calling anything done.
+- Write tests before features for `capd`, `os-mcp` and the sandbox.
+- Ask Aqeel before changing an accepted ADR, the thesis, or anything user-visible in the design.
+- Development happens in a headless Fedora VM in Lima on an M2 Mac (8 GB RAM). Keep builds light, and use CI for heavy ones.
+
+## Layout (planned)
+
+```text
+crates/capd/        capability broker
+crates/os-mcp/      system MCP server and bridge
+crates/sandbox/     agent and provider sandbox launcher
+crates/voice/       voice service
+providers/          capability providers
+attack-suite/       adversarial tests, run in CI
+docs/               vision, architecture, threat model, ADRs, milestones
+```

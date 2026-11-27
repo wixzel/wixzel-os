@@ -58,7 +58,7 @@ These words have several meanings in OS literature. In this project they mean on
 | Compositor's trusted surfaces | Documents, web pages, emails, tool outputs |
 | Voice service's capture path | Audio from the environment (see §4.9) |
 
-**Assumptions for now:** root and the kernel are trusted. Physical attacks and firmware compromise are out of scope. Traditional unsandboxed apps run with the user's rights as on any Linux, and our guarantees cover only our system layer and sandboxed apps. A full threat model will live in `threat-model.md`.
+**Assumptions for now:** root and the kernel are trusted. Physical attacks and firmware compromise are out of scope. Traditional unsandboxed apps run with the user's rights as on any Linux, and our guarantees cover only our system layer and sandboxed apps. The threat model is in [threat-model.md](threat-model.md).
 
 ## 4. Components
 
