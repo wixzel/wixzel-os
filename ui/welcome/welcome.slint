@@ -117,6 +117,8 @@ export component Welcome inherits Window {
     preferred-height: 800px;
     background: Theme.bg;
     default-font-family: Type.sans;
+    // Keys work from the first frame (Enter on hello), before any click.
+    forward-focus: keys;
 
     in-out property <bool> dark <=> Theme.dark;
     in-out property <int> page: 0;
@@ -186,9 +188,13 @@ export component Welcome inherits Window {
             if (create-account(full-name, username, password) != "") { return; }
         }
         if (page == pages - 1) { finish(); return; }
-        go(page + 1);
+        // On a cable, the Wi-Fi screen is passed over, both ways.
+        go(page == 1 && wired ? 3 : page + 1);
     }
-    function back() { if (page > 0 && page != 4 && page != 5) { go(page - 1); } }
+    // Called by wx-welcome after a join: the password field that had focus
+    // is gone, so Enter goes back to Continue.
+    public function focus-keys() { keys.focus(); }
+    function back() { if (page > 0 && page != 4 && page != 5) { go(page == 3 && wired ? 1 : page - 1); } }
     property <bool> can-next: page != 3 || (full-name != "" && username != "" && password != "" && !creating);
     property <string> next-label: page == 0 ? "Get started"
         : page == 2 && !online ? "Skip for now"

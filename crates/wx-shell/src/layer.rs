@@ -101,6 +101,12 @@ struct Surface {
     pool: SlotPool,
     layer: LayerSurface,
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    /// Keyboards whose seat capability went away (a USB keyboard unplugged,
+    /// or each `wtype` run in tests). Kept, never released: the compositor
+    /// confirms a release inside a later dispatch, where sctk then drops its
+    /// key-repeat source while calloop is dispatching, which panics
+    /// ("RefCell already borrowed"). An inert wl_keyboard costs nothing.
+    stale_keyboards: Vec<wl_keyboard::WlKeyboard>,
     loop_handle: LoopHandle<'static, Surface>,
     pointer: Option<wl_pointer::WlPointer>,
     // The compositor draws the pointer from its cursor theme (Wixzel); we
@@ -147,6 +153,7 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
         pool,
         layer,
         keyboard: None,
+        stale_keyboards: Vec::new(),
         loop_handle: event_loop.handle(),
         pointer: None,
         cursor_shapes: CursorShapeManager::bind(&globals, &qh).ok(),
@@ -272,7 +279,7 @@ impl SeatHandler for Surface {
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
         if capability == Capability::Keyboard {
             if let Some(k) = self.keyboard.take() {
-                k.release();
+                self.stale_keyboards.push(k);
             }
         }
         if capability == Capability::Pointer {
