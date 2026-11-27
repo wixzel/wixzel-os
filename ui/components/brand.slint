@@ -1,7 +1,6 @@
 // The Wixzel mark and the Wixzel OS logo. The mark is traced from
 // wixzel/public-assets (images/wixzel/1024/logo_b.png): two triangles on a
 // 907 × 904 grid (design/logo/wixzel-mark.svg).
-import "../../design/fonts/Poppins-SemiBold.ttf";
 import "../../design/fonts/Poppins-Regular.ttf";
 import { Theme } from "../tokens.slint";
 
@@ -63,28 +62,15 @@ export component OsPanel inherits Rectangle {
     }
 }
 
-// "Wixzel" set as the Wixzel text logos set it (Poppins SemiBold), with the
-// product name in Regular, a shade lighter.
-export component Lockup inherits HorizontalLayout {
-    in property <length> size: 24px;       // cap height-ish: the font size
-    in property <string> product: "OS";
-    in property <color> ink: Theme.fg;
-    in property <color> product-ink: Theme.fg-subtle;
-    spacing: size * 0.24;
-    Text {
-        text: "Wixzel";
-        // This build of Poppins names its SemiBold as its own family.
-        font-family: "Poppins SemiBold";
-        font-size: size;
-        color: ink;
-        vertical-alignment: center;
-    }
-    if product != "": Text {
-        text: product;
-        font-family: "Poppins";
-        font-weight: 400;
-        font-size: size;
-        color: product-ink;
-        vertical-alignment: center;
-    }
+// The Wixzel OS text logo: the Wixzel text logo from wixzel/public-assets
+// with "OS" added (design/logo/textlogo-os.slint renders it; the PNGs are in
+// design/logo/out). Drawn from the image so it stays exactly the brand's.
+export component Lockup inherits Image {
+    in property <length> cap: 16px;        // height of the "W"
+    in property <bool> light-ink;          // white text, for dark grounds
+    height: cap * 234 / 154;
+    width: self.height * 1355 / 234;
+    image-fit: contain;
+    source: light-ink ? @image-url("../../design/logo/out/full/wixzel-os-textlogo_w.png")
+        : @image-url("../../design/logo/out/full/wixzel-os-textlogo_b.png");
 }

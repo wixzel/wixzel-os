@@ -1,0 +1,30 @@
+// "Wixzel OS" text logo: the Wixzel text logo from wixzel/public-assets
+// (1024 × 234) with "OS" set as Wixzel sets product names (measured from
+// Wixzel Accounts): Poppins Regular at 89% of Wixzel's cap height, #757575,
+// on the same baseline, 0.46 cap heights after "Wixzel".
+// Render: dev/render-logos.sh
+import "../fonts/Poppins-Regular.ttf";
+
+export component TextLogoOS inherits Window {
+    in property <string> variant: "b";
+    property <length> cap: 154px;          // "W" in the source, y 41..195
+    property <length> baseline: 195px;
+    property <length> os-size: cap * 0.89 / 0.698;   // Poppins cap height is 0.698 em
+    background: transparent;
+    width: 1024px + cap * 0.40 + os.preferred-width;
+    height: 234px;
+    Image {
+        x: 0; y: 0; width: 1024px; height: 234px;
+        source: variant == "w" ? @image-url("wixzel-textlogo_w.png")
+            : variant == "g" ? @image-url("wixzel-textlogo_g.png")
+            : @image-url("wixzel-textlogo_b.png");
+    }
+    os := Text {
+        x: 1024px + cap * 0.40;   // 0.46 cap to the ink, less the O's side bearing
+        y: baseline - os-size * 1.05 - 8px;   // Poppins ascent is 1.05 em; -8px lands it on the baseline (measured)
+        text: "OS";
+        font-family: "Poppins";
+        font-size: os-size;
+        color: variant == "g" ? #909090 : #757575;
+    }
+}

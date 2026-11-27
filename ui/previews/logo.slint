@@ -31,7 +31,7 @@ component Side inherits Rectangle {
                 if kind == 1: OsTile { size: 44px; fill: root.ink; ink: root.paper; }
                 if kind == 2: OsPanel { size: 48px; fill: root.ink; ink: root.paper; }
             }
-            Lockup { size: 42px; ink: root.ink; product-ink: root.soft; }
+            Lockup { cap: 28px; light-ink: root.dark; }
         }
         // Small: as it sits in the top bar.
         HorizontalLayout {
@@ -43,7 +43,7 @@ component Side inherits Rectangle {
                 if kind == 1: OsTile { size: 20px; fill: root.ink; ink: root.paper; }
                 if kind == 2: OsPanel { size: 20px; fill: root.ink; ink: root.paper; }
             }
-            Lockup { size: 15px; ink: root.ink; product-ink: root.soft; }
+            Lockup { cap: 11px; light-ink: root.dark; }
         }
     }
 }

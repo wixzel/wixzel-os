@@ -2,7 +2,7 @@
 // light and dark (switch at the top right). Preview on the Mac with:
 //   slint-viewer --auto-reload ui/gallery.slint
 import {
-    Theme, Type, Radius, Icons, Label, Icon, Wordmark, MarkTile, Spinner,
+    Theme, Type, Radius, Icons, Label, Icon, Lockup, Spinner,
     Button, ButtonKind, IconButton, TextField, SearchField, Switch, Slider, ProgressBar,
     Card, Badge, Tone, StatusDot, Divider, SectionHeader, ListRow, ScrollArea,
 } from "components/wx.slint";
@@ -43,8 +43,8 @@ export component Gallery inherits Window {
                 padding-left: 28px;
                 padding-right: 28px;
                 spacing: 12px;
-                Rectangle { width: 28px; MarkTile { size: 28px; } }
-                Wordmark { size: 19px; product: "Components"; }
+                VerticalLayout { alignment: center; Lockup { cap: 16px; light-ink: Theme.dark; } }
+                Label { text: "Components"; spec: Type.heading-md; color: Theme.fg-subtle; }
                 Rectangle { horizontal-stretch: 1; }
                 Rectangle { width: 22px; Icon { source: Theme.dark ? Icons.moon : Icons.sun; tint: Theme.fg-muted; } }
                 Label { text: Theme.dark ? "Dark" : "Light"; spec: Type.body-sm; color: Theme.fg-muted; }

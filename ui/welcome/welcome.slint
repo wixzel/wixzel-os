@@ -5,7 +5,7 @@
 // fake data for the preview:
 //   slint-viewer --auto-reload ui/welcome/welcome.slint
 import {
-    Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Wordmark, MarkTile, Spinner,
+    Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Lockup, Spinner,
     Button, ButtonKind, TextField, ListRow, Card, Badge, Tone, ScrollArea, SectionHeader,
 } from "../components/wx.slint";
 
@@ -215,8 +215,7 @@ export component Welcome inherits Window {
                     spacing: 10px;
                     horizontal-stretch: 1;
                     alignment: start;
-                    Rectangle { width: 24px; MarkTile { size: 24px; } }
-                    Wordmark { size: 17px; product: "OS"; }
+                    VerticalLayout { alignment: center; Lockup { cap: 14px; light-ink: Theme.dark; } }
                 }
                 Dots { count: pages; current: page; }
                 Rectangle { horizontal-stretch: 1; }

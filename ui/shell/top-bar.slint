@@ -1,7 +1,7 @@
 // The top bar: Wixzel mark, workspaces, clock, ask button, and status for
 // voice, Wi-Fi, sound and battery. wx-shell feeds it real state; the
 // defaults here are fake data for the preview.
-import { Theme, Type, Radius, Desktop, Motion, Icons, Label, Icon, MarkTile, StatusDot, Tone } from "../components/wx.slint";
+import { Theme, Type, Radius, Desktop, Motion, Icons, Label, Icon, WixzelMark, StatusDot, Tone } from "../components/wx.slint";
 
 export struct BarState {
     clock: string,
@@ -56,7 +56,7 @@ export component TopBar inherits Rectangle {
             spacing: 4px;
             alignment: start;
             horizontal-stretch: 1;
-            Rectangle { width: 30px; MarkTile { size: 20px; } }
+            Rectangle { width: 30px; WixzelMark { size: 16px; ink: Theme.fg; } }
             for w in state.workspaces: VerticalLayout {
                 alignment: center;
                 BarButton {
