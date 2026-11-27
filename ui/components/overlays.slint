@@ -5,7 +5,9 @@
 //
 // All three share the context menu's floating surface: surface-overlay, a
 // 1px rim and the xl shadow, opening with a short fade and scale.
-import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon } from "wx.slint";
+import { Theme, Type, Radius, Motion, Elevation } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { Label, Icon } from "base.slint";
 import { Button, ButtonKind } from "button.slint";
 
 // The floating surface, animated in and out by `shown`.

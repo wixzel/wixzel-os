@@ -47,9 +47,9 @@ Reused everywhere. All of them appear in the gallery window.
 | ☐ | Avatar (user, agent) | v1 |
 | ☐ | Divider and section header | v0 |
 | ☐ | Scroll area | v0 |
-| ☐ | Popover / menu, and context menu | v1 |
-| ☐ | Dialog / sheet | v1 |
-| ☐ | Toast (small, temporary message) | v1 |
+| ☐ | Popover / menu, and context menu | Context menu direction A, grouped (Aqeel, 2026-11-28), from the context-menu branch (merged): `ContextMenu` in wx.slint, one submenu level, keyboard and type-to-find. Popover direction A, card (overlays branch, merged). Wired into the desktop (right-click; see m4-toolkit.md). v1 |
+| ☐ | Dialog / sheet | Direction A, card (overlays branch, merged): `Dialog` in wx.slint. Wixzel prefers undo to asking first, so dialogs are only for what can't be undone. v1 |
+| ☐ | Toast (small, temporary message) | Direction A (overlays branch, merged): `Toast` in wx.slint; used for Undo after Move to Trash on the desktop. v1 |
 | ☐ | Keyboard shortcut hint (key caps) | v1 |
 | ☐ | Empty and error states | v1 |
 | ☐ | Gallery window showing every component and state | v0 |

@@ -416,7 +416,7 @@ export component Welcome inherits Window {
                             padding-top: 24px;
                             alignment: start;
                             spacing: 10px;
-                            Title { title: "Pick your AI agents"; subtitle: "Wixzel sets them up for you. Sign in now, or later from the terminal."; }
+                            Title { title: "Pick your agents"; subtitle: "Wixzel sets them up for you. Sign in now, or later from the terminal."; }
                             for a[i] in agents: AgentCard {
                                 agent: a;
                                 toggle => { root.agents[i].selected = !root.agents[i].selected; }

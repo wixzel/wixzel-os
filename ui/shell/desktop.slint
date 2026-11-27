@@ -8,7 +8,8 @@
 //   mode 2 · edit: the cells shown; widgets and apps get a remove button,
 //            widgets a resize handle; a bar at the top with Add widget and Done
 //   mode 3 · edit, with the widget picker open
-import { Theme, Type, Radius, Elevation, Icons, Label, Icon, StatusDot, Tone, Button, ButtonKind } from "../components/wx.slint";
+import { Theme, Type, Radius, Elevation, Icons, Label, Icon, StatusDot, Tone, Button, ButtonKind, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast } from "../components/wx.slint";
+export { MenuItem, MenuLeaf, MenuKind }
 
 export struct Tile {
     kind: string,      // "app", "folder", "file", "photo", "widget"
@@ -286,6 +287,8 @@ export component DesktopSurface inherits Rectangle {
     callback clicked(int);
     callback opened(int);
     callback background-clicked();
+    // Right-click: the tile's index, or -1 for the desktop itself, and where.
+    callback menu-requested(int, length, length);
 
     out property <int> cols: floor((self.width - 2 * Grid.margin) / Grid.cell-w);
     out property <int> rows: floor((self.height - 2 * Grid.margin) / Grid.cell-h);
@@ -294,7 +297,14 @@ export component DesktopSurface inherits Rectangle {
     property <length> oy: Grid.margin;
     property <bool> show-cells: mode >= 1;
 
-    TouchArea { clicked => { root.background-clicked(); } }
+    TouchArea {
+        clicked => { root.background-clicked(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.menu-requested(-1, self.mouse-x, self.mouse-y);
+            }
+        }
+    }
 
     // The cells, while moving or editing: a faint rounded square in each.
     if root.show-cells: Rectangle {
@@ -339,6 +349,11 @@ export component DesktopSurface inherits Rectangle {
         TouchArea {
             clicked => { root.clicked(i); }
             double-clicked => { root.opened(i); }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    root.menu-requested(i, parent.x + self.mouse-x, parent.y + self.mouse-y);
+                }
+            }
         }
         // The resize frame: an ink edge and a handle on each side.
         if root.mode >= 2 && i == root.resizing: Rectangle {
@@ -399,6 +414,16 @@ export component DesktopWindow inherits Window {
     callback clicked(int);
     callback opened(int);
     callback background-clicked();
+    // The context menu: the host fills `menu` and opens it at the pointer.
+    callback menu-requested(int, length, length);
+    callback menu-activated(string);
+    in property <[MenuItem]> menu;
+    public function show-menu(x: length, y: length) { cm.show-at(x, y); }
+    // A toast above the dock, with Undo.
+    callback toast-acted();
+    in property <string> toast-text;
+    in property <string> toast-action;
+    public function show-toast() { toast.show(); }
     background: transparent;
     preferred-width: 1600px;
     preferred-height: 828px;
@@ -413,5 +438,19 @@ export component DesktopWindow inherits Window {
         clicked(i) => { root.clicked(i); }
         opened(i) => { root.opened(i); }
         background-clicked => { root.background-clicked(); }
+        menu-requested(i, x, y) => { root.menu-requested(i, x, y); }
+    }
+    toast := Toast {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 16px;
+        text: root.toast-text;
+        action-text: root.toast-action;
+        acted => { root.toast-acted(); }
+    }
+    cm := ContextMenu {
+        width: root.width;
+        height: root.height;
+        items: root.menu;
+        activated(id) => { root.menu-activated(id); }
     }
 }

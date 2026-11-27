@@ -16,7 +16,9 @@
 //
 // Limits: one level of submenus, and at most 24 items per level (the
 // keyboard search is unrolled because Slint functions can't loop).
-import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon } from "wx.slint";
+import { Theme, Type, Radius, Motion, Elevation } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { Label, Icon } from "base.slint";
 
 export enum MenuKind { action, separator, header, check, radio, submenu }
 

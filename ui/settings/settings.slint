@@ -168,7 +168,7 @@ component Nav inherits Rectangle {
         { icon: Icons.speaker-high, label: "Sound", gap: false },
         { icon: Icons.palette, label: "Appearance", gap: true },
         { icon: Icons.microphone, label: "Voice", gap: false },
-        { icon: Icons.robot, label: "AI & agents", gap: true },
+        { icon: Icons.robot, label: "Agents", gap: true },
         { icon: Icons.shield-check, label: "Permissions", gap: false },
         { icon: Icons.clock-counter-clockwise, label: "Activity", gap: false },
         { icon: Icons.brain, label: "Context", gap: false },
@@ -447,7 +447,7 @@ component AgentRow inherits Row {
 
 component AgentsPage inherits VerticalLayout {
     spacing: 22px;
-    Heading { title: "AI & agents"; }
+    Heading { title: "Agents"; }
     Group {
         title: "Agents";
         AgentRow { icon: Icons.robot; title: "Claude Code"; subtitle: "Anthropic · signed in · tidying ~/Downloads"; state: "running"; icon-bg: Theme.bg-inverse; icon-tint: Theme.fg-inverse; }
@@ -456,7 +456,7 @@ component AgentsPage inherits VerticalLayout {
         AgentRow { icon: Icons.robot; title: "OpenCode"; subtitle: "Open source · works with any model"; state: "install"; last: true; }
     }
     Group {
-        title: "Where AI runs";
+        title: "Where models run";
         Row { title: "For your requests"; subtitle: "Ask bar, voice and the terminal's help"; Segmented { options: ["On this device", "Cloud", "Both"]; selected: 2; } }
         Row { icon: Icons.cpu; title: "Gemma 4 E2B"; subtitle: "Local model · 3.2 GB · ready"; Button { text: "Change"; kind: ButtonKind.secondary; size: Control.sm; } }
         Row { icon: Icons.cloud; title: "Cloud model"; subtitle: "Claude · your Anthropic account"; last: true; Button { text: "Manage"; kind: ButtonKind.secondary; size: Control.sm; } }
@@ -495,7 +495,7 @@ struct Event { time: string, agent: string, text: string, kind: int }  // kind 0
 
 component ActivityPage inherits VerticalLayout {
     spacing: 22px;
-    Heading { title: "Activity"; subtitle: "What each AI read, changed and sent, newest first."; }
+    Heading { title: "Activity"; subtitle: "What each agent read, changed and sent, newest first."; }
     HorizontalLayout {
         alignment: start;
         spacing: 8px;

@@ -3,6 +3,10 @@
 //!   wx-shell          the dock, across the bottom of the screen
 //!   wx-shell ask      the ask bar (Super+Space), until Esc or a pick
 //!   wx-shell desktop  apps, ~/Desktop and widgets, under every window
+//!   wx-shell home     Wixzel Home, above the dock's mark (again: closes it);
+//!                     --quick for the quick menu
+//!   wx-shell ask --run TEXT    the ask bar, running TEXT at once
+//!   wx-shell ask --text TEXT   the ask bar with TEXT typed in
 //!
 //! Each runs as its own short process: the ask bar costs nothing while it's
 //! closed. The voice pill comes next.
@@ -12,6 +16,8 @@
 //!   WX=path           the wx to run requests with (tests use a stand-in)
 
 mod desktop;
+mod desktop_menu;
+mod home;
 mod layer;
 mod request;
 
@@ -40,11 +46,13 @@ pub(crate) fn dark() -> bool {
 }
 
 fn run() -> Result<()> {
-    match std::env::args().nth(1).as_deref() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
         None => dock(),
-        Some("ask") => ask(),
+        Some("ask") => ask(&args[1..]),
         Some("desktop") => desktop::run(),
-        Some(other) => Err(format!("unknown mode {other:?}; use no argument for the dock, ask or desktop").into()),
+        Some("home") => home::run(&args[1..]),
+        Some(other) => Err(format!("unknown mode {other:?}; use no argument for the dock, ask, desktop or home").into()),
     }
 }
 
@@ -60,9 +68,38 @@ fn dock() -> Result<()> {
             spawn("foot");
         }
     });
-    dock.on_ask_clicked(|| match std::env::current_exe() {
-        Ok(me) => spawn_args(&me.display().to_string(), &["ask"]),
-        Err(e) => eprintln!("wx-shell: can't find myself to open the ask bar: {e}"),
+    dock.on_ask_clicked(|| me(&["ask"]));
+    // The Wixzel mark opens Home where the mark is. Holding it will start
+    // voice once the voice engine is wired to Home; for now it opens Home too.
+    let w = dock.as_weak();
+    let open_home = move |extra: &[&str]| {
+        let Some(d) = w.upgrade() else { return };
+        let x = format!("{}", d.get_mark_x());
+        let mut args = vec!["home", "--mark-x", &x];
+        args.extend_from_slice(extra);
+        me(&args);
+        d.set_home_open(true);
+    };
+    let o = open_home.clone();
+    dock.on_mark_clicked(move || o(&[]));
+    let o = open_home.clone();
+    dock.on_mark_held(move || o(&[]));
+    dock.on_mark_menu(move || open_home(&["--quick"]));
+    // Tell Home where the mark is when it opens from Super, not from a click.
+    dock.on_mark_moved(|x| {
+        let _ = std::fs::create_dir_all(home::runtime_dir());
+        let _ = std::fs::write(home::mark_file(), format!("{x}"));
+    });
+    // The ring on the mark follows whether Home is open, however it opened.
+    let home_timer = Timer::default();
+    let w = dock.as_weak();
+    home_timer.start(TimerMode::Repeated, Duration::from_millis(300), move || {
+        if let Some(d) = w.upgrade() {
+            let open = home::open_pid().is_some();
+            if d.get_home_open() != open {
+                d.set_home_open(open);
+            }
+        }
     });
 
     // Keep the clock right: update now, then on each minute boundary.
@@ -134,9 +171,17 @@ fn now() -> (String, String) {
 }
 
 /// The apps the ask bar can open, by name and command. v0 has one.
-const APPS: &[(&str, &str)] = &[("Terminal", "foot")];
+pub(crate) const APPS: &[(&str, &str)] = &[("Terminal", "foot")];
 
-fn ask() -> Result<()> {
+/// Run this program again with `args`.
+pub(crate) fn me(args: &[&str]) {
+    match std::env::current_exe() {
+        Ok(me) => spawn_args(&me.display().to_string(), args),
+        Err(e) => eprintln!("wx-shell: can't find myself: {e}"),
+    }
+}
+
+fn ask(args: &[String]) -> Result<()> {
     let window = layer::install()?;
     let ui = AskOverlay::new()?;
     ui.set_dark(dark());
@@ -178,6 +223,16 @@ fn ask() -> Result<()> {
     // Esc while a request runs only hides the bar: wx do carries on, and a
     // plan it asks about later is denied because nobody is here to answer.
     ui.on_dismiss(layer::quit);
+
+    // From Home: run a request at once, or start with some text typed in.
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    if let Some(text) = flag("--text") {
+        ui.set_query(text.as_str().into());
+        ui.invoke_edited(text.as_str().into());
+    } else if let Some(text) = flag("--run") {
+        ui.set_query(text.as_str().into());
+        job.start(&text);
+    }
 
     ui.show()?;
     layer::run(
@@ -222,7 +277,7 @@ fn suggestions(ui: &AskOverlay, q: &str) -> Vec<Suggestion> {
     out.push(Suggestion {
         icon: icons.get_chat_circle(),
         title: format!("Ask Wixzel: \"{}\"", q.trim()).into(),
-        subtitle: "Answer or do it with AI".into(),
+        subtitle: "Answer it, or do it for me".into(),
         kind: "ask".into(),
     });
     out

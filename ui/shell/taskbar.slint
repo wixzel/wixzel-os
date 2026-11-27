@@ -166,6 +166,17 @@ export component Taskbar inherits Rectangle {
     in property <[AppItem]> apps;
     callback app-clicked(int);
     callback ask-clicked();
+    // The Wixzel mark (style 2): click opens Home, press and hold opens it
+    // listening, right-click opens the quick menu.
+    callback mark-clicked();
+    callback mark-held();
+    callback mark-menu();
+    // Home is open: the mark gets a 2px ink ring.
+    in property <bool> home-open;
+    // The mark's centre, from the bar's left edge (style 2), so Home can grow
+    // out of it.
+    out property <length> mark-x: (root.width - dock-width) / 2 + 14px + 11px;
+    property <length> dock-width;
     // Height the bar takes from the screen (windows stop above it).
     out property <length> reserve: style == 0 ? 52px : style == 3 ? 56px : 72px;
     height: reserve;
@@ -253,11 +264,51 @@ export component Taskbar inherits Rectangle {
         x: (root.width - self.width) / 2;
         y: root.height - self.height - 12px;
         width: one.preferred-width;
+        init => { root.dock-width = self.width; }
+        changed width => { root.dock-width = self.width; }
         one := HorizontalLayout {
             padding-left: 14px;
             padding-right: 16px;
             spacing: 2px;
-            Rectangle { width: 22px; WixzelMark { size: 18px; ink: Theme.fg; } }
+            Rectangle {
+                width: 22px;
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 9px;
+                    border-width: root.home-open ? 2px : 0;
+                    border-color: Theme.fg;
+                    background: mark.has-hover && !root.home-open ? Theme.bg-muted : transparent;
+                }
+                WixzelMark { size: 18px; ink: Theme.fg; }
+                // Held for 450 ms: listening. Released before: a click.
+                hold := Timer {
+                    interval: 450ms;
+                    running: false;
+                    triggered => {
+                        self.running = false;
+                        mark.held = true;
+                        root.mark-held();
+                    }
+                }
+                mark := TouchArea {
+                    property <bool> held;
+                    x: -4px;
+                    width: 30px;
+                    mouse-cursor: pointer;
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                            root.mark-menu();
+                        } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                            self.held = false;
+                            hold.running = true;
+                        } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                            hold.running = false;
+                            if !self.held && self.has-hover { root.mark-clicked(); }
+                        }
+                    }
+                }
+            }
             Rectangle { width: 12px; }
             for a[i] in root.apps: VerticalLayout {
                 alignment: end;

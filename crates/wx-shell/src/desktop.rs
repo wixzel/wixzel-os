@@ -17,7 +17,7 @@ use std::{
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use crate::{AgentRow, DeskData, DesktopWindow, Icons, Tile};
+use crate::{AgentRow, DeskData, DesktopWindow, Icons, Tile, desktop_menu as menu};
 
 /// One thing on the desktop, before it becomes a Slint tile.
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +95,11 @@ pub fn place(items: &[Item], saved: &HashMap<String, Cell>, cols: i32, rows: i32
     (out, fresh)
 }
 
+/// ~/Desktop.
+pub(crate) fn desktop_dir() -> PathBuf {
+    home().join("Desktop")
+}
+
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
@@ -136,7 +141,7 @@ fn save_layout(path: &Path, cells: &HashMap<String, Cell>) {
 }
 
 /// What's in ~/Desktop: visible names, sorted, folders marked.
-fn desktop_files(dir: &Path) -> Vec<(String, bool)> {
+pub(crate) fn desktop_files(dir: &Path) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(Result::ok)
@@ -152,7 +157,7 @@ fn desktop_files(dir: &Path) -> Vec<(String, bool)> {
 }
 
 /// The kind of a file, for its icon.
-fn file_kind(name: &str, dir: bool) -> &'static str {
+pub(crate) fn file_kind(name: &str, dir: bool) -> &'static str {
     if dir {
         return "folder";
     }
@@ -203,7 +208,7 @@ pub fn run() -> crate::Result<()> {
     let st = Rc::new(std::cell::RefCell::new(State {
         ui: ui.as_weak(),
         layout: layout_path(),
-        desk: home().join("Desktop"),
+        desk: desktop_dir(),
         shown: (Vec::new(), 0, 0, Vec::new()),
         opens: Vec::new(),
         agents: None,
@@ -235,6 +240,59 @@ pub fn run() -> crate::Result<()> {
         }
     });
 
+    // Right-click: the menu for what's under the pointer.
+    let target = Rc::new(std::cell::RefCell::new(menu::Target::Desktop));
+    ui.on_menu_requested({
+        let (ui, st, target) = (ui.as_weak(), st.clone(), target.clone());
+        move |i, x, y| {
+            let Some(u) = ui.upgrade() else { return };
+            let t = if i < 0 {
+                menu::Target::Desktop
+            } else {
+                match st.borrow().opens.get(i as usize) {
+                    Some(Open::App(cmd)) => menu::Target::App(cmd),
+                    Some(Open::Folder(p) | Open::File(p)) => menu::Target::Path(p.clone()),
+                    _ => menu::Target::Widget,
+                }
+            };
+            u.set_selected(i);
+            let rows = menu::items(&u, &t);
+            *target.borrow_mut() = t;
+            if !rows.is_empty() {
+                u.set_menu(ModelRc::new(VecModel::from(rows)));
+                u.invoke_show_menu(x, y);
+            }
+        }
+    });
+    let trashed: Rc<std::cell::RefCell<Option<menu::Trashed>>> = Rc::default();
+    ui.on_menu_activated({
+        let (ui, st, target, trashed) = (ui.as_weak(), st.clone(), target.clone(), trashed.clone());
+        move |id| {
+            let desk = st.borrow().desk.clone();
+            let t = target.borrow().clone();
+            if let Some(gone) = menu::act(&id, &t, &desk) {
+                if let Some(u) = ui.upgrade() {
+                    u.set_toast_text(format!("Moved {} to the Trash", gone.name()).into());
+                    u.set_toast_action("Undo".into());
+                    u.invoke_show_toast();
+                    u.set_selected(-1);
+                }
+                *trashed.borrow_mut() = Some(gone);
+            }
+            refresh(&st);
+        }
+    });
+    ui.on_toast_acted({
+        let st = st.clone();
+        move || {
+            let gone = trashed.borrow_mut().take();
+            if let Some(Err(e)) = gone.as_ref().map(menu::Trashed::undo) {
+                eprintln!("wx-shell: couldn't put it back: {e}");
+            }
+            refresh(&st);
+        }
+    });
+
     // Files, the grid's size and the widgets: now, then every 2 s. The
     // clock's minute is checked at the same time, so one timer does it all.
     refresh(&st);
@@ -255,7 +313,8 @@ pub fn run() -> crate::Result<()> {
             height: 0,
             // Stop where the dock's reserve starts.
             exclusive_zone: 0,
-            keyboard: KeyboardInteractivity::None,
+            // The keyboard only when clicked, for the menu's arrows and Esc.
+            keyboard: KeyboardInteractivity::OnDemand,
         },
     )?;
     drop(timer);
@@ -479,7 +538,7 @@ fn device_name(total: u64) -> String {
     }
 }
 
-fn ago(now: u64, ts: u64) -> String {
+pub(crate) fn ago(now: u64, ts: u64) -> String {
     let s = now.saturating_sub(ts);
     match s {
         0..=59 => "just now".into(),
