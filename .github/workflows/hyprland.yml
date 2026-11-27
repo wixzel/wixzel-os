@@ -1,0 +1,51 @@
+# Builds wx-hyprland, Hyprland from pinned, hash-checked sources, as an RPM for
+# each architecture (docs/milestones/m4-toolkit.md). Heavy, so it runs only
+# when the packaging changes, or by hand.
+name: wx-hyprland
+
+on:
+  push:
+    paths:
+      - "packaging/hyprland/**"
+      - ".github/workflows/hyprland.yml"
+  pull_request:
+    paths:
+      - "packaging/hyprland/**"
+      - ".github/workflows/hyprland.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: fedora:44
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build dependencies
+        run: dnf install -y --setopt=install_weak_deps=False $(cat packaging/hyprland/build-deps)
+      - name: Build from pinned sources
+        env:
+          WX_HYPR_JOBS: "4"
+        run: packaging/hyprland/build.sh "$PWD/out"
+      - name: Check the package and the binary
+        run: |
+          rpm -qlp out/wx-hyprland-*.rpm | grep -q '^/usr/bin/Hyprland$'
+          ! rpm -qp --requires out/wx-hyprland-*.rpm | grep -E '^lib(hyprutils|hyprlang|hyprcursor|hyprgraphics|hyprwire|aquamarine)'
+          /usr/lib/wixzel/hyprland/bin/Hyprland --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wx-hyprland-${{ matrix.arch }}
+          path: out/wx-hyprland-*.rpm
+          if-no-files-found: error
