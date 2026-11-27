@@ -1,23 +1,31 @@
 # Roadmap
 
-> **Status:** v0.1 of this roadmap, 2026-11-27. Each phase ends in a milestone that ships something real, which people can see. Detailed specs live in [milestones/](milestones/); [M1](milestones/m1.md) and [M2](milestones/m2.md) are written, and each later spec is written when the previous milestone is done.
+> **Status:** v0.2 of this roadmap, 2026-11-27 (evening). M1–M3 were built in one day, so the estimates below are revised from that; v0.1 of this file, written the same morning, estimated about three months for them. Each phase ends in a milestone that ships something real, which people can see. Detailed specs live in [milestones/](milestones/); each spec is written when the previous milestone is done ([M4](milestones/m4.md) is written).
 
-**How time is estimated:** Claude writes the code; Aqeel steers, reviews and tests for about 10–15 hours a week. The bottlenecks are decisions, real-hardware testing, integration debugging and security verification, not typing. The estimates are rough and will be revised after each milestone.
+**How time is estimated:** Claude writes the code; Aqeel steers, reviews and tests for about 10–15 hours a week. The bottlenecks are decisions, real-hardware testing, integration debugging and security verification, not typing.
+
+**What M1–M3 showed (2026-11-27).** The roadmap put M1–M3 at 8–13 weeks. They were built between 06:28 and 19:12 the same day: 44 commits, about 32,000 lines of Rust (7,800 of them attack-suite tests), 341 tests passing in the dev VM, with parallel sessions on separate branches. It went that fast because the work was almost pure code, tests came first so verification didn't wait on anyone, and demos and hardware tests were deferred. What that day didn't include is exactly what the old estimates were built around:
+- nothing has run on real hardware (no Pi 5, no Surface, no real mic), so no budget is measured yet;
+- model quality, voice accuracy and the friction budget were proved with stand-ins and synthetic data, not real models, voices or agents;
+- Aqeel hasn't reviewed most of the code line by line; the attack suite and mutation checks carry part of that load, not all of it;
+- CI went red at the end of the day: the voice tests assumed x86-64 and arm64 synthesize the same audio.
+
+So the new estimates split each phase into its **code** part, which now takes days, and its **hardware and hands-on** part, which takes as long as flashing, booting, measuring and living with it takes. Phases bound to hardware compress far less. The estimates are rough and are revised after each milestone.
 
 ## Overview
 
-| Phase | Milestone | Release | Rough time | Running total |
-|---|---|---|---|---|
-| 0 | M0 Foundations | | done | |
-| 1 | M1 First demos | | 2–4 weeks | ~1 month |
-| 2 | M2 Safe agents | | 3–5 weeks | ~2 months |
-| 3 | M3 Context and permissions | | 3–4 weeks | ~3 months |
-| 4 | M4 Developer preview | **v0.1** | 5–8 weeks | ~4–5 months |
-| 5 | M5 Its own face | **v0.2** | 2–3 months | ~7 months |
-| 6 | M6 Daily driver | **v1.0** | 2–3 months | ~9–11 months |
-| 7 | Beyond v1.0 | v1.x | ongoing | |
+| Phase | Milestone | Release | First estimate | Actual or revised | Running total from 2026-11-27 |
+|---|---|---|---|---|---|
+| 0 | M0 Foundations | | done | done (morning of 2026-11-27) | |
+| 1 | M1 First demos | | 2–4 weeks | **built in hours**, 2026-11-27 | |
+| 2 | M2 Safe agents | | 3–5 weeks | **built in hours**, 2026-11-27 | |
+| 3 | M3 Context and permissions | | 3–4 weeks | **built in hours**, 2026-11-27 | day 1 |
+| 4 | M4 Developer preview | **v0.1** | 5–8 weeks | 2–5 weeks: code in days, the rest set by hardware bring-up | ~1 month |
+| 5 | M5 Its own face | **v0.2** | 2–3 months | 3–6 weeks: compositor work needs real GPUs and the Pi | ~2 months |
+| 6 | M6 Daily driver | **v1.0** | 2–3 months | 1–2 months, at least one of them the "daily OS for a month" check | ~3–4 months |
+| 7 | Beyond v1.0 | v1.x | ongoing | ongoing | |
 
-The scope grew during design (Store, AI-built apps, natural-language terminal, Pi 5 support, context store), so these are longer than the first rough estimates.
+The scope grew during design (Store, AI-built apps, natural-language terminal, Pi 5 support, context store), and it's still all in. The revised totals assume the Surface and a Pi 5 are on hand when M4's images boot in the VM; without the Pi, the Pi image and its budgets slip on their own while the rest ships (see risks).
 
 ## Every milestone, every time
 
@@ -43,6 +51,8 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 
 **Goal:** prove the thesis with something people can watch. Spec: [milestones/m1.md](milestones/m1.md).
 
+**Built 2026-11-27.** The demos themselves (the attack video, the voice clip) wait until after Phase 4.
+
 - `capd` v0: JSON-RPC socket, manifests, hash pinning, schema validation, default-deny policy, one-shot provider sandboxes, hash-chained audit log, `wxctl`
 - Two capabilities: `os.fs.metadata.read`, `fs.create_directory`
 - A minimal `os-mcp` bridge, so a real MCP client can call them
@@ -55,6 +65,8 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 ## Phase 2: M2 Safe agents
 
 **Goal:** real agents (Claude Code, Codex) do real work on the machine, safely and with almost no friction. Spec: [milestones/m2.md](milestones/m2.md).
+
+**Built 2026-11-27,** proved with scripted sessions in the dev VM. The real-agent check and the ADR-0010 benchmarks on the Pi 5 and the Surface come after Phase 4.
 
 - **Agent launcher** (`wx run claude ~/code/app`): systemd scope, bubblewrap view, seccomp, SELinux label, egress filter (ADR-0009)
 - **Permission levels:** Strict / Balanced / Full access, with project trust and the Balanced developer defaults (architecture §4.4)
@@ -72,7 +84,9 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 
 ## Phase 3: M3 Context and permissions
 
-**Goal:** the OS knows the user, under the user's control, and every permission is visible and reversible.
+**Goal:** the OS knows the user, under the user's control, and every permission is visible and reversible. Spec: [milestones/m3.md](milestones/m3.md).
+
+**Built 2026-11-27,** ADR-0013 accepted. Left open: the voice tests fail in CI because x86-64 and arm64 synthesize different audio, so the names vocabulary's WER gain is confirmed in the VM only; fixed in M4 §K.
 
 - **Context store v0:** a few categories (profile, projects, contacts, preferences), each item with source, trust, sensitivity, readers and expiry; encrypted at rest
 - **Context through `os-mcp`** as MCP resources, filtered by grants
@@ -86,7 +100,9 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 
 ## Phase 4: M4 Developer preview → v0.1
 
-**Goal:** a bootable Wixzel OS people can try in a VM, on a Surface Laptop 2 and on a Raspberry Pi 5. It looks and feels like Wixzel OS, though the compositor is still Hyprland.
+**Goal:** a bootable Wixzel OS people can try in a VM, on a Surface Laptop 2 and on a Raspberry Pi 5. It looks and feels like Wixzel OS, though the compositor is still Hyprland. Spec: [milestones/m4.md](milestones/m4.md).
+
+**Two tracks:** a code track (the UI, the images, updates, built and tested in the VM and CI) that runs in parallel sessions and takes days, and a hardware track (the toolkit's frame timing, booting the Surface and the Pi 5, the budgets, the browser benchmark, a full working day) that runs on Aqeel's time with the devices. The toolkit gets a provisional pick from a VM spike so the UI isn't blocked; the Pi measurements confirm or reverse it.
 
 **UI** (on Hyprland, layer-shell):
 - Toolkit spike: Slint vs Flutter on the Pi 5 and the Surface; decide ADR-0006
@@ -167,3 +183,6 @@ In rough priority order, revisited after v1.0:
 | Small local models are too weak at tool calls | Voice and intent tasks are unreliable | Schema-constrained output, small tool sets, optional cloud fallback |
 | Disk or RAM limits on the Mac | Slower builds | Heavy builds on CI; the Surface as a second build machine |
 | Aqeel's available time | Everything slips | Milestones are small and each one ships something on its own |
+| Code outruns review | Bugs and weak guardrails ship unnoticed, because code now arrives far faster than anyone reads it | Tests first; an attack test for every guardrail; mutation checks that the tests can fail; CI green before a milestone counts as done; review agents on each branch; Aqeel reviews the trusted paths (`capd`, the sandbox, the approval panel) by hand |
+| No Pi 5 or Surface on hand when images are ready | M4's hardware track waits | The code track doesn't depend on it; the VM image ships first, and the toolkit has a provisional pick |
+| A provisional choice reversed by hardware (toolkit, Pi image format, default browser) | Rework of the code built on it | Design tokens keep a toolkit switch to widgets; the Pi image is its own variant; the browser is a Flatpak swap |
