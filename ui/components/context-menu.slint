@@ -66,7 +66,7 @@ component MenuRow inherits Rectangle {
     property <color> quiet: item.disabled ? Theme.fg-disabled : Theme.fg-subtle;
     // The hover tint: one step up from what's under it, in both themes.
     property <color> hover-fill: Theme.dark ? Theme.fg.with-alpha(0.09)
-        : item.ai ? Theme.surface.with-alpha(0.8) : Theme.bg-muted;
+        : item.ai ? Theme.border : Theme.bg-muted;
 
     height: sep ? 9px : head ? 28px : 32px;
     accessible-role: list-item;
