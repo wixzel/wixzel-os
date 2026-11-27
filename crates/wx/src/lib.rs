@@ -1209,7 +1209,9 @@ fn do_cmd(args: &[String]) -> Result<i32> {
     }
     .ok_or("wx-orchestrator isn't installed")?;
     // Its own empty folder to work in: plans act through capd, not files.
-    let work = home()?.join(wx_sandbox::LAYERS).join("orchestrator");
+    // Not under the home layers (~/.local/share/wixzel), which the sandbox
+    // refuses as a project because no agent may see them.
+    let work = home()?.join(".cache/wixzel/orchestrator");
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     run_args.extend([
         "--plan-only".into(),

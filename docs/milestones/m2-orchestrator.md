@@ -1,6 +1,6 @@
 # M2 §F: orchestrator v0, design notes
 
-> **Status:** built 2026-11-27, tests passing in the dev VM; `wx do` itself not yet run with a real model. Spec: [m2.md §F](m2.md#f-orchestrator-v0), architecture [§4.5](../architecture.md#45-orchestrator-and-plans) and [§5.2](../architecture.md#52-a-small-everyday-task-voice-to-an-os-mcp-tool).
+> **Status:** built 2026-11-27, tests passing in the dev VM; `wx do` run end to end with a small real model (Qwen2.5 0.5B) from the ask bar on 2026-11-28 (m4-toolkit.md, Stage 1 results); not yet with Gemma 4 E2B. Spec: [m2.md §F](m2.md#f-orchestrator-v0), architecture [§4.5](../architecture.md#45-orchestrator-and-plans) and [§5.2](../architecture.md#52-a-small-everyday-task-voice-to-an-os-mcp-tool).
 
 The orchestrator is our own agent, and it's **untrusted**: it holds no standing grants. It turns a typed request into a **plan as data**. `capd` checks the plan, asks the user once when it needs to, and runs it. The orchestrator can't add or change steps after that. Everything that decides lives in `capd`; the orchestrator and the model can only propose.
 
@@ -63,7 +63,7 @@ The orchestrator never gets a second chance to slip a step in: after approval it
 
 ## `wx do "…"`
 
-`wx do` runs `wx run`'s path with a plan-only task, the orchestrator binary bound in (found next to `wx` or in `/usr/libexec/wixzel`, like `os-mcp`), an empty working folder of its own as the project, and no network beyond the model service. While it runs, a thread watches `capd`'s requests for this task's `plan` request and asks the user in the terminal: the steps, the effect class, `Run this plan? [y/N]`. The answer goes to `capd` on the main socket. Voice and the approval panel take this over in M3 and M4. The model service answers the orchestrator only if its config has an `orchestrator` agent entry (§E: an agent with no entry has no model access).
+`wx do` runs `wx run`'s path with a plan-only task, the orchestrator binary bound in (found next to `wx` or in `/usr/libexec/wixzel`, like `os-mcp`), an empty working folder of its own as the project (`~/.cache/wixzel/orchestrator`; the home layers under `~/.local/share/wixzel` are refused as a project), and no network beyond the model service. While it runs, a thread watches `capd`'s requests for this task's `plan` request and asks the user in the terminal: the steps, the effect class, `Run this plan? [y/N]`. The answer goes to `capd` on the main socket. Voice and the approval panel take this over in M3 and M4. The model service answers the orchestrator only if its config has an `orchestrator` agent entry (§E: an agent with no entry has no model access).
 
 ### `wx do --events` (the ask bar's interface, M4)
 
