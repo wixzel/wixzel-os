@@ -95,7 +95,8 @@ for f in usr/bin/Hyprland usr/bin/start-hyprland usr/bin/foot etc/profile.d/wixz
   # Resolve links inside the image (wx-hyprland's /usr/bin entries are absolute links).
   p=$r/$f
   [ -L "$p" ] && { t=$(readlink "$p"); case $t in /*) p=$r$t ;; *) p=${p%/*}/$t ;; esac; }
-  [ -f "$p" ] && [ -x "$p" ] && ok "desktop: /$f" || no "desktop: /$f is missing"
+  # Programs must be executable; profile.d scripts are only read.
+  { [ -f "$p" ] && { [ -x "$p" ] || [ "${f#etc/}" != "$f" ]; }; } && ok "desktop: /$f" || no "desktop: /$f is missing"
 done
 grep -q '^local terminal *= *"foot"' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && ok "desktop: new users get a Hyprland config with foot" || no "desktop: no default Hyprland config"
