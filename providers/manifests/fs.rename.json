@@ -1,0 +1,84 @@
+{
+  "id": "fs.rename",
+  "version": "0.1.0",
+  "name": "Rename a file or folder",
+  "description": "Renames one file or folder inside one of the user's folders (or one folder inside it). Never replaces anything at the new name, and doesn't move things between folders.",
+  "provider": {
+    "exec": "fs-rename",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string",
+        "enum": [
+          "desktop",
+          "documents",
+          "downloads"
+        ],
+        "description": "Which of the user's folders."
+      },
+      "folder": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "Optional: one folder inside the location (a single name). Symlinks aren't followed."
+      },
+      "from": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "The current name."
+      },
+      "to": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "The new name."
+      }
+    },
+    "required": [
+      "location",
+      "from",
+      "to"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "location",
+      "from",
+      "to"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "directory",
+      "access": "write",
+      "from_input": "/location",
+      "locations": {
+        "desktop": "~/Desktop",
+        "documents": "~/Documents",
+        "downloads": "~/Downloads"
+      }
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 2000,
+    "memory_mb": 32
+  }
+}

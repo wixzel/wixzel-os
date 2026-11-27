@@ -192,6 +192,8 @@ impl Bridge {
                     "content": [{ "type": "text", "text": output.to_string() }],
                     "structuredContent": output,
                     "isError": false,
+                    // Where the result came from, and whether it carries outside content.
+                    "_meta": { "wixzel.os/provenance": result["provenance"] },
                 })
             }
             Err(e) => tool_error(&refusal(&e)),

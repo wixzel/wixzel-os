@@ -10,7 +10,7 @@
 | Refused call: validated, decided and audited | 201 µs | 734 µs | ≤ 1 ms broker overhead |
 | Full call, including a fresh sandboxed provider | ~5 ms average | | not budgeted yet |
 
-Binaries: `capd` 727 KB, `wxctl` 465 KB. Tests: 67, including 18 attacks and 6 MCP sessions, all passing. Not yet measured on the Pi 5.
+Binaries: `capd` 727 KB, `wxctl` 465 KB. Tests: 83, including 24 attacks and 6 MCP sessions, all passing. Not yet measured on the Pi 5.
 
 ## Pieces
 
@@ -71,6 +71,29 @@ Objects are always closed: unknown properties are rejected.
 |---|---|---|---|
 | `file` | `read` | The caller opens the file and passes the descriptor, so `capd` never reads anything the caller couldn't | `read` |
 | `directory` | `read` / `write` | `capd` resolves a named location (`desktop` → `~/Desktop`) in the caller's home and opens it | `read` / `local_write` |
+| `system` | `read` | Nothing is passed. The provider's sandbox also gets a read-only `/sys`, for battery and hardware state | `read` |
+
+**Output trust.** A manifest may declare `"output_trust": "untrusted"` when its output carries content from outside the user, such as a file's text. `capd` adds it to the result's provenance, and `os-mcp` passes the provenance on in the tool result's `_meta`. Nothing acts on the label yet; the quarantined reader and sinks arrive in M3 (architecture §4.5).
+
+## Capabilities (v0)
+
+Locations are `desktop`, `documents` and `downloads`. Where a capability takes an optional `folder`, it's one folder name inside the location, opened without following symlinks, so a symlink on the Desktop can't lead anywhere else.
+
+| Capability | Class | What it does | Limits |
+|---|---|---|---|
+| `os.fs.metadata.read` | read | Kind, size and modification time of a file handle | |
+| `fs.create_directory` | local_write | Make one folder in a location | Never replaces |
+| `fs.list_directory` | read | What's in a location, or in one folder inside it | 500 entries |
+| `fs.search` | read | Files and folders whose name contains some text, anywhere in a location | 5 levels deep, 200 matches, 20,000 entries scanned, never through symlinks |
+| `fs.read_text` | read | The text of a file handle. Output is labelled untrusted | 32 KiB; refuses binary files |
+| `fs.create_text_file` | local_write | Write a new text file in a location | 16,384 characters; never replaces |
+| `fs.rename` | local_write | Rename something inside a location or folder | Never replaces; doesn't move between folders |
+| `fs.copy_into` | local_write | Copy a file handle into a location | 512 MiB; never replaces; a partial copy is removed |
+| `os.system.info` | read | OS name, CPU count, memory, disk, uptime, load, battery | |
+
+Deleting, moving to the trash and overwriting are left out on purpose: they need the undo snapshots from the guardrails (architecture §4.15) first.
+
+Outputs are capped well under the 64 KiB message limit, and say when they're `truncated`.
 
 ## Execution
 

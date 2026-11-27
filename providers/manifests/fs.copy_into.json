@@ -1,0 +1,88 @@
+{
+  "id": "fs.copy_into",
+  "version": "0.1.0",
+  "name": "Copy a file into a folder",
+  "description": "Copies one file into one of the user's folders (or one folder inside it) under a new name, up to 512 MiB. Never replaces an existing file.",
+  "provider": {
+    "exec": "fs-copy-into",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "file": {
+        "x-handle": "file:read",
+        "description": "The file to copy."
+      },
+      "location": {
+        "type": "string",
+        "enum": [
+          "desktop",
+          "documents",
+          "downloads"
+        ],
+        "description": "Which of the user's folders."
+      },
+      "folder": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "Optional: one folder inside the location (a single name). Symlinks aren't followed."
+      },
+      "name": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "The copy's name."
+      }
+    },
+    "required": [
+      "file",
+      "location",
+      "name"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "bytes": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "location",
+      "path",
+      "bytes"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "file",
+      "access": "read",
+      "from_input": "/file"
+    },
+    {
+      "kind": "directory",
+      "access": "write",
+      "from_input": "/location",
+      "locations": {
+        "desktop": "~/Desktop",
+        "documents": "~/Documents",
+        "downloads": "~/Downloads"
+      }
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 30000,
+    "memory_mb": 32
+  }
+}

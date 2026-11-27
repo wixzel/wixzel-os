@@ -8,7 +8,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/target}"
 cargo build -q -p capd -p wxctl -p wx-providers
 bin="$CARGO_TARGET_DIR/debug"
 state="${WX_STATE:-$HOME/.local/state/wixzel-dev}"
-mkdir -p "$state/manifests" "$HOME/Desktop" "$HOME/Documents"
+mkdir -p "$state/manifests" "$HOME/Desktop" "$HOME/Documents" "$HOME/Downloads"
 
 # Pin each shipped manifest template to the provider binary just built.
 for template in providers/manifests/*.json; do
@@ -19,15 +19,24 @@ for template in providers/manifests/*.json; do
       "$template" > "$state/manifests/$(basename "$template")"
 done
 
-# Dev policy: you may read metadata and create folders on the Desktop only.
+# Dev policy: everything, except that new folders go on the Desktop only
+# (so there's a refusal to see). Delete policy.json to get this default back.
 if [ ! -f "$state/policy.json" ]; then
+  me="uid/$(id -u)"
   cat > "$state/policy.json" <<POLICY
 {
   "version": 0,
   "grants": [
-    { "subject": "uid/$(id -u)", "capability": "os.fs.metadata.read" },
-    { "subject": "uid/$(id -u)", "capability": "fs.create_directory",
-      "constraints": { "/location": ["desktop"] } }
+    { "subject": "$me", "capability": "os.fs.metadata.read" },
+    { "subject": "$me", "capability": "fs.create_directory",
+      "constraints": { "/location": ["desktop"] } },
+    { "subject": "$me", "capability": "fs.list_directory" },
+    { "subject": "$me", "capability": "fs.search" },
+    { "subject": "$me", "capability": "fs.read_text" },
+    { "subject": "$me", "capability": "fs.create_text_file" },
+    { "subject": "$me", "capability": "fs.rename" },
+    { "subject": "$me", "capability": "fs.copy_into" },
+    { "subject": "$me", "capability": "os.system.info" }
   ]
 }
 POLICY

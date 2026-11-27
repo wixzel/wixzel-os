@@ -125,6 +125,9 @@ fn reads_metadata_from_a_path_opened_with_the_agents_rights() {
     let r = s.call("os_fs_metadata_read", json!({ "file": path }));
     assert_eq!(r["isError"], false, "{r}");
     assert_eq!(r["structuredContent"]["size"], 12);
+    let provenance = &r["_meta"]["wixzel.os/provenance"];
+    assert_eq!(provenance["capability"], "os.fs.metadata.read");
+    assert_eq!(provenance["output_trust"], "trusted");
 
     // A file the agent can't open is reported, and capd never gets involved.
     let r = s.call(

@@ -35,6 +35,18 @@ pub const MAX_V0_CLASS: EffectClass = EffectClass::LocalWrite;
 pub enum ResourceKind {
     File,
     Directory,
+    /// Read-only system state (`/sys`) in the provider's sandbox. No handle.
+    System,
+}
+
+/// Whether a capability's output can be trusted like the user's own words.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trust {
+    #[default]
+    Trusted,
+    /// The output carries outside content, such as a file's text (prompt injection risk).
+    Untrusted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -49,7 +61,8 @@ pub enum Access {
 pub struct Resource {
     pub kind: ResourceKind,
     pub access: Access,
-    /// JSON pointer to the input property this resource comes from.
+    /// JSON pointer to the input property this resource comes from. Empty for `system`.
+    #[serde(default)]
     pub from_input: String,
     /// For directories: named location → path under the caller's home (`~/…`).
     #[serde(default)]
@@ -94,6 +107,17 @@ pub struct Manifest {
     pub effect_class: EffectClass,
     pub confirmation: String,
     pub limits: Limits,
+    #[serde(default)]
+    pub output_trust: Trust,
+}
+
+impl Manifest {
+    /// Whether the provider's sandbox gets the read-only system view.
+    pub fn needs_system(&self) -> bool {
+        self.resources
+            .iter()
+            .any(|r| r.kind == ResourceKind::System)
+    }
 }
 
 /// A manifest that passed every check, with its provider in the store.
@@ -259,6 +283,12 @@ pub fn check(m: &Manifest) -> Result<(), String> {
 }
 
 fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
+    if r.kind == ResourceKind::System {
+        if r.access != Access::Read || !r.from_input.is_empty() || !r.locations.is_empty() {
+            return Err("a system resource is read-only, with no from_input or locations".into());
+        }
+        return Ok(());
+    }
     let name = r
         .from_input
         .strip_prefix('/')
@@ -302,6 +332,7 @@ fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
                 ));
             }
         }
+        ResourceKind::System => unreachable!("handled above"),
         ResourceKind::Directory => {
             if r.locations.is_empty() {
                 return Err(format!(
@@ -407,6 +438,16 @@ mod tests {
             v["resources"][0]["locations"]["desktop"] = json!(bad);
             assert!(manifest(v).is_err(), "{bad} was accepted");
         }
+    }
+
+    #[test]
+    fn system_resources_are_read_only() {
+        let mut v = create_dir("local_write");
+        v["resources"] = json!([{ "kind": "system", "access": "read" }]);
+        v["effect_class"] = json!("read");
+        assert!(manifest(v.clone()).unwrap().needs_system());
+        v["resources"][0]["access"] = json!("write");
+        assert!(manifest(v).is_err());
     }
 
     #[test]

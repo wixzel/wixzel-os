@@ -10,6 +10,8 @@ use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::process::ExitCode;
 
+use rustix::fs::{FileType, Mode, OFlags};
+use rustix::io::Errno;
 use serde_json::{Value, json};
 
 pub struct Request {
@@ -47,6 +49,73 @@ impl Request {
             .and_then(Value::as_str)
             .ok_or_else(|| Error::new("bad_request", format!("{pointer} must be a string")))
     }
+
+    /// The string at `pointer`, if the caller gave one.
+    pub fn opt_str(&self, pointer: &str) -> Option<&str> {
+        self.input.pointer(pointer).and_then(Value::as_str)
+    }
+
+    /// The location folder (`/location`), or the optional `/folder` inside it.
+    pub fn folder(&mut self) -> Result<OwnedFd, Error> {
+        let location = self.take_handle("/location")?;
+        match self.opt_str("/folder").map(str::to_owned) {
+            None => Ok(location),
+            Some(name) => open_folder(&location, &name),
+        }
+    }
+
+    /// `name`, or `folder/name` when a folder was given: for outputs.
+    pub fn display_path(&self, name: &str) -> String {
+        match self.opt_str("/folder") {
+            Some(folder) => format!("{folder}/{name}"),
+            None => name.to_owned(),
+        }
+    }
+}
+
+/// Room for a provider's output: well under the 64 KiB message limit, leaving
+/// space for `capd`'s reply around it.
+pub const OUTPUT_BUDGET: usize = 48 * 1024;
+
+/// Whether `name` is a single, ordinary file name. `capd` checks this too;
+/// providers check again because they don't trust their input.
+pub fn is_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\0'])
+}
+
+/// Opens folder `name` inside `parent`, never through a symlink.
+pub fn open_folder(parent: &OwnedFd, name: &str) -> Result<OwnedFd, Error> {
+    if !is_filename(name) {
+        return Err(Error::new("bad_request", "a folder must be a single name"));
+    }
+    let flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    rustix::fs::openat(parent, name, flags, Mode::empty()).map_err(|e| match e {
+        Errno::NOENT => Error::new("not_found", format!("there's no folder named {name}")),
+        Errno::NOTDIR | Errno::LOOP => Error::new(
+            "not_a_folder",
+            format!("{name} isn't a folder (symlinks aren't followed)"),
+        ),
+        e => Error::new("failed", format!("{name}: {e}")),
+    })
+}
+
+/// The kind of file a `stat` mode describes, as the schemas name it.
+pub fn kind(mode: u32) -> &'static str {
+    match FileType::from_raw_mode(mode) {
+        FileType::RegularFile => "file",
+        FileType::Directory => "directory",
+        FileType::Symlink => "symlink",
+        _ => "other",
+    }
+}
+
+/// Maps a system error to a provider error.
+pub fn failed(e: impl std::fmt::Display) -> Error {
+    Error::new("failed", e.to_string())
 }
 
 fn receive() -> io::Result<Request> {

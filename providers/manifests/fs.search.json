@@ -1,0 +1,89 @@
+{
+  "id": "fs.search",
+  "version": "0.1.0",
+  "name": "Find files by name",
+  "description": "Finds files and folders whose name contains some text (ignoring case), anywhere inside one of the user's folders, up to 5 levels deep. Returns up to 200 matches as paths inside the folder.",
+  "provider": {
+    "exec": "fs-search",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string",
+        "enum": [
+          "desktop",
+          "documents",
+          "downloads"
+        ],
+        "description": "Which of the user's folders."
+      },
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "Text the name must contain."
+      }
+    },
+    "required": [
+      "location",
+      "query"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "matches": {
+        "type": "array",
+        "maxItems": 200,
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "file",
+                "directory",
+                "symlink",
+                "other"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "kind"
+          ]
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "matches",
+      "truncated"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "directory",
+      "access": "read",
+      "from_input": "/location",
+      "locations": {
+        "desktop": "~/Desktop",
+        "documents": "~/Documents",
+        "downloads": "~/Downloads"
+      }
+    }
+  ],
+  "effect_class": "read",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 5000,
+    "memory_mb": 32
+  }
+}

@@ -5,15 +5,7 @@
 use rustix::fs::Mode;
 use rustix::io::Errno;
 use serde_json::json;
-use wx_provider::{Error, serve};
-
-fn is_filename(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 255
-        && name != "."
-        && name != ".."
-        && !name.contains(['/', '\0'])
-}
+use wx_provider::{Error, failed, is_filename, serve};
 
 fn main() -> std::process::ExitCode {
     serve(|mut request| {
@@ -32,7 +24,7 @@ fn main() -> std::process::ExitCode {
                 "exists",
                 format!("a folder or file named {name} already exists"),
             )),
-            Err(e) => Err(Error::new("failed", e.to_string())),
+            Err(e) => Err(failed(e)),
         }
     })
 }

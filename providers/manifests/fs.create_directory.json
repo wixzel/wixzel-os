@@ -2,29 +2,66 @@
   "id": "fs.create_directory",
   "version": "0.1.0",
   "name": "Create a folder",
-  "description": "Creates one folder with the given name in a named location such as the Desktop. It can't create anything outside that location, and never replaces an existing folder or file.",
-  "provider": { "exec": "fs-create-directory", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+  "description": "Creates one folder with the given name in one of the user's folders (Desktop, Documents, Downloads). It can't create anything outside that folder, and never replaces an existing folder or file.",
+  "provider": {
+    "exec": "fs-create-directory",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
   "input_schema": {
     "type": "object",
     "properties": {
-      "location": { "type": "string", "enum": ["desktop", "documents"], "description": "Where to create the folder." },
-      "name": { "type": "string", "x-filename": true, "maxLength": 255, "description": "The new folder's name: a single name, without slashes." }
+      "location": {
+        "type": "string",
+        "enum": [
+          "desktop",
+          "documents",
+          "downloads"
+        ],
+        "description": "Where to create the folder."
+      },
+      "name": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "The new folder's name: a single name, without slashes."
+      }
     },
-    "required": ["location", "name"]
+    "required": [
+      "location",
+      "name"
+    ]
   },
   "output_schema": {
     "type": "object",
     "properties": {
-      "location": { "type": "string" },
-      "name": { "type": "string" }
+      "location": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      }
     },
-    "required": ["location", "name"]
+    "required": [
+      "location",
+      "name"
+    ]
   },
   "resources": [
-    { "kind": "directory", "access": "write", "from_input": "/location",
-      "locations": { "desktop": "~/Desktop", "documents": "~/Documents" } }
+    {
+      "kind": "directory",
+      "access": "write",
+      "from_input": "/location",
+      "locations": {
+        "desktop": "~/Desktop",
+        "documents": "~/Documents",
+        "downloads": "~/Downloads"
+      }
+    }
   ],
   "effect_class": "local_write",
   "confirmation": "never",
-  "limits": { "timeout_ms": 2000, "memory_mb": 32 }
+  "limits": {
+    "timeout_ms": 2000,
+    "memory_mb": 32
+  }
 }

@@ -1,0 +1,81 @@
+{
+  "id": "os.system.info",
+  "version": "0.1.0",
+  "name": "System information",
+  "description": "The computer's OS name, CPU count, memory, disk space, uptime, load and battery level (when it has a battery). Reads system state only.",
+  "provider": {
+    "exec": "os-system-info",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "os": {
+        "type": "string"
+      },
+      "cpu_count": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "memory_total_mb": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "memory_available_mb": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "disk_total_gb": {
+        "type": "number",
+        "minimum": 0
+      },
+      "disk_free_gb": {
+        "type": "number",
+        "minimum": 0
+      },
+      "uptime_seconds": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "load_1m": {
+        "type": "number",
+        "minimum": 0
+      },
+      "battery_percent": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "battery_status": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "os",
+      "cpu_count",
+      "memory_total_mb",
+      "memory_available_mb",
+      "disk_total_gb",
+      "disk_free_gb",
+      "uptime_seconds",
+      "load_1m"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "system",
+      "access": "read"
+    }
+  ],
+  "effect_class": "read",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 2000,
+    "memory_mb": 32
+  }
+}

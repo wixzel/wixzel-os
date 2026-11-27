@@ -29,7 +29,8 @@ pub enum Failure {
 }
 
 /// The sandbox's arguments to bubblewrap: no network, no home, no privileges.
-pub fn bwrap_args(exec: &Path) -> Vec<String> {
+/// With `system`, the provider also sees a read-only `/sys`.
+pub fn bwrap_args(exec: &Path, system: bool) -> Vec<String> {
     let mut args: Vec<String> = [
         "--unshare-all",
         "--die-with-parent",
@@ -63,11 +64,11 @@ pub fn bwrap_args(exec: &Path) -> Vec<String> {
     .map(|s| (*s).to_owned())
     .collect();
     args.push(exec.display().to_string());
-    args.extend([
-        "/run/provider".to_owned(),
-        "--".to_owned(),
-        "/run/provider".to_owned(),
-    ]);
+    args.push("/run/provider".to_owned());
+    if system {
+        args.extend(["--ro-bind", "/sys", "/sys"].map(str::to_owned));
+    }
+    args.extend(["--".to_owned(), "/run/provider".to_owned()]);
     args
 }
 
@@ -76,6 +77,7 @@ pub fn run(
     exec: &Path,
     input: &Value,
     handles: BTreeMap<String, OwnedFd>,
+    system: bool,
     timeout: Duration,
 ) -> Result<Value, Failure> {
     let sandbox = |e: io::Error| Failure::Sandbox(e.to_string());
@@ -83,7 +85,7 @@ pub fn run(
     let theirs_out = theirs.try_clone().map_err(sandbox)?;
 
     let mut child = Command::new(BWRAP)
-        .args(bwrap_args(exec))
+        .args(bwrap_args(exec, system))
         .stdin(Stdio::from(theirs))
         .stdout(Stdio::from(theirs_out))
         .stderr(Stdio::null())

@@ -36,3 +36,12 @@ opt-level = 3
 
 [profile.dev.package.block-buffer]
 opt-level = 3
+
+# Tests copy every provider into a broker's store; keep dev builds small.
+[profile.dev.package.wx-providers]
+debug = false
+strip = "debuginfo"
+
+[profile.dev.package.attack-suite]
+debug = false
+strip = "debuginfo"

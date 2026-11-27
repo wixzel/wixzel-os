@@ -274,10 +274,15 @@ impl Broker {
         let mut granted = BTreeMap::new();
         let mut handles: Vec<Option<OwnedFd>> = handles.into_iter().map(Some).collect();
         for r in &m.resources {
+            record.outcome = "invalid";
+            if r.kind == ResourceKind::System {
+                continue; // no handle: the sandbox gets its read-only view instead
+            }
             let value = input
                 .pointer(&r.from_input)
                 .expect("required by the schema");
             let fd = match r.kind {
+                ResourceKind::System => unreachable!("skipped above"),
                 ResourceKind::File => {
                     let n = schema::handle_ref(value).expect("checked by the schema");
                     let fd = handles.get_mut(n).and_then(Option::take).ok_or_else(|| {
@@ -313,16 +318,20 @@ impl Broker {
 
         record.outcome = "failed";
         let timeout = Duration::from_millis(m.limits.timeout_ms);
-        let output = sandbox::run(&cap.exec, input, granted, timeout).map_err(|f| match f {
-            Failure::Provider { code, message } => {
-                rpc::Error::with_data(rpc::PROVIDER_FAILED, message, json!({ "code": code }))
-            }
-            Failure::Timeout => rpc::Error::new(
-                rpc::PROVIDER_FAILED,
-                format!("timed out after {} ms", m.limits.timeout_ms),
-            ),
-            Failure::BadReply(e) | Failure::Sandbox(e) => rpc::Error::new(rpc::PROVIDER_FAILED, e),
-        })?;
+        let output = sandbox::run(&cap.exec, input, granted, m.needs_system(), timeout).map_err(
+            |f| match f {
+                Failure::Provider { code, message } => {
+                    rpc::Error::with_data(rpc::PROVIDER_FAILED, message, json!({ "code": code }))
+                }
+                Failure::Timeout => rpc::Error::new(
+                    rpc::PROVIDER_FAILED,
+                    format!("timed out after {} ms", m.limits.timeout_ms),
+                ),
+                Failure::BadReply(e) | Failure::Sandbox(e) => {
+                    rpc::Error::new(rpc::PROVIDER_FAILED, e)
+                }
+            },
+        )?;
         schema::validate(&m.output_schema, &output).map_err(|e| {
             rpc::Error::new(
                 rpc::PROVIDER_FAILED,
@@ -333,6 +342,7 @@ impl Broker {
         let provenance = json!({
             "capability": m.id, "version": m.version,
             "provider_sha256": m.provider.sha256, "requested_by": who.id,
+            "output_trust": m.output_trust,
         });
         Ok(json!({ "output": output, "provenance": provenance }))
     }
