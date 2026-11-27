@@ -85,13 +85,9 @@ component PasswordPill inherits Rectangle {
 
     width: 300px;
     height: 48px;
-    accessible-role: text-input;
-    accessible-label: root.no-password ? "Continue" : "Password";
 
   face := Rectangle {
     x: t >= 0 && t < 1 ? sin(t * 4 * 360deg) * 9px * (1 - t) : 0;
-    width: root.width;
-    height: root.height;
     border-radius: Radius.full;
     background: Theme.surface-overlay.with-alpha(0.9);
     border-width: 1px;
@@ -121,7 +117,6 @@ component PasswordPill inherits Rectangle {
                 font-size: Type.body-sm.size;
                 color: Theme.fg;
                 vertical-alignment: center;
-                single-line: true;
                 accepted => { root.submit(self.text); }
                 key-pressed(e) => {
                     if e.text == Key.Escape { self.text = ""; return accept; }
@@ -165,7 +160,7 @@ component Chip inherits Rectangle {
     animate background { duration: Motion.fast; }
     accessible-role: button;
     accessible-label: label;
-    Icon { source: root.icon; size: 18px; tint: #FFFFFF; }
+    Icon { source: root.icon; tint: #FFFFFF; }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
