@@ -1,6 +1,6 @@
 # 0013. The context store lives in `capd`, encrypted with a key in a protected file
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-11-27)
 - **Date:** 2026-11-27
 
 ## Context
@@ -12,7 +12,7 @@ M3 adds the user context store (architecture §4.7, [M3 §A](../milestones/m3.md
 ## Decision
 **The store is a module of `capd`** (`crates/capd/src/context.rs`), not a separate service. Agents reach it only through `capd`'s methods (and `os-mcp`'s resources on top), on their task sockets; the user reaches it on the main socket through `wx context`.
 
-**Storage:** one file, `~/.local/state/wixzel/context`, holding the whole store as JSON, sealed with **XChaCha20-Poly1305** (the RustCrypto `chacha20poly1305` crate, pure Rust) under a random 32-byte key with a fresh nonce on every write. The key is in `~/.config/wixzel/context.key`, created on first use from the OS's random source with mode 0600. Both folders are protected locations: hidden from every agent's sandbox (`crates/sandbox/src/protected.rs`) and, with the SELinux module, typed `wx_state_home_t`. Writes are atomic (write to a temporary file, `fsync`, rename). A file that fails to decrypt is refused as a whole and kept aside, never half-read.
+**Storage:** one file, `~/.local/state/wixzel/context`, holding the whole store as JSON, sealed with **XChaCha20-Poly1305** (the RustCrypto `chacha20poly1305` crate, pure Rust) under a random 32-byte key with a fresh nonce on every write. The key is in `~/.config/wixzel/context.key` (next to the policy file; `capd --context-key` overrides it), created on first use from the OS's random source with mode 0600. Both folders are protected locations: hidden from every agent's sandbox (`crates/sandbox/src/protected.rs`) and, with the SELinux module, typed `wx_state_home_t`. Writes are atomic (write to a temporary file, `fsync`, rename). A file that fails to decrypt is refused as a whole and kept aside, never half-read.
 
 v0 sizes: at most 4,096 items, 16 KiB per value, the whole file read into memory (well under a megabyte in normal use).
 
@@ -31,7 +31,7 @@ v0 sizes: at most 4,096 items, 16 KiB per value, the whole file read into memory
 - **`systemd-creds --user` now.** Available on Fedora 44, but on machines without a TPM the host key sits on the same disk, so it adds a dependency for little gain in v0.
 
 ## Consequences
-- `capd` gains a dependency (`chacha20poly1305`, plus `getrandom` for the key and nonces).
+- `capd` gains one dependency, `chacha20poly1305`. The key, nonces and item ids are read from `/dev/urandom` directly, so no `getrandom` crate.
 - The store's checks are written and attack-tested once, in `capd`, next to the rest of policy.
 - Losing `context.key` loses the store. `wx context export` (plain JSON, to a file the user names) is the backup until M5.
 - Sensitive categories (finance, health, identity) can't use this store until the key is bound to login or hardware.
