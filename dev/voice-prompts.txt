@@ -1,0 +1,20 @@
+Hey, can we move the meeting to Thursday afternoon? Something came up this morning.
+Thanks for the quick reply. I'll send the updated invoice by the end of the day.
+Remind me to call the bank tomorrow at ten in the morning.
+Open the project folder on my desktop and list the files in it.
+Wixzel OS runs on a Raspberry Pi five with eight gigabytes of memory.
+The capability broker checks every request before an agent can touch a file.
+I pushed the fix to GitHub, and the tests passed on the first try.
+Please book a table for four people at seven thirty on Saturday.
+The weather looks great today, so I'm going for a walk after lunch.
+Create a new folder called invoices inside my documents.
+I think the second design is cleaner, but the colours need more contrast.
+Claude wrote the code, and I reviewed every change before merging it.
+Can you summarise this article in three short points for me?
+My flight lands at six fifteen, so I'll be home a bit late tonight.
+The sandbox blocked the agent from reading the SSH key, and logged it.
+Let's keep the first release small, fast and honest about what it can do.
+Send a message to Sarah saying I'm running ten minutes late.
+The Surface Laptop is our second test machine, after the Pi.
+Voice can start a task, but it can never approve one on its own.
+Good morning. Today I want to finish the voice prototype and post a short demo.

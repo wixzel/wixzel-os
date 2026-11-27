@@ -1,0 +1,13 @@
+[package]
+name = "wx-voice"
+description = "Wixzel OS voice dictation engine: VAD, local speech-to-text and the hold-to-talk session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sherpa-onnx = { version = "=2.0.1", default-features = false, features = ["static"] }

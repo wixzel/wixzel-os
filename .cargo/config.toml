@@ -1,0 +1,5 @@
+# crates/voice links sherpa-onnx. Its build script reads the prebuilt library
+# from here (filled by dev/fetch-sherpa-onnx.sh, hash-checked) and fails if it's
+# missing, instead of downloading it unchecked.
+[env]
+SHERPA_ONNX_ARCHIVE_DIR = { value = ".cache/sherpa-onnx", relative = true }
