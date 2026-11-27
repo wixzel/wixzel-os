@@ -205,13 +205,50 @@ Starts small. WinFS showed that a universal database at the core of an OS fails.
 
 ### 4.8 AI model service
 
-One interface for every model the system uses.
+One interface, a Rust service, for every model the system uses, local or cloud. Decisions in [ADR-0010](decisions/0010-local-ai.md) (proposed).
 
-- **Local runtime:** a systemd service running Ollama or `llama.cpp` (to be decided). **Models load on demand and unload after idle**, so they don't hold memory permanently.
-- **Preinstalled model:** one small model (about 1–4B parameters, compressed, 1–3 GB) ships in the image for system jobs: parsing commands, routing, summaries, offline use. Candidates: Gemma (check that Gemma 4 exists and read its licence), Qwen small models (Apache 2.0), Phi (MIT). To be decided in an ADR.
-- **Cloud backends:** Claude, OpenAI, Gemini, using the user's own login or key stored in the system keyring.
-- **Routing policy:** chosen per task or per agent, for example "finance context → local only" or "coding → cloud".
-- **Hardware detection:** recommends a model size from RAM and GPU and never assumes one.
+**Local engine: `llama.cpp` server**, managed by the model service.
+- **Load on demand, unload when idle** (a few minutes) or immediately under memory pressure. On the Pi 5, one model is loaded at a time.
+- **Common APIs:** OpenAI-compatible and Ollama-compatible, so tools that expect Ollama at `localhost:11434` work unchanged.
+- **Per-agent access:** inside each agent's sandbox, `localhost:11434` leads to the model service, which identifies the agent and applies its permissions and limits. Nothing listens on a real network port.
+- Ollama itself is available in the Store for those who want it.
+
+**Models by hardware** (recommended at first boot, never assumed):
+
+| Device | Default local model | Notes |
+|---|---|---|
+| Raspberry Pi 5 (8 GB) | Gemma 4 E2B, quantised | Fine for system jobs; slow for long chats |
+| Surface Laptop 2 | Gemma 4 E2B, or E4B with 16 GB | |
+| 16 GB+ or a capable GPU | Gemma 4 E4B, larger from the Store | The 26B MoE needs much more memory |
+
+**Preinstalled: Gemma 4 E2B** (Apache-2.0, released April 2026), quantised, in the image, so local AI works offline from first boot. Candidates to benchmark against it: Qwen small models (Apache-2.0) and Phi mini (MIT). More models come from the Wixzel Store, verified by hash, with licences shown. A small separate embedding model powers search by meaning.
+
+**What local models do:** small, private, fast jobs.
+- Turning intent-bar and voice requests into plans.
+- Cleaning up dictation with the user's vocabulary.
+- **The quarantined reader** (§4.5): reading untrusted emails and web pages locally and returning only labelled values, so untrusted content never needs to reach the cloud.
+- Summaries (notifications, documents, the activity timeline).
+- Explaining commands, errors and settings.
+- Search by meaning across the user's files.
+- The offline assistant.
+
+Heavy work (coding agents, long reasoning) goes to cloud models by default.
+
+**Cloud backends:** Claude, OpenAI, Gemini, using the user's own login or key stored in the system keyring.
+
+**Routing policy:**
+
+| Rule | Example |
+|---|---|
+| Sensitive context → local only | Finance, health, identity and secrets never reach a cloud model |
+| Offline → local | Automatic |
+| Untrusted content → local reader | Emails and web pages |
+| Heavy tasks → cloud, if allowed | Coding, long documents |
+| User override | "Always local" per agent or per task, in Settings |
+
+**Voice:** Gemma 4's small models accept audio input natively. Benchmark one-model speech-to-text-plus-cleanup against a dedicated speech model (Parakeet, Moonshine) followed by Gemma cleanup; the dedicated model is expected to stay faster for instant dictation.
+
+**Guardrails:** models come only from verified sources and are checked by hash, since a tampered model could carry hidden behaviour. Model output is never trusted or executed directly (§4.15). Each loaded model has memory and CPU caps, so it never makes the system stutter.
 
 ### 4.9 Voice service
 
@@ -568,8 +605,8 @@ The voice service doesn't depend on our shell. A speech-to-text prototype can be
 ## 7. Open questions
 
 1. Base distro: Fedora Atomic vs Arch (ADR-0005, proposed).
-2. Local runtime: Ollama vs `llama.cpp` server.
-3. Preinstalled model and its licence.
+2. Local runtime: `llama.cpp` server managed by the model service (ADR-0010, proposed).
+3. Preinstalled model: Gemma 4 E2B (Apache-2.0), pending the Pi 5 benchmark (ADR-0010).
 4. Speech-to-text engine: benchmark candidates on the dev VM and real hardware.
 5. ~~Broker IPC~~: JSON-RPC over a Unix socket (ADR-0007, accepted).
 6. Sandbox mechanism: bubblewrap + seccomp inside systemd scopes, with SELinux (ADR-0009, proposed).

@@ -15,6 +15,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0007](0007-broker-ipc.md) | JSON-RPC over a Unix socket for broker IPC | Accepted |
 | [0008](0008-licence.md) | Apache-2.0 licence for our own code | Accepted |
 | [0009](0009-agent-sandbox.md) | Agent sandbox: bubblewrap and seccomp inside systemd scopes | Proposed |
+| [0010](0010-local-ai.md) | Local AI: llama.cpp engine, Gemma 4 E2B preinstalled | Proposed |
 
 ## Template
 
