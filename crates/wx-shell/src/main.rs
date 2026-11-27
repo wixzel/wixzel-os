@@ -7,9 +7,10 @@
 //!                     --quick for the quick menu
 //!   wx-shell ask --run TEXT    the ask bar, running TEXT at once
 //!   wx-shell ask --text TEXT   the ask bar with TEXT typed in
+//!   wx-shell voice    the voice pill, listening until --send (voice.rs)
 //!
-//! Each runs as its own short process: the ask bar costs nothing while it's
-//! closed. The voice pill comes next.
+//! Each runs as its own short process: the ask bar and the pill cost nothing
+//! while they're closed.
 //!
 //! Environment:
 //!   WX_THEME=dark     dark theme (light is the default)
@@ -20,8 +21,10 @@ mod desktop_menu;
 mod home;
 mod layer;
 mod request;
+mod voice;
 
 use std::{
+    io::Write,
     process::{Command, Stdio},
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -52,7 +55,8 @@ fn run() -> Result<()> {
         Some("ask") => ask(&args[1..]),
         Some("desktop") => desktop::run(),
         Some("home") => home::run(&args[1..]),
-        Some(other) => Err(format!("unknown mode {other:?}; use no argument for the dock, ask, desktop or home").into()),
+        Some("voice") => voice::run(&args[1..]),
+        Some(other) => Err(format!("unknown mode {other:?}; use no argument for the dock, ask, desktop, home or voice").into()),
     }
 }
 
@@ -69,8 +73,9 @@ fn dock() -> Result<()> {
         }
     });
     dock.on_ask_clicked(|| me(&["ask"]));
-    // The Wixzel mark opens Home where the mark is. Holding it will start
-    // voice once the voice engine is wired to Home; for now it opens Home too.
+    // The Wixzel mark opens Home where the mark is. Holding it starts voice:
+    // Home opens listening, and letting go sends (m4-toolkit.md, "The voice
+    // overlay").
     let w = dock.as_weak();
     let open_home = move |extra: &[&str]| {
         let Some(d) = w.upgrade() else { return };
@@ -82,8 +87,17 @@ fn dock() -> Result<()> {
     };
     let o = open_home.clone();
     dock.on_mark_clicked(move || o(&[]));
-    let o = open_home.clone();
-    dock.on_mark_held(move || o(&[]));
+    let held: Rc<std::cell::RefCell<Option<std::process::ChildStdin>>> = Rc::default();
+    let (w, h) = (dock.as_weak(), held.clone());
+    dock.on_mark_held(move || {
+        let Some(d) = w.upgrade() else { return };
+        *h.borrow_mut() = start_voice(&format!("{}", d.get_mark_x()));
+    });
+    dock.on_mark_released(move || {
+        if let Some(mut stdin) = held.borrow_mut().take() {
+            let _ = writeln!(stdin, "send").and_then(|()| stdin.flush());
+        }
+    });
     dock.on_mark_menu(move || open_home(&["--quick"]));
     // Tell Home where the mark is when it opens from Super, not from a click.
     dock.on_mark_moved(|x| {
@@ -122,6 +136,29 @@ fn dock() -> Result<()> {
         },
     )?;
     Ok(())
+}
+
+/// `wx-shell voice --home`, with a pipe to say "send" down when the mark is
+/// let go (no socket to race with if it's let go at once).
+fn start_voice(mark_x: &str) -> Option<std::process::ChildStdin> {
+    let me = std::env::current_exe().ok()?;
+    let spawned = Command::new(me)
+        .args(["voice", "--home", "--mark-x", mark_x])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn();
+    match spawned {
+        Ok(mut child) => {
+            let stdin = child.stdin.take();
+            drop(std::thread::spawn(move || child.wait()));
+            stdin
+        }
+        Err(e) => {
+            eprintln!("wx-shell: couldn't start voice: {e}");
+            None
+        }
+    }
 }
 
 fn bar_state() -> BarState {

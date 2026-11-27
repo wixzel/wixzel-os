@@ -18,6 +18,7 @@ export component Dock inherits Window {
     callback ask-clicked();
     callback mark-clicked();
     callback mark-held();
+    callback mark-released();
     callback mark-menu();
     in property <bool> home-open;
     out property <length> mark-x: tb.mark-x;
@@ -38,6 +39,7 @@ export component Dock inherits Window {
         home-open: root.home-open;
         mark-clicked => { root.mark-clicked(); }
         mark-held => { root.mark-held(); }
+        mark-released => { root.mark-released(); }
         mark-menu => { root.mark-menu(); }
     }
 }

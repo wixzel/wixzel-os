@@ -170,6 +170,8 @@ export component Taskbar inherits Rectangle {
     // listening, right-click opens the quick menu.
     callback mark-clicked();
     callback mark-held();
+    // Let go after a hold: send what was said.
+    callback mark-released();
     callback mark-menu();
     // Home is open: the mark gets a 2px ink ring.
     in property <bool> home-open;
@@ -304,6 +306,7 @@ export component Taskbar inherits Rectangle {
                             hold.running = true;
                         } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
                             hold.running = false;
+                            if self.held { root.mark-released(); }
                             if !self.held && self.has-hover { root.mark-clicked(); }
                         }
                     }

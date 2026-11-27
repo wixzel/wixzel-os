@@ -26,6 +26,9 @@ export component HomeWindow inherits Window {
     in property <[HomeResult]> results;
     in property <string> user-name;
     in property <string> user-initial;
+    // Voice, while the dock's mark is held (mode listening).
+    in property <string> transcript;
+    in property <float> level;
 
     callback dismiss();
     callback edited(string);
@@ -75,6 +78,8 @@ export component HomeWindow inherits Window {
         user-name: root.user-name;
         user-initial: root.user-initial;
         user-detail: "This device";
+        transcript: root.transcript;
+        level: root.level;
         // Swallow clicks on the panel itself, so they don't close it.
         TouchArea { z: -1; }
         dismiss => { root.dismiss(); }

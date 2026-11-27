@@ -29,7 +29,13 @@ usage: wx voice [--mode dictation|command|intent] (--file WAV | --text TEXT) [OP
   --model-socket SOCKET  an open model task socket instead of the service
   --cleanup-model NAME the model the cleanup asks for (default: the service's default)
   --wx PATH            the wx that intent mode runs (default: beside this program, then PATH)
-  --json               print everything: raw, heard, text, what the cleanup did";
+  --json               print everything: raw, heard, text, what the cleanup did
+  --events             for the voice overlay: report the level, the words so far
+                       and the result as JSON lines; a line \"send\" on stdin (or
+                       stdin closing) ends the utterance. A --file is played at
+                       the pace of speech; without one, the recorder in
+                       WX_VOICE_RECORDER (default: arecord) is the microphone.
+                       Intent mode reports the request instead of running wx do";
 
 fn main() -> ExitCode {
     match run() {
@@ -56,6 +62,7 @@ struct Args {
     cleanup_model: Option<String>,
     wx: Option<PathBuf>,
     json: bool,
+    events: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -82,6 +89,7 @@ fn parse_args() -> Result<Args, String> {
             "--cleanup-model" => a.cleanup_model = Some(value()?),
             "--wx" => a.wx = Some(value()?.into()),
             "--json" => a.json = true,
+            "--events" => a.events = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -108,6 +116,10 @@ fn run() -> Result<ExitCode, String> {
         vocabulary.extend(&Vocabulary::load(f)?);
     }
 
+    if a.events {
+        return events(&a, mode, &vocabulary);
+    }
+
     let raw = match (&a.file, &a.text) {
         (_, Some(text)) => text.clone(),
         (Some(file), None) => transcribe(&a, file, &vocabulary)?,
@@ -118,14 +130,7 @@ fn run() -> Result<ExitCode, String> {
         }
     };
 
-    let cleanup = (!a.no_cleanup).then(|| cleanup::Options {
-        models: match &a.model_socket {
-            Some(s) => Models::Task(s.clone()),
-            None => Models::Service(a.models.clone().unwrap_or_else(cleanup::default_service)),
-        },
-        model: a.cleanup_model.clone().unwrap_or_else(|| "default".into()),
-    });
-    let u = utterance::process(mode, &raw, &vocabulary, cleanup.as_ref());
+    let u = utterance::process(mode, &raw, &vocabulary, cleanup_options(&a).as_ref());
 
     if let Some(why) = u.cleanup.reason() {
         eprintln!(
@@ -169,6 +174,101 @@ fn run() -> Result<ExitCode, String> {
     }
 }
 
+fn cleanup_options(a: &Args) -> Option<cleanup::Options> {
+    (!a.no_cleanup).then(|| cleanup::Options {
+        models: match &a.model_socket {
+            Some(s) => Models::Task(s.clone()),
+            None => Models::Service(a.models.clone().unwrap_or_else(cleanup::default_service)),
+        },
+        model: a.cleanup_model.clone().unwrap_or_else(|| "default".into()),
+    })
+}
+
+/// One JSON line on stdout. If the overlay is gone there's no one to tell,
+/// so a write that fails ends the utterance, and its audio with it.
+fn emit(v: &serde_json::Value) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    if writeln!(out, "{v}").and_then(|()| out.flush()).is_err() {
+        std::process::exit(1);
+    }
+}
+
+/// `--events`: one utterance as it's spoken, for the voice overlay
+/// (m4-toolkit.md, "The voice overlay").
+fn events(a: &Args, mode: Mode, vocabulary: &Vocabulary) -> Result<ExitCode, String> {
+    use serde_json::json;
+    use std::io::BufRead;
+    use wx_voice::live::{self, Audio};
+
+    if a.text.is_some() {
+        return Err("--events takes --file or the microphone, not --text".into());
+    }
+    // The microphone starts first, so nothing said while the model loads is
+    // lost. A recording plays once the model is ready, as it would be heard.
+    let (tx, rx) = live::channel();
+    let mut recorder = match &a.file {
+        Some(_) => None,
+        None => Some(live::record(tx.clone())?),
+    };
+    let player = tx.clone();
+    // The release: "send" on stdin, or stdin closing.
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            match line {
+                Ok(l) if l.trim() == "send" => break,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(Audio::End);
+    });
+
+    let engine = load_engine(a, vocabulary)?;
+    if let Some(file) = &a.file {
+        live::play_file(file, player)?;
+    } else {
+        drop(player);
+    }
+    let transcript = live::listen(
+        &engine,
+        &rx,
+        |level| emit(&json!({ "event": "level", "level": (level * 100.0).round() / 100.0 })),
+        |words| emit(&json!({ "event": "words", "text": words })),
+        || {
+            if let Some(child) = recorder.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            emit(&json!({ "event": "released" }));
+        },
+    );
+    let raw = transcript?.text;
+
+    let u = utterance::process(mode, &raw, vocabulary, cleanup_options(a).as_ref());
+    if let Some(why) = u.cleanup.reason() {
+        eprintln!("wx voice: cleanup {}: {why}; using what was heard", u.cleanup.kind());
+    }
+    let mut heard = u.to_json();
+    heard["event"] = json!("heard");
+    emit(&heard);
+    match mode {
+        Mode::Intent => match u.intent_args() {
+            Ok(args) => {
+                let request = &args[2];
+                emit(&json!({ "event": "intent", "request": request }));
+                Ok(ExitCode::SUCCESS)
+            }
+            Err(e) => {
+                eprintln!("wx voice: {e}");
+                Ok(ExitCode::FAILURE)
+            }
+        },
+        Mode::Command if !matches!(u.command, Some(Ok(_))) => Ok(ExitCode::FAILURE),
+        _ => Ok(ExitCode::SUCCESS),
+    }
+}
+
 fn print(a: &Args, u: &utterance::Utterance, line: &str) {
     if a.json {
         println!("{}", u.to_json());
@@ -180,6 +280,12 @@ fn print(a: &Args, u: &utterance::Utterance, line: &str) {
 /// Speech to text, one utterance from a file, fed as fast as it decodes.
 fn transcribe(a: &Args, file: &Path, vocabulary: &Vocabulary) -> Result<String, String> {
     let samples = read_wav(file)?;
+    let engine = load_engine(a, vocabulary)?;
+    Ok(dictate(&engine, &samples, false)?.transcript.text)
+}
+
+/// The speech model and VAD, biased toward the names with `--bias`.
+fn load_engine(a: &Args, vocabulary: &Vocabulary) -> Result<Engine, String> {
     let dir = models::models_dir();
     let mut options = models::Options::new(
         a.threads
@@ -199,12 +305,12 @@ fn transcribe(a: &Args, file: &Path, vocabulary: &Vocabulary) -> Result<String, 
         hotwords = Some(path);
     }
     let recognizer = models::load(&dir, name, &options);
-    if let Some(p) = hotwords {
+    if let Some(p) = &hotwords {
+        // Loaded (or failed): the decoder has read it.
         let _ = std::fs::remove_file(p);
     }
     let vad = dir.join(models::VAD);
-    let engine = Engine::new(recognizer?, &vad.to_string_lossy(), &VadSettings::default());
-    Ok(dictate(&engine, &samples, false)?.transcript.text)
+    Ok(Engine::new(recognizer?, &vad.to_string_lossy(), &VadSettings::default()))
 }
 
 /// `wx` beside this program, else the one on PATH.

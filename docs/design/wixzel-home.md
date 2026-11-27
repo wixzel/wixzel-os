@@ -33,7 +33,7 @@ There are no "AI" labels and no sparkle icons anywhere in Home (Aqeel, 2026-11-2
 | Input | Result |
 |---|---|
 | Click the Wixzel button | Opens Home, with the field focused |
-| Press and hold it | Opens Home already listening; release to send |
+| Press and hold it | Opens Home already listening; release to send. Home closes and the voice pill shows the rest: thinking, the plan, done (m4-toolkit.md, "The voice overlay") |
 | Right-click it | The quick menu |
 | Super | Toggles Home |
 | Super+Space | The small ask bar only (`wx-shell ask`, unchanged) |
@@ -101,5 +101,4 @@ dev/render-home-previews.sh                               # re-render the PNGs
 ## Open
 
 - Real sources for "For you" (the context store, M3) and the agents list.
-- Where press-and-hold hands over to `wx-voice`.
 - Measure memory and frame time on the Pi 5.

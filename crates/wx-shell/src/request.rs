@@ -1,5 +1,5 @@
-//! A request from the ask bar: `wx do --events "…"` and its events, shown in
-//! the bar (m2-orchestrator.md, "wx do --events"). The shell is the trusted
+//! A request from the ask bar or the voice pill: `wx do --events "…"` and its
+//! events (m2-orchestrator.md, "wx do --events"). The shell is the trusted
 //! surface that approves: a plan that changes something waits for Run.
 
 use std::{
@@ -16,6 +16,57 @@ use serde_json::Value;
 use slint::{ModelRc, Timer, TimerMode, VecModel, Weak};
 
 use crate::{AskOverlay, AskPhase, AskStep};
+
+/// Where a request shows: the ask bar, or the voice pill.
+pub trait JobView {
+    /// `wx do` has started and is working out a plan.
+    fn started(&self);
+    /// A plan that changes something waits for Run or Cancel.
+    fn plan(&self, steps: &[AskStep], effect: &str);
+    /// Run was pressed; the plan is running.
+    fn approved(&self);
+    /// It finished. `steps` are the plan's, all ticked.
+    fn done(&self, answer: &str, steps: &[AskStep]);
+    fn failed(&self, title: &str, detail: &str, answer: &str);
+}
+
+impl JobView for Weak<AskOverlay> {
+    fn started(&self) {
+        let Some(ui) = self.upgrade() else { return };
+        ui.set_phase(AskPhase::Running);
+        ui.set_answer("Working out what to do…".into());
+        ui.set_steps(ModelRc::default());
+        ui.set_result_title("".into());
+        ui.set_result_detail("".into());
+    }
+    fn plan(&self, steps: &[AskStep], effect: &str) {
+        let Some(ui) = self.upgrade() else { return };
+        ui.set_phase(AskPhase::Confirm);
+        ui.set_answer("Here's the plan:".into());
+        ui.set_steps(ModelRc::new(VecModel::from(steps.to_vec())));
+        ui.set_effect(effect.into());
+    }
+    fn approved(&self) {
+        let Some(ui) = self.upgrade() else { return };
+        ui.set_phase(AskPhase::Running);
+        ui.set_answer("Running the plan…".into());
+    }
+    fn done(&self, answer: &str, steps: &[AskStep]) {
+        let Some(ui) = self.upgrade() else { return };
+        ui.set_steps(ModelRc::new(VecModel::from(steps.to_vec())));
+        ui.set_phase(AskPhase::Done);
+        ui.set_answer(if answer.is_empty() { "Done.".into() } else { answer.into() });
+        ui.set_result_title("Done".into());
+        ui.set_result_detail("".into());
+    }
+    fn failed(&self, title: &str, detail: &str, answer: &str) {
+        let Some(ui) = self.upgrade() else { return };
+        ui.set_answer(answer.into());
+        ui.set_phase(AskPhase::Failed);
+        ui.set_result_title(title.into());
+        ui.set_result_detail(detail.into());
+    }
+}
 
 enum Msg {
     Out(String),
@@ -36,18 +87,17 @@ struct State {
 /// One request at a time; Enter while it runs does nothing.
 #[derive(Clone)]
 pub struct Job {
-    ui: Weak<AskOverlay>,
+    view: Rc<dyn JobView>,
     state: Rc<RefCell<State>>,
     timer: Rc<Timer>,
 }
 
 impl Job {
-    pub fn new(ui: Weak<AskOverlay>) -> Self {
-        Job { ui, state: Rc::default(), timer: Rc::new(Timer::default()) }
+    pub fn new(view: impl JobView + 'static) -> Self {
+        Job { view: Rc::new(view), state: Rc::default(), timer: Rc::new(Timer::default()) }
     }
 
     pub fn start(&self, request: &str) {
-        let Some(ui) = self.ui.upgrade() else { return };
         if self.state.borrow().running {
             return;
         }
@@ -60,7 +110,7 @@ impl Job {
         let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
-                failed(&ui, "Couldn't start wx do", &e.to_string());
+                self.view.failed("Couldn't start wx do", &e.to_string(), "");
                 return;
             }
         };
@@ -84,12 +134,7 @@ impl Job {
             });
         }
         *self.state.borrow_mut() = State { stdin, running: true, ..State::default() };
-
-        ui.set_phase(AskPhase::Running);
-        ui.set_answer("Working out what to do…".into());
-        ui.set_steps(ModelRc::default());
-        ui.set_result_title("".into());
-        ui.set_result_detail("".into());
+        self.view.started();
 
         let me = self.clone();
         let rx = Rc::new(rx);
@@ -98,25 +143,23 @@ impl Job {
 
     /// Run (true) or Cancel (false) on the plan waiting in the bar.
     pub fn answer(&self, allow: bool) {
-        let mut st = self.state.borrow_mut();
-        let (Some(id), Some(stdin)) = (st.plan.take(), st.stdin.as_mut()) else { return };
-        let word = if allow { "allow" } else { "deny" };
-        let _ = writeln!(stdin, "{word} {id}");
-        let _ = stdin.flush();
+        {
+            let mut st = self.state.borrow_mut();
+            let (Some(id), Some(stdin)) = (st.plan.take(), st.stdin.as_mut()) else { return };
+            let word = if allow { "allow" } else { "deny" };
+            let _ = writeln!(stdin, "{word} {id}");
+            let _ = stdin.flush();
+        }
         if allow {
-            if let Some(ui) = self.ui.upgrade() {
-                ui.set_phase(AskPhase::Running);
-                ui.set_answer("Running the plan…".into());
-            }
+            self.view.approved();
         }
     }
 
     fn drain(&self, rx: &Receiver<Msg>) {
-        let Some(ui) = self.ui.upgrade() else { return };
         while let Ok(msg) = rx.try_recv() {
             match msg {
                 Msg::Out(line) => match serde_json::from_str::<Value>(&line) {
-                    Ok(e) if e.get("event").is_some() => self.event(&ui, &e),
+                    Ok(e) if e.get("event").is_some() => self.event(&e),
                     _ => self.state.borrow_mut().text.push(line),
                 },
                 Msg::Err(line) => {
@@ -126,50 +169,40 @@ impl Job {
                 }
                 Msg::Exit(ok) => {
                     self.timer.stop();
-                    self.finish(&ui, ok);
+                    self.finish(ok);
                 }
             }
         }
     }
 
-    fn event(&self, ui: &AskOverlay, e: &Value) {
+    fn event(&self, e: &Value) {
         if e["event"] != "plan" {
             return;
         }
         let steps = plan_steps(e);
-        let mut st = self.state.borrow_mut();
-        st.plan = e["id"].as_u64();
-        st.steps = steps.clone();
-        ui.set_phase(AskPhase::Confirm);
-        ui.set_answer("Here's the plan:".into());
-        ui.set_steps(ModelRc::new(VecModel::from(steps)));
-        ui.set_effect(effect_line(e["effect_class"].as_str().unwrap_or("")).into());
+        {
+            let mut st = self.state.borrow_mut();
+            st.plan = e["id"].as_u64();
+            st.steps = steps.clone();
+        }
+        self.view.plan(&steps, effect_line(e["effect_class"].as_str().unwrap_or("")));
     }
 
-    fn finish(&self, ui: &AskOverlay, ok: bool) {
-        let mut st = self.state.borrow_mut();
-        st.running = false;
-        st.stdin = None;
-        let text = st.text.join("\n").trim().to_string();
-        if ok {
-            let done: Vec<AskStep> = st.steps.iter().map(|s| AskStep { status: 2, ..s.clone() }).collect();
-            ui.set_steps(ModelRc::new(VecModel::from(done)));
-            ui.set_phase(AskPhase::Done);
-            ui.set_answer(if text.is_empty() { "Done.".into() } else { text.into() });
-            ui.set_result_title("Done".into());
-            ui.set_result_detail("".into());
-        } else {
+    fn finish(&self, ok: bool) {
+        let (text, steps, why) = {
+            let mut st = self.state.borrow_mut();
+            st.running = false;
+            st.stdin = None;
             let why = if st.last_err.is_empty() { "wx do stopped without saying why".to_string() } else { st.last_err.clone() };
-            ui.set_answer(text.into());
-            failed(ui, "That didn't work", &why);
+            (st.text.join("\n").trim().to_string(), st.steps.clone(), why)
+        };
+        if ok {
+            let done: Vec<AskStep> = steps.iter().map(|s| AskStep { status: 2, ..s.clone() }).collect();
+            self.view.done(&text, &done);
+        } else {
+            self.view.failed("That didn't work", &why, &text);
         }
     }
-}
-
-fn failed(ui: &AskOverlay, title: &str, detail: &str) {
-    ui.set_phase(AskPhase::Failed);
-    ui.set_result_title(title.into());
-    ui.set_result_detail(detail.into());
 }
 
 /// `$WX` if set (tests point it at a stand-in), else `wx` next to this

@@ -5,6 +5,10 @@
 //! closes Home instead, so the same command toggles it (Super). The dock
 //! passes `--mark-x`, the mark's centre on screen, so Home grows out of it;
 //! without it Home reads the last position the dock wrote.
+//!
+//! With `--listen` it opens listening, for `wx-shell voice --home`, which
+//! starts it and writes the words and level to its stdin as JSON lines.
+//! Stdin closing (the words were sent) closes Home.
 
 use std::{
     cell::RefCell,
@@ -58,10 +62,14 @@ fn is_home(pid: u32) -> bool {
 }
 
 pub fn run(args: &[String]) -> crate::Result<()> {
+    let listen = args.iter().any(|a| a == "--listen");
     if let Some(pid) = open_pid() {
-        // Home is open: this press closes it.
+        // Home is open: this press closes it. Holding the mark replaces it
+        // with a listening Home.
         crate::spawn_args("kill", &[&pid.to_string()]);
-        return Ok(());
+        if !listen {
+            return Ok(());
+        }
     }
     let quick = args.iter().any(|a| a == "--quick");
     let mark_x = flag(args, "--mark-x")
@@ -70,7 +78,7 @@ pub fn run(args: &[String]) -> crate::Result<()> {
 
     std::fs::create_dir_all(runtime_dir())?;
     std::fs::write(pid_file(), std::process::id().to_string())?;
-    let result = show(quick, mark_x);
+    let result = show(quick, mark_x, listen);
     let _ = std::fs::remove_file(pid_file());
     result
 }
@@ -79,7 +87,7 @@ fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
-fn show(quick: bool, mark_x: Option<f32>) -> crate::Result<()> {
+fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     let window = crate::layer::install()?;
     let ui = HomeWindow::new()?;
     ui.set_dark(crate::dark());
@@ -137,6 +145,41 @@ fn show(quick: bool, mark_x: Option<f32>) -> crate::Result<()> {
             }
         });
     });
+
+    // Listening: the words and level arrive on stdin, read off the UI
+    // thread and picked up by a timer (the layer platform has no event-loop
+    // proxy, so invoke_from_event_loop can't reach this loop).
+    let listener = Timer::default();
+    if listen {
+        ui.set_mode(HomeMode::Listening);
+        let (tx, rx) = std::sync::mpsc::channel::<Option<Value>>();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    let _ = tx.send(Some(v));
+                }
+            }
+            // The words were sent (or the voice is gone): the pill takes over.
+            let _ = tx.send(None);
+        });
+        let w = ui.as_weak();
+        listener.start(slint::TimerMode::Repeated, Duration::from_millis(30), move || {
+            let Some(ui) = w.upgrade() else { return };
+            while let Ok(msg) = rx.try_recv() {
+                let Some(v) = msg else {
+                    crate::layer::quit();
+                    return;
+                };
+                if let Some(words) = v["words"].as_str() {
+                    ui.set_transcript(words.into());
+                }
+                if let Some(level) = v["level"].as_f64() {
+                    ui.set_level(level as f32);
+                }
+            }
+        });
+    }
 
     let picks: Rc<RefCell<Vec<Pick>>> = Rc::default();
     let (w, p, d) = (ui.as_weak(), picks.clone(), desk.clone());

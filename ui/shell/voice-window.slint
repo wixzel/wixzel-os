@@ -1,0 +1,67 @@
+// What `wx-shell voice` shows: the voice pill (review screens 07–10) at the
+// bottom of the screen above the dock, and while a request runs, its plan
+// above the pill (m4-toolkit.md, "The voice overlay"). The surface is only
+// as big as the two; it takes the keyboard for Esc and Enter.
+import { Theme } from "../components/wx.slint";
+import { VoiceOverlay, VoicePhase, VoicePlan } from "voice-overlay.slint";
+import { AskStep } from "ask-bar.slint";
+export { VoicePhase }
+
+export component VoiceWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <bool> open;
+    in property <VoicePhase> phase: listening;
+    in property <string> transcript;
+    in property <float> level;
+    in property <string> status-text;
+    in property <[AskStep]> steps;
+    in property <bool> confirm;
+    in property <string> effect;
+    // Esc; Enter; the red button (send); Run and Cancel on a plan.
+    callback esc();
+    callback enter();
+    callback send();
+    callback run();
+    callback cancel();
+    preferred-width: 680px;
+    preferred-height: 380px;
+    background: transparent;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.esc(); return accept; }
+            if e.text == Key.Return { root.enter(); return accept; }
+            reject
+        }
+    }
+    VerticalLayout {
+        padding: 12px;
+        padding-bottom: 14px;
+        spacing: 10px;
+        alignment: end;
+        if root.steps.length > 0: HorizontalLayout {
+            alignment: center;
+            VoicePlan {
+                open: root.open;
+                steps: root.steps;
+                confirm: root.confirm;
+                finished: root.phase == VoicePhase.done;
+                effect: root.effect;
+                run => { root.run(); }
+                cancel => { root.cancel(); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            VoiceOverlay {
+                open: root.open;
+                phase: root.phase;
+                transcript: root.transcript;
+                level: root.level;
+                status-text: root.status-text;
+                stop => { root.send(); }
+            }
+        }
+    }
+    init => { keys.focus(); }
+}

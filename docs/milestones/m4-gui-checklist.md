@@ -84,7 +84,7 @@ The parts that make Wixzel OS AI-first.
 | ✓ | Surface | What's in it | Stage |
 |---|---|---|---|
 | ☐ | **Ask bar answers** | Streamed replies, steps being run, and the result card. A plan that changes something waits in a confirm state (steps, the change in plain words, a flag on any step that used outside content, Run and Cancel); plans that only read run at once. Designed and approved by Aqeel, 2026-11-28 | v0 |
-| ☐ | **Voice overlay** | Listening indicator, live transcript, "doing it" state | v0 (basic), v1 |
+| ☐ | **Voice overlay** | Listening indicator, live transcript, "doing it" state. v0: `wx-shell voice`, the pill driven by `wx voice --events`; holding the dock's mark listens in Home, and on release the pill shows thinking, the plan (Run or Cancel when it changes something), then done (m4-toolkit.md, "The voice overlay") | v0 (basic), v1 |
 | ☐ | Agent panel | Agents installed and running, what each is doing, usage, stop | v1 |
 | ☐ | Activity timeline | What AI did, with one-click undo (`wx timeline` / `wx undo`) | v1 |
 | ☐ | Permission card | A quiet, one-tap card shown only when truly needed: Allow once, Always, Deny | v1 |

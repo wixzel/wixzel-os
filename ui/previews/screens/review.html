@@ -166,6 +166,7 @@ const FLOWS = [
     { file: "07-voice-listening", title: "Listening", note: "The live level and the words so far. Tap the red button to stop." },
     { file: "08-voice-thinking", title: "Thinking", note: "Working out what to do." },
     { file: "09-voice-doing", title: "Doing", note: "Says what it is doing." },
+    { file: "09b-voice-plan", title: "A plan waiting", note: "A spoken request whose plan changes something: the steps, what it changes, Cancel and Run, above the pill. Enter runs, Esc cancels. Approved by Aqeel, 2026-11-28.", tag: "New" },
     { file: "10-voice-done", title: "Done", note: "A check, then it fades away." },
   ]},
   { id: "settings", name: "Settings", about: "One window: a sidebar of pages on the left, the page on the right, all built from the same parts (groups of rows, drop-downs, choices, switches). The data is made up. v0 ships the core pages; the rest are designed now so the whole app hangs together.", screens: [
@@ -199,6 +200,11 @@ const FLOWS = [
     { file: "15-pointer-2", single: true, title: "C · Tailless arrow", note: "The arrow without its tail. Cleaner, a little less familiar." },
   ]},
   { id: "running", name: "Running for real", about: "Not mock-ups: wx-shell, our own Rust program, on a real Wayland compositor (headless Sway in the dev VM). The clock is live.", screens: [
+    { file: "25-voice-listening-sway", single: true, title: "Voice pill, running", note: "wx-shell voice on headless Sway, fed a recording through the real speech engine (there's no microphone in the VM). The waveform follows the recording's level.", tag: "New" },
+    { file: "25b-voice-thinking-sway", single: true, title: "Voice pill: thinking", note: "The words are sent; the last phrase is decoded and the request worked out.", tag: "New" },
+    { file: "25c-voice-plan-sway", single: true, title: "Voice pill: a plan waiting", note: "The request goes through the ask bar's own code (wx do --events, a stand-in plan here). Return ran it; Esc cancelled it in another run.", tag: "New" },
+    { file: "25d-voice-done-sway", single: true, title: "Voice pill: done", note: "The answer for 1.5 s, then the pill closes.", tag: "New" },
+    { file: "26-voice-home-sway", single: true, title: "Holding the mark", note: "Home opens listening, fed live by the voice process; letting go closes it and the pill takes over (started the way the dock's hold does: headless Sway has no pointer).", tag: "New" },
     { file: "16-shell-dock-sway", single: true, title: "The dock, running", note: "14.7 MB of memory (debug build, VM). Bold text now draws at its real weight. Wi-Fi and volume show placeholder values until they're wired up." },
     { file: "17-ask-confirm-sway", single: true, title: "Ask bar: a real plan", note: "The whole chain in the dev VM: the request went to a small local model (Qwen 0.5B), the orchestrator proposed a plan, and capd held it for approval. Return ran it; Esc cancelled another (capd's log shows it refused).", tag: "New" },
     { file: "23b-home-sway", single: true, title: "Wixzel Home, running", note: "wx-shell home over the real desktop and dock: Terminal pinned, the three newest Desktop files under For you, and no agents running. The mark in the dock has its ring while Home is open. Running the command again (Super) closes it.", tag: "New" },
