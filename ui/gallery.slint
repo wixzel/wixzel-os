@@ -1,0 +1,230 @@
+// The Wixzel component gallery: every v0 component and its states, in
+// light and dark (switch at the top right). Preview on the Mac with:
+//   slint-viewer --auto-reload ui/gallery.slint
+import {
+    Theme, Type, Radius, Icons, Label, Icon, Wordmark, MarkTile, Spinner,
+    Button, ButtonKind, IconButton, TextField, SearchField, Switch, Slider, ProgressBar,
+    Card, Badge, Tone, StatusDot, Divider, SectionHeader, ListRow, ScrollArea,
+} from "components/wx.slint";
+
+component Swatch inherits VerticalLayout {
+    in property <color> c;
+    in property <string> name;
+    spacing: 6px;
+    Rectangle {
+        height: 44px;
+        border-radius: Radius.sm;
+        background: c;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
+    Label { text: name; spec: Type.caption; color: Theme.fg-subtle; }
+}
+
+export component Gallery inherits Window {
+    title: "Wixzel components";
+    preferred-width: 1180px;
+    preferred-height: 860px;
+    background: Theme.bg;
+    default-font-family: Type.sans;
+
+    in-out property <bool> dark <=> Theme.dark;
+    in-out property <bool> wifi: true;
+    in-out property <float> volume: 0.6;
+    in-out property <float> progress: 0.42;
+    in-out property <string> name;
+
+    VerticalLayout {
+        // Header
+        Rectangle {
+            height: 64px;
+            background: Theme.bg-subtle;
+            HorizontalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                spacing: 12px;
+                Rectangle { width: 28px; MarkTile { size: 28px; } }
+                Wordmark { size: 19px; product: "Components"; }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle { width: 22px; Icon { source: Theme.dark ? Icons.moon : Icons.sun; tint: Theme.fg-muted; } }
+                Label { text: Theme.dark ? "Dark" : "Light"; spec: Type.body-sm; color: Theme.fg-muted; }
+                Rectangle { width: 40px; Switch { checked <=> Theme.dark; label: "Dark theme"; } }
+            }
+        }
+
+        ScrollArea {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                padding: 28px;
+                spacing: 20px;
+                alignment: start;
+
+                // Column 1
+                VerticalLayout {
+                    spacing: 20px;
+                    width: 540px;
+                    alignment: start;
+
+                    Card {
+                        SectionHeader { title: "BUTTONS"; trailing: "primary · secondary · ghost · destructive"; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            Button { text: "Continue"; end-icon: Icons.arrow-right; }
+                            Button { text: "Not now"; kind: ButtonKind.secondary; }
+                            Button { text: "Skip"; kind: ButtonKind.ghost; }
+                            Button { text: "Erase"; kind: ButtonKind.destructive; icon: Icons.warning; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            Button { text: "Run it"; shortcut: "↵"; icon: Icons.play; }
+                            Button { text: "Saving"; loading: true; kind: ButtonKind.secondary; }
+                            Button { text: "Disabled"; enabled: false; }
+                        }
+                        SectionHeader { title: "ICON BUTTONS"; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            IconButton { icon: Icons.gear; label: "Settings"; }
+                            IconButton { icon: Icons.microphone; label: "Voice"; }
+                            IconButton { icon: Icons.bell; label: "Notifications"; selected: true; }
+                            IconButton { icon: Icons.power; label: "Power"; size: 32px; }
+                            IconButton { icon: Icons.x; label: "Close"; enabled: false; }
+                        }
+                    }
+
+                    Card {
+                        SectionHeader { title: "TEXT FIELDS"; }
+                        TextField { placeholder: "Your name"; text <=> root.name; }
+                        SearchField { placeholder: "Ask or search"; hint: "⌘ Space"; }
+                        TextField { placeholder: "Password"; password: true; icon: Icons.lock-key; text: "hunter22"; }
+                        TextField { placeholder: "Username"; invalid: true; text: "Aqeel Shamz"; }
+                        Label { text: "Usernames are lowercase, with no spaces: try aqeel."; spec: Type.caption; color: Theme.danger-ink; }
+                    }
+
+                    Card {
+                        SectionHeader { title: "LIST ROWS"; }
+                        ListRow {
+                            icon: Icons.wifi-high; title: "Wi-Fi"; subtitle: wifi ? "Home-5G · connected" : "Off";
+                            Rectangle { width: 40px; Switch { checked <=> root.wifi; label: "Wi-Fi"; } }
+                        }
+                        ListRow {
+                            icon: Icons.robot; title: "Claude Code"; subtitle: "Signed in · ready";
+                            Badge { text: "Running"; tone: Tone.success; pulse: true; }
+                        }
+                        ListRow {
+                            icon: Icons.terminal-window; title: "Terminal"; subtitle: "foot, Wixzel theme";
+                            Rectangle { width: 18px; Icon { source: Icons.caret-right; tint: Theme.fg-subtle; size: 16px; } }
+                        }
+                        ListRow { icon: Icons.desktop; title: "Selected row"; selected: true; }
+                    }
+                }
+
+                // Column 2
+                VerticalLayout {
+                    spacing: 20px;
+                    width: 540px;
+                    alignment: start;
+
+                    Card {
+                        SectionHeader { title: "SWITCH AND SLIDERS"; }
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: start;
+                            Rectangle { width: 40px; Switch { checked: true; } }
+                            Rectangle { width: 40px; Switch { checked: false; } }
+                            Rectangle { width: 40px; Switch { checked: true; enabled: false; } }
+                        }
+                        Slider { icon: Icons.speaker-high; value <=> root.volume; label: "Volume"; }
+                        Slider { icon: Icons.sun; value: 0.8; label: "Brightness"; }
+                    }
+
+                    Card {
+                        SectionHeader { title: "PROGRESS"; trailing: round(progress * 100) + "%"; }
+                        ProgressBar { value: progress; }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: start;
+                            Rectangle { width: 24px; Spinner { size: 22px; } }
+                            Rectangle { width: 24px; Spinner { size: 16px; tint: Theme.fg-subtle; } }
+                            Button { text: "Step"; kind: ButtonKind.secondary; clicked => { root.progress = mod(root.progress + 0.17, 1.0); } }
+                        }
+                    }
+
+                    Card {
+                        SectionHeader { title: "BADGES AND STATUS"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Badge { text: "Neutral"; }
+                            Badge { text: "Local"; tone: Tone.accent; }
+                            Badge { text: "Done"; tone: Tone.success; }
+                            Badge { text: "Waiting"; tone: Tone.warning; }
+                            Badge { text: "Failed"; tone: Tone.danger; }
+                            Badge { text: "Cloud"; tone: Tone.info; }
+                        }
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: start;
+                            Rectangle { width: 8px; StatusDot { tone: Tone.success; } }
+                            Rectangle { width: 8px; StatusDot { tone: Tone.warning; } }
+                            Rectangle { width: 8px; StatusDot { tone: Tone.danger; } }
+                            Rectangle { width: 8px; StatusDot { tone: Tone.info; pulse: true; } }
+                            Label { text: "status dots, one live"; spec: Type.caption; color: Theme.fg-subtle; }
+                        }
+                    }
+
+                    Card {
+                        SectionHeader { title: "TYPE"; trailing: "Manrope"; }
+                        Label { text: "Your OS is ready"; spec: Type.display-md; }
+                        Label { text: "Heading large"; spec: Type.heading-lg; }
+                        Label { text: "Heading medium"; spec: Type.heading-md; }
+                        Label { text: "Body text reads at 15 px, controls and tables at 14."; spec: Type.body-md; color: Theme.fg-muted; }
+                        Label { text: "Caption · 13 px"; spec: Type.caption; color: Theme.fg-subtle; }
+                        Divider { }
+                        SectionHeader { title: "CARDS"; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Card {
+                                interactive: true;
+                                pad: 14px;
+                                background: self.selected ? Theme.accent-subtle : Theme.surface;
+                                Label { text: "Interactive"; spec: Type.body-sm; font-weight: 600; }
+                                Label { text: "Hover and press"; spec: Type.caption; color: Theme.fg-subtle; }
+                            }
+                            Card {
+                                selected: true;
+                                pad: 14px;
+                                Label { text: "Selected"; spec: Type.body-sm; font-weight: 600; }
+                                Label { text: "Accent wash and edge"; spec: Type.caption; color: Theme.fg-subtle; }
+                            }
+                        }
+                    }
+
+                    Card {
+                        SectionHeader { title: "COLOUR"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Swatch { c: Theme.bg; name: "bg"; }
+                            Swatch { c: Theme.bg-subtle; name: "subtle"; }
+                            Swatch { c: Theme.card; name: "card"; }
+                            Swatch { c: Theme.bg-muted; name: "muted"; }
+                            Swatch { c: Theme.surface; name: "surface"; }
+                            Swatch { c: Theme.accent; name: "accent"; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Swatch { c: Theme.fg; name: "fg"; }
+                            Swatch { c: Theme.fg-muted; name: "fg-muted"; }
+                            Swatch { c: Theme.success; name: "success"; }
+                            Swatch { c: Theme.warning; name: "warning"; }
+                            Swatch { c: Theme.danger; name: "danger"; }
+                            Swatch { c: Theme.info; name: "info"; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

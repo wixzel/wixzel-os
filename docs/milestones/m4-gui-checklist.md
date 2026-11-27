@@ -1,0 +1,138 @@
+# Wixzel OS GUI components checklist
+
+Every visible piece of the Wixzel desktop, in the order we build it. All of it is Slint, styled only from the Wixzel tokens, and none of it may look like Linux (architecture §4.10).
+
+**Stages:**
+- **v0:** the next Pi image. Boot into a Wixzel desktop instead of stock Hyprland.
+- **v1:** a daily-usable desktop.
+- **Later:** after v1.
+
+Each item is checked when you have reviewed it in the live preview, it looks right on the Pi, and it works in both light and dark.
+
+## 1. Foundations
+
+Everything else is built from these.
+
+| ✓ | Item | What it is | Stage |
+|---|---|---|---|
+| ☐ | Design tokens | One file for colour, type, radius, spacing, elevation, blur and motion. It is taken from wixzel-ui and feeds Slint and the Hyprland borders. | v0 |
+| ☐ | Light and dark themes | Both from the same tokens, switchable live. | v0 |
+| ☐ | Typography | Wixzel font, type scale, weights and number style. | v0 |
+| ☐ | Icon set | Wixzel icons for system, status and apps, never Adwaita. | v0 (status icons), v1 (all) |
+| ☐ | Motion | Durations, easing, and how panels open and close. | v0 |
+| ☐ | Materials | Surface, glass/blur, shadows and borders. | v0 |
+| ☐ | Cursor theme | Wixzel cursor, replacing Hyprland's default. | v1 |
+| ☐ | Wallpapers | Wixzel default wallpaper, light and dark. | v0 |
+| ☐ | System sounds | Startup, notification, error, and voice start/stop. | Later |
+
+## 2. Basic components
+
+Reused everywhere. All of them appear in the gallery window.
+
+| ✓ | Component | Stage |
+|---|---|---|
+| ☐ | Button: primary, secondary, ghost, destructive | v0 |
+| ☐ | Icon button | v0 |
+| ☐ | Text field, including a search field | v0 |
+| ☐ | Toggle switch | v0 |
+| ☐ | Slider (volume, brightness) | v0 |
+| ☐ | Checkbox and radio | v1 |
+| ☐ | Dropdown / select | v1 |
+| ☐ | Segmented control and tabs | v1 |
+| ☐ | List row: icon, title, subtitle, trailing control | v0 |
+| ☐ | Card | v0 |
+| ☐ | Badge and status dot | v0 |
+| ☐ | Tooltip | v1 |
+| ☐ | Progress bar and spinner | v0 |
+| ☐ | Avatar (user, agent) | v1 |
+| ☐ | Divider and section header | v0 |
+| ☐ | Scroll area | v0 |
+| ☐ | Popover / menu, and context menu | v1 |
+| ☐ | Dialog / sheet | v1 |
+| ☐ | Toast (small, temporary message) | v1 |
+| ☐ | Keyboard shortcut hint (key caps) | v1 |
+| ☐ | Empty and error states | v1 |
+| ☐ | Gallery window showing every component and state | v0 |
+
+## 3. Desktop shell
+
+| ✓ | Surface | What's in it | Stage |
+|---|---|---|---|
+| ☐ | **Top bar** | Wixzel mark, workspaces, clock, ask button, and status for Wi-Fi, sound, battery and voice | v0 |
+| ☐ | **Ask bar** (Super+Space) | One field to type or speak what you want: answers inline, runs `wx do`, launches apps, searches files | v0 |
+| ☐ | Quick settings | Wi-Fi, Bluetooth, volume, brightness, dark mode, Do Not Disturb, power | v1 |
+| ☐ | Notifications | Popups and a notification centre with history | v1 |
+| ☐ | App launcher | Apps grid and search; may merge into the ask bar | v1 |
+| ☐ | Volume/brightness OSD | The small overlay when keys are pressed | v1 |
+| ☐ | Window frames | Borders, rounding, gaps, shadows and animations from the tokens, through Hyprland | v0 |
+| ☐ | Workspace overview | All windows at a glance | Later |
+| ☐ | Window switcher (Alt+Tab) | | Later |
+| ☐ | Power menu | Lock, sleep, restart, shut down | v1 |
+| ☐ | Lock screen | | v1 |
+| ☐ | Login screen (greetd) | Replaces the tty1 login | v1 |
+| ☐ | **Boot animation** | Silent boot: no kernel text and no rainbow screen, only a Wixzel logo animation from power-on until the welcome screen or desktop | v0 |
+| ☐ | Shutdown/restart animation | Matches the boot animation | v1 |
+| ☐ | Screenshot tool | Region, window or screen | Later |
+| ☐ | Clipboard history | | Later |
+
+## 4. AI surfaces
+
+The parts that make Wixzel OS AI-first.
+
+| ✓ | Surface | What's in it | Stage |
+|---|---|---|---|
+| ☐ | **Ask bar answers** | Streamed replies, steps being run, and the result card | v0 |
+| ☐ | **Voice overlay** | Listening indicator, live transcript, "doing it" state | v0 (basic), v1 |
+| ☐ | Agent panel | Agents installed and running, what each is doing, usage, stop | v1 |
+| ☐ | Activity timeline | What AI did, with one-click undo (`wx timeline` / `wx undo`) | v1 |
+| ☐ | Permission card | A quiet, one-tap card shown only when truly needed: Allow once, Always, Deny | v1 |
+| ☐ | Local AI status | Model loaded, running on device vs cloud, download progress | v1 |
+| ☐ | "Make me an app" | Describe an app, watch it build, then open it | Later |
+| ☐ | Crash/error → ask AI | Turn an error notification into "fix this with AI" | Later |
+
+## 5. Welcome setup (first boot)
+
+A full-screen Wixzel flow that runs once, right after the boot animation. It replaces today's text account prompt on the console. Each screen can be skipped and done later in Settings, apart from the account screen.
+
+| ✓ | Screen | What's in it | Stage |
+|---|---|---|---|
+| ☐ | **Hello** | Animated Wixzel welcome, with "Hello" in several languages | v0 |
+| ☐ | **Language and keyboard** | | v0 |
+| ☐ | **Wi-Fi** | Network list, password, or skip if on Ethernet | v0 |
+| ☐ | **Account** | Name, username and password; no password rules | v0 |
+| ☐ | **AI agents** | Pick Claude Code, Codex, Gemini CLI and others, and sign in now | v0 |
+| ☐ | **Local AI** | Pick a model (Gemma 4 E2B by default) and download it in the background | v1 |
+| ☐ | **Voice** | Say something to try it, then pick the hotkey | v1 |
+| ☐ | Browser | Chromium, Firefox or Zen | v1 |
+| ☐ | Look | Light/dark, accent colour and wallpaper | v1 |
+| ☐ | Time zone | Detected, with a change option | v1 |
+| ☐ | **Ready** | A short "your OS is ready" moment, then into the desktop with agents set up | v0 |
+| ☐ | Progress dots, back/next, and keyboard-only navigation | | v0 |
+| ☐ | Transitions between screens | | v0 |
+
+## 6. Wixzel apps
+
+Each app is its own project, reusing the same components.
+
+| ✓ | App | Stage |
+|---|---|---|
+| ☐ | Settings: network, display, sound, AI and agents, voice, privacy, appearance, about/legal | v1 (core pages) |
+| ☐ | Terminal theme: foot styled from the tokens now, our own terminal later | v0 (theme) |
+| ☐ | Files | Later |
+| ☐ | System monitor | Later |
+| ☐ | Store | Later |
+| ☐ | Recovery screen ("roll back to last version") | Later |
+
+## v0 at a glance
+
+This is what the next Pi image shows:
+- the boot animation
+- the welcome setup: hello, language, Wi-Fi, account, AI agents, ready
+- tokens and themes
+- the basic components above marked v0, plus the gallery
+- top bar
+- ask bar with inline answers
+- a basic voice overlay
+- Wixzel wallpaper
+- Wixzel window frames
+- a themed terminal that no longer opens on login

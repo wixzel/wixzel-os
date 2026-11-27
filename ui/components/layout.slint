@@ -1,0 +1,160 @@
+import { Theme, Radius, Control, Type, Motion } from "../tokens.slint";
+import { Label, Icon } from "base.slint";
+
+export enum Tone { neutral, accent, success, warning, danger, info }
+
+// A tinted panel: no border, no shadow. Interactive cards darken a shade on
+// hover and shrink a little when pressed.
+export component Card inherits Rectangle {
+    in property <bool> interactive;
+    in property <bool> selected;
+    in property <length> pad: 20px;
+    callback clicked();
+    border-radius: Radius.lg;
+    background: selected ? Theme.accent-subtle : interactive && touch.has-hover ? Theme.bg-muted : Theme.card;
+    border-width: selected ? 2px : 0px;
+    border-color: Theme.accent-edge;
+    transform-scale: interactive && touch.pressed ? 0.985 : 1;
+    animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+    animate transform-scale { duration: Motion.instant; }
+    touch := TouchArea { enabled: interactive; clicked => { root.clicked(); } }
+    VerticalLayout {
+        padding: pad;
+        spacing: 12px;
+        @children
+    }
+}
+
+// A small dot for live state; `pulse` sends out a slow ring.
+export component StatusDot {
+    in property <Tone> tone: success;
+    in property <length> size: 8px;
+    in property <bool> pulse;
+    property <color> c: tone == Tone.success ? Theme.success
+        : tone == Tone.warning ? Theme.warning
+        : tone == Tone.danger ? Theme.danger
+        : tone == Tone.info ? Theme.info
+        : tone == Tone.accent ? Theme.accent
+        : Theme.fg-subtle;
+    property <float> t: pulse ? mod(animation-tick() / 1ms, 1600) / 1600 : 0;
+    width: size;
+    height: size;
+    if pulse: Rectangle {
+        width: size * (1 + t * 1.6);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: c.with-alpha(0.35 * (1 - t));
+    }
+    Rectangle { border-radius: size / 2; background: c; }
+}
+
+// Soft by default: a tint and the tone's ink.
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <Tone> tone: neutral;
+    in property <bool> pulse;
+    property <color> ink: tone == Tone.success ? Theme.success-ink
+        : tone == Tone.warning ? Theme.warning-ink
+        : tone == Tone.danger ? Theme.danger-ink
+        : tone == Tone.info ? Theme.info-ink
+        : tone == Tone.accent ? Theme.accent-ink
+        : Theme.fg-muted;
+    height: 22px;
+    width: row.preferred-width;
+    border-radius: 11px;
+    background: tone == Tone.success ? Theme.success-subtle
+        : tone == Tone.warning ? Theme.warning-subtle
+        : tone == Tone.danger ? Theme.danger-subtle
+        : tone == Tone.info ? Theme.info-subtle
+        : tone == Tone.accent ? Theme.accent-subtle
+        : Theme.bg-muted;
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 6px;
+        if pulse: Rectangle { width: 7px; StatusDot { tone: root.tone; size: 7px; pulse: true; } }
+        Label { text: root.text; spec: Type.caption; font-weight: 600; color: ink; }
+    }
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.border;
+}
+
+// A section label: small, semibold, quiet; optional text on the end.
+export component SectionHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> trailing;
+    padding-top: 6px;
+    padding-bottom: 2px;
+    Label { text: title; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+    if trailing != "": Label { text: trailing; spec: Type.caption; color: Theme.fg-subtle; }
+}
+
+// A row: icon tile, title, subtitle, and a control on the end (children).
+export component ListRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> interactive: true;
+    in property <bool> selected;
+    callback clicked();
+    min-height: subtitle != "" ? 56px : 44px;
+    border-radius: Radius.md;
+    background: selected ? Theme.accent-subtle : interactive && touch.has-hover ? Theme.bg-muted : transparent;
+    animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+    accessible-role: list-item;
+    accessible-label: title;
+    touch := TouchArea { enabled: interactive; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        if icon.width > 0: Rectangle {
+            width: 32px;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: Radius.sm;
+                background: selected ? Theme.accent : Theme.bg-muted;
+                Icon { source: icon; tint: selected ? Theme.accent-fg : Theme.fg; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: title; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+            if subtitle != "": Label { text: subtitle; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                @children
+            }
+        }
+    }
+}
+
+// A scroll area with a thin indicator that shows while it can scroll.
+export component ScrollArea inherits Flickable {
+    in property <length> gap: 0px;
+    interactive: true;
+    content-height: inner.preferred-height;
+    content-width: self.width;
+    inner := VerticalLayout {
+        width: root.width;
+        spacing: gap;
+        @children
+    }
+    if root.content-height > root.height: Rectangle {
+        x: root.width - 6px;
+        y: (-root.content-y) / root.content-height * root.height + 2px;
+        width: 4px;
+        height: max(24px, root.height * root.height / root.content-height - 4px);
+        border-radius: 2px;
+        background: Theme.fg.with-alpha(0.22);
+    }
+}

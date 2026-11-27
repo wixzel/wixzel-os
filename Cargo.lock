@@ -1347,6 +1347,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wx-design"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "wx-ipc"
 version = "0.0.1"
 dependencies = [

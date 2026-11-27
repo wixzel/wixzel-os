@@ -1,0 +1,118 @@
+// Text, icons and the focus edge: the pieces every other component uses.
+import "../../design/fonts/Manrope-Variable.ttf";
+import { Theme, Type, TextSpec, Radius } from "../tokens.slint";
+
+export { Theme, Type, TextSpec, Radius }
+
+// Text in the Wixzel type scale.
+export component Label inherits Text {
+    in property <TextSpec> spec: Type.body-md;
+    font-family: Type.sans;
+    font-size: spec.size;
+    font-weight: spec.weight;
+    letter-spacing: spec.tracking;
+    color: Theme.fg;
+    vertical-alignment: center;
+}
+
+// A Phosphor duotone icon, tinted.
+export component Icon inherits Image {
+    in property <color> tint: Theme.fg;
+    in property <length> size: 18px;
+    width: size;
+    height: size;
+    colorize: tint;
+    image-fit: contain;
+    animate colorize { duration: 110ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+}
+
+// Focus is a solid 2px edge in the accent, never a glow. Place it as the
+// last child of a control so it draws on top; it sits 3px outside.
+export component FocusEdge inherits Rectangle {
+    in property <bool> show;
+    in property <length> radius: Radius.md;
+    in property <length> w;
+    in property <length> h;
+    x: -3px;
+    y: -3px;
+    width: w + 6px;
+    height: h + 6px;
+    border-radius: radius + 3px;
+    border-width: show ? 2px : 0px;
+    border-color: Theme.accent-edge;
+}
+
+// The Wixzel wordmark: bold Manrope drawn in tight, with an optional
+// product name in the accent ink.
+export component Wordmark inherits HorizontalLayout {
+    in property <length> size: 19px;
+    in property <string> product;
+    in property <color> ink: Theme.fg;
+    spacing: size * 0.28;
+    Text {
+        text: "Wixzel";
+        font-family: Type.sans;
+        font-size: size;
+        font-weight: 800;
+        letter-spacing: -0.03 * size;
+        color: ink;
+        vertical-alignment: center;
+    }
+    if product != "": Text {
+        text: product;
+        font-family: Type.sans;
+        font-size: size;
+        font-weight: 500;
+        letter-spacing: -0.03 * size;
+        color: ink.with-alpha(0.55);
+        vertical-alignment: center;
+    }
+}
+
+// Stand-in mark until Wixzel has a glyph of its own: a squircle tile with
+// a bold W. Colour carries the brand (Wixzel UI), so it stays quiet.
+export component MarkTile inherits Rectangle {
+    in property <length> size: 24px;
+    in property <color> fill: Theme.fg;
+    in property <color> ink: Theme.bg;
+    width: size;
+    height: size;
+    border-radius: size * 0.32;
+    background: fill;
+    Text {
+        text: "W";
+        font-family: Type.sans;
+        font-size: size * 0.62;
+        font-weight: 800;
+        letter-spacing: -0.04 * size;
+        color: ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A ring: a quarter arc with round ends turning over a faint track.
+export component Spinner {
+    in property <length> size: 18px;
+    in property <color> tint: Theme.fg;
+    width: size;
+    height: size;
+    Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: tint.with-alpha(0.18);
+        stroke-width: size / 9;
+        commands: "M 12 2.5 A 9.5 9.5 0 1 1 11.99 2.5";
+    }
+    Rectangle {
+        transform-rotation: mod(animation-tick() / 1ms, 800) / 800 * 360deg;
+        Path {
+            viewbox-width: 24;
+            viewbox-height: 24;
+            stroke: tint;
+            stroke-width: size / 9;
+            stroke-line-cap: round;
+            commands: "M 12 2.5 A 9.5 9.5 0 0 1 21.5 12";
+        }
+    }
+}
