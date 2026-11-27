@@ -13,7 +13,7 @@ mkdir -p /etc/nftables/wixzel.d
 # presets in usr/lib/systemd/*-preset (the ones that count); kept so the
 # tree is right meanwhile.
 systemctl enable nftables.service NetworkManager.service systemd-resolved.service chronyd.service
-systemctl disable sshd.service avahi-daemon.service avahi-daemon.socket 2>/dev/null || true
+systemctl disable sshd.service avahi-daemon.service avahi-daemon.socket NetworkManager-wait-online.service 2>/dev/null || true
 systemctl --global enable wixzel-capd.service
 systemctl enable wixzel-firstboot-user.service systemd-repart.service
 # Raspberry Pi's kernel modules (copied in by build.sh).

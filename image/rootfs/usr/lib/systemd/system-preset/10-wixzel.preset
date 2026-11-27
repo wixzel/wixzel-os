@@ -8,3 +8,6 @@ disable sshd.service
 disable avahi-daemon.service
 disable avahi-daemon.socket
 disable firewalld.service
+# Nothing needs the network before login; waiting for it cost the Pi 5
+# six seconds of boot.
+disable NetworkManager-wait-online.service

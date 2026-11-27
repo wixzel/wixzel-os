@@ -37,6 +37,7 @@ check "nftables is enabled" systemctl is-enabled nftables.service
 check "capd is enabled for user sessions" systemctl --global is-enabled wixzel-capd.service
 check "sshd is not enabled" sh -c '! systemctl is-enabled sshd.service'
 check "avahi is not enabled" sh -c '! systemctl is-enabled avahi-daemon.service >/dev/null 2>&1'
+check "boot doesn't wait for the network" sh -c '! systemctl is-enabled NetworkManager-wait-online.service >/dev/null 2>&1'
 check "zram-generator is configured" grep -q '^\[zram0\]' /usr/lib/systemd/zram-generator.conf
 check "journald keeps logs in memory" grep -q '^Storage=volatile' /usr/lib/systemd/journald.conf.d/50-wixzel.conf
 # bootc images carry their kernel arguments; the Pi's are in cmdline.txt.
