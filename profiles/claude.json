@@ -1,8 +1,25 @@
 {
   "name": "claude",
   "title": "Claude Code",
-  "command": ["claude"],
-  "hosts": ["api.anthropic.com", "statsig.anthropic.com", "sentry.io"],
+  "command": [
+    "claude"
+  ],
+  "hosts": [
+    "api.anthropic.com",
+    "statsig.anthropic.com",
+    "sentry.io"
+  ],
+  "mcp": {
+    "kind": "flag",
+    "args": [
+      "--mcp-config",
+      "{config}"
+    ]
+  },
   "env": {},
-  "limits": { "memory_mb": 4096, "cpu_percent": 200, "tasks": 512 }
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
 }

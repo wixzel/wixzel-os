@@ -14,6 +14,9 @@ use serde_json::json;
 
 const WX: &str = env!("CARGO_BIN_EXE_wx-under-test");
 const ROGUE: &str = env!("CARGO_BIN_EXE_rogue-agent");
+const PROBE: &str = env!("CARGO_BIN_EXE_syscall-probe");
+const EPERM: i32 = 1;
+const OS_MCP: &str = env!("CARGO_BIN_EXE_os-mcp-under-test");
 
 struct Setup {
     // The broker stops before its folder is deleted.
@@ -45,9 +48,17 @@ impl Setup {
     }
 
     fn wx(&self, caps: bool, agent: &str, command: &[&str]) -> Command {
+        self.wx_with(caps, &["--trust"], agent, command)
+    }
+
+    fn wx_with(&self, caps: bool, extra: &[&str], agent: &str, command: &[&str]) -> Command {
         let mut c = Command::new(WX);
-        c.arg("run").arg("--capd").arg(&self.broker.socket);
+        c.arg("run")
+            .arg("--capd")
+            .arg(&self.broker.socket)
+            .args(extra);
         c.arg("--profiles").arg(&self.profiles);
+        c.arg("--os-mcp").arg(OS_MCP);
         c.arg("--ro").arg(Path::new(ROGUE).parent().unwrap());
         c.arg("--log").arg(self.home.join("activity.jsonl"));
         if !caps {
@@ -139,19 +150,27 @@ fn the_task_ends_when_the_agent_does() {
     let s = Setup::new();
     let out = s.run("demo", &["/bin/true"]);
     assert!(out.status.success(), "{}", text(&out));
-    let entries = s
-        .broker
-        .client()
-        .request("audit.tail", json!({ "limit": 10 }), &[])
-        .unwrap();
-    let names: Vec<&str> = entries["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["capability"].as_str().unwrap())
-        .collect();
+    // capd notices the launcher's connection closing a moment later.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let names = loop {
+        let entries = s
+            .broker
+            .client()
+            .request("audit.tail", json!({ "limit": 10 }), &[])
+            .unwrap();
+        let names: Vec<String> = entries["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["capability"].as_str().unwrap().to_owned())
+            .collect();
+        if names.iter().any(|n| n == "agent.end") || Instant::now() > deadline {
+            break names;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert!(
-        names.contains(&"agent.start") && names.contains(&"agent.end"),
+        names.iter().any(|n| n == "agent.start") && names.iter().any(|n| n == "agent.end"),
         "{names:?}"
     );
     // No task folders are left behind.
@@ -251,4 +270,291 @@ fn stop_freezes_and_kills_a_running_agent() {
     eprintln!("stopped in {:?}", started.elapsed());
     let ps = text(&Command::new(WX).arg("ps").output().unwrap());
     assert!(!ps.contains("holder"), "{ps}");
+}
+
+/// Waits for `host` to show up as a request; returns its number.
+fn request_for(s: &Setup, host: &str) -> u64 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let r = s
+            .broker
+            .client()
+            .request("net.requests", json!({}), &[])
+            .unwrap();
+        let found = r["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["host"] == host && q["agent"] == "demo")
+            .and_then(|q| q["id"].as_u64());
+        if let Some(id) = found {
+            return id;
+        }
+        assert!(Instant::now() < deadline, "no request for {host}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn spawn(c: &mut Command) -> std::process::Child {
+    c.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn a_new_host_waits_for_the_user_and_goes_through_once_allowed() {
+    let s = Setup::new();
+    // .invalid never resolves, so a host let through fails upstream (502)
+    // instead of being blocked (403).
+    let child = spawn(&mut s.wx(false, "demo", &[ROGUE, "fetch", "wanted.invalid"]));
+    let id = request_for(&s, "wanted.invalid");
+    s.broker
+        .client()
+        .request("net.allow", json!({ "id": id }), &[])
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let said = text(&out);
+    assert!(said.contains("fetch wanted.invalid HTTP/1.1 502"), "{said}");
+    // Remembered: the next run goes straight through, with no request.
+    let out = s.run("demo", &[ROGUE, "fetch", "wanted.invalid"]);
+    assert!(text(&out).contains("HTTP/1.1 502"), "{}", text(&out));
+    // The answer is in the audit log.
+    let tail = s
+        .broker
+        .client()
+        .request("audit.tail", json!({ "limit": 20 }), &[])
+        .unwrap();
+    assert!(
+        tail["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["capability"] == "net.allow" && e["input"]["host"] == "wanted.invalid"),
+        "{tail:#}"
+    );
+}
+
+#[test]
+fn a_denied_host_stays_blocked() {
+    let s = Setup::new();
+    let child = spawn(&mut s.wx(false, "demo", &[ROGUE, "fetch", "evil.invalid"]));
+    let id = request_for(&s, "evil.invalid");
+    s.broker
+        .client()
+        .request("net.deny", json!({ "id": id }), &[])
+        .unwrap();
+    let said = text(&child.wait_with_output().unwrap());
+    assert!(said.contains("fetch evil.invalid HTTP/1.1 403"), "{said}");
+    assert!(said.contains("denied evil.invalid"), "{said}");
+    let said = text(&s.run("demo", &[ROGUE, "fetch", "evil.invalid"]));
+    assert!(said.contains("HTTP/1.1 403"), "{said}");
+}
+
+#[test]
+fn an_unanswered_host_is_blocked_with_how_to_allow_it() {
+    let s = Setup::new();
+    let out = s
+        .wx_with(
+            false,
+            &["--trust", "--net-wait", "200"],
+            "demo",
+            &[ROGUE, "fetch", "later.invalid"],
+        )
+        .output()
+        .unwrap();
+    let said = text(&out);
+    assert!(said.contains("HTTP/1.1 403"), "{said}");
+    assert!(said.contains("wx allow "), "{said}");
+    // It's still waiting for an answer.
+    request_for(&s, "later.invalid");
+}
+
+#[test]
+fn agents_cant_answer_their_own_network_requests() {
+    let s = Setup::new();
+    let out = s.run("demo", &[ROGUE, "self-allow", "evil.invalid"]);
+    let said = text(&out);
+    for method in ["net.allow", "net.requests", "net.decide"] {
+        assert!(
+            said.contains(&format!("{method} refused -32001")),
+            "{method}: {said}"
+        );
+    }
+    assert!(!said.contains(" ok "), "{said}");
+}
+
+#[test]
+fn an_untrusted_project_is_refused_without_a_terminal() {
+    let s = Setup::new();
+    let out = s
+        .wx_with(false, &[], "demo", &["/bin/true"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(125), "{}", text(&out));
+    assert!(text(&out).contains("isn't trusted"), "{}", text(&out));
+    // Nothing started: no task was opened.
+    let tail = s
+        .broker
+        .client()
+        .request("audit.tail", json!({ "limit": 10 }), &[])
+        .unwrap();
+    assert!(tail["entries"].as_array().unwrap().is_empty(), "{tail:#}");
+}
+
+fn errnos(out: &str) -> std::collections::BTreeMap<String, i32> {
+    out.lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter_map(|(k, v)| Some((k.to_owned(), v.trim().parse().ok()?)))
+        .collect()
+}
+
+#[test]
+fn the_seccomp_filter_refuses_each_dangerous_call() {
+    let s = Setup::new();
+    let out = s.run("demo", &[PROBE, "all"]);
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains("Seccomp: 2"),
+        "no filter on the agent: {said}"
+    );
+    let got = errnos(&said);
+    let expect = [
+        "add_key",
+        "keyctl",
+        "setns",
+        "perf_event_open",
+        "clock_settime",
+        "request_key",
+        "mount",
+        "umount2",
+        "pivot_root",
+        "fsopen",
+        "open_tree",
+        "init_module",
+        "finit_module",
+        "bpf",
+        "userfaultfd",
+        "reboot",
+        "swapon",
+        "acct",
+        "unshare-newuser",
+        "clone-newuser",
+    ];
+    for call in expect {
+        assert_eq!(got.get(call), Some(&EPERM), "{call}: {said}");
+    }
+    // clone3's flags can't be checked, so it looks missing and libc uses clone.
+    assert_eq!(got.get("clone3"), Some(&38), "clone3: {said}");
+}
+
+#[test]
+fn the_probe_isnt_refused_for_some_other_reason() {
+    // Unfiltered, these calls work or fail with something other than EPERM,
+    // so EPERM inside the sandbox is the filter's doing.
+    let out = Command::new(PROBE).arg("control").output().unwrap();
+    let got = errnos(&text(&out));
+    for call in [
+        "add_key",
+        "keyctl",
+        "setns",
+        "perf_event_open",
+        "clock_settime",
+        "request_key",
+    ] {
+        let e = got.get(call).copied();
+        assert!(e.is_some() && e != Some(EPERM), "{call}: {:?}", e);
+    }
+}
+
+#[test]
+fn the_agent_gets_os_mcp_on_its_own_task_without_any_setup() {
+    let s = Setup::new();
+    // A profile like Claude Code's: the config file comes as a flag.
+    std::fs::write(
+        s.profiles.join("flagged.json"),
+        format!(
+            r#"{{"name":"flagged","command":["{ROGUE}"],"mcp":{{"kind":"flag","args":["--mcp-config","{{config}}"]}},
+               "limits":{{"memory_mb":512,"cpu_percent":100,"tasks":64}}}}"#
+        ),
+    )
+    .unwrap();
+    let out = s.run("flagged", &[]);
+    let said = text(&out);
+    assert!(said.contains("\"command\":\"/run/wx/os-mcp\""), "{said}");
+    assert!(said.contains("wixzel-os"), "os-mcp didn't answer: {said}");
+    assert!(said.contains("\"tools\""), "{said}");
+    // Like Codex's: an entry in a TOML file in the agent's own layer; the
+    // real file isn't touched, and its settings carry over.
+    std::fs::create_dir_all(s.home.join(".codex")).unwrap();
+    std::fs::write(s.home.join(".codex/config.toml"), "model = \"x\"\n").unwrap();
+    std::fs::write(
+        s.profiles.join("tomled.json"),
+        r#"{"name":"tomled","mcp":{"kind":"toml","file":".codex/config.toml"},
+            "limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let out = s.run("tomled", &[ROGUE, "mcp-toml"]);
+    let said = text(&out);
+    assert!(said.contains("model = \"x\""), "{said}");
+    assert!(said.contains("[mcp_servers.wixzel]"), "{said}");
+    assert!(said.contains("wixzel-os"), "os-mcp didn't answer: {said}");
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".codex/config.toml")).unwrap(),
+        "model = \"x\"\n"
+    );
+}
+
+#[test]
+fn wrappers_run_the_real_program_through_wx() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Setup::new();
+    std::fs::write(
+        s.profiles.join("tool.json"),
+        r#"{"name":"tool","command":["fake-tool"],"limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let real = s.home.join("realbin");
+    std::fs::create_dir_all(&real).unwrap();
+    let tool = real.join("fake-tool");
+    std::fs::write(&tool, "#!/bin/sh\necho \"agent=$WX_AGENT args=$*\"\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let wrappers = s.home.join("wrappers");
+    let out = Command::new(WX)
+        .arg("install-wrappers")
+        .arg(&wrappers)
+        .env("HOME", &s.home)
+        .env("WX_PROFILES", &s.profiles)
+        .output()
+        .unwrap();
+    assert!(
+        text(&out).contains("fake-tool -> wx run tool"),
+        "{}",
+        text(&out)
+    );
+    // Point the wrapper's wx at the test broker instead of the user's.
+    let script = std::fs::read_to_string(wrappers.join("fake-tool")).unwrap();
+    let script = script.replace(
+        " run tool --",
+        &format!(
+            " run --capd {} --trust --no-caps --os-mcp {OS_MCP} tool --",
+            s.broker.socket.display()
+        ),
+    );
+    std::fs::write(wrappers.join("fake-tool"), script).unwrap();
+    let out = Command::new("/bin/sh")
+        .args(["-c", "cd \"$1\" && fake-tool hello", "sh"])
+        .arg(&s.project)
+        .env_clear()
+        .env("HOME", &s.home)
+        .env(
+            "PATH",
+            format!("{}:{}:/usr/bin:/bin", wrappers.display(), real.display()),
+        )
+        .output()
+        .unwrap();
+    let said = text(&out);
+    assert!(said.contains("agent=tool args=hello"), "{said}");
 }

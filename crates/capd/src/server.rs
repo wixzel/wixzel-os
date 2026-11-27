@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::audit::{self, Audit};
 use crate::identity::{self, Subject};
 use crate::manifest::{Registry, ResourceKind, class_name};
+use crate::net::{self, Net, Verdict};
 use crate::policy::{Decision, Policy};
 use crate::rpc;
 use crate::sandbox::{self, Failure};
@@ -51,6 +52,7 @@ pub struct Broker {
     own_uid: u32,
     tasks_dir: PathBuf,
     tasks: Mutex<BTreeMap<String, Task>>,
+    net: Net,
 }
 
 /// A running agent task.
@@ -89,6 +91,7 @@ impl Server {
         let policy = Policy::load(&config.policy)?;
         let registry = Registry::load(&config.manifests, &config.state.join("providers"))?;
         let audit = Audit::open(&config.state.join("audit"))?;
+        let net = Net::open(config.state.join("net.json"))?;
 
         if let Some(dir) = config.socket.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -116,6 +119,7 @@ impl Server {
             own_uid: rustix::process::getuid().as_raw(),
             tasks_dir: config.tasks.clone(),
             tasks: Mutex::new(BTreeMap::new()),
+            net,
         };
         Ok(Server {
             listener,
@@ -249,6 +253,10 @@ impl Broker {
                 started.push(task);
                 value
             }),
+            "net.decide" => self.net_decide(who, &request.params),
+            "net.requests" => self.may_read_audit(who).map(|()| self.net.requests()),
+            "net.allow" => self.net_answer(who, &request.params, true),
+            "net.deny" => self.net_answer(who, &request.params, false),
             other => Err(rpc::Error::new(
                 rpc::METHOD_NOT_FOUND,
                 format!("no method {other}"),
@@ -320,6 +328,83 @@ impl Broker {
         self.log(Record::new(who, "agent.start", &input).finish("ok", None));
         let value = json!({ "task": task, "socket": socket.display().to_string() });
         Ok((task, value))
+    }
+
+    /// `net.decide`: asked by the launcher's egress filter, outside the
+    /// sandbox, for a host the task wants to reach. Only the user who started
+    /// the task may ask; agents can't decide for themselves.
+    fn net_decide(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        if who.is_agent() {
+            return Err(not_permitted("net.decide"));
+        }
+        let task = params.get("task").and_then(Value::as_str).unwrap_or("");
+        let host = params
+            .get("host")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !net::valid_host(&host) {
+            return Err(rpc::Error::new(rpc::INVALID_PARAMS, "not a host name"));
+        }
+        let agent = {
+            let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+            match tasks.get(task) {
+                Some(t) if t.uid == who.uid => t.agent.clone(),
+                _ => return Err(not_permitted("net.decide")),
+            }
+        };
+        let wait = params
+            .get("wait_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(10_000);
+        let verdict = self
+            .net
+            .decide(&agent, task, &host, now(), Duration::from_millis(wait));
+        Ok(match verdict {
+            Verdict::Allow => json!({ "decision": "allow" }),
+            Verdict::Deny => json!({ "decision": "deny" }),
+            Verdict::Pending(id) => json!({ "decision": "pending", "id": id }),
+        })
+    }
+
+    /// `net.allow` / `net.deny`: the owner answers a request.
+    fn net_answer(
+        &self,
+        who: &Subject,
+        params: &Value,
+        allowed: bool,
+    ) -> Result<Value, rpc::Error> {
+        let method = if allowed { "net.allow" } else { "net.deny" };
+        self.may_read_audit(who).map_err(|_| {
+            rpc::Error::new(
+                rpc::NOT_PERMITTED,
+                format!("only the owner can use {method}"),
+            )
+        })?;
+        let id = params.get("id").and_then(Value::as_u64);
+        let agent = params.get("agent").and_then(Value::as_str);
+        let host = params
+            .get("host")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase);
+        let target = match (agent, &host) {
+            (Some(a), Some(h)) if identity::valid_agent_name(a) && net::valid_host(h) => {
+                Some((a, h.as_str()))
+            }
+            (None, None) => None,
+            _ => return Err(rpc::Error::new(rpc::INVALID_PARAMS, "bad agent or host")),
+        };
+        let remember = params
+            .get("remember")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let (agent, host) = self
+            .net
+            .answer(id, target, allowed, remember)
+            .map_err(|e| rpc::Error::new(rpc::INVALID_PARAMS, e))?;
+        let input = json!({ "agent": agent, "host": host, "remember": remember });
+        self.log(Record::new(who, method, &input).finish("ok", None));
+        Ok(json!({ "agent": agent, "host": host }))
     }
 
     /// The user who started `task`, if it's still running.

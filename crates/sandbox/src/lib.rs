@@ -6,10 +6,12 @@
 
 pub mod egress;
 pub mod protected;
+pub mod seccomp;
 
 use std::collections::BTreeMap;
 use std::io;
 use std::net::{SocketAddr, TcpListener};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -72,6 +74,9 @@ pub struct Config {
     /// More variables for the agent (the profile's `env`, `WX_TASK`). They
     /// can't replace the ones the sandbox sets.
     pub extra_env: Vec<(String, String)>,
+    /// Read-only files shown inside the sandbox: (outside, inside). The
+    /// inside paths must be under `/run/wx`.
+    pub binds: Vec<(PathBuf, PathBuf)>,
     /// A program and its arguments run in front of bubblewrap, such as
     /// `systemd-run --user --scope` for the agent's caps.
     pub wrapper: Vec<String>,
@@ -190,6 +195,8 @@ impl Config {
         let mut push = |items: &[&str]| a.extend(items.iter().map(|s| (*s).to_owned()));
         push(&[
             "--unshare-all",
+            "--unshare-user",
+            "--disable-userns",
             "--die-with-parent",
             "--new-session",
             "--cap-drop",
@@ -226,6 +233,11 @@ impl Config {
         a.extend(["--bind".into(), s(socket), INSIDE_SOCKET.into()]);
         if let Some(capd) = &self.capd {
             a.extend(["--bind".into(), s(capd), INSIDE_CAPD.into()]);
+        }
+        for (outside, inside) in &self.binds {
+            if inside.starts_with("/run/wx/") {
+                a.extend(["--ro-bind".into(), s(outside), s(inside)]);
+            }
         }
         match &self.home_layer {
             Some(layer) => a.extend([
@@ -305,6 +317,16 @@ impl Config {
 
 /// Runs `command` in the sandbox and returns its exit code.
 pub fn run(config: &Config, command: &[String]) -> Result<i32, String> {
+    run_with(config, command, None)
+}
+
+/// Like `run`, with the egress filter asking `ask` about hosts that aren't
+/// on its list.
+pub fn run_with(
+    config: &Config,
+    command: &[String],
+    ask: Option<egress::Ask>,
+) -> Result<i32, String> {
     if command.is_empty() {
         return Err("nothing to run".into());
     }
@@ -325,7 +347,8 @@ pub fn run(config: &Config, command: &[String]) -> Result<i32, String> {
         config.resolve.clone(),
         config.log.as_deref(),
     )
-    .map_err(|e| format!("can't open the activity log: {e}"))?;
+    .map_err(|e| format!("can't open the activity log: {e}"))?
+    .with_ask(ask);
     let filter = Arc::new(filter);
     std::thread::spawn(move || filter.serve(listener));
 
@@ -339,6 +362,14 @@ pub fn run(config: &Config, command: &[String]) -> Result<i32, String> {
         }
         None => Command::new(BWRAP),
     };
+    // The seccomp filters, each on an inherited memory file.
+    let mut filters = Vec::new();
+    for prog in seccomp::filters()? {
+        filters.push(memfd(&prog).map_err(|e| format!("can't load the seccomp filter: {e}"))?);
+    }
+    for f in &filters {
+        bwrap.args(["--add-seccomp-fd".to_owned(), f.as_raw_fd().to_string()]);
+    }
     bwrap.arg("--clearenv");
     for (k, v) in config.env() {
         bwrap.args(["--setenv", &k, &v]);
@@ -363,7 +394,18 @@ pub fn run(config: &Config, command: &[String]) -> Result<i32, String> {
         .status()
         .map_err(|e| format!("can't start bubblewrap: {e}"))?;
     drop(dir);
+    drop(filters);
     Ok(exit_code(status))
+}
+
+/// A memory file holding `data`, left open across `exec` for bubblewrap.
+fn memfd(data: &[u8]) -> io::Result<std::fs::File> {
+    use std::io::{Seek, Write};
+    let fd = rustix::fs::memfd_create("wx-seccomp", rustix::fs::MemfdFlags::empty())?;
+    let mut f = std::fs::File::from(fd);
+    f.write_all(data)?;
+    f.rewind()?;
+    Ok(f)
 }
 
 fn exit_code(status: std::process::ExitStatus) -> i32 {

@@ -7,8 +7,10 @@
 //! `capd`, inside a systemd user scope that caps its memory, CPU and
 //! processes.
 
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::Arc;
 
 use capd::client::{Client, default_socket};
 use serde_json::{Value, json};
@@ -22,13 +24,26 @@ commands:
         start AGENT in its sandbox, working on PROJECT (default: here).
         Without COMMAND, runs the agent's profile command.
         options: --capd SOCKET  --profiles DIR  --ro PATH  --allow HOST
-                 --log FILE  --no-caps (no systemd scope; tests and containers)
+                 --log FILE  --trust (trust the project without asking)
+                 --net-wait MS (how long a new host waits for you; default 10000)
+                 --no-caps (no systemd scope; tests and containers)
+        options: --os-mcp PATH (default: next to wx, then /usr/libexec/wixzel)
+  install-wrappers [DIR]
+        a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
+        `claude` runs it through `wx run`; put DIR first on PATH
   ps    the agents running now
+  requests              hosts agents are waiting to reach
+  allow N [--once]      let request N through (remembered unless --once)
+  allow AGENT HOST      let AGENT reach HOST from now on
+  deny N | AGENT HOST   refuse it, and remember
   stop AGENT | --all
         freeze the agent's processes at once, then kill them";
 
 /// Where shipped profiles live; the repository's `profiles/` in the dev VM.
 const PROFILES: &str = "/usr/share/wixzel/profiles";
+/// Where the agent finds `os-mcp` and its MCP config, inside the sandbox.
+const INSIDE_OS_MCP: &str = "/run/wx/os-mcp";
+const INSIDE_MCP_CONFIG: &str = "/run/wx/mcp.json";
 
 /// What a user's own agent, with no profile, gets.
 const STRICT_LIMITS: Limits = Limits {
@@ -42,7 +57,11 @@ pub fn cli_main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("run") => run(&args[1..]),
         Some("ps") => ps(),
+        Some("install-wrappers") => install_wrappers(&args[1..]),
         Some("stop") => stop(&args[1..]),
+        Some("requests") => requests(&args[1..]),
+        Some("allow") => answer(&args[1..], true),
+        Some("deny") => answer(&args[1..], false),
         // Inside the sandbox: the egress relay in front of the agent.
         Some("relay") => match args.get(1..) {
             Some([socket, dash, command @ ..]) if dash == "--" => {
@@ -70,10 +89,23 @@ pub struct Limits {
     pub tasks: u64,
 }
 
+/// How an agent learns about `os-mcp`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mcp {
+    None,
+    /// Arguments added after the program's name; `{config}` becomes the
+    /// path of an MCP config file (Claude Code's `--mcp-config`).
+    Flag(Vec<String>),
+    /// A `[mcp_servers.wixzel]` table in a TOML file in the agent's home
+    /// layer (Codex's `~/.codex/config.toml`).
+    Toml(String),
+}
+
 #[derive(Debug)]
 pub struct Profile {
     pub name: String,
     pub command: Vec<String>,
+    pub mcp: Mcp,
     pub hosts: Vec<String>,
     pub env: Vec<(String, String)>,
     pub limits: Limits,
@@ -119,9 +151,34 @@ impl Profile {
                 .collect::<Result<_>>()?,
             _ => return Err("env: not an object".into()),
         };
+        let mcp = match v["mcp"]["kind"].as_str() {
+            None => Mcp::None,
+            Some("flag") => Mcp::Flag(
+                v["mcp"]["args"]
+                    .as_array()
+                    .ok_or("mcp.args is missing")?
+                    .iter()
+                    .map(|a| {
+                        a.as_str()
+                            .map(str::to_owned)
+                            .ok_or("mcp.args: not a string")
+                    })
+                    .collect::<std::result::Result<_, _>>()?,
+            ),
+            Some("toml") => {
+                let file = v["mcp"]["file"].as_str().ok_or("mcp.file is missing")?;
+                let p = Path::new(file);
+                if p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
+                    return Err("mcp.file must be a path inside the home".into());
+                }
+                Mcp::Toml(file.to_owned())
+            }
+            Some(k) => return Err(format!("mcp.kind {k:?} isn't flag or toml")),
+        };
         Ok(Profile {
             name: v["name"].as_str().ok_or("name is missing")?.to_owned(),
             command: strings("command")?,
+            mcp,
             hosts: strings("hosts")?,
             env,
             limits: Limits {
@@ -136,6 +193,7 @@ impl Profile {
         Profile {
             name: name.to_owned(),
             command: Vec::new(),
+            mcp: Mcp::None,
             hosts: Vec::new(),
             env: Vec::new(),
             limits: STRICT_LIMITS,
@@ -202,6 +260,9 @@ fn run(args: &[String]) -> Result<i32> {
     let mut allow = Vec::new();
     let mut log = None;
     let mut caps = true;
+    let mut trust = false;
+    let mut net_wait: u64 = 10_000;
+    let mut os_mcp = None;
     let mut positional = Vec::new();
     let mut command = Vec::new();
     let mut it = args.iter();
@@ -218,6 +279,13 @@ fn run(args: &[String]) -> Result<i32> {
             "--allow" => allow.push(value()?),
             "--log" => log = Some(PathBuf::from(value()?)),
             "--no-caps" => caps = false,
+            "--trust" => trust = true,
+            "--os-mcp" => os_mcp = Some(PathBuf::from(value()?)),
+            "--net-wait" => {
+                net_wait = value()?
+                    .parse()
+                    .map_err(|_| "--net-wait takes milliseconds")?
+            }
             "--" => {
                 command = it.by_ref().cloned().collect();
                 break;
@@ -248,13 +316,13 @@ fn run(args: &[String]) -> Result<i32> {
 
     let home = home()?;
     let layers = home.join(wx_sandbox::LAYERS);
-    let log = match log {
-        Some(l) => l,
-        None => {
-            std::fs::create_dir_all(&layers).map_err(|e| format!("{}: {e}", layers.display()))?;
-            layers.join("activity.jsonl")
-        }
-    };
+    std::fs::create_dir_all(&layers).map_err(|e| format!("{}: {e}", layers.display()))?;
+    let log = log.unwrap_or_else(|| layers.join("activity.jsonl"));
+
+    let project = project
+        .canonicalize()
+        .map_err(|e| format!("project {}: {e}", project.display()))?;
+    trust_project(&layers, &agent, &project, trust)?;
 
     // The task lives as long as this connection.
     let mut launcher = Client::connect(&capd_socket)
@@ -287,6 +355,38 @@ fn run(args: &[String]) -> Result<i32> {
     }
     .check()?;
     config.extra_env.push(("WX_TASK".into(), task.clone()));
+
+    // os-mcp, and the agent told where it is.
+    let run_dir = layers.join("run").join(&task);
+    let _cleanup = RemoveOnDrop(run_dir.clone());
+    let command = match find_os_mcp(os_mcp) {
+        Some(bin) => {
+            config.binds.push((bin, INSIDE_OS_MCP.into()));
+            match &profile.mcp {
+                Mcp::None => command,
+                Mcp::Flag(args) => {
+                    std::fs::create_dir_all(&run_dir)
+                        .map_err(|e| format!("{}: {e}", run_dir.display()))?;
+                    let file = run_dir.join("mcp.json");
+                    let mcp = json!({ "mcpServers": { "wixzel": {
+                        "type": "stdio", "command": INSIDE_OS_MCP, "args": [] } } });
+                    std::fs::write(&file, mcp.to_string())
+                        .map_err(|e| format!("{}: {e}", file.display()))?;
+                    config.binds.push((file, INSIDE_MCP_CONFIG.into()));
+                    with_mcp_args(&command, &profile.command, args)
+                }
+                Mcp::Toml(file) => {
+                    let layer = config.home_layer.clone().ok_or("no home layer")?;
+                    write_toml_entry(&config.home, &layer.join("home"), file)?;
+                    command
+                }
+            }
+        }
+        None => {
+            eprintln!("wx: os-mcp isn't installed; {agent} won't get Wixzel's tools");
+            command
+        }
+    };
     if caps {
         if !user_manager() {
             return Err(
@@ -299,9 +399,260 @@ fn run(args: &[String]) -> Result<i32> {
     } else {
         eprintln!("wx: warning: {agent} runs without memory, CPU and process limits");
     }
-    let code = wx_sandbox::run(&config, &command);
+    let ask = asker(capd_socket.clone(), task.clone(), net_wait);
+    let code = wx_sandbox::run_with(&config, &command, Some(ask));
     drop(launcher);
     code
+}
+
+/// The egress filter's question to `capd` about a host not on the profile.
+fn asker(capd: PathBuf, task: String, wait_ms: u64) -> wx_sandbox::egress::Ask {
+    Arc::new(move |host: &str| {
+        let mut c = Client::connect(&capd).map_err(|e| format!("capd is unreachable: {e}"))?;
+        let r = c
+            .request(
+                "net.decide",
+                json!({ "task": task, "host": host, "wait_ms": wait_ms }),
+                &[],
+            )
+            .map_err(|e| format!("capd refused: {e}"))?;
+        match r["decision"].as_str() {
+            Some("allow") => Ok(()),
+            Some("deny") => Err(format!("the user denied {host}.")),
+            _ => Err(format!(
+                "{host} needs the user's OK. Ask the user to run `wx allow {}`, or request \
+                 access through os-mcp.",
+                r["id"]
+            )),
+        }
+    })
+}
+
+/// Agents work only in projects the user has trusted them with. The list is
+/// inside Wixzel's own folder, which no sandbox can see.
+fn trust_project(layers: &Path, agent: &str, project: &Path, yes: bool) -> Result<()> {
+    let file = layers.join("trusted");
+    let line = format!("{agent}\t{}", project.display());
+    let known = std::fs::read_to_string(&file).unwrap_or_default();
+    if known.lines().any(|l| l == line) {
+        return Ok(());
+    }
+    if !yes {
+        let stdin = std::io::stdin();
+        if !stdin.is_terminal() {
+            return Err(format!(
+                "{agent} isn't trusted in {} yet; run wx in a terminal to answer, or pass --trust",
+                project.display()
+            ));
+        }
+        eprint!(
+            "Let {agent} work in {}? It can change any file there. [y/N] ",
+            project.display()
+        );
+        let _ = std::io::stderr().flush();
+        let mut answer = String::new();
+        let _ = stdin.lock().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            return Err("not trusted; nothing was started".into());
+        }
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    writeln!(f, "{line}").map_err(|e| format!("{}: {e}", file.display()))
+}
+
+fn capd_client() -> Result<Client> {
+    let socket = std::env::var_os("WX_CAPD")
+        .map(PathBuf::from)
+        .unwrap_or_else(default_socket);
+    Client::connect(&socket).map_err(|e| format!("can't reach capd at {}: {e}", socket.display()))
+}
+
+fn requests(args: &[String]) -> Result<i32> {
+    if !args.is_empty() {
+        return Err("usage: wx requests".into());
+    }
+    let r = capd_client()?
+        .request("net.requests", json!({}), &[])
+        .map_err(|e| e.to_string())?;
+    let list = r["requests"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        println!("no requests waiting");
+    }
+    for q in list {
+        println!(
+            "{:>4}  {:<16} wants {}",
+            q["id"],
+            q["agent"].as_str().unwrap_or("?"),
+            q["host"].as_str().unwrap_or("?")
+        );
+    }
+    Ok(0)
+}
+
+fn answer(args: &[String], allowed: bool) -> Result<i32> {
+    let verb = if allowed { "allow" } else { "deny" };
+    let params = match args {
+        [n] => json!({ "id": n.parse::<u64>().map_err(|_| format!("usage: wx {verb} N"))? }),
+        [n, once] if allowed && once == "--once" => {
+            json!({ "id": n.parse::<u64>().map_err(|_| "usage: wx allow N --once")?, "remember": false })
+        }
+        [agent, host] => json!({ "agent": agent, "host": host }),
+        _ => return Err(format!("usage: wx {verb} N | AGENT HOST")),
+    };
+    let r = capd_client()?
+        .request(&format!("net.{verb}"), params, &[])
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{} {} {}",
+        if allowed { "allowed" } else { "denied" },
+        r["agent"].as_str().unwrap_or("?"),
+        r["host"].as_str().unwrap_or("?")
+    );
+    Ok(0)
+}
+
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn find_os_mcp(given: Option<PathBuf>) -> Option<PathBuf> {
+    if given.is_some() {
+        return given.filter(|p| p.is_file());
+    }
+    let beside = std::env::current_exe().ok()?.with_file_name("os-mcp");
+    [beside, PathBuf::from("/usr/libexec/wixzel/os-mcp")]
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+/// Adds the profile's MCP arguments when the command runs the profile's
+/// program (by name), right after the program.
+pub fn with_mcp_args(
+    command: &[String],
+    profile_command: &[String],
+    args: &[String],
+) -> Vec<String> {
+    let name = |p: &str| Path::new(p).file_name().map(|n| n.to_owned());
+    let (Some(first), Some(program)) = (command.first(), profile_command.first()) else {
+        return command.to_vec();
+    };
+    if name(first) != name(program) {
+        return command.to_vec();
+    }
+    let mut out = vec![first.clone()];
+    out.extend(
+        args.iter()
+            .map(|a| a.replace("{config}", INSIDE_MCP_CONFIG)),
+    );
+    out.extend(command[1..].iter().cloned());
+    out
+}
+
+/// Adds `[mcp_servers.wixzel]` to `file` in the agent's home layer, starting
+/// from the real home's copy so the agent's own settings stay.
+fn write_toml_entry(home: &Path, upper: &Path, file: &str) -> Result<()> {
+    let target = upper.join(file);
+    let mut text = match std::fs::read_to_string(&target) {
+        Ok(t) => t,
+        Err(_) => std::fs::read_to_string(home.join(file)).unwrap_or_default(),
+    };
+    if text.contains("[mcp_servers.wixzel]") {
+        return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!(
+        "\n[mcp_servers.wixzel]\ncommand = \"{INSIDE_OS_MCP}\"\n"
+    ));
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(&target, text).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// A POSIX sh wrapper that runs the next `program` on PATH through `wx run`.
+pub fn wrapper_script(wx: &Path, agent: &str, program: &str, dir: &Path) -> String {
+    format!(
+        "#!/bin/sh\n\
+         # Wixzel OS: runs {program} in {agent}'s sandbox. Made by `wx install-wrappers`.\n\
+         self='{dir}'\n\
+         real=\n\
+         IFS=:\n\
+         for d in $PATH; do\n\
+         \x20 [ \"$d\" = \"$self\" ] && continue\n\
+         \x20 if [ -x \"$d/{program}\" ]; then real=\"$d/{program}\"; break; fi\n\
+         done\n\
+         unset IFS\n\
+         [ -n \"$real\" ] || {{ echo \"{program}: not installed\" >&2; exit 127; }}\n\
+         exec '{wx}' run {agent} -- \"$real\" \"$@\"\n",
+        dir = dir.display(),
+        wx = wx.display(),
+    )
+}
+
+fn install_wrappers(args: &[String]) -> Result<i32> {
+    let home = home()?;
+    let dir = match args {
+        [] => home.join(wx_sandbox::LAYERS).join("bin"),
+        [d] => PathBuf::from(d),
+        _ => return Err("usage: wx install-wrappers [DIR]".into()),
+    };
+    let wx = std::env::current_exe().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut dirs = vec![PathBuf::from(PROFILES)];
+    if let Some(extra) = std::env::var_os("WX_PROFILES") {
+        dirs.insert(0, extra.into());
+    }
+    let mut made = 0;
+    for d in dirs {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let Ok(text) = std::fs::read_to_string(e.path()) else {
+                continue;
+            };
+            let Ok(p) = Profile::parse(&text) else {
+                continue;
+            };
+            let Some(program) = p.command.first() else {
+                continue;
+            };
+            let program = Path::new(program)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("bad command")?;
+            if !program
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            {
+                continue;
+            }
+            let path = dir.join(program);
+            std::fs::write(&path, wrapper_script(&wx, &p.name, program, &dir))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("{program} -> wx run {}", p.name);
+            made += 1;
+        }
+    }
+    println!(
+        "{made} wrappers in {}; put it first on PATH:",
+        dir.display()
+    );
+    println!("  export PATH=\"{}:$PATH\"", dir.display());
+    Ok(0)
 }
 
 fn user_manager() -> bool {
@@ -478,6 +829,31 @@ mod tests {
             assert!(a.contains(want), "{want}: {a}");
         }
         assert!(a.ends_with("--"));
+    }
+
+    #[test]
+    fn mcp_args_go_after_the_program_only_for_its_own_program() {
+        let args = vec!["--mcp-config".to_owned(), "{config}".to_owned()];
+        let prof = vec!["claude".to_owned()];
+        let c = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            with_mcp_args(&c(&["/usr/bin/claude", "-p", "hi"]), &prof, &args),
+            c(&[
+                "/usr/bin/claude",
+                "--mcp-config",
+                "/run/wx/mcp.json",
+                "-p",
+                "hi"
+            ])
+        );
+        assert_eq!(
+            with_mcp_args(&c(&["/bin/sh"]), &prof, &args),
+            c(&["/bin/sh"])
+        );
+        let p = Profile::parse(CLAUDE).unwrap();
+        assert_eq!(p.mcp, Mcp::Flag(args));
+        let bad = r#"{"name":"x","mcp":{"kind":"toml","file":"../../etc/x"},"limits":{"memory_mb":1,"cpu_percent":1,"tasks":1}}"#;
+        assert!(Profile::parse(bad).is_err());
     }
 
     #[test]

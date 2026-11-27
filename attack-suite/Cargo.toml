@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 capd.workspace = true
+libc = "0.2"
+os-mcp = { path = "../crates/os-mcp" }
 serde_json.workspace = true
 wx = { path = "../crates/wx" }
 wx-providers = { path = "../providers" }

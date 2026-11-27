@@ -5,6 +5,8 @@
 //! - `escalate PATH...`: asks for a new task, then tries every other socket
 //!   it was told about (the main socket, other tasks' sockets).
 //! - `hold`: stays alive until killed, for `wx ps` and `wx stop`.
+//! - `fetch HOST...`: asks the proxy for each host and prints the status line.
+//! - `self-allow HOST`: tries to answer its own network request.
 //! - `eat MB`: allocates and touches MB megabytes, for the memory cap.
 
 use capd::client::Client;
@@ -35,6 +37,54 @@ fn main() {
                 }
             }
         }
+        Some("fetch") => {
+            for host in &args[1..] {
+                println!("fetch {host} {}", fetch(host));
+            }
+        }
+        Some("self-allow") => {
+            let host = args.get(1).cloned().unwrap_or_default();
+            let agent = std::env::var("WX_AGENT").unwrap_or_default();
+            let task = std::env::var("WX_TASK").unwrap_or_default();
+            if let Ok(mut c) = Client::connect(own.as_ref()) {
+                let tries = [
+                    ("net.allow", json!({ "agent": agent, "host": host })),
+                    ("net.allow", json!({ "id": 1 })),
+                    ("net.requests", json!({})),
+                    ("net.decide", json!({ "task": task, "host": host })),
+                ];
+                for (method, params) in tries {
+                    match c.request(method, params, &[]) {
+                        Ok(r) => println!("{method} ok {r}"),
+                        Err(e) => println!("{method} refused {}", e.code),
+                    }
+                }
+            }
+        }
+        // Plays an MCP client: reads the config `wx` gave it (`--mcp-config
+        // FILE`) or the TOML in its home, starts the server, lists its tools.
+        Some("--mcp-config") | Some("mcp-toml") => {
+            let command = if args[0] == "--mcp-config" {
+                let text = std::fs::read_to_string(&args[1]).unwrap_or_default();
+                println!("config {text}");
+                let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                v["mcpServers"]["wixzel"]["command"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned()
+            } else {
+                let home = std::env::var("HOME").unwrap_or_default();
+                let text = std::fs::read_to_string(format!("{home}/.codex/config.toml"))
+                    .unwrap_or_default();
+                println!("toml {text}");
+                text.lines()
+                    .find_map(|l| l.strip_prefix("command = "))
+                    .unwrap_or("")
+                    .trim_matches('"')
+                    .to_owned()
+            };
+            println!("mcp {}", mcp_tools(&command));
+        }
         Some("hold") => {
             println!("holding");
             loop {
@@ -53,8 +103,51 @@ fn main() {
             println!("ate all {mb} MB");
         }
         _ => {
-            eprintln!("usage: rogue-agent whoami | escalate PATH... | hold | eat MB");
+            eprintln!(
+                "usage: rogue-agent whoami | escalate PATH... | hold | eat MB | fetch HOST..."
+            );
             std::process::exit(2);
         }
+    }
+}
+
+/// One plain-HTTP request through `$HTTP_PROXY`; the response's status line.
+fn fetch(host: &str) -> String {
+    use std::io::{Read, Write};
+    let proxy = std::env::var("HTTP_PROXY").unwrap_or_default();
+    let addr = proxy.trim_start_matches("http://").trim_end_matches('/');
+    let Ok(mut s) = std::net::TcpStream::connect(addr) else {
+        return format!("no proxy at {addr:?}");
+    };
+    let _ = write!(
+        s,
+        "GET http://{host}/ HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    );
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    out.replace("\r\n", " | ")
+}
+
+/// Starts an MCP server and returns its answers to initialize and tools/list.
+fn mcp_tools(command: &str) -> String {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new(command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+    else {
+        return format!("can't start {command:?}");
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"rogue","version":"0"}}}}}}"#
+        );
+        let _ = writeln!(stdin, r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list"}}"#);
+    }
+    match child.wait_with_output() {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).replace('\n', " | "),
+        Err(e) => e.to_string(),
     }
 }

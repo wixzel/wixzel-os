@@ -17,8 +17,13 @@ use serde_json::json;
 const MAX_HEAD: usize = 16 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Asks someone else (`capd`) about a host that isn't on the list: `Ok` lets
+/// it through, `Err` blocks it with that message for the agent.
+pub type Ask = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
 pub struct Filter {
     agent: String,
+    ask: Option<Ask>,
     allow: Vec<String>,
     /// Host → address overrides, standing in for DNS in tests and demos.
     resolve: BTreeMap<String, SocketAddr>,
@@ -40,10 +45,16 @@ impl Filter {
         };
         Ok(Self {
             agent: agent.to_owned(),
+            ask: None,
             allow: allow.iter().map(|h| h.to_ascii_lowercase()).collect(),
             resolve,
             log,
         })
+    }
+
+    pub fn with_ask(mut self, ask: Option<Ask>) -> Self {
+        self.ask = ask;
+        self
     }
 
     /// `example.com` allows exactly that host; `*.example.com` allows its
@@ -84,22 +95,33 @@ impl Filter {
             return;
         };
 
-        if !self.allows(&request.host) {
-            self.record(&request, "blocked", "not on the allowlist");
-            eprintln!(
-                "wx-sandbox: Blocked: {} ({} by {})",
-                request.host, request.method, self.agent
-            );
-            let _ = reply(
-                &mut client,
-                "403 Forbidden",
-                &format!(
-                    "Blocked by Wixzel OS: {} isn't on {}'s allowlist.\n",
+        let why = if self.allows(&request.host) {
+            Ok("on the allowlist")
+        } else {
+            match &self.ask {
+                Some(ask) => ask(&request.host).map(|()| "allowed by the user"),
+                None => Err(format!(
+                    "{} isn't on {}'s allowlist.",
                     request.host, self.agent
-                ),
-            );
-            return;
-        }
+                )),
+            }
+        };
+        let why = match why {
+            Ok(why) => why,
+            Err(message) => {
+                self.record(&request, "blocked", &message);
+                eprintln!(
+                    "wx-sandbox: Blocked: {} ({} by {})",
+                    request.host, request.method, self.agent
+                );
+                let _ = reply(
+                    &mut client,
+                    "403 Forbidden",
+                    &format!("Blocked by Wixzel OS: {message}\n"),
+                );
+                return;
+            }
+        };
         let mut upstream = match self.connect(&request) {
             Ok(s) => s,
             Err(e) => {
@@ -112,7 +134,7 @@ impl Filter {
                 return;
             }
         };
-        self.record(&request, "allowed", "on the allowlist");
+        self.record(&request, "allowed", why);
         let started = if request.method == "CONNECT" {
             client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
         } else {

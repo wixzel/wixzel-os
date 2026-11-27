@@ -1,8 +1,22 @@
 {
   "name": "codex",
   "title": "Codex CLI",
-  "command": ["codex"],
-  "hosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
+  "command": [
+    "codex"
+  ],
+  "hosts": [
+    "api.openai.com",
+    "chatgpt.com",
+    "auth.openai.com"
+  ],
+  "mcp": {
+    "kind": "toml",
+    "file": ".codex/config.toml"
+  },
   "env": {},
-  "limits": { "memory_mb": 4096, "cpu_percent": 200, "tasks": 512 }
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
 }

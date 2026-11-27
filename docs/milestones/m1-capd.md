@@ -39,6 +39,8 @@ All of it is Rust without `unsafe`, using `rustix` for the system calls. The onl
 | Method | Params | Result |
 |---|---|---|
 | `capd.hello` | — | broker version, caller's subject and task |
+| `net.decide` | `task`, `host`, `wait_ms`? | `allow`, `deny`, or `pending` with a request number. The launcher's egress filter asks; only the task's owner, never an agent |
+| `net.requests`, `net.allow`, `net.deny` | `id`, or `agent` and `host`; `remember`? (default true) | the user answers waiting hosts. Owner only; answers are audited |
 | `agent.start` | `agent` (1–32 of `a-z`, `0-9`, `-`, starting with a letter), `project`? | task ID and its socket path. Main socket only; agents get `NOT_PERMITTED` |
 | `capabilities.list` | — | only the capabilities the caller holds a grant for |
 | `capabilities.call` | `capability`, `input` (+ handles) | `output` and `provenance` |

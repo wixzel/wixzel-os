@@ -8,6 +8,7 @@ pub mod client;
 pub mod dev;
 pub mod identity;
 pub mod manifest;
+pub mod net;
 pub mod policy;
 pub mod rpc;
 pub mod sandbox;
