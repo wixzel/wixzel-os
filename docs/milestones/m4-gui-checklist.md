@@ -18,7 +18,7 @@ Everything else is built from these.
 | ☐ | Design tokens | One file for colour, type, radius, spacing, elevation, blur and motion. It is taken from wixzel-ui and feeds Slint and the Hyprland borders. | v0 |
 | ☐ | Light and dark themes | Both from the same tokens, switchable live. **Light is the default** (Aqeel, 2026-11-27); the boot screen stays black to match the firmware. | v0 |
 | ☐ | Typography | Wixzel font, type scale, weights and number style. | v0 |
-| ☐ | Icon set | Wixzel icons for system, status and apps, never Adwaita. | v0 (status icons), v1 (all) |
+| ☐ | Icon set | Wixzel icons for system, status and apps, never Adwaita. **Aqeel chose A, duotone on quiet tiles (2026-11-28)** over line, solid ink and soft colour: Phosphor duotone shapes in ink; apps on a muted tile (Terminal on an ink tile); files, folders and status as bare duotone shapes. Still to build: the same shapes as an installed icon theme, so apps never fall back to Adwaita. | v0 (status icons), v1 (all) |
 | ☐ | Motion | Durations, easing, and how panels open and close. | v0 |
 | ☐ | Materials | Surface, glass/blur, shadows and borders. | v0 |
 | ☐ | Cursor theme | Wixzel cursor, replacing Hyprland's default. | v1 |
