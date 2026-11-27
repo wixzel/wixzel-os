@@ -1,0 +1,8 @@
+{
+  "name": "codex",
+  "title": "Codex CLI",
+  "command": ["codex"],
+  "hosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
+  "env": {},
+  "limits": { "memory_mb": 4096, "cpu_percent": 200, "tasks": 512 }
+}

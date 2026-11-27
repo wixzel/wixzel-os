@@ -129,7 +129,7 @@ Tests that need systemd, SELinux or the user's session run in the dev VM until C
 
 1. **Done 2026-11-27:** `crates/sandbox` as a library, with the overlay home and the extra protected location; `wx-sandbox` and its tests keep passing. The home layer can't sit on an overlay filesystem (the kernel refuses it), so CI's container mounts `/tmp` as tmpfs and the sandbox says so clearly instead of failing in bubblewrap.
 2. **Done 2026-11-27:** `capd`: `agent.start` and task sockets, with their attack tests (`attack-suite/tests/tasks.rs`).
-3. `wx run`: scope, profile, egress decisions through `capd`, and `wx stop`, `wx ps`.
+3. `wx run`: scope, profile, egress decisions through `capd`, and `wx stop`, `wx ps`. **Started 2026-11-27:** `crates/wx` runs an agent with its task socket, its home layer and a capped user scope; `wx ps` and `wx stop` (freeze, then `cgroup.kill`) work; attack tests in `attack-suite/tests/launcher.rs`. Still to do: the trust prompt, levels, and egress decisions through `capd` (hosts come from the profile for now).
 4. Seccomp.
 5. Wrappers and automatic `os-mcp` config.
 6. The SELinux spike, time-boxed.

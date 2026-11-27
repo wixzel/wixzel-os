@@ -1,0 +1,8 @@
+{
+  "name": "claude",
+  "title": "Claude Code",
+  "command": ["claude"],
+  "hosts": ["api.anthropic.com", "statsig.anthropic.com", "sentry.io"],
+  "env": {},
+  "limits": { "memory_mb": 4096, "cpu_percent": 200, "tasks": 512 }
+}

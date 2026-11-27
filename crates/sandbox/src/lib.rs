@@ -24,6 +24,8 @@ pub const LAYERS: &str = ".local/share/wixzel";
 /// Where things appear inside the sandbox.
 const INSIDE_EXE: &str = "/run/wx/wx-sandbox";
 const INSIDE_SOCKET: &str = "/run/wx/egress.sock";
+/// The agent's task socket to `capd` (ADR-0011).
+pub const INSIDE_CAPD: &str = "/run/wx/capd.sock";
 /// The proxy address agents see.
 pub const PROXY: &str = "127.0.0.1:3128";
 
@@ -46,7 +48,7 @@ const KEEP_ENV: &[&str] = &[
 ];
 
 /// One agent's sandbox.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Config {
     pub agent: String,
     /// The user's home, shown read-only with protected locations hidden.
@@ -65,6 +67,14 @@ pub struct Config {
     pub resolve: BTreeMap<String, SocketAddr>,
     /// The activity log (JSON lines), outside the sandbox.
     pub log: Option<PathBuf>,
+    /// The task's socket to `capd`, shown at `/run/wx/capd.sock`.
+    pub capd: Option<PathBuf>,
+    /// More variables for the agent (the profile's `env`, `WX_TASK`). They
+    /// can't replace the ones the sandbox sets.
+    pub extra_env: Vec<(String, String)>,
+    /// A program and its arguments run in front of bubblewrap, such as
+    /// `systemd-run --user --scope` for the agent's caps.
+    pub wrapper: Vec<String>,
 }
 
 impl Config {
@@ -214,6 +224,9 @@ impl Config {
         let s = |p: &Path| p.display().to_string();
         a.extend(["--ro-bind".into(), s(exe), INSIDE_EXE.into()]);
         a.extend(["--bind".into(), s(socket), INSIDE_SOCKET.into()]);
+        if let Some(capd) = &self.capd {
+            a.extend(["--bind".into(), s(capd), INSIDE_CAPD.into()]);
+        }
         match &self.home_layer {
             Some(layer) => a.extend([
                 "--overlay-src".into(),
@@ -278,6 +291,14 @@ impl Config {
             env.push((k.into(), "localhost,127.0.0.1".into()));
         }
         env.push(("WX_AGENT".into(), self.agent.clone()));
+        if self.capd.is_some() {
+            env.push(("WX_CAPD_SOCKET".into(), INSIDE_CAPD.into()));
+        }
+        for (k, v) in &self.extra_env {
+            if !env.iter().any(|(e, _)| e == k) {
+                env.push((k.clone(), v.clone()));
+            }
+        }
         env
     }
 }
@@ -308,14 +329,36 @@ pub fn run(config: &Config, command: &[String]) -> Result<i32, String> {
     let filter = Arc::new(filter);
     std::thread::spawn(move || filter.serve(listener));
 
-    let mut bwrap = Command::new(BWRAP);
+    // bubblewrap sets the agent's environment itself, so a wrapper in front
+    // of it gets only what it needs to find the user's service manager.
+    let mut bwrap = match config.wrapper.split_first() {
+        Some((program, args)) => {
+            let mut c = Command::new(program);
+            c.args(args).arg(BWRAP);
+            c
+        }
+        None => Command::new(BWRAP),
+    };
+    bwrap.arg("--clearenv");
+    for (k, v) in config.env() {
+        bwrap.args(["--setenv", &k, &v]);
+    }
     bwrap
         .args(config.bwrap_args(&exe, &socket))
         .arg(INSIDE_EXE)
         .args(["relay", INSIDE_SOCKET, "--"])
         .args(command)
-        .env_clear()
-        .envs(config.env());
+        .env_clear();
+    for k in [
+        "PATH",
+        "HOME",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ] {
+        if let Some(v) = std::env::var_os(k) {
+            bwrap.env(k, v);
+        }
+    }
     let status = bwrap
         .status()
         .map_err(|e| format!("can't start bubblewrap: {e}"))?;
@@ -428,12 +471,7 @@ fn parse_run(args: &[String]) -> Result<(Config, Vec<String>), String> {
         home: std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or("HOME isn't set")?,
-        home_layer: None,
-        project: PathBuf::new(),
-        read_only: Vec::new(),
-        allow: Vec::new(),
-        resolve: BTreeMap::new(),
-        log: None,
+        ..Config::default()
     };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -474,12 +512,8 @@ mod tests {
         Config {
             agent: "t".into(),
             home: home.into(),
-            home_layer: None,
             project: project.into(),
-            read_only: vec![],
-            allow: vec![],
-            resolve: BTreeMap::new(),
-            log: None,
+            ..Config::default()
         }
     }
 

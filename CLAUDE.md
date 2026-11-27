@@ -36,7 +36,9 @@ crates/capd/        capability broker (and its client library)
 crates/wx-ipc/      socket transport shared by capd, clients and providers
 crates/wxctl/       command-line client for capd
 crates/os-mcp/      MCP bridge for agents (v0: stdio, tools only)
-crates/sandbox/     wx-sandbox: agent sandbox launcher and egress filter (providers use capd/src/sandbox.rs)
+crates/sandbox/     agent sandbox library and egress filter; wx-sandbox CLI (providers use capd/src/sandbox.rs)
+crates/wx/          wx: run, ps and stop agents (M2 launcher)
+profiles/           one profile per known agent
 crates/voice/       voice dictation engine and benchmark (M1 prototype)
 providers/          capability providers
 attack-suite/       adversarial tests, run in CI
