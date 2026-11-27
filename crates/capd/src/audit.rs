@@ -155,7 +155,7 @@ mod tests {
             .clone()
     }
 
-    fn log_with(n: u64) -> PathBuf {
+    fn log_with(n: u64) -> crate::dev::TempDir {
         let dir = crate::dev::temp_dir("audit");
         let mut audit = Audit::open(&dir).unwrap();
         for i in 0..n {

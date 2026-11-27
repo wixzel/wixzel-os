@@ -8,14 +8,36 @@ use serde_json::Value;
 use crate::client::Client;
 use crate::server::{Config, Homes, Server};
 
-/// A new, empty folder under the system temp folder.
-pub fn temp_dir(label: &str) -> PathBuf {
+/// A new, empty folder under the system temp folder, deleted when dropped.
+pub struct TempDir(PathBuf);
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn temp_dir(label: &str) -> TempDir {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("wx-{label}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
-    dir
+    TempDir(dir)
 }
 
 /// Fills in a manifest template: points `provider.exec` at `exec` and pins its hash.
@@ -28,8 +50,9 @@ pub fn pin(template: &Value, exec: &Path) -> Value {
 }
 
 /// A broker running in this process, on its own socket and state folder.
+/// The folder is deleted when the `TestBroker` is dropped.
 pub struct TestBroker {
-    pub dir: PathBuf,
+    pub dir: TempDir,
     pub socket: PathBuf,
     pub home: PathBuf,
     pub refused: Vec<String>,

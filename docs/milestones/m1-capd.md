@@ -10,7 +10,7 @@
 | Refused call: validated, decided and audited | 201 µs | 734 µs | ≤ 1 ms broker overhead |
 | Full call, including a fresh sandboxed provider | ~5 ms average | | not budgeted yet |
 
-Binaries: `capd` 727 KB, `wxctl` 465 KB. Tests: 56, including 18 attacks, all passing. Not yet measured on the Pi 5.
+Binaries: `capd` 727 KB, `wxctl` 465 KB. Tests: 67, including 18 attacks and 6 MCP sessions, all passing. Not yet measured on the Pi 5.
 
 ## Pieces
 
@@ -19,6 +19,7 @@ Binaries: `capd` 727 KB, `wxctl` 465 KB. Tests: 56, including 18 attacks, all pa
 | `crates/wx-ipc` | Message transport shared by everything: one JSON message per `SOCK_SEQPACKET` packet, handles passed alongside with `SCM_RIGHTS` |
 | `crates/capd` | The broker: registry, schema validation, policy, sandboxed execution, audit log. Also the client library |
 | `crates/wxctl` | Command-line client: list, call, audit, verify, bench |
+| `crates/os-mcp` | The MCP bridge: MCP over stdio for agents, `capd` calls behind it |
 | `providers/` | Providers for the first two capabilities, their manifest templates, and the provider helper library |
 | `attack-suite/` | Tests that try to break the broker's guardrails, and the `probe` provider they use |
 
@@ -109,6 +110,18 @@ Default deny. A call is allowed when some grant matches the subject, the capabil
 - `capd` refuses to start on a log that fails verification.
 - This is **tamper-evident against agents**, who can't write the file at all. Anyone with `capd`'s own rights could rewrite both files. Anchoring the head outside the machine is later work.
 - Written without `fsync` per entry, to spare SD cards (§4.14).
+
+## `os-mcp` bridge (v0)
+
+The minimal bridge from architecture §4.3: a command an MCP client starts over standard MCP stdio, which turns MCP into `capd` calls and enforces nothing itself.
+
+- **Runs as the agent.** The client starts it, so it inherits the agent's rights, sandbox and cgroup. `capd` identifies the bridge's connection as the agent, from kernel facts.
+- **Methods:** `initialize`, `ping`, `tools/list`, `tools/call`. Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`, answering with the client's version when it's one of these.
+- **Tools are capabilities**, filtered by `capd` (only granted ones are listed). Tool names replace `.` with `_` (`fs.create_directory` → `fs_create_directory`), because some clients only accept `[A-Za-z0-9_-]`.
+- **Handles become paths for the model.** A `file:read` handle appears as a string path in the tool's schema. The bridge opens the path with the agent's own rights and passes the descriptor, so an agent can never use `capd` to read a file it couldn't open itself.
+- **Schemas:** `x-filename` becomes `pattern: "^[^/]+$"`, other `x-` keywords are removed, and objects are marked `additionalProperties: false`. `capd` still validates the original schema.
+- **Refusals are tool results** (`isError: true`) in plain words, such as "Not permitted: /location must be one of: desktop", so the agent can explain or ask instead of retrying. Only malformed MCP requests get JSON-RPC errors.
+- **Not in v0:** MCP resources (context arrives in M3), the third-party MCP gateway (M2), and change notifications for the tool list.
 
 ## What v0 leaves out, honestly
 

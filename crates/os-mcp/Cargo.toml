@@ -1,0 +1,17 @@
+[package]
+name = "os-mcp"
+description = "Wixzel OS system MCP server: MCP over stdio for agents, capd behind it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "os_mcp"
+
+[dependencies]
+capd.workspace = true
+serde_json.workspace = true

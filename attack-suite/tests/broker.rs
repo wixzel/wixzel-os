@@ -3,7 +3,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use capd::dev::{TestBroker, my_subject, pin, temp_dir};
@@ -359,7 +359,7 @@ fn processes_cant_claim_to_be_agents() {
 // --- The audit log -----------------------------------------------------------
 
 /// A broker whose audit log has three entries, and a copy of that log.
-fn audited() -> PathBuf {
+fn audited() -> capd::dev::TempDir {
     let b = probe_broker();
     let mut c = b.client();
     for mode in ["handles", "bad_output", "nope"] {

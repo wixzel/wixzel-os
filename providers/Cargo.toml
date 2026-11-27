@@ -19,3 +19,4 @@ wx-ipc.workspace = true
 
 [dev-dependencies]
 capd.workspace = true
+os-mcp = { path = "../crates/os-mcp" }

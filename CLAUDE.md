@@ -35,7 +35,7 @@ A Linux-based OS with its own Wixzel-designed interface. You speak or type what 
 crates/capd/        capability broker (and its client library)
 crates/wx-ipc/      socket transport shared by capd, clients and providers
 crates/wxctl/       command-line client for capd
-crates/os-mcp/      system MCP server and bridge (planned)
+crates/os-mcp/      MCP bridge for agents (v0: stdio, tools only)
 crates/sandbox/     agent sandbox launcher (planned; providers use capd/src/sandbox.rs)
 crates/voice/       voice service (planned)
 providers/          capability providers
