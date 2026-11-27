@@ -1,0 +1,161 @@
+// Live preview of Wixzel Home on the desktop, with fake data.
+//   slint-viewer --auto-reload ui/home/home-preview.slint
+// Properties to try (in the viewer, or with --load-data):
+//   dark   light or dark
+//   dir    0 A launcher · 1 B ask bar · 2 C Wixzel Home · 3 D overview
+//   state  for C: 0 agents at work · 1 empty · 2 typing · 3 voice · 4 quick menu · 5 closed · 6 all apps
+//   demo   true: C opens and closes on a loop, to judge the motion
+// The four directions side by side:
+//   slint-viewer --component HomeDirections ui/home/home-preview.slint
+import { Theme, Type, Radius, Icons, Label, Icon } from "../components/wx.slint";
+import { Taskbar } from "../shell/taskbar.slint";
+import { AskBar } from "../shell/ask-bar.slint";
+import { Wallpaper } from "../shell/wallpaper.slint";
+import { WixzelHome, HomeMode, QuickMenu } from "home.slint";
+import { LauncherPanel, OverviewScreen } from "directions.slint";
+import { FakeHome } from "fake-data.slint";
+
+component Scene inherits Rectangle {
+    in property <int> dir: 2;
+    in property <int> state: 0;
+    in property <bool> demo;
+    property <bool> demo-open: true;
+    width: 1440px;
+    height: 900px;
+    clip: true;
+
+    // The dock (style 2) is centred; the mark is its first item. Measured
+    // from the shared Taskbar at 4 apps, one agent and no battery.
+    property <length> dock-w: 580px - (root.dir == 2 && root.state == 1 ? 84px : 0px) + (root.dir == 2 && root.state == 3 ? 36px : 0px);
+    property <length> mark-x: (root.width - dock-w) / 2 + 24px;
+    property <length> dock-top: root.height - 72px;
+
+    Wallpaper { }
+    tb := Taskbar {
+        x: 0;
+        y: root.height - self.height;
+        width: root.width;
+        style: 2;
+        state: {
+            clock: "11:42", date: "Sat 28 Nov", workspaces: [1, 2, 3], active: 1,
+            wifi: 3, wifi-name: "Home-5G", volume: 0.6, muted: false,
+            battery: -1, charging: false, mic-live: root.dir == 2 && root.state == 3, agents-busy: root.dir == 2 && root.state == 1 ? 0 : 2,
+        };
+        apps: [
+            { icon: Icons.terminal-window, name: "Terminal", running: true, focused: false, ink: true },
+            { icon: Icons.folder, name: "Files", running: false, focused: false, ink: false },
+            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+        ];
+    }
+    // The Wixzel button, pressed: a ring around the mark while Home is open.
+    property <bool> c-open: root.dir == 2 && root.state != 5 && root.demo-open;
+    if root.dir != 3: Rectangle {
+        x: root.mark-x - 17px;
+        y: root.dock-top + 28px - 17px;
+        width: 34px;
+        height: 34px;
+        border-radius: Radius.md;
+        border-width: 2px;
+        border-color: Theme.fg;
+        opacity: root.dir == 2 ? (root.c-open ? 1 : 0) : 1;
+        animate opacity { duration: 150ms; }
+    }
+
+    // A click outside closes it: the dim catches it.
+    if root.dir != 3 && (root.dir != 2 || root.c-open): Rectangle {
+        background: Theme.dark ? #00000040 : #12120F12;
+    }
+
+    if root.dir == 0: LauncherPanel {
+        x: root.mark-x - 40px;
+        y: root.dock-top - self.height - 12px;
+    }
+    if root.dir == 1: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "";
+        suggestions: [
+            { icon: Icons.terminal-window, title: "Continue in Claude Code", subtitle: "ai-native-os · 12 min ago", kind: "app" },
+            { icon: Icons.file-pdf, title: "invoice-nov.pdf", subtitle: "Downloads", kind: "file" },
+            { icon: Icons.chat-circle, title: "Ask Wixzel", subtitle: "Answer or do it with AI", kind: "ask" },
+        ];
+    }
+    if root.dir == 2 && root.state == 4: QuickMenu {
+        x: root.mark-x - 24px;
+        y: root.dock-top - self.height - 10px;
+    }
+    if root.dir == 2 && root.state != 4: home := WixzelHome {
+        // Left edge a little left of the mark, so it reads as coming from it.
+        x: max(16px, root.mark-x - 44px);
+        y: root.dock-top - self.height - 12px;
+        origin-x: root.mark-x - self.x;
+        open: root.state != 5 && root.demo-open;
+        mode: root.state == 2 ? HomeMode.typing : root.state == 3 ? HomeMode.listening : root.state == 6 ? HomeMode.apps : HomeMode.home;
+        query: root.state == 2 ? "pomodoro" : "";
+        transcript: root.state == 3 ? "make me a widget that shows today's calendar" : "";
+        pinned: FakeHome.pinned;
+        apps: FakeHome.all-apps;
+        suggestions: root.state == 1 ? [] : FakeHome.suggestions;
+        agents: root.state == 1 ? [] : FakeHome.agents;
+        results: FakeHome.results;
+        user-name: "Aqeel";
+        user-initial: "A";
+    }
+    if root.dir == 3: OverviewScreen { }
+
+    Timer {
+        interval: 1200ms;
+        running: root.demo;
+        triggered => { root.demo-open = !root.demo-open; }
+    }
+}
+
+// The four directions on one board, half size. It shows the PNGs that
+// dev/render-home-previews.sh renders from HomePreview (Slint can't scale a
+// live scene), so render first.
+export component HomeDirections inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    property <[image]> light-shots: [
+        @image-url("previews/dir-0-light.png"), @image-url("previews/dir-1-light.png"),
+        @image-url("previews/dir-2-light.png"), @image-url("previews/dir-3-light.png"),
+    ];
+    property <[image]> dark-shots: [
+        @image-url("previews/dir-0-dark.png"), @image-url("previews/dir-1-dark.png"),
+        @image-url("previews/dir-2-dark.png"), @image-url("previews/dir-3-dark.png"),
+    ];
+    preferred-width: 1520px;
+    preferred-height: 1060px;
+    background: Theme.bg-subtle;
+    for d in 4: Rectangle {
+        x: 24px + mod(d, 2) * 744px;
+        y: 24px + floor(d / 2) * 512px;
+        width: 720px;
+        height: 488px;
+        Label {
+            x: 0; y: 0; height: 26px;
+            text: ["A · App launcher", "B · Ask bar only (Super+Space)", "C · Wixzel Home (recommended)", "D · Full-screen overview"][d];
+            spec: Type.heading-sm;
+        }
+        Rectangle {
+            y: 34px;
+            width: 720px;
+            height: 450px;
+            border-radius: Radius.lg;
+            border-width: d == 2 ? 3px : 1px;
+            border-color: d == 2 ? Theme.accent-edge : Theme.border;
+            clip: true;
+            Image { width: 100%; height: 100%; source: Theme.dark ? root.dark-shots[d] : root.light-shots[d]; image-fit: cover; }
+        }
+    }
+}
+
+export component HomePreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> dir: 2;
+    in property <int> state: 0;
+    in property <bool> demo;
+    preferred-width: 1440px;
+    preferred-height: 900px;
+    Scene { dir: root.dir; state: root.state; demo: root.demo; }
+}

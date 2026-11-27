@@ -1,0 +1,144 @@
+// The four directions for what the Wixzel button opens, for review.
+//   A  App launcher        a grid of apps with search
+//   B  Ask bar only        the same as Super+Space
+//   C  Wixzel Home         the AI-first panel (home.slint), recommended
+//   D  Full-screen overview windows, workspaces and apps at once
+import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon, SearchField, WixzelMark, Divider, Badge, Tone, StatusDot } from "../components/wx.slint";
+import { AppTileLabeled, KeyCap, Avatar } from "parts.slint";
+import { FakeHome } from "fake-data.slint";
+
+// A · App launcher: search on top, every app in a grid, power at the bottom.
+export component LauncherPanel inherits Rectangle {
+    width: 640px;
+    height: col.preferred-height;
+    border-radius: Radius.xl;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.xl-blur;
+    drop-shadow-offset-y: Elevation.xl-y;
+    drop-shadow-color: Theme.shadow;
+    col := VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+        SearchField { placeholder: "Search apps"; size: 44px; }
+        HorizontalLayout {
+            padding-left: 4px;
+            Label { text: "ALL APPS"; spec: Type.overline; color: Theme.fg-subtle; }
+        }
+        for row in 4: HorizontalLayout {
+            alignment: space-between;
+            for c in 4: AppTileLabeled { app: FakeHome.all-apps[row * 4 + c]; size: 52px; width: 130px; }
+        }
+        Divider { }
+        HorizontalLayout {
+            spacing: 10px;
+            Avatar { initial: "A"; size: 30px; }
+            Label { text: "Aqeel"; spec: Type.body-sm; font-weight: 700; horizontal-stretch: 1; }
+            Rectangle { width: 34px; Icon { source: Icons.power; size: 18px; tint: Theme.fg-muted; } }
+        }
+    }
+}
+
+// A small window, as the overview draws it.
+component MiniWindow inherits Rectangle {
+    in property <string> title;
+    in property <image> icon;
+    in property <bool> focused;
+    in property <int> lines: 6;
+    border-radius: Radius.md;
+    background: Theme.surface;
+    border-width: focused ? 3px : 1px;
+    border-color: focused ? Theme.accent-edge : Theme.border;
+    drop-shadow-blur: Elevation.lg-blur;
+    drop-shadow-offset-y: Elevation.lg-y;
+    drop-shadow-color: Theme.shadow;
+    clip: true;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle { width: 16px; Icon { source: root.icon; size: 16px; } }
+            Label { text: root.title; spec: Type.caption; font-weight: 700; }
+        }
+        for i in root.lines: Rectangle {
+            height: 8px;
+            width: (0.45 + 0.5 * mod(i * 37, 10) / 10) * parent.width;
+            border-radius: 4px;
+            background: Theme.bg-muted;
+        }
+    }
+}
+
+// D · Full-screen overview: workspaces up top, this workspace's windows in
+// the middle, an ask field, and the apps along the bottom.
+export component OverviewScreen inherits Rectangle {
+    background: Theme.overlay.with-alpha(Theme.dark ? 0.8 : 0.55);
+    // Workspaces
+    HorizontalLayout {
+        y: 28px;
+        height: 110px;
+        alignment: center;
+        spacing: 16px;
+        for w in 3: Rectangle {
+            width: 180px;
+            border-radius: Radius.md;
+            background: Theme.bg-subtle;
+            border-width: w == 0 ? 3px : 1px;
+            border-color: w == 0 ? Theme.accent-edge : Theme.border;
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 6px;
+                if w != 2: Rectangle { border-radius: 5px; background: Theme.surface; }
+                if w == 0: Rectangle { border-radius: 5px; background: Theme.surface; }
+                if w == 2: Label { text: "Empty"; spec: Type.caption; color: Theme.fg-subtle; horizontal-alignment: center; }
+            }
+            Label { y: parent.height + 6px; text: "Workspace " + (w + 1); spec: Type.caption; font-weight: 600; color: Theme.dark ? Theme.fg : #FFFFFF; }
+        }
+        Rectangle {
+            width: 110px;
+            border-radius: Radius.md;
+            border-width: 1px;
+            border-color: Theme.dark ? Theme.border-strong : #FFFFFF88;
+            Icon { source: Icons.plus; size: 22px; tint: Theme.dark ? Theme.fg : #FFFFFF; }
+        }
+    }
+    // The ask field
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: 176px;
+        width: 560px;
+        height: 52px;
+        border-radius: Radius.lg;
+        background: Theme.surface-overlay;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            spacing: 12px;
+            Rectangle { width: 18px; WixzelMark { size: 16px; } }
+            Label { text: "Ask, search, or say what to do"; spec: Type.body-md; color: Theme.fg-subtle; horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; KeyCap { text: "Super"; } }
+        }
+    }
+    // Windows
+    MiniWindow { x: root.width * 0.12; y: 260px; width: root.width * 0.36; height: root.height * 0.42; title: "Terminal"; icon: Icons.terminal-window; focused: true; lines: 10; }
+    MiniWindow { x: root.width * 0.52; y: 260px; width: root.width * 0.36; height: root.height * 0.2; title: "Claude Code"; icon: Icons.robot; lines: 4; }
+    MiniWindow { x: root.width * 0.52; y: 260px + root.height * 0.22; width: root.width * 0.36; height: root.height * 0.2; title: "Files — Downloads"; icon: Icons.folder; lines: 4; }
+    // Apps
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 96px;
+        width: apps.preferred-width + 24px;
+        height: 96px;
+        border-radius: Radius.xl;
+        background: Theme.surface-overlay;
+        apps := HorizontalLayout {
+            padding-top: 12px;
+            spacing: 0px;
+            alignment: center;
+            for a in FakeHome.pinned: AppTileLabeled { app: a; size: 44px; }
+        }
+    }
+}

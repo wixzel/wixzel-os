@@ -1,0 +1,105 @@
+# Wixzel Home
+
+What the Wixzel button in the dock opens. Aqeel chose direction C, "Wixzel Home", on 2026-11-28, from four directions: A an app launcher, B the ask bar alone, C an AI-first panel, and D a full-screen overview (`ui/home/previews/directions-*.png`).
+
+Status: **designed, preview only.** It runs in `slint-viewer` with fake data. Nothing is wired to the dock, `wx do`, the timeline or the agents yet, and it hasn't been run on the Pi 5.
+
+## What's in it
+
+From top to bottom:
+
+1. **The ask field.** It has the Wixzel mark, a mic button and a Super hint, and it takes focus as soon as Home opens. One field covers everything: typing searches apps, files and settings, and anything else goes to AI.
+2. **Pinned apps** (eight), and **All apps**, which swaps the lower half for an A–Z grid inside Home. Esc or the back arrow returns.
+3. **For you**: continue in Claude Code, recent files, and finished tasks with **Undo**.
+4. **Agents at work**: one row per agent showing what it's doing now and its progress. Each row has **Stop**; **Review** replaces it when an agent is waiting for you, and **Undo** when it's done. **Timeline** opens the activity timeline.
+5. **Make something**: **New app** and **New widget** (ADR-0015).
+6. **Footer**: your avatar and name for your account, then Settings, Lock and Power.
+
+Apps an agent made carry a small spark on their tile.
+
+## States
+
+| State | What shows |
+|---|---|
+| Agents at work | The full panel above |
+| Empty | "Nothing to pick up yet" with three things to try, and "No agents running"; never blank boxes |
+| Typing | One mixed list grouped as Apps, Files, Settings, then Wixzel AI ("Ask: …", "Make a … widget"). The AI rows are always last, so typing an app's name and pressing Enter opens it at once. ↑/↓ choose, and Enter does what the selected row says |
+| Voice listening | The field turns ink-dark with the live words and a waveform, the mic goes red, and three spoken examples show below. Let go of the button or pause to send; Esc cancels |
+| All apps | The grid, inside Home |
+| Quick menu | Right-click: Settings · Lock · Sleep, Restart, Shut down |
+
+## Interactions
+
+| Input | Result |
+|---|---|
+| Click the Wixzel button | Opens Home, with the field focused |
+| Press and hold it | Opens Home already listening; release to send |
+| Right-click it | The quick menu |
+| Super | Toggles Home |
+| Super+Space | The small ask bar only (`wx-shell ask`, unchanged) |
+| Esc | Clears the text first, then leaves All apps, then closes |
+| Click outside | Closes |
+
+## Motion
+
+Home grows out of the mark. `transform-origin` sits at the mark's x on the panel's bottom edge. Opening scales from 0.92 to 1 and fades in over `Motion.enter` (270 ms) with ease-out `cubic-bezier(0.16, 1, 0.3, 1)`; closing runs back over `Motion.base` (150 ms). While Home is open, the mark gets a 2 px ink ring.
+
+Only opacity and transform animate: no blur, no layout animation, and one shadow on the panel. That should keep it cheap to composite on the Pi 5, but this is unmeasured until it runs there.
+
+## Why it isn't a Start menu
+
+Pinned apps over suggestions, with your account and power at the bottom, is the same skeleton as Windows 11 Start; we know that. What makes it Wixzel:
+
+- The ask field is the biggest thing and does everything.
+- The live agents section with Stop, Undo and Review.
+- Make something.
+- Wixzel's tonal planes, without borders or acrylic.
+
+If it still reads as Start, the next move is to drop the footer into the field row.
+
+## Component API (`ui/home/home.slint`)
+
+```slint
+import { WixzelHome, HomeMode, QuickMenu, HomeApp, HomeSuggestion, HomeAgent, HomeResult } from "../home/home.slint";
+
+WixzelHome {
+    open: bool;                 // animate in/out
+    mode: HomeMode;             // home | typing | listening | apps (in-out)
+    query: string;              // in-out
+    transcript: string;  level: float;   // voice
+    selected: int;              // highlighted result (in-out)
+    origin-x: length;           // the mark's x inside the panel, for the grow-from-mark motion
+    pinned: [HomeApp];  apps: [HomeApp];
+    suggestions: [HomeSuggestion];  agents: [HomeAgent];  results: [HomeResult];
+    user-name, user-initial, user-detail: string;
+
+    dismiss(); edited(string); submit(string); pick-result(int); mic();
+    launch(int); launch-app(int); all-apps();
+    open-suggestion(int); stop-agent(int); undo-agent(int); open-agent(int); open-timeline();
+    new-app(); new-widget(); account(); settings(); lock(); power();
+    focus-field();              // public function: call on open
+}
+QuickMenu { open: bool; settings(); lock(); sleep(); restart(); shut-down(); }
+```
+
+The structs are in `ui/home/parts.slint`. `HomeResult.kind` is `app`, `file`, `setting`, `ask` or `make`. `HomeAgent.state` is 0 working, 1 waiting for you, or 2 done; a `progress` of -1 means the length is unknown.
+
+The host (`wx-shell`) owns all the data:
+- results from its app index, file search and settings index, plus the two AI rows;
+- agents from `wx ps` and the event stream;
+- suggestions from the timeline and recent files.
+
+Home only draws and reports.
+
+## Try it
+
+```sh
+slint-viewer --auto-reload ui/home/home-preview.slint     # dir 0–3, state 0–6, dark, demo
+dev/render-home-previews.sh                               # re-render the PNGs
+```
+
+## Open
+
+- Real sources for "For you" (the context store, M3) and the agents list.
+- Where press-and-hold hands over to `wx-voice`.
+- Measure memory and frame time on the Pi 5.

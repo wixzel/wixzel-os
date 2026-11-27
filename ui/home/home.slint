@@ -1,0 +1,537 @@
+// Wixzel Home (direction C): the panel the Wixzel button in the dock opens.
+// One field at the top asks, searches, launches and acts; under it, what you
+// use, what you'll want next, what your agents are doing, and "make".
+//
+// It grows out of the Wixzel mark: set `origin-x` to the mark's x inside the
+// panel's width and toggle `open`. Esc and a click outside call dismiss().
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Spinner, SectionHeader, Divider, WixzelMark } from "../components/wx.slint";
+import { HomeApp, HomeSuggestion, HomeAgent, HomeResult, AppTileLabeled, Avatar, Waveform, KeyCap, LinkText, PillButton, AgentRow, SuggestionRow } from "parts.slint";
+
+export { HomeApp, HomeSuggestion, HomeAgent, HomeResult }
+
+export enum HomeMode { home, typing, listening, apps }
+
+// The ask field: type, or hold the mic (or the Wixzel button) and speak.
+component AskField inherits Rectangle {
+    in-out property <string> query;
+    in property <bool> listening;
+    in property <string> transcript;
+    in property <float> level;
+    callback edited(string);
+    callback accepted(string);
+    callback mic();
+    public function focus-input() { input.focus(); }
+    height: 60px;
+    border-radius: Radius.lg;
+    background: listening ? Theme.bg-inverse : Theme.bg-muted;
+    animate background { duration: Motion.base; easing: cubic-bezier(0.2, 0, 0, 1); }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 10px;
+        spacing: 14px;
+        Rectangle {
+            width: 20px;
+            WixzelMark { size: 18px; ink: root.listening ? Theme.fg-inverse : Theme.fg; }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            if root.query == "" && !root.listening: Label {
+                x: 0;
+                width: parent.width;
+                text: "Ask, search, or say what to do";
+                spec: Type.body-lg;
+                color: Theme.fg-subtle;
+                overflow: elide;
+            }
+            input := TextInput {
+                visible: !root.listening;
+                x: 0;
+                width: parent.width;
+                text <=> root.query;
+                font-family: Type.sans;
+                font-size: Type.body-lg.size;
+                font-weight: 500;
+                color: Theme.fg;
+                selection-background-color: Theme.accent-subtle;
+                selection-foreground-color: Theme.fg;
+                vertical-alignment: center;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+            }
+            if root.listening: HorizontalLayout {
+                width: parent.width;
+                spacing: 14px;
+                Label {
+                    text: root.transcript == "" ? "Listening…" : root.transcript;
+                    spec: Type.body-lg;
+                    font-weight: 500;
+                    color: root.transcript == "" ? Theme.fg-inverse.with-alpha(0.6) : Theme.fg-inverse;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Waveform { level: root.level; tint: Theme.fg-inverse; bars: 18; tall: 22px; }
+            }
+        }
+        if !root.listening && root.query == "": VerticalLayout { alignment: center; KeyCap { text: "Super"; } }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: root.listening ? Theme.danger : mic.has-hover ? Theme.border : Theme.surface;
+                border-width: root.listening ? 0 : 1px;
+                border-color: Theme.border;
+                animate background { duration: Motion.fast; }
+                Icon { source: Icons.microphone; size: 19px; tint: root.listening ? Theme.danger-fg : Theme.fg; }
+                mic := TouchArea { mouse-cursor: pointer; clicked => { root.mic(); } }
+            }
+        }
+    }
+}
+
+// A result row while typing; the selected one shows what Enter does.
+component ResultRow inherits Rectangle {
+    in property <HomeResult> r;
+    in property <bool> selected;
+    callback clicked();
+    property <bool> ai: r.kind == "ask" || r.kind == "make";
+    height: 48px;
+    border-radius: Radius.md;
+    background: selected ? Theme.bg-muted : ta.has-hover ? Theme.bg-subtle : transparent;
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: Radius.sm;
+                background: root.ai ? Theme.bg-inverse : Theme.surface;
+                border-width: root.ai ? 0 : 1px;
+                border-color: Theme.border;
+                Icon { source: root.r.icon; size: 16px; tint: root.ai ? Theme.fg-inverse : Theme.fg; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.r.title; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+            if root.r.detail != "": Label { text: root.r.detail; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+        if root.selected: Label {
+            text: root.r.kind == "app" ? "Open  ↵" : root.r.kind == "file" ? "Open  ↵" : root.r.kind == "setting" ? "Go  ↵" : root.r.kind == "make" ? "Make  ↵" : "Ask  ↵";
+            spec: Type.caption;
+            font-weight: 600;
+            color: Theme.fg-muted;
+        }
+    }
+}
+
+// "Make something": New app / New widget (ADR-0015).
+component MakeTile inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <image> icon;
+    callback clicked();
+    height: 64px;
+    border-radius: Radius.md;
+    background: ta.has-hover ? Theme.bg-muted : Theme.card;
+    transform-scale: ta.pressed ? 0.985 : 1;
+    animate background { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.instant; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: Radius.sm;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                Icon { source: root.icon; size: 18px; }
+                Rectangle {
+                    x: 22px;
+                    y: 22px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: Theme.bg-inverse;
+                    Icon { source: Icons.plus; size: 10px; tint: Theme.fg-inverse; }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.title; spec: Type.body-sm; font-weight: 700; }
+            Label { text: root.detail; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+    }
+}
+
+export component WixzelHome inherits Rectangle {
+    // State
+    in property <bool> open: true;
+    in-out property <HomeMode> mode: home;
+    in-out property <string> query;
+    in property <string> transcript;
+    in property <float> level: 0.6;
+    in-out property <int> selected: 0;
+    // Where it grows from: the Wixzel mark's x, measured inside this panel.
+    in property <length> origin-x: 0px;
+    // Data
+    in property <[HomeApp]> pinned;
+    in property <[HomeApp]> apps;     // every app, A to Z, for the All apps view
+    in property <[HomeSuggestion]> suggestions;
+    in property <[HomeAgent]> agents;
+    in property <[HomeResult]> results;
+    in property <string> user-name: "You";
+    in property <string> user-initial: "Y";
+    in property <string> user-detail: "Account and settings";
+    // What you do
+    callback dismiss();
+    callback edited(string);
+    callback submit(string);          // Enter on "Ask"
+    callback pick-result(int);
+    callback mic();                   // click the mic: start voice
+    callback launch(int);             // a pinned app
+    callback all-apps();              // switched to the All apps view
+    callback launch-app(int);         // an app in the All apps view
+    callback open-suggestion(int);
+    callback stop-agent(int);
+    callback undo-agent(int);
+    callback open-agent(int);
+    callback open-timeline();
+    callback new-app();
+    callback new-widget();
+    callback account();
+    callback settings();
+    callback lock();
+    callback power();               // opens the quick menu
+    public function focus-field() { field.focus-input(); }
+
+    property <bool> typing: (mode == HomeMode.typing || mode == HomeMode.apps) && query != "";
+    property <bool> quiet: suggestions.length == 0 && agents.length == 0;
+
+    width: 720px;
+    height: col.preferred-height;
+    border-radius: Radius.xl;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.xl-blur;
+    drop-shadow-offset-y: Elevation.xl-y;
+    drop-shadow-color: Theme.shadow;
+    clip: true;
+
+    // Open: it rises out of the mark, scaling from 0.92 at the bottom edge
+    // where the mark sits, and fades up; closing runs it back, a bit faster.
+    // Only opacity and transform animate, so the Pi composites it cheaply.
+    opacity: open ? 1 : 0;
+    transform-origin: { x: origin-x, y: self.height };
+    transform-scale: open ? 1 : 0.92;
+    animate opacity { duration: open ? Motion.enter : Motion.base; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    animate transform-scale { duration: open ? Motion.enter : Motion.base; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (root.query != "") { root.query = ""; root.edited(""); return accept; }
+                if (root.mode == HomeMode.apps) { root.mode = HomeMode.home; return accept; }
+                root.dismiss();
+                return accept;
+            }
+            if (root.typing && e.text == Key.DownArrow) { root.selected = min(root.selected + 1, root.results.length - 1); return accept; }
+            if (root.typing && e.text == Key.UpArrow) { root.selected = max(root.selected - 1, 0); return accept; }
+            if (root.typing && e.text == Key.Return) { root.pick-result(root.selected); return accept; }
+            reject
+        }
+
+        col := VerticalLayout {
+            padding: 12px;
+            spacing: 0px;
+
+            field := AskField {
+                query <=> root.query;
+                listening: root.mode == HomeMode.listening;
+                transcript: root.transcript;
+                level: root.level;
+                edited(t) => { root.selected = 0; root.edited(t); }
+                accepted(t) => { root.submit(t); }
+                mic => { root.mic(); }
+            }
+
+            // Listening: what voice can do, and how to stop.
+            if root.mode == HomeMode.listening: VerticalLayout {
+                padding: 16px;
+                padding-top: 22px;
+                padding-bottom: 22px;
+                spacing: 10px;
+                Label { text: "Speak naturally. Let go of the Wixzel button, or pause, to send."; spec: Type.body-sm; color: Theme.fg-muted; horizontal-alignment: center; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    for h in ["“open my invoices folder”", "“make a pomodoro widget”", "“what's using my disk?”"]: Rectangle {
+                        height: 30px;
+                        width: hl.preferred-width + 24px;
+                        border-radius: 15px;
+                        background: Theme.bg-subtle;
+                        hl := Label { text: h; spec: Type.caption; font-weight: 500; color: Theme.fg-muted; }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    padding-top: 6px;
+                    spacing: 6px;
+                    KeyCap { text: "Esc"; }
+                    Label { text: "to cancel"; spec: Type.caption; color: Theme.fg-subtle; }
+                }
+            }
+
+            // Typing: one mixed list. Apps, files and settings first; the
+            // AI rows ("Ask", "Make") are always last, so a typed name opens
+            // instantly and anything else falls through to AI.
+            if root.typing: VerticalLayout {
+                padding-top: 8px;
+                spacing: 2px;
+                for r[i] in root.results: VerticalLayout {
+                    if i == 0 || (root.results[i - 1].kind != r.kind && !(r.kind == "make" && root.results[i - 1].kind == "ask")): HorizontalLayout {
+                        padding-left: 10px;
+                        padding-top: i == 0 ? 2px : 8px;
+                        padding-bottom: 2px;
+                        Label {
+                            text: r.kind == "app" ? "APPS" : r.kind == "file" ? "FILES" : r.kind == "setting" ? "SETTINGS" : "WIXZEL AI";
+                            spec: Type.overline;
+                            color: Theme.fg-subtle;
+                        }
+                    }
+                    ResultRow { r: r; selected: i == root.selected; clicked => { root.pick-result(i); } }
+                }
+            }
+
+            // All apps: the grid, inside Home. Typing still filters it
+            // through the same results list.
+            if root.mode == HomeMode.apps && root.query == "": VerticalLayout {
+                spacing: 0px;
+                HorizontalLayout {
+                    padding-left: 2px;
+                    padding-right: 6px;
+                    padding-top: 14px;
+                    padding-bottom: 10px;
+                    spacing: 4px;
+                    Rectangle {
+                        width: 24px;
+                        height: 18px;
+                        Icon { source: Icons.arrow-left; size: 15px; tint: back.has-hover ? Theme.fg : Theme.fg-muted; }
+                        back := TouchArea { mouse-cursor: pointer; clicked => { root.mode = HomeMode.home; } }
+                    }
+                    Label { text: "ALL APPS"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                    Label { text: root.apps.length + " apps"; spec: Type.caption; color: Theme.fg-subtle; }
+                }
+                for row in ceil(root.apps.length / 8): HorizontalLayout {
+                    padding-bottom: 10px;
+                    spacing: 0px;
+                    for c in 8: Rectangle {
+                        width: (root.width - 24px) / 8;
+                        height: 78px;
+                        if row * 8 + c < root.apps.length: AppTileLabeled {
+                            app: root.apps[row * 8 + c];
+                            size: 46px;
+                            clicked => { root.launch-app(row * 8 + c); }
+                        }
+                    }
+                }
+            }
+
+            // Home
+            if root.mode == HomeMode.home || (root.mode == HomeMode.typing && root.query == ""): VerticalLayout {
+                spacing: 0px;
+                // Pinned apps
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-top: 18px;
+                    padding-bottom: 8px;
+                    Label { text: "PINNED"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                    LinkText { text: "All apps"; clicked => { root.mode = HomeMode.apps; root.all-apps(); } }
+                }
+                HorizontalLayout {
+                    alignment: space-between;
+                    padding-left: 0px;
+                    padding-right: 0px;
+                    for a[i] in root.pinned: AppTileLabeled { app: a; size: 46px; clicked => { root.launch(i); } }
+                }
+
+                Rectangle { height: 14px; }
+                Divider { }
+
+                // Two columns: For you | Agents and Make
+                HorizontalLayout {
+                    padding-top: 12px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        width: (root.width - 24px - 12px) * 0.5;
+                        spacing: 2px;
+                        alignment: start;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-bottom: 4px;
+                            Label { text: "FOR YOU"; spec: Type.overline; color: Theme.fg-subtle; }
+                        }
+                        for s[i] in root.suggestions: SuggestionRow { item: s; clicked => { root.open-suggestion(i); } }
+                        // Empty: a few things to try, never a blank box.
+                        if root.suggestions.length == 0: VerticalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+                            Label { text: "Nothing to pick up yet."; spec: Type.body-sm; font-weight: 600; }
+                            Label { text: "Try asking:"; spec: Type.caption; color: Theme.fg-subtle; }
+                            for h in ["“set up my email”", "“find the PDF Sam sent last week”", "“make a weather widget”"]: Label { text: h; spec: Type.caption; font-weight: 500; color: Theme.fg-muted; }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        alignment: start;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            padding-bottom: 4px;
+                            Label { text: root.agents.length == 0 ? "AGENTS" : "AGENTS AT WORK"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                            LinkText { text: "Timeline"; clicked => { root.open-timeline(); } }
+                        }
+                        for g[i] in root.agents: AgentRow {
+                            agent: g;
+                            stop => { root.stop-agent(i); }
+                            undo => { root.undo-agent(i); }
+                            open => { root.open-agent(i); }
+                        }
+                        if root.agents.length == 0: HorizontalLayout {
+                            padding: 10px;
+                            spacing: 10px;
+                            Rectangle { width: 8px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.border-strong; } }
+                            Label { text: "No agents running. Ask for something and one starts."; spec: Type.caption; color: Theme.fg-subtle; wrap: word-wrap; horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-top: 12px;
+                            padding-bottom: 6px;
+                            Label { text: "MAKE SOMETHING"; spec: Type.overline; color: Theme.fg-subtle; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MakeTile { title: "New app"; detail: "Describe it"; icon: Icons.app-window; clicked => { root.new-app(); } }
+                            MakeTile { title: "New widget"; detail: "On your desktop"; icon: Icons.squares-four; clicked => { root.new-widget(); } }
+                        }
+                    }
+                }
+            }
+
+            // Footer: you, and power.
+            Rectangle { height: 12px; }
+            Rectangle {
+                height: 56px;
+                border-radius: Radius.md;
+                background: Theme.bg-subtle;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    spacing: 10px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: Radius.sm;
+                        background: me.has-hover ? Theme.bg-muted : transparent;
+                        me := TouchArea { mouse-cursor: pointer; clicked => { root.account(); } }
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            spacing: 10px;
+                            VerticalLayout { alignment: center; Avatar { initial: root.user-initial; size: 32px; } }
+                            VerticalLayout {
+                                alignment: center;
+                                Label { text: root.user-name; spec: Type.body-sm; font-weight: 700; }
+                                Label { text: root.user-detail; spec: Type.caption; color: Theme.fg-subtle; }
+                            }
+                        }
+                    }
+                    for b[i] in [Icons.gear, Icons.lock, Icons.power]: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            border-radius: Radius.md;
+                            background: bt.has-hover ? Theme.bg-muted : transparent;
+                            Icon { source: b; size: 19px; tint: bt.has-hover ? Theme.fg : Theme.fg-muted; }
+                            bt := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { if (i == 0) { root.settings(); } else if (i == 1) { root.lock(); } else { root.power(); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Right-click on the Wixzel button: the quick menu.
+export component QuickMenu inherits Rectangle {
+    in property <bool> open: true;
+    callback settings();
+    callback lock();
+    callback sleep();
+    callback restart();
+    callback shut-down();
+    width: 220px;
+    height: m.preferred-height;
+    border-radius: Radius.lg;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.lg-blur;
+    drop-shadow-offset-y: Elevation.lg-y;
+    drop-shadow-color: Theme.shadow;
+    opacity: open ? 1 : 0;
+    transform-origin: { x: 24px, y: self.height };
+    transform-scale: open ? 1 : 0.94;
+    animate opacity, transform-scale { duration: Motion.base; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    m := VerticalLayout {
+        padding: 6px;
+        spacing: 1px;
+        for it[i] in [
+            { icon: Icons.gear, text: "Settings", key: "" },
+            { icon: Icons.lock, text: "Lock", key: "Super L" },
+            { icon: Icons.moon, text: "Sleep", key: "" },
+            { icon: Icons.arrow-clockwise, text: "Restart", key: "" },
+            { icon: Icons.power, text: "Shut down", key: "" },
+        ]: VerticalLayout {
+            if i == 1 || i == 2: Rectangle { height: 7px; Divider { y: 3px; } }
+            Rectangle {
+                height: 36px;
+                border-radius: Radius.sm;
+                background: ta.has-hover ? Theme.bg-muted : transparent;
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (i == 0) { root.settings(); } else if (i == 1) { root.lock(); } else if (i == 2) { root.sleep(); } else if (i == 3) { root.restart(); } else { root.shut-down(); }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Rectangle { width: 17px; Icon { source: it.icon; size: 17px; tint: Theme.fg-muted; } }
+                    Label { text: it.text; spec: Type.body-sm; font-weight: 500; horizontal-stretch: 1; }
+                    if it.key != "": Label { text: it.key; spec: Type.caption; color: Theme.fg-subtle; }
+                }
+            }
+        }
+    }
+}
