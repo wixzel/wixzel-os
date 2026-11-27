@@ -28,6 +28,8 @@ commands:
                  --net-wait MS (how long a new host waits for you; default 10000)
                  --no-caps (no systemd scope; tests and containers)
                  --dev-container (its own /usr, /etc and /var; on in shipped profiles)
+                 --max-actions N, --max-seconds S (the task's limits; capd stops
+                 it past them. Defaults: the profile's task_limits, then capd's)
         options: --os-mcp PATH (default: next to wx, then /usr/libexec/wixzel)
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
@@ -38,7 +40,10 @@ commands:
                         let request N through, for that long (default --project).
                         A system change is shown in full, then applied with
                         sudo; --yes skips the question
-  undo ID               put back a system file change (sudo)
+  undo                  what can be put back: files agents deleted or overwrote
+  undo ID               put it back (a system file change goes through sudo)
+  log [AGENT] [--last N]
+                        what agents did and what was refused, in plain words
   deny N [same scopes]  refuse it
   allow AGENT HOST [--project DIR]   allow ahead of time (deny works too)
   permissions [AGENT]   remembered answers
@@ -74,9 +79,12 @@ pub fn cli_main() -> ExitCode {
         Some("allow") => answer(&args[1..], true),
         Some("deny") => answer(&args[1..], false),
         Some("undo") => match &args[1..] {
+            [] => undo_list(),
+            [id] if id.starts_with("f-") => file_undo(id),
             [id] => sys_undo(id),
-            _ => Err("usage: wx undo ID".into()),
+            _ => Err("usage: wx undo [ID]".into()),
         },
+        Some("log") => log(&args[1..]),
         Some("permissions") => permissions(&args[1..]),
         Some("revoke") => revoke(&args[1..]),
         Some("level") => set_level(&args[1..]),
@@ -160,6 +168,8 @@ pub struct Profile {
     pub hosts: Vec<String>,
     pub env: Vec<(String, String)>,
     pub limits: Limits,
+    /// `task_limits`: actions, seconds and repeats, checked by capd.
+    pub task_limits: serde_json::Map<String, Value>,
 }
 
 impl Profile {
@@ -232,7 +242,13 @@ impl Profile {
             Some("balanced") => Level::Balanced,
             Some(l) => return Err(format!("level {l:?}: a profile may say strict or balanced")),
         };
+        let task_limits = match &v["task_limits"] {
+            Value::Null => serde_json::Map::new(),
+            Value::Object(m) => m.clone(),
+            _ => return Err("task_limits: not an object".into()),
+        };
         Ok(Profile {
+            task_limits,
             name: v["name"].as_str().ok_or("name is missing")?.to_owned(),
             dev_container: v["dev_container"].as_bool().unwrap_or(false),
             level,
@@ -258,6 +274,7 @@ impl Profile {
             hosts: Vec::new(),
             env: Vec::new(),
             limits: STRICT_LIMITS,
+            task_limits: serde_json::Map::new(),
         }
     }
 }
@@ -325,6 +342,8 @@ fn run(args: &[String]) -> Result<i32> {
     let mut net_wait: u64 = 10_000;
     let mut os_mcp = None;
     let mut dev_container = false;
+    let mut max_actions: Option<u64> = None;
+    let mut max_seconds: Option<u64> = None;
     let mut positional = Vec::new();
     let mut command = Vec::new();
     let mut it = args.iter();
@@ -344,6 +363,20 @@ fn run(args: &[String]) -> Result<i32> {
             "--trust" => trust = true,
             "--dev-container" => dev_container = true,
             "--os-mcp" => os_mcp = Some(PathBuf::from(value()?)),
+            "--max-actions" => {
+                max_actions = Some(
+                    value()?
+                        .parse()
+                        .map_err(|_| "--max-actions takes a number")?,
+                )
+            }
+            "--max-seconds" => {
+                max_seconds = Some(
+                    value()?
+                        .parse()
+                        .map_err(|_| "--max-seconds takes seconds")?,
+                )
+            }
             "--net-wait" => {
                 net_wait = value()?
                     .parse()
@@ -404,10 +437,17 @@ fn run(args: &[String]) -> Result<i32> {
     let mut launcher = Client::connect(&capd_socket)
         .map_err(|e| format!("can't reach capd at {}: {e}", capd_socket.display()))?;
     let project_text = project.display().to_string();
+    let mut limits = profile.task_limits.clone();
+    if let Some(n) = max_actions {
+        limits.insert("actions".into(), n.into());
+    }
+    if let Some(n) = max_seconds {
+        limits.insert("seconds".into(), n.into());
+    }
     let started = launcher
         .request(
             "agent.start",
-            json!({ "agent": agent, "project": project_text }),
+            json!({ "agent": agent, "project": project_text, "limits": limits }),
             &[],
         )
         .map_err(|e| format!("capd refused to start {agent}: {e}"))?;
@@ -507,9 +547,91 @@ fn run(args: &[String]) -> Result<i32> {
         eprintln!("wx: warning: {agent} runs without memory, CPU and process limits");
     }
     let ask = asker(capd_socket.clone(), task.clone(), net_wait);
+    let unit = caps.then(|| unit_name(&agent, &task));
+    let stopped = watch(capd_socket.clone(), task.clone(), unit);
     let code = wx_sandbox::run_with(&config, &command, Some(ask));
     drop(launcher);
-    code
+    match stopped.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        // capd stopped the task: say why, with timeout(1)'s exit code.
+        Some(reason) => {
+            eprintln!("wx: {agent} was stopped: {reason}");
+            Ok(124)
+        }
+        None => code,
+    }
+}
+
+/// The guardrails' side of the launcher: asks capd how the task is doing
+/// twice a second, and kills the agent when capd has stopped the task (its
+/// action or time limit, or the user's answer to a pause). capd decides;
+/// this carries it out, like `wx stop`. Returns where the reason lands.
+fn watch(
+    capd: PathBuf,
+    task: String,
+    unit: Option<String>,
+) -> Arc<std::sync::Mutex<Option<String>>> {
+    let stopped = Arc::new(std::sync::Mutex::new(None));
+    let out = Arc::clone(&stopped);
+    std::thread::spawn(move || {
+        let mut client = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if client.is_none() {
+                client = Client::connect(&capd).ok();
+            }
+            let Some(c) = client.as_mut() else { continue };
+            let status = match c.request("task.status", json!({ "task": task }), &[]) {
+                Ok(s) => s,
+                // The task is over (or capd is gone): nothing to watch.
+                Err(e) if e.code == capd::rpc::INVALID_PARAMS => return,
+                Err(_) => {
+                    client = None;
+                    continue;
+                }
+            };
+            if status["state"] != "stopped" {
+                continue;
+            }
+            let reason = status["reason"].as_str().unwrap_or("its limit").to_owned();
+            *out.lock().unwrap_or_else(|p| p.into_inner()) = Some(shown(&reason));
+            kill_sandbox(unit.as_deref());
+            return;
+        }
+    });
+    stopped
+}
+
+/// Kills the running sandbox: its cgroup when it has a scope, and wx's own
+/// children (bubblewrap, whose death takes the agent's PID namespace with it).
+fn kill_sandbox(unit: Option<&str>) {
+    if let Some(unit) = unit {
+        let scope = format!("{unit}.scope");
+        if let Some(cg) = unit_props(&scope)
+            .ok()
+            .and_then(|mut p| p.remove("ControlGroup"))
+            .filter(|c| !c.is_empty())
+        {
+            let dir = Path::new("/sys/fs/cgroup").join(cg.trim_start_matches('/'));
+            let _ = std::fs::write(dir.join("cgroup.freeze"), "1");
+            let _ = std::fs::write(dir.join("cgroup.kill"), "1");
+        }
+    }
+    let me = std::process::id();
+    let tasks = std::fs::read_dir(format!("/proc/{me}/task"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    for t in tasks {
+        let children = std::fs::read_to_string(t.path().join("children")).unwrap_or_default();
+        for pid in children
+            .split_whitespace()
+            .filter_map(|p| p.parse::<i32>().ok())
+        {
+            if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            }
+        }
+    }
 }
 
 /// The egress filter's question to `capd` about a host not on the profile.
@@ -744,6 +866,19 @@ fn requests(args: &[String]) -> Result<i32> {
         println!("no requests waiting");
     }
     for q in list {
+        if q["kind"] == "pause" {
+            println!(
+                "{:>4}  {} is paused: {}",
+                q["id"],
+                q["agent"].as_str().unwrap_or("?"),
+                shown(q["detail"]["reason"].as_str().unwrap_or(""))
+            );
+            println!(
+                "      `wx allow {0}` resumes it; `wx deny {0}` stops it",
+                q["id"]
+            );
+            continue;
+        }
         let target = shown(q["host"].as_str().unwrap_or("?"));
         let what = match q["kind"].as_str().unwrap_or("net") {
             "call" => format!(
@@ -929,6 +1064,197 @@ fn apply_system_change(q: &Value, allowed: bool, yes: bool) -> Result<i32> {
             Ok(1)
         }
     }
+}
+
+/// What `wx undo` can put back: files agents deleted or overwrote through
+/// capd. (System file changes are listed when they're applied.)
+fn undo_list() -> Result<i32> {
+    let r = capd_client()?
+        .request("undo.list", json!({}), &[])
+        .map_err(|e| e.to_string())?;
+    let list: Vec<&Value> = r["snapshots"]
+        .as_array()
+        .map(|l| l.iter().filter(|s| s["restored"].is_null()).collect())
+        .unwrap_or_default();
+    if list.is_empty() {
+        println!("nothing to put back");
+    }
+    for s in list {
+        let what = match s["capability"].as_str() {
+            Some("fs.delete") => "deleted",
+            Some("undo.restore") => "replaced by an undo:",
+            _ => "overwrote",
+        };
+        let who = s["by"]
+            .as_str()
+            .and_then(|b| b.strip_prefix("agent/"))
+            .unwrap_or("you");
+        println!(
+            "{}  {}  {who} {what} {}",
+            s["id"].as_str().unwrap_or("?"),
+            when(s["ts"].as_u64().unwrap_or(0)),
+            shown(s["path"].as_str().unwrap_or("?"))
+        );
+    }
+    Ok(0)
+}
+
+fn file_undo(id: &str) -> Result<i32> {
+    let r = capd_client()?
+        .request("undo.restore", json!({ "id": id }), &[])
+        .map_err(|e| e.message)?;
+    println!("put back {}", shown(r["path"].as_str().unwrap_or("?")));
+    if let Some(kept) = r["kept"].as_str() {
+        println!("what was there is kept: `wx undo {kept}` brings it back");
+    }
+    Ok(0)
+}
+
+/// `YYYY-MM-DD HH:MM UTC` for a Unix time.
+fn when(ts: u64) -> String {
+    let days = (ts / 86_400) as i64;
+    let secs = ts % 86_400;
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        secs / 3600,
+        (secs / 60) % 60
+    )
+}
+
+/// One audit entry in plain words, or None for what isn't an agent's doing.
+pub fn describe(e: &Value) -> Option<(String, String)> {
+    let subject = e["subject"].as_str().unwrap_or("");
+    let method = e["capability"].as_str().unwrap_or("");
+    let input = &e["input"];
+    let outcome = e["outcome"].as_str().unwrap_or("");
+    let reason = shown(e["reason"].as_str().unwrap_or(""));
+    let named = input["agent"].as_str();
+    let agent = subject
+        .strip_prefix("agent/")
+        .or(named)
+        .unwrap_or("you")
+        .to_owned();
+    let text = match method {
+        "agent.start" => format!(
+            "{agent} started in {}",
+            shown(input["project"].as_str().unwrap_or("?"))
+        ),
+        "agent.end" => format!("{agent}'s task ended"),
+        "task.paused" => format!("{agent} was paused: {reason}"),
+        "task.resumed" => format!("you resumed {agent}"),
+        "task.stopped" => format!("{agent} was stopped: {reason}"),
+        "undo.restore" => format!(
+            "you put back {}",
+            shown(input["path"].as_str().unwrap_or("?"))
+        ),
+        "net.allow" | "net.deny" => {
+            let verb = if method == "net.allow" {
+                "allowed"
+            } else {
+                "refused"
+            };
+            format!(
+                "you {verb} {agent} {}",
+                shown(input["host"].as_str().unwrap_or("?"))
+            )
+        }
+        "os.permission.request" => format!(
+            "{agent} asked for {} ({outcome})",
+            shown(input["target"].as_str().unwrap_or("?"))
+        ),
+        "os.command.suggest" => format!(
+            "{agent} suggested you run {} ({outcome})",
+            shown(input["target"].as_str().unwrap_or("?"))
+        ),
+        m if m.starts_with("net.") || m.starts_with("audit.") => return None,
+        cap => {
+            let kept = e["undo"]
+                .as_str()
+                .map(|u| format!(" (a copy is kept: wx undo {u})"))
+                .unwrap_or_default();
+            match outcome {
+                "ok" => format!("{agent} used {cap}{kept}"),
+                "denied" => format!("{agent} was refused {cap}: {reason}"),
+                "invalid" => format!("{agent} sent a bad request to {cap}: {reason}"),
+                _ => format!("{cap} failed for {agent}: {reason}"),
+            }
+        }
+    };
+    Some((agent, text))
+}
+
+/// `wx log [AGENT] [--last N]`: the audit log and the network log, in plain
+/// words, oldest first.
+fn log(args: &[String]) -> Result<i32> {
+    let mut agent = None;
+    let mut last = 50usize;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--last" => {
+                last = it
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .ok_or("--last takes a number")?
+            }
+            a if capd::identity::valid_agent_name(a) && agent.is_none() => {
+                agent = Some(a.to_owned())
+            }
+            _ => return Err("usage: wx log [AGENT] [--last N]".into()),
+        }
+    }
+    let r = capd_client()?
+        .request("audit.tail", json!({ "limit": 1000 }), &[])
+        .map_err(|e| e.to_string())?;
+    let mut lines: Vec<(u64, String)> = Vec::new();
+    for e in r["entries"].as_array().into_iter().flatten() {
+        if let Some((who, text)) = describe(e)
+            && agent.as_deref().is_none_or(|a| a == who)
+        {
+            lines.push((e["ts"].as_u64().unwrap_or(0), text));
+        }
+    }
+    // The network filter's log: hosts reached and refused.
+    let activity = home()?.join(wx_sandbox::LAYERS).join("activity.jsonl");
+    let text = std::fs::read_to_string(activity).unwrap_or_default();
+    for line in text.lines() {
+        let Ok(e) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let who = e["agent"].as_str().unwrap_or("?");
+        if agent.as_deref().is_some_and(|a| a != who) {
+            continue;
+        }
+        let host = shown(e["host"].as_str().unwrap_or("?"));
+        let what = match e["decision"].as_str() {
+            Some("allowed") => format!("{who} connected to {host}"),
+            Some("failed") => format!("{who} couldn't reach {host}"),
+            _ => format!(
+                "{who} was refused {host}: {}",
+                shown(e["reason"].as_str().unwrap_or(""))
+            ),
+        };
+        lines.push((e["time"].as_u64().unwrap_or(0), what));
+    }
+    lines.sort_by_key(|(ts, _)| *ts);
+    let start = lines.len().saturating_sub(last);
+    if lines.is_empty() {
+        println!("nothing logged yet");
+    }
+    for (ts, text) in &lines[start..] {
+        println!("{}  {text}", when(*ts));
+    }
+    Ok(0)
 }
 
 fn sys_undo(id: &str) -> Result<i32> {

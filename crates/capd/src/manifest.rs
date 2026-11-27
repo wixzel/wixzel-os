@@ -105,6 +105,11 @@ pub struct Resource {
     /// (`~/…`), or `@project`.
     #[serde(default)]
     pub locations: BTreeMap<String, String>,
+    /// For write directories: the input property naming a file a call may
+    /// delete or overwrite there. `capd` keeps a copy first when the
+    /// location is outside the project (docs/milestones/m2-guardrails.md §3).
+    #[serde(default)]
+    pub destroys: Option<String>,
 }
 
 impl Resource {
@@ -382,6 +387,30 @@ pub fn check(m: &Manifest) -> Result<(), String> {
 }
 
 fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
+    if r.destroys.is_some() && (r.kind != ResourceKind::Directory || r.access != Access::Write) {
+        return Err(format!(
+            "resource {}: only write directories take destroys",
+            r.from_input
+        ));
+    }
+    if let Some(pointer) = &r.destroys {
+        let target = pointer
+            .strip_prefix('/')
+            .filter(|n| !n.is_empty() && !n.contains('/'));
+        let ok = target.is_some_and(|n| {
+            let prop = &input_schema["properties"][n];
+            let required = input_schema["required"]
+                .as_array()
+                .is_some_and(|req| req.iter().any(|v| v == n));
+            required && prop["type"] == "string" && prop["x-filename"] == true
+        });
+        if !ok {
+            return Err(format!(
+                "resource {}: destroys must name a required x-filename input property",
+                r.from_input
+            ));
+        }
+    }
     if matches!(r.kind, ResourceKind::System | ResourceKind::SshAgent) {
         if r.access != Access::Read || !r.from_input.is_empty() || !r.locations.is_empty() {
             return Err(
@@ -547,6 +576,26 @@ mod tests {
     fn refuses_unknown_fields() {
         let mut v = create_dir("local_write");
         v["network"] = json!(true);
+        assert!(manifest(v).is_err());
+    }
+
+    #[test]
+    fn destroys_must_name_a_required_file_name_on_a_write_directory() {
+        let base = || {
+            let mut v = create_dir("local_write");
+            v["resources"][0]["destroys"] = json!("/name");
+            v
+        };
+        manifest(base()).unwrap();
+        let mut v = base();
+        v["resources"][0]["destroys"] = json!("/location");
+        assert!(manifest(v).is_err());
+        let mut v = base();
+        v["input_schema"]["required"] = json!(["location"]);
+        assert!(manifest(v).is_err());
+        let mut v = base();
+        v["resources"][0]["access"] = json!("read");
+        v["effect_class"] = json!("read");
         assert!(manifest(v).is_err());
     }
 

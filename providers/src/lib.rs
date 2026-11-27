@@ -5,6 +5,7 @@
 //! `handles` maps an input pointer (such as `/file`) to a descriptor that came
 //! with the message.
 
+pub mod fs_destroy;
 pub mod git_push;
 
 use std::collections::BTreeMap;

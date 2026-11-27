@@ -4,7 +4,9 @@
 //! - `net`: a host the egress filter asks about;
 //! - `call`: a consequential capability an agent calls;
 //! - `ask`: a permission an agent asks for in words;
-//! - `suggest`: a command an agent suggests the user runs (never remembered).
+//! - `suggest`: a command an agent suggests the user runs (never remembered);
+//! - `pause`: a task paused by loop detection, resumed or stopped by the
+//!   answer (never remembered; docs/milestones/m2-guardrails.md).
 //!
 //! The user answers with `wx allow` or `wx deny`, for the waiting call, the
 //! task, the project or always. The most specific answer wins. Answers unused
@@ -153,7 +155,7 @@ impl Net {
         wait: Duration,
     ) -> Verdict {
         let key = format!("{kind}:{host}");
-        let remember = kind != "suggest";
+        let remember = !matches!(kind, "suggest" | "pause");
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if remember {
             if let Some(&allowed) = inner.task_rules.get(task).and_then(|h| h.get(&key)) {
@@ -308,7 +310,7 @@ impl Net {
             p.task.clone(),
             p.host.clone(),
         );
-        let scope = if kind == "suggest" {
+        let scope = if matches!(kind.as_str(), "suggest" | "pause") {
             Scope::Once
         } else {
             scope
@@ -394,10 +396,30 @@ impl Net {
         json!({ "permissions": list })
     }
 
-    /// Forgets a task's own answers.
+    /// The task of waiting request `id`.
+    pub fn task_of(&self, id: u64) -> Option<String> {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner
+            .pending
+            .get(&id)
+            .filter(|p| p.answer.is_none())
+            .map(|p| p.task.clone())
+    }
+
+    /// Drops request `id`, answered or not.
+    pub fn forget(&self, id: u64) {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.pending.remove(&id);
+        self.changed.notify_all();
+    }
+
+    /// Forgets a task's own answers, and its requests nobody answered.
     pub fn end_task(&self, task: &str) {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.task_rules.remove(task);
+        inner
+            .pending
+            .retain(|_, p| p.kind != "pause" || p.task != task);
     }
 
     fn save(&self, inner: &Inner) -> Result<(), String> {

@@ -1,0 +1,89 @@
+{
+  "id": "fs.replace_text_file",
+  "version": "0.1.0",
+  "name": "Replace a text file",
+  "description": "Overwrites one existing file in one of the user's folders (or one folder inside it) with new text. A copy of the old file is kept first, so the user can put it back with `wx undo`.",
+  "provider": {
+    "exec": "fs-replace-text-file",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string",
+        "enum": [
+          "desktop",
+          "documents",
+          "downloads"
+        ],
+        "description": "Which of the user's folders."
+      },
+      "folder": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "Optional: one folder inside the location (a single name). Symlinks aren't followed."
+      },
+      "name": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "The existing file's name."
+      },
+      "text": {
+        "type": "string",
+        "maxLength": 16384,
+        "description": "The new text, up to 16,384 characters."
+      }
+    },
+    "required": [
+      "location",
+      "name",
+      "text"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "bytes": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "undo": {
+        "type": "string",
+        "description": "The snapshot `wx undo` restores."
+      }
+    },
+    "required": [
+      "location",
+      "path",
+      "bytes"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "directory",
+      "access": "write",
+      "from_input": "/location",
+      "destroys": "/name",
+      "locations": {
+        "desktop": "~/Desktop",
+        "documents": "~/Documents",
+        "downloads": "~/Downloads"
+      }
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 5000,
+    "memory_mb": 32
+  }
+}

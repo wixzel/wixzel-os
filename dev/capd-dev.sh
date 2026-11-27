@@ -36,6 +36,8 @@ if [ ! -f "$state/policy.json" ]; then
     { "subject": "$me", "capability": "fs.create_text_file" },
     { "subject": "$me", "capability": "fs.rename" },
     { "subject": "$me", "capability": "fs.copy_into" },
+    { "subject": "$me", "capability": "fs.delete" },
+    { "subject": "$me", "capability": "fs.replace_text_file" },
     { "subject": "$me", "capability": "os.system.info" }
   ]
 }

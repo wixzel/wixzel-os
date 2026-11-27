@@ -1,0 +1,78 @@
+{
+  "id": "fs.delete",
+  "version": "0.1.0",
+  "name": "Delete a file",
+  "description": "Deletes one file in one of the user's folders, or in one folder inside it. A copy is kept first, so the user can put it back with `wx undo`. Doesn't delete folders or symlinks.",
+  "provider": {
+    "exec": "fs-delete",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string",
+        "enum": [
+          "desktop",
+          "documents",
+          "downloads"
+        ],
+        "description": "Which of the user's folders."
+      },
+      "folder": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "Optional: one folder inside the location (a single name). Symlinks aren't followed."
+      },
+      "name": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "The file to delete."
+      }
+    },
+    "required": [
+      "location",
+      "name"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "undo": {
+        "type": "string",
+        "description": "The snapshot `wx undo` restores."
+      }
+    },
+    "required": [
+      "location",
+      "path"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "directory",
+      "access": "write",
+      "from_input": "/location",
+      "destroys": "/name",
+      "locations": {
+        "desktop": "~/Desktop",
+        "documents": "~/Documents",
+        "downloads": "~/Downloads"
+      }
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 5000,
+    "memory_mb": 32
+  }
+}

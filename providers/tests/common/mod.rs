@@ -18,6 +18,8 @@ fn exe(name: &str) -> &'static str {
         "fs-copy-into" => env!("CARGO_BIN_EXE_fs-copy-into"),
         "os-system-info" => env!("CARGO_BIN_EXE_os-system-info"),
         "git-push" => env!("CARGO_BIN_EXE_git-push"),
+        "fs-delete" => env!("CARGO_BIN_EXE_fs-delete"),
+        "fs-replace-text-file" => env!("CARGO_BIN_EXE_fs-replace-text-file"),
         other => panic!("no provider binary {other}"),
     }
 }

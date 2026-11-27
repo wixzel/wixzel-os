@@ -13,6 +13,7 @@ use rustix::fs::{Mode, OFlags};
 use serde_json::{Map, Value, json};
 
 use crate::audit::{self, Audit};
+use crate::guard::{After, Guard, Limits};
 use crate::identity::{self, Subject};
 use crate::manifest::{AppliedBy, Protocol, Registry, ResourceKind, class_name};
 use crate::net::{self, Net, Scope, Verdict};
@@ -20,6 +21,7 @@ use crate::policy::{Decision, Policy};
 use crate::rpc;
 use crate::sandbox::{self, Failure};
 use crate::schema;
+use crate::snapshot::{self, Place, Store};
 
 /// Most connections served at once.
 const MAX_CONNECTIONS: usize = 64;
@@ -60,7 +62,15 @@ pub struct Broker {
     confirm_wait: Duration,
     tasks: Mutex<BTreeMap<String, Task>>,
     net: Net,
+    snapshots: Store,
 }
+
+/// What an agent's task does that counts against its action limit.
+const ACTIONS: &[&str] = &[
+    "capabilities.call",
+    "os.permission.request",
+    "os.command.suggest",
+];
 
 /// A running agent task.
 struct Task {
@@ -73,6 +83,8 @@ struct Task {
     pid: i32,
     listener: Arc<OwnedFd>,
     dir: PathBuf,
+    /// Its limits, how far it has got, and whether it's paused or stopped.
+    guard: Guard,
 }
 
 /// Which socket a connection came in on, which decides who the caller is.
@@ -101,6 +113,7 @@ impl Server {
         let registry = Registry::load(&config.manifests, &config.state.join("providers"))?;
         let audit = Audit::open(&config.state.join("audit"))?;
         let net = Net::open(config.state.join("net.json"), now())?;
+        let snapshots = Store::open(config.state.join("snapshots"), now())?;
 
         if let Some(dir) = config.socket.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -131,6 +144,7 @@ impl Server {
             confirm_wait: config.confirm_wait,
             tasks: Mutex::new(BTreeMap::new()),
             net,
+            snapshots,
         };
         Ok(Server {
             listener,
@@ -272,6 +286,12 @@ impl Broker {
             Ok(r) => r,
             Err((id, err)) => return rpc::error_reply(&id, err),
         };
+        if who.is_agent()
+            && ACTIONS.contains(&request.method.as_str())
+            && let Err(e) = self.admit(who)
+        {
+            return rpc::error_reply(&request.id, e);
+        }
         let result = match request.method.as_str() {
             "capd.hello" => {
                 Ok(json!({ "capd": crate::VERSION, "subject": who.id, "task": who.task }))
@@ -296,6 +316,11 @@ impl Broker {
             "net.revoke" => self.net_revoke(who, &request.params),
             "os.permission.request" => self.permission_request(who, &request.params),
             "os.command.suggest" => self.command_suggest(who, &request.params),
+            "task.status" => self.task_status(who, &request.params),
+            "undo.list" => self
+                .owner_only(who, "undo.list")
+                .map(|()| self.snapshots.list()),
+            "undo.restore" => self.undo_restore(who, &request.params),
             other => Err(rpc::Error::new(
                 rpc::METHOD_NOT_FOUND,
                 format!("no method {other}"),
@@ -328,6 +353,8 @@ impl Broker {
                 "agent must be 1 to 32 lowercase letters, digits and -, starting with a letter",
             ));
         }
+        let limits = Limits::parse(params.get("limits"))
+            .map_err(|e| rpc::Error::new(rpc::INVALID_PARAMS, e))?;
         let internal = |e: std::io::Error| {
             rpc::Error::new(rpc::INTERNAL, format!("can't start the task: {e}"))
         };
@@ -353,6 +380,7 @@ impl Broker {
                 pid: who.pid,
                 listener: Arc::clone(&listener),
                 dir,
+                guard: Guard::new(limits),
             },
         );
         let broker = Arc::clone(self);
@@ -368,7 +396,9 @@ impl Broker {
                 std::thread::spawn(move || broker.serve(conn, origin));
             }
         });
-        let input = json!({ "agent": agent, "task": task, "project": params.get("project") });
+        let input = json!({ "agent": agent, "task": task, "project": params.get("project"),
+                            "limits": { "actions": limits.actions, "seconds": limits.seconds,
+                                        "repeats": limits.repeats } });
         self.log(Record::new(who, "agent.start", &input).finish("ok", None));
         let value = json!({ "task": task, "socket": socket.display().to_string() });
         Ok((task, value))
@@ -545,6 +575,11 @@ impl Broker {
         let user_applied = self.net.pending(id).is_some_and(|(kind, host)| {
             kind == "call" && self.applied_by(&host) == AppliedBy::User
         });
+        let paused_task = self
+            .net
+            .pending(id)
+            .filter(|(kind, _)| kind == "pause")
+            .and_then(|_| self.net.task_of(id));
         let result = params.get("result").cloned();
         let (scope, result) = match (user_applied, allowed, result) {
             (true, true, Some(r @ Value::Object(_))) => (Scope::Once, Some(r)),
@@ -570,6 +605,10 @@ impl Broker {
         let input = json!({ "kind": kind, "agent": agent, "project": project, "host": host,
                             "scope": format!("{scope:?}").to_lowercase() });
         self.log(Record::new(who, method, &input).finish("ok", None));
+        if let Some(task) = paused_task {
+            self.net.forget(id);
+            self.answer_pause(who, &task, allowed);
+        }
         Ok(json!({ "kind": kind, "agent": agent, "project": project, "host": host }))
     }
 
@@ -723,7 +762,156 @@ impl Broker {
             Err(e) => (record.outcome, Some(e.message.clone())),
         };
         self.log(record.finish(outcome, reason));
-        result
+        if !who.is_agent() {
+            return result;
+        }
+        // A call refused only because it waits for the user isn't a failure:
+        // the agent is told to make it again.
+        let failure = match &result {
+            Err(e) if e.data.as_ref().is_some_and(|d| d.get("request").is_some()) => None,
+            Err(e) => Some(e.message.as_str()),
+            Ok(_) => None,
+        };
+        let waiting = result.is_err() && failure.is_none();
+        if waiting {
+            return result;
+        }
+        match self.track(who, capability, &input, failure) {
+            Some(paused) => Err(paused),
+            None => result,
+        }
+    }
+
+    /// Counts one action of an agent's task, or refuses it: the task is
+    /// paused, stopped, or just ran out of actions or time.
+    fn admit(&self, who: &Subject) -> Result<(), rpc::Error> {
+        let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(t) = tasks.get_mut(&who.task) else {
+            return Err(rpc::Error::new(rpc::NOT_PERMITTED, "this task has ended"));
+        };
+        let refusal = match t.guard.admit() {
+            Ok(()) => return Ok(()),
+            Err(r) => r,
+        };
+        let (agent, pid, uid) = (t.agent.clone(), t.pid, t.uid);
+        drop(tasks);
+        if refusal.newly_stopped {
+            self.log_stopped(&agent, &who.task, pid, uid, &refusal.message);
+        }
+        Err(rpc::Error::with_data(
+            rpc::NOT_PERMITTED,
+            refusal.message,
+            refusal.data,
+        ))
+    }
+
+    fn log_stopped(&self, agent: &str, task: &str, pid: i32, uid: u32, reason: &str) {
+        let who = Subject::agent(agent, task, pid, uid);
+        let input = json!({ "agent": agent, "task": task });
+        self.log(Record::new(&who, "task.stopped", &input).finish("ok", Some(reason.to_owned())));
+    }
+
+    /// Loop detection: records how an agent's call went. When the same
+    /// failing call has been repeated too often, pauses the task, asks the
+    /// user, and returns the refusal the agent gets instead.
+    fn track(
+        &self,
+        who: &Subject,
+        capability: &str,
+        input: &Value,
+        failure: Option<&str>,
+    ) -> Option<rpc::Error> {
+        let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        let t = tasks.get_mut(&who.task)?;
+        let After::Paused { .. } = t.guard.outcome(capability, input, failure) else {
+            return None;
+        };
+        let reason = t.guard.pause_reason().unwrap_or("").to_owned();
+        let verdict = self.net.decide(
+            "pause",
+            &t.agent,
+            &t.project,
+            &who.task,
+            capability,
+            json!({ "reason": reason }),
+            now(),
+            Duration::ZERO,
+        );
+        if let Verdict::Pending(id) = verdict {
+            t.guard.set_request(id);
+        }
+        let refusal = t.guard.admit().err()?;
+        let agent = t.agent.clone();
+        drop(tasks);
+        let entry = json!({ "agent": agent, "task": who.task, "capability": capability });
+        self.log(Record::new(who, "task.paused", &entry).finish("ok", Some(reason)));
+        Some(rpc::Error::with_data(
+            rpc::NOT_PERMITTED,
+            refusal.message,
+            refusal.data,
+        ))
+    }
+
+    /// The user answered a paused task: resume it, or stop it.
+    fn answer_pause(&self, who: &Subject, task: &str, resume: bool) {
+        let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(t) = tasks.get_mut(task) else { return };
+        let input = json!({ "agent": t.agent, "task": task });
+        if resume {
+            t.guard.resume();
+            drop(tasks);
+            self.log(Record::new(who, "task.resumed", &input).finish("ok", None));
+        } else {
+            let reason = "the user stopped it while it was paused";
+            t.guard.stop(reason);
+            let (agent, pid, uid) = (t.agent.clone(), t.pid, t.uid);
+            drop(tasks);
+            self.log_stopped(&agent, task, pid, uid, reason);
+        }
+    }
+
+    /// `task.status`: for the launcher's watcher and `wx`. Owner only.
+    fn task_status(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        self.owner_only(who, "task.status")?;
+        let task = params.get("task").and_then(Value::as_str).unwrap_or("");
+        let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        let t = tasks
+            .get_mut(task)
+            .filter(|t| t.uid == who.uid)
+            .ok_or_else(|| rpc::Error::new(rpc::INVALID_PARAMS, "no such task is running"))?;
+        let newly = t.guard.check_time();
+        let mut status = t.guard.status();
+        status["agent"] = t.agent.clone().into();
+        let (agent, pid, uid) = (t.agent.clone(), t.pid, t.uid);
+        drop(tasks);
+        if newly {
+            let reason = status["reason"].as_str().unwrap_or("").to_owned();
+            self.log_stopped(&agent, task, pid, uid, &reason);
+        }
+        Ok(status)
+    }
+
+    /// `undo.restore`: puts back what a call deleted or overwrote. Owner only.
+    fn undo_restore(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        self.owner_only(who, "undo.restore")?;
+        let id = params.get("id").and_then(Value::as_str).unwrap_or("");
+        let invalid = |e: String| rpc::Error::new(rpc::INVALID_PARAMS, e);
+        let record = self.snapshots.record(id).map_err(invalid)?;
+        let location = record["location"].as_str().unwrap_or("");
+        if !location.starts_with("~/") || location.contains("..") {
+            return Err(invalid("the snapshot's record is damaged".into()));
+        }
+        let failed = |e: String| rpc::Error::new(rpc::PROVIDER_FAILED, e);
+        let dir = self.open_location(who, location).map_err(failed)?;
+        let folder = snapshot::open_folder(&dir, record["folder"].as_str()).map_err(failed)?;
+        let about = json!({ "capability": "undo.restore", "by": who.id, "undoing": id });
+        let (path, kept) = self
+            .snapshots
+            .restore(id, &folder, about, now())
+            .map_err(failed)?;
+        let input = json!({ "id": id, "path": path, "kept": kept });
+        self.log(Record::new(who, "undo.restore", &input).finish("ok", None));
+        Ok(json!({ "path": path, "kept": kept }))
     }
 
     fn call_inner(
@@ -782,6 +970,7 @@ impl Broker {
         // Gather exactly the handles the manifest declares, and nothing else.
         record.outcome = "invalid";
         let mut granted = BTreeMap::new();
+        let mut undo: Option<String> = None;
         let mut handles: Vec<Option<OwnedFd>> = handles.into_iter().map(Some).collect();
         for r in &m.resources {
             record.outcome = "invalid";
@@ -808,10 +997,38 @@ impl Broker {
                 }
                 ResourceKind::Directory => {
                     let name = value.as_str().expect("checked by the schema");
+                    let location = &r.locations[name];
                     record.outcome = "failed";
-                    self.open_location(who, &r.locations[name]).map_err(|e| {
+                    let fd = self.open_location(who, location).map_err(|e| {
                         rpc::Error::new(rpc::PROVIDER_FAILED, format!("{name}: {e}"))
-                    })?
+                    })?;
+                    // Outside the project, keep a copy of what the call may
+                    // destroy; no copy, no call.
+                    if let Some(target) = &r.destroys
+                        && location.starts_with("~/")
+                    {
+                        let place = Place {
+                            location: location.clone(),
+                            folder: input
+                                .get("folder")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                            name: input
+                                .pointer(target)
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned(),
+                        };
+                        let about = json!({ "capability": capability, "by": who.id,
+                                            "task": who.task });
+                        let folder = snapshot::open_folder(&fd, place.folder.as_deref())
+                            .map_err(|e| rpc::Error::new(rpc::PROVIDER_FAILED, e))?;
+                        undo = self
+                            .snapshots
+                            .take(&folder, &place, about, now)
+                            .map_err(|e| rpc::Error::new(rpc::PROVIDER_FAILED, e))?;
+                    }
+                    fd
                 }
             };
             granted.insert(r.from_input.clone(), fd);
@@ -851,13 +1068,32 @@ impl Broker {
                 format!("timed out after {} ms", m.limits.timeout_ms),
             ),
             Failure::BadReply(e) | Failure::Sandbox(e) => rpc::Error::new(rpc::PROVIDER_FAILED, e),
-        })?;
-        schema::validate(&m.output_schema, &output).map_err(|e| {
-            rpc::Error::new(
-                rpc::PROVIDER_FAILED,
-                format!("the provider's output was rejected: {e}"),
-            )
-        })?;
+        });
+        let checked = output.and_then(|output| {
+            schema::validate(&m.output_schema, &output)
+                .map(|()| output)
+                .map_err(|e| {
+                    rpc::Error::new(
+                        rpc::PROVIDER_FAILED,
+                        format!("the provider's output was rejected: {e}"),
+                    )
+                })
+        });
+        let mut output = match checked {
+            Ok(o) => o,
+            Err(e) => {
+                // The provider may still have done its work; the copy stays
+                // unless the file is plainly untouched.
+                if let Some(id) = &undo {
+                    self.keep_or_discard(id);
+                }
+                return Err(e);
+            }
+        };
+        if let Some(id) = undo {
+            output["undo"] = id.clone().into();
+            record.entry.insert("undo".into(), id.into());
+        }
 
         let provenance = json!({
             "capability": m.id, "version": m.version,
@@ -910,6 +1146,30 @@ impl Broker {
                 ),
                 json!({ "request": id }),
             )),
+        }
+    }
+
+    /// After a failed destructive call: drops the snapshot only when the
+    /// file is still there, byte for byte, so a copy is never lost.
+    fn keep_or_discard(&self, id: &str) {
+        let Ok(record) = self.snapshots.record(id) else {
+            return;
+        };
+        let (Some(location), Some(name)) = (record["location"].as_str(), record["name"].as_str())
+        else {
+            return;
+        };
+        let Ok(home) = self.home(rustix::process::getuid().as_raw()) else {
+            return;
+        };
+        let mut path = home.join(location.trim_start_matches("~/"));
+        if let Some(f) = record["folder"].as_str() {
+            path = path.join(f);
+        }
+        let now = std::fs::read(path.join(name)).ok();
+        let then = std::fs::read(self.snapshots.dir().join(id).join("data")).ok();
+        if now.is_some() && now == then {
+            self.snapshots.discard(id);
         }
     }
 

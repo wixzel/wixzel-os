@@ -6,6 +6,7 @@
 pub mod audit;
 pub mod client;
 pub mod dev;
+pub mod guard;
 pub mod identity;
 pub mod manifest;
 pub mod net;
@@ -14,6 +15,7 @@ pub mod rpc;
 pub mod sandbox;
 pub mod schema;
 pub mod server;
+pub mod snapshot;
 
 use sha2::{Digest, Sha256};
 

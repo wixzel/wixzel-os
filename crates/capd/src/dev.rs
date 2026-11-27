@@ -57,12 +57,19 @@ pub struct TestBroker {
     pub home: PathBuf,
     pub refused: Vec<String>,
     pub loaded: Vec<String>,
+    /// capd's state folder.
+    pub state: PathBuf,
 }
 
 /// What a test broker can be started with.
 pub struct Options {
     pub ssh_agent: Option<PathBuf>,
     pub confirm_wait: std::time::Duration,
+    /// Where the state, policy and manifests go, instead of the test's own
+    /// folder: for tests that put them where the real system does.
+    pub state: Option<PathBuf>,
+    /// Every caller's home folder, instead of one in the test's folder.
+    pub home: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -70,6 +77,8 @@ impl Default for Options {
         Options {
             ssh_agent: None,
             confirm_wait: std::time::Duration::from_secs(10),
+            state: None,
+            home: None,
         }
     }
 }
@@ -96,21 +105,25 @@ impl TestBroker {
 
     pub fn start_with(manifests: &[Value], policy: &Value, options: Options) -> TestBroker {
         let dir = temp_dir("capd");
-        let manifest_dir = dir.join("manifests");
-        let home = dir.join("home");
+        let root = options.state.clone().unwrap_or_else(|| dir.to_path_buf());
+        let manifest_dir = root.join("manifests");
+        let home = options.home.clone().unwrap_or_else(|| dir.join("home"));
         std::fs::create_dir_all(&manifest_dir).unwrap();
         std::fs::create_dir_all(&home).unwrap();
         for (i, m) in manifests.iter().enumerate() {
             std::fs::write(manifest_dir.join(format!("{i:02}.json")), m.to_string()).unwrap();
         }
-        let policy_path = dir.join("policy.json");
+        let policy_path = root.join("policy.json");
         std::fs::write(&policy_path, policy.to_string()).unwrap();
 
         let config = Config {
             socket: dir.join("capd.sock"),
             manifests: manifest_dir,
             policy: policy_path,
-            state: dir.join("state"),
+            state: match &options.state {
+                Some(state) => state.clone(),
+                None => dir.join("state"),
+            },
             homes: Homes::Fixed(home.clone()),
             tasks: dir.join("tasks"),
             ssh_agent: options.ssh_agent,
@@ -121,6 +134,7 @@ impl TestBroker {
         let loaded = server.loaded().map(str::to_owned).collect();
         std::thread::spawn(move || server.run());
         TestBroker {
+            state: config.state.clone(),
             socket: config.socket,
             home,
             refused,
@@ -134,7 +148,7 @@ impl TestBroker {
     }
 
     pub fn audit_dir(&self) -> PathBuf {
-        self.dir.join("state").join("audit")
+        self.state.join("audit")
     }
 }
 
