@@ -18,6 +18,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0010](0010-local-ai.md) | Local AI: llama.cpp engine, Gemma 4 E2B preinstalled | Proposed |
 | [0011](0011-agent-identity.md) | Agent identity: each agent reaches `capd` through its own socket | Accepted |
 | [0012](0012-agents-and-root.md) | Agents and root: approved, fenced steps, never unfenced root | Accepted |
+| [0013](0013-context-store.md) | The context store lives in `capd`, encrypted with a key in a protected file | Proposed |
 
 ## Template
 

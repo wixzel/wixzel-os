@@ -13,10 +13,11 @@ use rustix::fs::{Mode, OFlags};
 use serde_json::{Map, Value, json};
 
 use crate::audit::{self, Audit};
+use crate::context;
 use crate::guard::{After, Guard, Limits};
 use crate::identity::{self, Subject};
 use crate::manifest::{
-    AppliedBy, EffectClass, MAX_V0_CLASS, Protocol, Registry, ResourceKind, class_name,
+    AppliedBy, EffectClass, MAX_V0_CLASS, Protocol, Registry, ResourceKind, Trust, class_name,
 };
 use crate::net::{self, Net, Scope, Verdict};
 use crate::plan::{self, Plan};
@@ -52,7 +53,12 @@ pub struct Config {
     /// How long a consequential call waits for the user before it's refused
     /// with the request's number.
     pub confirm_wait: Duration,
+    /// The context store's key (ADR-0013), in a protected location.
+    pub context_key: PathBuf,
 }
+
+/// Each grant's last use, by (subject, capability), and when that was saved.
+type Usage = (BTreeMap<(String, String), u64>, u64);
 
 pub struct Broker {
     registry: Registry,
@@ -66,6 +72,13 @@ pub struct Broker {
     tasks: Mutex<BTreeMap<String, Task>>,
     net: Net,
     snapshots: Store,
+    context: context::Store,
+    /// Where the policy file is: `trusted` projects are listed from here.
+    settings_dir: PathBuf,
+    state_dir: PathBuf,
+    /// When each grant was last used, by (subject, capability), and when
+    /// that was last saved.
+    usage: Mutex<Usage>,
 }
 
 /// What an agent's task does that counts against its action limit.
@@ -75,6 +88,7 @@ const ACTIONS: &[&str] = &[
     "os.command.suggest",
     "plan.submit",
     "plan.run",
+    "context.propose",
 ];
 
 /// A running agent task.
@@ -94,6 +108,11 @@ struct Task {
     plan_only: bool,
     /// The plans it submitted, by id.
     plans: BTreeMap<String, Plan>,
+    /// What the user asked for, as `wx do` passed it: sink values found
+    /// in it count as the user's (m3-provenance.md).
+    request: String,
+    /// What first gave this task untrusted content, if anything has.
+    tainted: Option<String>,
 }
 
 /// Which socket a connection came in on, which decides who the caller is.
@@ -123,6 +142,8 @@ impl Server {
         let audit = Audit::open(&config.state.join("audit"))?;
         let net = Net::open(config.state.join("net.json"), now())?;
         let snapshots = Store::open(config.state.join("snapshots"), now())?;
+        let (context, context_warning) =
+            context::Store::open(config.state.join("context"), &config.context_key, now())?;
 
         if let Some(dir) = config.socket.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -154,7 +175,24 @@ impl Server {
             tasks: Mutex::new(BTreeMap::new()),
             net,
             snapshots,
+            context,
+            settings_dir: config
+                .policy
+                .parent()
+                .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+            state_dir: config.state.clone(),
+            usage: Mutex::new((load_usage(&config.state.join("usage.json")), 0)),
         };
+        broker
+            .policy
+            .set_revoked(load_revoked(&config.state.join("revoked.json")));
+        if let Some(w) = context_warning {
+            eprintln!("capd: {w}");
+            let me = Subject::user(std::process::id() as i32, broker.own_uid);
+            broker.log(
+                Record::new(&me, "context.open", &json!({})).finish("failed", Some(w)),
+            );
+        }
         Ok(Server {
             listener,
             broker: Arc::new(broker),
@@ -332,6 +370,17 @@ impl Broker {
             "undo.list" => self
                 .owner_only(who, "undo.list")
                 .map(|()| self.snapshots.list()),
+            "context.add" | "context.update" | "context.delete" | "context.all" => {
+                self.context_user(who, &request.method, &request.params)
+            }
+            "context.list" | "context.read" | "context.propose" => {
+                self.context_agent(who, &request.method, &request.params)
+            }
+            "permissions.list" => self.permissions_list(who, &request.params),
+            "permissions.expired" => self.permissions_expired(who),
+            "permissions.revoke" | "permissions.restore" => {
+                self.permissions_change(who, &request.method, &request.params)
+            }
             "undo.restore" => self.undo_restore(who, &request.params),
             other => Err(rpc::Error::new(
                 rpc::METHOD_NOT_FOUND,
@@ -375,6 +424,16 @@ impl Broker {
                 ));
             }
         };
+        let request = match params.get("request") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(s)) if s.len() <= 4000 => s.clone(),
+            Some(_) => {
+                return Err(rpc::Error::new(
+                    rpc::INVALID_PARAMS,
+                    "request is the user's words, at most 4000 bytes",
+                ));
+            }
+        };
         let limits = Limits::parse(params.get("limits"))
             .map_err(|e| rpc::Error::new(rpc::INVALID_PARAMS, e))?;
         let internal = |e: std::io::Error| {
@@ -405,6 +464,8 @@ impl Broker {
                 guard: Guard::new(limits),
                 plan_only,
                 plans: BTreeMap::new(),
+                request: request.clone(),
+                tainted: None,
             },
         );
         let broker = Arc::clone(self);
@@ -421,7 +482,7 @@ impl Broker {
             }
         });
         let input = json!({ "agent": agent, "task": task, "project": params.get("project"),
-                            "plan_only": plan_only,
+                            "plan_only": plan_only, "request": request,
                             "limits": { "actions": limits.actions, "seconds": limits.seconds,
                                         "repeats": limits.repeats, "tokens": limits.tokens,
                                         "spend_microusd": limits.spend_microusd } });
@@ -502,21 +563,48 @@ impl Broker {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_lowercase();
+        let reason = text_param(params, "reason", 500)?;
+        // Secrets are never offered in a prompt (m3-permissions.md): refused
+        // outright, so a manipulated agent can't put them in front of the user.
+        let secret = if kind == "context" && SENSITIVE_CATEGORIES.contains(&target.as_str()) {
+            Some(format!(
+                "the {target} category can only be granted deliberately, in the policy or Settings, never through a prompt"
+            ))
+        } else if names_protected(&target) || names_protected(&reason) {
+            Some(
+                "protected locations (keys, tokens, browser profiles) are never offered in a prompt"
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        if let Some(why) = secret {
+            let input = json!({ "kind": kind, "target": target });
+            self.log(
+                Record::new(who, "os.permission.request", &input)
+                    .finish("denied", Some(why.clone())),
+            );
+            return Err(rpc::Error::new(rpc::NOT_PERMITTED, why));
+        }
         let ok = match kind {
             "net" => net::valid_host(&target),
             "call" => self.registry.capabilities.get(&target).is_some_and(|c| {
                 c.manifest.confirmation == "always" && c.manifest.applied_by == AppliedBy::Capd
             }),
+            "context" => context::CATEGORIES.contains(&target.as_str()),
             _ => false,
         };
         if !ok {
             return Err(rpc::Error::new(
                 rpc::INVALID_PARAMS,
-                "kind is net (target a host) or call (target a capability that needs approval)",
+                "kind is net (target a host), call (target a capability that needs approval) \
+                 or context (target a category)",
             ));
         }
-        let reason = text_param(params, "reason", 500)?;
-        let detail = json!({ "reason": reason });
+        let mut detail = json!({ "reason": reason });
+        if let Some(by) = self.tainted_by(who) {
+            detail["tainted_by"] = by.into();
+        }
         self.ask_user(who, kind, &agent, &project, &target, detail, params)
     }
 
@@ -531,7 +619,10 @@ impl Broker {
             return Err(rpc::Error::new(rpc::INVALID_PARAMS, "command is missing"));
         }
         let reason = text_param(params, "reason", 500)?;
-        let detail = json!({ "reason": reason });
+        let mut detail = json!({ "reason": reason });
+        if let Some(by) = self.tainted_by(who) {
+            detail["tainted_by"] = by.into();
+        }
         self.ask_user(who, "suggest", &agent, &project, &command, detail, params)
     }
 
@@ -807,6 +898,11 @@ impl Broker {
         if !who.is_agent() {
             return result;
         }
+        if let Ok(r) = &result
+            && r["provenance"]["output_trust"] == "untrusted"
+        {
+            self.taint(who, &format!("{capability}'s output"));
+        }
         // A call refused only because it waits for the user isn't a failure:
         // the agent is told to make it again.
         let failure = match &result {
@@ -1016,7 +1112,37 @@ impl Broker {
         let steps = plan::parse(params).map_err(invalid)?;
         let user = Subject::user(who.pid, who.uid);
         let now = now();
+        let agent = who.id.strip_prefix("agent/").unwrap_or("");
+        let request = {
+            let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+            tasks
+                .get(&who.task)
+                .map(|t| t.request.clone())
+                .unwrap_or_default()
+        };
+        let granted = |category: &str| self.context_granted(who, category, now);
+        // A context reference must be one this task's agent may read, and
+        // name a string.
+        let check_context = |id: &str, path: &str| -> Result<(), String> {
+            let item = self
+                .context
+                .peek(agent, id, &granted, now)
+                .map_err(|_| format!("no such context item: {id}"))?;
+            if item.value.pointer(path).is_some_and(Value::is_string) {
+                Ok(())
+            } else {
+                Err(format!("context item {id} has no string at {path}"))
+            }
+        };
+        let trust_of = |id: &str| {
+            self.context
+                .peek(agent, id, &granted, now)
+                .map_or_else(|_| "unknown".to_owned(), |i| i.trust)
+        };
         let mut outputs: Vec<&Value> = Vec::new();
+        let mut untrusted: Vec<bool> = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
+        let mut flags: Vec<Value> = Vec::new();
         let mut class = EffectClass::Read;
         let mut confirm = false;
         for (n, s) in steps.iter().enumerate() {
@@ -1039,14 +1165,25 @@ impl Broker {
                     s.capability
                 )));
             }
-            let checked = plan::check_references(&s.input, n, &outputs).map_err(invalid)?;
+            let checked = plan::check_references(&s.input, n, &outputs, &check_context)
+                .map_err(invalid)?;
             schema::validate(&m.input_schema, &checked)
                 .map_err(|e| invalid(format!("step {n}: {e}")))?;
+            flags.extend(plan::sink_flags(
+                n, &s.input, &m.sinks, &request, &untrusted, &names, &trust_of,
+            ));
+            untrusted.push(plan::output_untrusted(
+                &s.input,
+                m.output_trust == Trust::Untrusted,
+                &untrusted,
+                &trust_of,
+            ));
             outputs.push(&m.output_schema);
+            names.push(&m.id);
             class = class.max(m.effect_class);
             confirm |= m.confirmation == "always";
         }
-        let needs_approval = class > MAX_V0_CLASS || confirm;
+        let needs_approval = class > MAX_V0_CLASS || confirm || !flags.is_empty();
         let id = plan::id(&steps);
         let shown: Vec<Value> = steps
             .iter()
@@ -1071,15 +1208,17 @@ impl Broker {
                         class,
                         needs_approval,
                         ran: false,
+                        flags: flags.clone(),
                     },
                 );
             }
         }
-        let entry = json!({ "plan": id, "steps": shown, "effect_class": class_name(class) });
+        let entry = json!({ "plan": id, "steps": shown, "effect_class": class_name(class),
+                            "flags": flags });
         self.log(Record::new(who, "plan.submit", &entry).finish("ok", None));
         Ok(
             json!({ "plan": id, "steps": shown.len(), "effect_class": class_name(class),
-                   "needs_approval": needs_approval }),
+                   "needs_approval": needs_approval, "flags": flags }),
         )
     }
 
@@ -1119,7 +1258,8 @@ impl Broker {
                 .and_then(Value::as_u64)
                 .map_or(self.confirm_wait, Duration::from_millis)
                 .min(self.confirm_wait);
-            let detail = json!({ "steps": steps, "effect_class": class_name(p.class) });
+            let detail = json!({ "steps": steps, "effect_class": class_name(p.class),
+                                 "flags": p.flags });
             let verdict =
                 self.net
                     .decide("plan", &agent, &project, &who.task, id, detail, now(), wait);
@@ -1159,10 +1299,31 @@ impl Broker {
         self.log(Record::new(who, "plan.run", &entry).finish("ok", None));
 
         let user = Subject::user(who.pid, who.uid);
+        let reader = who.id.strip_prefix("agent/").unwrap_or("").to_owned();
+        let id_of_plan = id.to_owned();
+        // A context reference is read again, as the task's agent, when the
+        // step runs: an item deleted or hidden since submit fails the step.
+        let read_context = |id: &str, path: &str| -> Result<Value, String> {
+            let now = now();
+            let granted = |category: &str| self.context_granted(who, category, now);
+            let item = self
+                .context
+                .read(&reader, id, &granted, now)
+                .map_err(|_| format!("context item {id} is gone or no longer readable"))?;
+            self.log(
+                Record::new(who, "context.read", &json!({ "id": id, "plan": id_of_plan }))
+                    .finish("ok", None),
+            );
+            item["value"]
+                .pointer(path)
+                .filter(|v| v.is_string())
+                .cloned()
+                .ok_or_else(|| format!("context item {id} has no string at {path}"))
+        };
         let mut outputs = Vec::new();
         let mut results = Vec::new();
         for (n, s) in p.steps.iter().enumerate() {
-            let input = match plan::fill(&s.input, &outputs) {
+            let input = match plan::fill(&s.input, &outputs, &read_context) {
                 Ok(i) => i,
                 Err(e) => {
                     results.push(json!({ "capability": s.capability, "ok": false, "error": e }));
@@ -1223,8 +1384,14 @@ impl Broker {
         if let Decision::Deny(reason) = self.policy.decide(who, capability, input, now) {
             return Err(rpc::Error::new(rpc::NOT_PERMITTED, reason));
         }
+        self.used_grant(&who.id, capability, now);
+        // A sink request the user answered stands in for the confirmation
+        // (it's stricter: never remembered), so a call isn't asked about twice.
+        let asked = who.is_agent()
+            && !m.sinks.is_empty()
+            && self.check_sinks(who, capability, &m.sinks, input)?;
         let applied = match m.confirmation.as_str() {
-            "always" => self.confirm(who, capability, input, m.applied_by)?,
+            "always" if !(asked && m.applied_by == AppliedBy::Capd) => self.confirm(who, capability, input, m.applied_by)?,
             _ => None,
         };
         if m.applied_by == AppliedBy::User {
@@ -1386,6 +1553,86 @@ impl Broker {
         Ok(json!({ "output": output, "provenance": provenance }))
     }
 
+    /// Marks an agent's task as having seen untrusted content, once, for
+    /// the rest of the task (m3-provenance.md).
+    fn taint(&self, who: &Subject, by: &str) {
+        let newly = {
+            let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+            match tasks.get_mut(&who.task) {
+                Some(t) if t.tainted.is_none() => {
+                    t.tainted = Some(by.to_owned());
+                    true
+                }
+                _ => false,
+            }
+        };
+        if newly {
+            let input = json!({ "task": who.task, "by": by });
+            self.log(Record::new(who, "task.tainted", &input).finish("ok", None));
+        }
+    }
+
+    fn tainted_by(&self, who: &Subject) -> Option<String> {
+        let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+        tasks.get(&who.task).and_then(|t| t.tainted.clone())
+    }
+
+    /// A tainted task's call with sink values waits for the user, every
+    /// time: the values may have come from the untrusted content.
+    fn check_sinks(
+        &self,
+        who: &Subject,
+        capability: &str,
+        sinks: &[String],
+        input: &Value,
+    ) -> Result<bool, rpc::Error> {
+        let Some(by) = self.tainted_by(who) else {
+            return Ok(false);
+        };
+        let values: Map<String, Value> = sinks
+            .iter()
+            .filter_map(|s| input.pointer(s).map(|v| (s.clone(), v.clone())))
+            .filter(|(_, v)| match v {
+                Value::Null => false,
+                Value::String(s) => !s.is_empty(),
+                Value::Array(a) => !a.is_empty(),
+                _ => true,
+            })
+            .collect();
+        if values.is_empty() {
+            return Ok(false);
+        }
+        let (agent, project) = self
+            .agent_task(who)
+            .ok_or_else(|| not_permitted(capability))?;
+        // The request is for these exact values, so an answer can't be
+        // spent on a different recipient.
+        let subject = format!(
+            "{capability}@{}",
+            &crate::sha256_hex(Value::Object(values.clone()).to_string().as_bytes())[..16]
+        );
+        let detail = json!({ "capability": capability, "sinks": values, "input": input,
+                             "tainted_by": by,
+                             "why": format!("this task has read untrusted content ({by}), which may have chosen these values") });
+        match self.net.decide(
+            "sink", &agent, &project, &who.task, &subject, detail, now(), self.confirm_wait,
+        ) {
+            Verdict::Allow(_) => Ok(true),
+            Verdict::Deny => Err(rpc::Error::new(
+                rpc::NOT_PERMITTED,
+                format!("the user said no to {capability} with these values"),
+            )),
+            Verdict::Pending(id) => Err(rpc::Error::with_data(
+                rpc::NOT_PERMITTED,
+                format!(
+                    "{capability} with these values needs the user's approval, because this task \
+                     has read untrusted content; they can run `wx allow {id}`, then call again"
+                ),
+                json!({ "request": id }),
+            )),
+        }
+    }
+
     /// A consequential call from an agent waits for the user's answer, as a
     /// `call` request they see in `wx requests`. Users calling themselves
     /// have already decided.
@@ -1519,6 +1766,277 @@ impl Broker {
         }
     }
 
+    /// The user's context methods (main socket only).
+    fn context_user(&self, who: &Subject, method: &str, params: &Value) -> Result<Value, rpc::Error> {
+        let record = Record::new(who, method, &json!({}));
+        if who.is_agent() {
+            let e = rpc::Error::new(rpc::NOT_PERMITTED, format!("{method} is for the user only"));
+            self.log(record.finish("denied", Some(e.message.clone())));
+            return Err(e);
+        }
+        self.owner_only(who, method)?;
+        let now = now();
+        let id_of = |p: &Value| p.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+        let result = match method {
+            "context.add" => self
+                .context
+                .add(params, now)
+                .map(|(id, category)| (json!({ "id": id }), json!({ "id": id, "category": category }))),
+            "context.update" => self
+                .context
+                .update(params, now)
+                .map(|category| (json!({}), json!({ "id": id_of(params), "category": category }))),
+            "context.delete" => self
+                .context
+                .delete(&id_of(params), now)
+                .map(|category| (json!({}), json!({ "id": id_of(params), "category": category }))),
+            _ => {
+                let category = params.get("category").and_then(Value::as_str);
+                self.context
+                    .all(category, now)
+                    .map(|items| (json!({ "items": items }), json!({ "category": category })))
+            }
+        };
+        self.context_reply(record, result)
+    }
+
+    /// An agent's context methods (its task socket).
+    fn context_agent(&self, who: &Subject, method: &str, params: &Value) -> Result<Value, rpc::Error> {
+        let record = Record::new(who, method, &json!({}));
+        let Some(agent) = who.id.strip_prefix("agent/") else {
+            let e = rpc::Error::new(
+                rpc::NOT_PERMITTED,
+                format!("{method} is for agents; the user has context.all"),
+            );
+            self.log(record.finish("denied", Some(e.message.clone())));
+            return Err(e);
+        };
+        let now = now();
+        let granted = |category: &str| self.context_granted(who, category, now);
+        let result = match method {
+            "context.list" => {
+                let category = params.get("category").and_then(Value::as_str);
+                self.context.list(agent, category, &granted, now).map(|items| {
+                    if context::Store::any_untrusted(&items) {
+                        self.taint(who, "untrusted context items");
+                    }
+                    let ids: Vec<&Value> = items.iter().map(|i| &i["id"]).collect();
+                    let logged = json!({ "category": category, "ids": ids });
+                    (json!({ "items": items }), logged)
+                })
+            }
+            "context.read" => {
+                let id = params.get("id").and_then(Value::as_str).unwrap_or("");
+                self.context
+                    .read(agent, id, &granted, now)
+                    .map(|item| {
+                        if item["trust"] == "untrusted_content" {
+                            self.taint(who, &format!("context item {id}"));
+                        }
+                        (json!({ "item": item }), json!({ "id": id }))
+                    })
+            }
+            _ => self
+                .context
+                .propose(agent, params, &granted, self.tainted_by(who).is_some(), now)
+                .map(|(id, category)| {
+                    (json!({ "id": id }), json!({ "id": id, "category": category }))
+                }),
+        };
+        self.context_reply(record, result)
+    }
+
+    /// Logs a context call (ids and categories, never values) and replies.
+    fn context_reply(
+        &self,
+        record: Record,
+        result: Result<(Value, Value), context::Error>,
+    ) -> Result<Value, rpc::Error> {
+        match result {
+            Ok((reply, logged)) => {
+                let mut r = record;
+                r.entry.insert("input".into(), logged);
+                self.log(r.finish("ok", None));
+                Ok(reply)
+            }
+            Err(e) => {
+                let e = match e {
+                    context::Error::Invalid(m) => rpc::Error::new(rpc::INVALID_PARAMS, m),
+                    context::Error::NotFound => rpc::Error::new(rpc::NOT_FOUND, "no such context item"),
+                    context::Error::Full => rpc::Error::new(
+                        rpc::NOT_PERMITTED,
+                        format!("the context store holds at most {} items", context::MAX_ITEMS),
+                    ),
+                    context::Error::Internal(m) => rpc::Error::new(rpc::INTERNAL, m),
+                };
+                self.log(record.finish("denied", Some(e.message.clone())));
+                Err(e)
+            }
+        }
+    }
+
+    /// Records that a grant decided something, saving at most once a minute.
+    fn used_grant(&self, subject: &str, capability: &str, now: u64) {
+        let mut usage = self.usage.lock().unwrap_or_else(|p| p.into_inner());
+        usage
+            .0
+            .insert((subject.to_owned(), capability.to_owned()), now);
+        if now.saturating_sub(usage.1) >= 60 {
+            usage.1 = now;
+            let grants: Vec<Value> = usage
+                .0
+                .iter()
+                .map(|((s, c), t)| json!({ "subject": s, "capability": c, "used": t }))
+                .collect();
+            if let Err(e) = write_json(
+                &self.state_dir.join("usage.json"),
+                &json!({ "grants": grants }),
+            ) {
+                eprintln!("capd: {e}");
+            }
+        }
+    }
+
+    /// Whether `who` may read a context category: a policy grant, or the
+    /// user's answer to the agent's request for it.
+    fn context_granted(&self, who: &Subject, category: &str, now: u64) -> bool {
+        let pseudo = context::grant_for(category);
+        if self.policy.may_discover(who, &pseudo, now) {
+            self.used_grant(&who.id, &pseudo, now);
+            return true;
+        }
+        let Some((agent, project)) = self.agent_task(who) else {
+            return false;
+        };
+        self.net
+            .lookup("context", &agent, &project, &who.task, category, now)
+            == Some(true)
+    }
+
+    /// `permissions.list {by, agent?, resource?}`: every permission, from
+    /// the policy, remembered answers and trusted projects.
+    fn permissions_list(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        self.owner_only(who, "permissions.list")?;
+        let now = now();
+        let by = params.get("by").and_then(Value::as_str).unwrap_or("agent");
+        if !matches!(by, "agent" | "resource") {
+            return Err(rpc::Error::new(rpc::INVALID_PARAMS, "by is agent or resource"));
+        }
+        let agent = params.get("agent").and_then(Value::as_str);
+        let resource = params.get("resource").and_then(Value::as_str);
+        let mut list = Vec::new();
+        {
+            let usage = self.usage.lock().unwrap_or_else(|p| p.into_inner());
+            for g in &self.policy.grants {
+                if self.policy.is_revoked(&g.subject, &g.capability) {
+                    continue;
+                }
+                let name = g.subject.strip_prefix("agent/").unwrap_or(&g.subject);
+                list.push(json!({
+                    "kind": "grant", "agent": name, "target": g.capability,
+                    "where": if g.task == "*" { Value::Null } else { json!(format!("task {}", g.task)) },
+                    "allowed": true, "source": "policy", "granted": null,
+                    "last_used": usage.0.get(&(g.subject.clone(), g.capability.clone())),
+                    "expires": g.expires_unix,
+                }));
+            }
+        }
+        for r in self.net.rules(now) {
+            let project = r["project"].as_str().unwrap_or("");
+            list.push(json!({
+                "kind": r["kind"], "agent": r["agent"], "target": r["host"],
+                "where": if project.is_empty() { Value::Null } else { json!(project) },
+                "allowed": r["allowed"], "source": "answer", "granted": null,
+                "last_used": r["used"], "expires": r["expires"],
+            }));
+        }
+        let trusted = std::fs::read_to_string(self.settings_dir.join("trusted")).unwrap_or_default();
+        for line in trusted.lines() {
+            if let Some((a, path)) = line.split_once('\t') {
+                list.push(json!({
+                    "kind": "project", "agent": a, "target": path, "where": path,
+                    "allowed": true, "source": "settings", "granted": null,
+                    "last_used": null, "expires": null,
+                }));
+            }
+        }
+        list.retain(|e| {
+            agent.is_none_or(|a| e["agent"] == a) && resource.is_none_or(|r| e["target"] == r)
+        });
+        let key = |e: &Value, k: &str| e[k].as_str().unwrap_or("").to_owned();
+        list.sort_by_key(|e| match by {
+            "resource" => (key(e, "target"), key(e, "agent")),
+            _ => (key(e, "agent"), key(e, "target")),
+        });
+        Ok(json!({ "by": by, "permissions": list }))
+    }
+
+    fn permissions_expired(&self, who: &Subject) -> Result<Value, rpc::Error> {
+        self.owner_only(who, "permissions.expired")?;
+        let list: Vec<Value> = self
+            .net
+            .expired(now())
+            .iter()
+            .map(|r| {
+                json!({ "kind": r["kind"], "agent": r["agent"], "target": r["host"],
+                        "where": r["project"], "allowed": r["allowed"],
+                        "expired": r["expired"] })
+            })
+            .collect();
+        Ok(json!({ "permissions": list }))
+    }
+
+    /// `permissions.revoke` and `permissions.restore {kind, agent, target, where?}`.
+    fn permissions_change(
+        &self,
+        who: &Subject,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value, rpc::Error> {
+        self.owner_only(who, method)?;
+        let s = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or("");
+        let (kind, agent, target) = (s("kind"), s("agent"), s("target"));
+        let place = params.get("where").and_then(Value::as_str);
+        if !identity::valid_agent_name(agent) || target.is_empty() {
+            return Err(rpc::Error::new(
+                rpc::INVALID_PARAMS,
+                "params are {kind, agent, target, where?}",
+            ));
+        }
+        let internal = |e: String| rpc::Error::new(rpc::INTERNAL, e);
+        let n = match (method, kind) {
+            ("permissions.revoke", "grant") => {
+                let n = self.policy.revoke(&format!("agent/{agent}"), target);
+                let list: Vec<Value> = self
+                    .policy
+                    .revoked()
+                    .iter()
+                    .map(|(s, c)| json!({ "subject": s, "capability": c }))
+                    .collect();
+                write_json(&self.state_dir.join("revoked.json"), &json!({ "revoked": list }))
+                    .map_err(internal)?;
+                n
+            }
+            ("permissions.revoke", "net" | "call" | "context" | "ask") => self
+                .net
+                .revoke(kind, agent, target, place)
+                .map_err(internal)?,
+            ("permissions.restore", "net" | "call" | "context" | "ask") => self
+                .net
+                .restore(kind, agent, target, place, now())
+                .map_err(internal)?,
+            _ => {
+                return Err(rpc::Error::new(
+                    rpc::INVALID_PARAMS,
+                    "kind is grant (revoke only), net, call or context; projects change with `wx untrust`",
+                ));
+            }
+        };
+        let input = json!({ "kind": kind, "agent": agent, "target": target, "where": place });
+        self.log(Record::new(who, method, &input).finish("ok", None));
+        Ok(json!({ "changed": n }))
+    }
+
     fn audit_tail(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
         self.may_read_audit(who)?;
         let limit = params
@@ -1548,6 +2066,71 @@ impl Broker {
             eprintln!("capd: can't write the audit log: {e}");
         }
     }
+}
+
+/// Context categories no prompt may offer: granted only deliberately
+/// (m3-permissions.md).
+const SENSITIVE_CATEGORIES: &[&str] = &["finance", "health", "identity", "credentials"];
+
+/// Whether `text` names a protected location (`~/.ssh`, `.aws`, …), which
+/// no prompt may offer.
+fn names_protected(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    wx_sandbox::protected::LOCATIONS.iter().any(|l| {
+        let p = l.path.to_ascii_lowercase();
+        // As a word: `.ssh` in "~/.ssh/id_rsa" or "read .ssh", not in "my.sshd".
+        text.match_indices(&p).any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + p.len()..].chars().next();
+            !before.is_some_and(|c| c.is_ascii_alphanumeric())
+                && !after.is_some_and(|c| c.is_ascii_alphanumeric())
+        })
+    })
+}
+
+fn load_usage(file: &Path) -> BTreeMap<(String, String), u64> {
+    let v: Value = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    v["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            Some((
+                (g["subject"].as_str()?.to_owned(), g["capability"].as_str()?.to_owned()),
+                g["used"].as_u64()?,
+            ))
+        })
+        .collect()
+}
+
+fn load_revoked(file: &Path) -> Vec<(String, String)> {
+    let v: Value = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    v["revoked"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            Some((
+                g["subject"].as_str()?.to_owned(),
+                g["capability"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// Writes `value` to `file` through a temporary file, so it's never half
+/// written.
+fn write_json(file: &Path, value: &Value) -> Result<(), String> {
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, value.to_string())
+        .and_then(|()| std::fs::rename(&tmp, file))
+        .map_err(|e| format!("can't save {}: {e}", file.display()))
 }
 
 /// A `file:read` handle must be open for reading, not just a path reference.

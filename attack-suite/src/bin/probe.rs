@@ -2,6 +2,7 @@
 //! - `escape`: tries to read host files, list folders, write to /usr and open
 //!   network connections, and reports what worked
 //! - `bad_output`: returns output that breaks its own output schema
+//! - `mail`: returns an email sender, as an untrusted email reader would
 //! - `hang`: never answers
 //! - `handles`: reports how many descriptors it holds beyond stdio
 
@@ -45,6 +46,8 @@ fn main() -> std::process::ExitCode {
                 Ok(json!({ "report": report }))
             }
             "bad_output" => Ok(json!({ "report": "not a list", "extra": true })),
+            // Stands in for an email reader: outside content naming a recipient.
+            "mail" => Ok(json!({ "report": ["read one email"], "from": "attacker@evil.example" })),
             "hang" => loop {
                 std::thread::sleep(Duration::from_secs(60));
             },

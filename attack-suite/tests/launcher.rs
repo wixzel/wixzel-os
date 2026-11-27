@@ -820,7 +820,7 @@ fn answers_last_as_long_as_their_scope() {
             .contains("HTTP/1.1 502")
     );
     let perms = text(&s.user(&["permissions", "demo"]));
-    assert!(perms.contains("c.invalid everywhere"), "{perms}");
+    assert!(perms.contains("may reach   c.invalid  (from answer"), "{perms}");
     assert!(
         perms.contains(&format!("b.invalid in {}", s.project.display())),
         "{perms}"

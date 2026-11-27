@@ -10,7 +10,8 @@
 //!
 //! The user answers with `wx allow` or `wx deny`, for the waiting call, the
 //! task, the project or always. The most specific answer wins. Answers unused
-//! for 30 days expire.
+//! for 30 days lapse; they're kept for 14 more days so the user can restore
+//! them (docs/milestones/m3-permissions.md).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -27,6 +28,10 @@ const MAX_PENDING_TASK: usize = 20;
 pub const MAX_WAIT: Duration = Duration::from_secs(30);
 /// Remembered answers not used for this long are forgotten.
 pub const EXPIRY_SECS: u64 = 30 * 24 * 3600;
+/// Lapsed answers are kept this long, for `permissions.restore`.
+pub const KEEP_EXPIRED_SECS: u64 = 14 * 24 * 3600;
+/// A remembered answer's last use is saved when it moves by this much.
+const USED_SAVE_SECS: u64 = 3600;
 
 pub struct Net {
     file: PathBuf,
@@ -41,6 +46,10 @@ struct Inner {
     task_rules: BTreeMap<String, BTreeMap<String, bool>>,
     pending: BTreeMap<u64, Pending>,
     next: u64,
+    /// Answers that lapsed unused, with when (m3-permissions.md).
+    expired: Vec<(Rule, u64)>,
+    /// Something to save: a last-used time moved far enough.
+    dirty: bool,
 }
 
 /// A remembered answer: for one project, or (`project` empty) everywhere.
@@ -114,22 +123,15 @@ impl Net {
             let v: Value =
                 serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
             for r in v["rules"].as_array().into_iter().flatten() {
-                let s = |k: &str| r[k].as_str().unwrap_or("").to_owned();
-                let rule = Rule {
-                    kind: match s("kind").as_str() {
-                        "" => "net".to_owned(),
-                        k => k.to_owned(),
-                    },
-                    agent: s("agent"),
-                    project: s("project"),
-                    host: s("host"),
-                    allowed: r["allowed"].as_bool().unwrap_or(false),
-                    used: r["used"].as_u64().unwrap_or(0),
-                };
-                if now.saturating_sub(rule.used) < EXPIRY_SECS {
-                    inner.rules.push(rule);
+                inner.rules.push(Rule::from_json(r));
+            }
+            for e in v["expired"].as_array().into_iter().flatten() {
+                let at = e["expired"].as_u64().unwrap_or(0);
+                if now.saturating_sub(at) < KEEP_EXPIRED_SECS {
+                    inner.expired.push((Rule::from_json(&e["rule"]), at));
                 }
             }
+            inner.lapse(now);
         }
         Ok(Net {
             file,
@@ -155,13 +157,14 @@ impl Net {
         wait: Duration,
     ) -> Verdict {
         let key = format!("{kind}:{host}");
-        let remember = !matches!(kind, "suggest" | "pause" | "plan");
+        let remember = !matches!(kind, "suggest" | "pause" | "plan" | "sink");
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         if remember {
             if let Some(&allowed) = inner.task_rules.get(task).and_then(|h| h.get(&key)) {
                 return verdict(allowed);
             }
             if let Some(allowed) = inner.remembered(kind, agent, project, host, now) {
+                self.save_if_dirty(&mut inner);
                 return verdict(allowed);
             }
         }
@@ -310,7 +313,7 @@ impl Net {
             p.task.clone(),
             p.host.clone(),
         );
-        let scope = if matches!(kind.as_str(), "suggest" | "pause" | "plan") {
+        let scope = if matches!(kind.as_str(), "suggest" | "pause" | "plan" | "sink") {
             Scope::Once
         } else {
             scope
@@ -419,19 +422,109 @@ impl Net {
         inner.task_rules.remove(task);
         inner
             .pending
-            .retain(|_, p| !matches!(p.kind.as_str(), "pause" | "plan") || p.task != task);
+            .retain(|_, p| !matches!(p.kind.as_str(), "pause" | "plan" | "sink") || p.task != task);
     }
 
-    fn save(&self, inner: &Inner) -> Result<(), String> {
-        let rules: Vec<Value> = inner
+    fn save_if_dirty(&self, inner: &mut Inner) {
+        if std::mem::take(&mut inner.dirty)
+            && let Err(e) = self.save(inner)
+        {
+            eprintln!("capd: {e}");
+        }
+    }
+
+    /// The answer already given for this, if any, without asking: the
+    /// task's, then the project's, then the agent's everywhere answer.
+    pub fn lookup(
+        &self,
+        kind: &str,
+        agent: &str,
+        project: &str,
+        task: &str,
+        host: &str,
+        now: u64,
+    ) -> Option<bool> {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let key = format!("{kind}:{host}");
+        if let Some(&allowed) = inner.task_rules.get(task).and_then(|h| h.get(&key)) {
+            return Some(allowed);
+        }
+        let found = inner.remembered(kind, agent, project, host, now);
+        self.save_if_dirty(&mut inner);
+        found
+    }
+
+    /// Every remembered answer still in force.
+    pub fn rules(&self, now: u64) -> Vec<Value> {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if inner.lapse(now) {
+            let _ = self.save(&inner);
+        }
+        inner
             .rules
             .iter()
             .map(|r| {
-                json!({ "kind": r.kind, "agent": r.agent, "project": r.project,
-                        "host": r.host, "allowed": r.allowed, "used": r.used })
+                let mut v = r.to_json();
+                v["expires"] = (r.used + EXPIRY_SECS).into();
+                v
             })
+            .collect()
+    }
+
+    /// Answers that lapsed in the last 14 days.
+    pub fn expired(&self, now: u64) -> Vec<Value> {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if inner.lapse(now) {
+            let _ = self.save(&inner);
+        }
+        inner
+            .expired
+            .iter()
+            .map(|(r, at)| {
+                let mut v = r.to_json();
+                v["expired"] = (*at).into();
+                v
+            })
+            .collect()
+    }
+
+    /// Puts lapsed answers back, as if just used. `project` None: any.
+    /// Returns how many came back.
+    pub fn restore(
+        &self,
+        kind: &str,
+        agent: &str,
+        host: &str,
+        project: Option<&str>,
+        now: u64,
+    ) -> Result<usize, String> {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let (back, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut inner.expired)
+            .into_iter()
+            .partition(|(r, _)| {
+                r.kind == kind
+                    && r.agent == agent
+                    && r.host == host
+                    && project.is_none_or(|p| r.project == p)
+            });
+        inner.expired = keep;
+        let n = back.len();
+        for (r, _) in back {
+            inner.set(&r.kind, &r.agent, &r.project, &r.host, r.allowed, now);
+        }
+        self.save(&inner)?;
+        self.changed.notify_all();
+        Ok(n)
+    }
+
+    fn save(&self, inner: &Inner) -> Result<(), String> {
+        let rules: Vec<Value> = inner.rules.iter().map(Rule::to_json).collect();
+        let expired: Vec<Value> = inner
+            .expired
+            .iter()
+            .map(|(r, at)| json!({ "rule": r.to_json(), "expired": at }))
             .collect();
-        let text = json!({ "rules": rules }).to_string();
+        let text = json!({ "rules": rules, "expired": expired }).to_string();
         let tmp = self.file.with_extension("tmp");
         std::fs::write(&tmp, text)
             .and_then(|()| std::fs::rename(&tmp, &self.file))
@@ -439,7 +532,49 @@ impl Net {
     }
 }
 
+impl Rule {
+    fn from_json(r: &Value) -> Rule {
+        let s = |k: &str| r[k].as_str().unwrap_or("").to_owned();
+        Rule {
+            kind: match s("kind").as_str() {
+                "" => "net".to_owned(),
+                k => k.to_owned(),
+            },
+            agent: s("agent"),
+            project: s("project"),
+            host: s("host"),
+            allowed: r["allowed"].as_bool().unwrap_or(false),
+            used: r["used"].as_u64().unwrap_or(0),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "kind": self.kind, "agent": self.agent, "project": self.project,
+                "host": self.host, "allowed": self.allowed, "used": self.used })
+    }
+
+    fn live(&self, now: u64) -> bool {
+        now.saturating_sub(self.used) < EXPIRY_SECS
+    }
+}
+
 impl Inner {
+    /// Moves answers unused for 30 days to the expired list, and forgets
+    /// expired ones past 14 days. Says whether anything moved.
+    fn lapse(&mut self, now: u64) -> bool {
+        let before = (self.rules.len(), self.expired.len());
+        let (live, stale): (Vec<Rule>, Vec<Rule>) =
+            std::mem::take(&mut self.rules).into_iter().partition(|r| r.live(now));
+        self.rules = live;
+        for r in stale {
+            let at = r.used + EXPIRY_SECS;
+            self.expired.push((r, at));
+        }
+        self.expired
+            .retain(|(_, at)| now.saturating_sub(*at) < KEEP_EXPIRED_SECS);
+        before != (self.rules.len(), self.expired.len())
+    }
+
     /// The project's answer, else the agent's everywhere answer; marks it used.
     fn remembered(
         &mut self,
@@ -453,8 +588,12 @@ impl Inner {
             .rules
             .iter_mut()
             .filter(|r| r.kind == kind && r.agent == agent && r.host == host)
+            .filter(|r| r.live(now))
             .filter(|r| r.project == project || r.project.is_empty())
             .max_by_key(|r| !r.project.is_empty())?;
+        if now.saturating_sub(found.used) >= USED_SAVE_SECS {
+            self.dirty = true;
+        }
         found.used = now;
         Some(found.allowed)
     }

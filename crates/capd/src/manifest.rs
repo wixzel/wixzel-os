@@ -153,6 +153,10 @@ pub struct Manifest {
     pub limits: Limits,
     #[serde(default)]
     pub output_trust: Trust,
+    /// Input parameters that decide where something goes or how much
+    /// (JSON pointers): untrusted values can't reach them unflagged.
+    #[serde(default)]
+    pub sinks: Vec<String>,
     #[serde(default)]
     pub applied_by: AppliedBy,
     #[serde(default)]
@@ -325,6 +329,7 @@ pub fn check(m: &Manifest) -> Result<(), String> {
             class_name(derived)
         ));
     }
+    check_sinks(m)?;
     if !matches!(m.confirmation.as_str(), "never" | "always") {
         return Err("confirmation must be `never` or `always`".into());
     }
@@ -513,6 +518,42 @@ pub fn class_name(class: EffectClass) -> &'static str {
         EffectClass::Firmware => "firmware",
     }
 }
+
+/// Most sink parameters one capability may have.
+pub const MAX_SINKS: usize = 8;
+
+/// Each sink names a string, a number, or a list of strings in the input.
+fn check_sinks(m: &Manifest) -> Result<(), String> {
+    if m.sinks.len() > MAX_SINKS {
+        return Err(format!("at most {MAX_SINKS} sinks"));
+    }
+    for (n, s) in m.sinks.iter().enumerate() {
+        if m.sinks[..n].contains(s) {
+            return Err(format!("sink {s} is listed twice"));
+        }
+        let ty = (s.len() > 1)
+            .then(|| crate::plan::schema_at(&m.input_schema, s))
+            .flatten()
+            .map(|schema| {
+                let t = schema.get("type").and_then(Value::as_str).unwrap_or("");
+                let items = schema
+                    .get("items")
+                    .and_then(|i| i.get("type"))
+                    .and_then(Value::as_str);
+                (t, items)
+            });
+        match ty {
+            Some(("string" | "number" | "integer", _)) | Some(("array", Some("string"))) => {}
+            _ => {
+                return Err(format!(
+                    "sink {s} must name a string, a number or a list of strings in the input"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 
 #[cfg(test)]
 mod tests {

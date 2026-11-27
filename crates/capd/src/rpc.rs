@@ -11,6 +11,8 @@ pub const INTERNAL: i64 = -32603;
 pub const NOT_PERMITTED: i64 = -32001;
 /// The provider failed, timed out or returned invalid output.
 pub const PROVIDER_FAILED: i64 = -32003;
+/// No such thing, or nothing this caller may see: the same either way.
+pub const NOT_FOUND: i64 = -32004;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Error {

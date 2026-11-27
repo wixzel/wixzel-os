@@ -128,6 +128,7 @@ impl TestBroker {
             tasks: dir.join("tasks"),
             ssh_agent: options.ssh_agent,
             confirm_wait: options.confirm_wait,
+            context_key: root.join("context.key"),
         };
         let server = Server::bind(&config).unwrap_or_else(|e| panic!("capd: {e}"));
         let refused = server.refused().to_vec();

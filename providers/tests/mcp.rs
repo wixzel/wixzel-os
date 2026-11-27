@@ -192,7 +192,7 @@ fn malformed_mcp_gets_json_rpc_errors() {
         ("not json", -32700),
         ("[1]", -32600),
         (
-            r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#,
             -32601,
         ),
     ] {

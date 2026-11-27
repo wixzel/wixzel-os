@@ -79,6 +79,7 @@
     }
   ],
   "effect_class": "consequential",
+  "sinks": ["/url"],
   "confirmation": "always",
   "limits": {
     "timeout_ms": 30000,

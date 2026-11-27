@@ -1,6 +1,7 @@
 //! Default-deny policy. In v0 it's a static file of grants.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::RwLock;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -26,12 +27,16 @@ pub struct Grant {
     pub expires_unix: Option<u64>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub version: u32,
     #[serde(default)]
     pub grants: Vec<Grant>,
+    /// Grants the user revoked since (subject, capability), which match
+    /// nothing until the policy file drops them (m3-permissions.md).
+    #[serde(skip)]
+    revoked: RwLock<BTreeSet<(String, String)>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +70,42 @@ impl Policy {
             g.subject == who.id
                 && g.capability == capability
                 && (g.task == "*" || g.task == who.task)
+                && !self.is_revoked(&g.subject, &g.capability)
         })
+    }
+
+    pub fn is_revoked(&self, subject: &str, capability: &str) -> bool {
+        self.revoked
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(&(subject.to_owned(), capability.to_owned()))
+    }
+
+    /// Revokes every grant of `capability` to `subject`. Returns how many
+    /// grants that covers.
+    pub fn revoke(&self, subject: &str, capability: &str) -> usize {
+        let n = self
+            .grants
+            .iter()
+            .filter(|g| g.subject == subject && g.capability == capability)
+            .count();
+        if n > 0 {
+            self.revoked
+                .write()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert((subject.to_owned(), capability.to_owned()));
+        }
+        n
+    }
+
+    /// The revoked list, to save; and to load it back.
+    pub fn revoked(&self) -> Vec<(String, String)> {
+        let set = self.revoked.read().unwrap_or_else(|p| p.into_inner());
+        set.iter().cloned().collect()
+    }
+
+    pub fn set_revoked(&self, list: Vec<(String, String)>) {
+        *self.revoked.write().unwrap_or_else(|p| p.into_inner()) = list.into_iter().collect();
     }
 
     /// Whether `who` may see `capability` at all.

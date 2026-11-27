@@ -66,6 +66,49 @@ fn ask_tools() -> Vec<Value> {
     ]
 }
 
+/// The tool through which an agent offers a fact for the user's context.
+const PROPOSE: &str = "context_propose";
+/// MCP's "resource not found", for unknown and hidden items alike.
+const RESOURCE_NOT_FOUND: i64 = -32002;
+const CONTEXT_URI: &str = "context://";
+
+fn propose_tool() -> Value {
+    json!({
+        "name": PROPOSE,
+        "title": "Offer a fact for the user's context",
+        "description": "Offer something you learned about the user's projects, people, profile \
+    or notes, for the OS's context store. It's stored as your inference, readable by you and the \
+    user's orchestrator, and the user can review or delete it. Needs a grant for the category.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "category": { "type": "string", "enum": ["profile", "projects", "people", "notes"] },
+                "value": { "type": "object" },
+            },
+            "required": ["category", "value"],
+            "additionalProperties": false,
+        },
+    })
+}
+
+/// A context item as an MCP resource.
+fn resource(item: &Value) -> Value {
+    let name = ["name", "title"]
+        .iter()
+        .find_map(|k| item["value"][k].as_str())
+        .or_else(|| item["category"].as_str())
+        .unwrap_or("item");
+    json!({
+        "uri": format!("{CONTEXT_URI}{}", item["id"].as_str().unwrap_or("")),
+        "name": name,
+        "title": format!("{} ({})", name, item["category"].as_str().unwrap_or("")),
+        "mimeType": "application/json",
+        "annotations": { "audience": ["assistant"] },
+        "_meta": { "wixzel/trust": item["trust"], "wixzel/category": item["category"],
+                   "wixzel/sensitivity": item["sensitivity"] },
+    })
+}
+
 /// One tool: a capability as `capd` described it.
 struct Tool {
     capability: String,
@@ -145,6 +188,9 @@ impl Bridge {
             "ping" => Ok(json!({})),
             "tools/list" => self.list_tools(),
             "tools/call" => self.call_tool(&params),
+            "resources/list" => Ok(self.list_resources()),
+            "resources/templates/list" => Ok(json!({ "resourceTemplates": [] })),
+            "resources/read" => self.read_resource(&params),
             "" => Err((rpc::INVALID_REQUEST, "method must be a string".to_owned())),
             other => Err((
                 rpc::METHOD_NOT_FOUND,
@@ -166,7 +212,7 @@ impl Bridge {
         for c in list["capabilities"].as_array().cloned().unwrap_or_default() {
             let Some(id) = c["id"].as_str() else { continue };
             let name = tool_name(id);
-            if tools.contains_key(&name) || ASK_TOOLS.iter().any(|(n, _)| *n == name) {
+            if tools.contains_key(&name) || ASK_TOOLS.iter().any(|(n, _)| *n == name) || name == PROPOSE {
                 eprintln!("os-mcp: skipping {id}: its tool name {name} is already taken");
                 continue;
             }
@@ -188,8 +234,52 @@ impl Bridge {
                 .is_some_and(|s| s.starts_with("agent/"))
         }) {
             described.extend(ask_tools());
+            described.push(propose_tool());
         }
         Ok(described)
+    }
+
+    /// The context items this agent may read, as resources. Anything else
+    /// (the user's own socket, capd unreachable) lists nothing.
+    fn list_resources(&mut self) -> Value {
+        let items = self
+            .capd("context.list", json!({}), &[])
+            .map(|r| r["items"].as_array().cloned().unwrap_or_default())
+            .unwrap_or_default();
+        json!({ "resources": items.iter().map(resource).collect::<Vec<_>>() })
+    }
+
+    fn read_resource(&mut self, params: &Value) -> Result<Value, (i64, String)> {
+        let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+        let not_found = || (RESOURCE_NOT_FOUND, format!("no such resource: {uri}"));
+        let id = uri
+            .strip_prefix(CONTEXT_URI)
+            .filter(|id| !id.is_empty() && id.len() <= 64)
+            .ok_or_else(not_found)?;
+        let item = match self.capd("context.read", json!({ "id": id }), &[]) {
+            Ok(r) => r["item"].clone(),
+            Err(e) if e.code == rpc::INTERNAL => return Err((rpc::INTERNAL, e.message)),
+            Err(_) => return Err(not_found()),
+        };
+        Ok(json!({ "contents": [{
+            "uri": uri, "mimeType": "application/json", "text": item.to_string(),
+        }] }))
+    }
+
+    fn propose(&mut self, params: &Value) -> Value {
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        match self.capd("context.propose", args, &[]) {
+            Ok(r) => json!({
+                "content": [{ "type": "text", "text": format!(
+                    "Stored as {}{}, marked as your inference.", CONTEXT_URI,
+                    r["id"].as_str().unwrap_or("")) }],
+                "structuredContent": r, "isError": false,
+            }),
+            Err(e) => tool_error(&refusal(&e)),
+        }
     }
 
     fn list_tools(&mut self) -> Result<Value, (i64, String)> {
@@ -202,6 +292,9 @@ impl Bridge {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
+        if name == PROPOSE {
+            return Ok(self.propose(params));
+        }
         if let Some((_, method)) = ASK_TOOLS.iter().find(|(n, _)| *n == name) {
             let args = params
                 .get("arguments")
@@ -316,7 +409,10 @@ fn initialize(params: &Value) -> Value {
         .unwrap_or(&PROTOCOL_VERSIONS[0]);
     json!({
         "protocolVersion": version,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": {
+            "tools": { "listChanged": false },
+            "resources": { "listChanged": false, "subscribe": false },
+        },
         "serverInfo": { "name": "wixzel-os", "title": "Wixzel OS", "version": capd::VERSION },
         "instructions": INSTRUCTIONS,
     })

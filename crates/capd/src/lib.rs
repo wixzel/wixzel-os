@@ -5,6 +5,7 @@
 
 pub mod audit;
 pub mod client;
+pub mod context;
 pub mod dev;
 pub mod guard;
 pub mod identity;

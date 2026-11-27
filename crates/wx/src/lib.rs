@@ -52,7 +52,11 @@ commands:
                         what agents did and what was refused, in plain words
   deny N [same scopes]  refuse it
   allow AGENT HOST [--project DIR]   allow ahead of time (deny works too)
-  permissions [AGENT]   remembered answers
+  permissions [AGENT | --agent A | --resource R]
+                        every permission: grants, answers, projects; and
+                        permissions expired | revoke | restore (see --help)
+  context [CATEGORY]    what the OS knows about you; add, show, edit, rm,
+                        readers, export (wx context --help)
   revoke AGENT HOST [--project DIR]  forget one
   level AGENT [PROJECT] strict|balanced|full
   reset AGENT [PROJECT] forget the agent's home layer (logs it out), or only
@@ -95,6 +99,7 @@ pub fn cli_main() -> ExitCode {
         },
         Some("log") => log(&args[1..]),
         Some("permissions") => permissions(&args[1..]),
+        Some("context") => context(&args[1..]),
         Some("revoke") => revoke(&args[1..]),
         Some("level") => set_level(&args[1..]),
         Some("reset") => reset(&args[1..]),
@@ -357,6 +362,7 @@ fn run(args: &[String]) -> Result<i32> {
     let mut max_spend: Option<f64> = None;
     let mut models_socket = default_models_socket();
     let mut plan_only = false;
+    let mut request_text: Option<String> = None;
     let mut orchestrator_bin: Option<PathBuf> = None;
     let mut positional = Vec::new();
     let mut command = Vec::new();
@@ -408,6 +414,7 @@ fn run(args: &[String]) -> Result<i32> {
             "--models" => models_socket = value()?.into(),
             // `wx do`'s own: a task that acts only through plans.
             "--plan-only" => plan_only = true,
+            "--request" => request_text = Some(value()?.to_string()),
             "--orchestrator" => orchestrator_bin = Some(value()?.into()),
             "--net-wait" => {
                 net_wait = value()?
@@ -486,7 +493,7 @@ fn run(args: &[String]) -> Result<i32> {
         .request(
             "agent.start",
             json!({ "agent": agent, "project": project_text, "limits": limits,
-                    "plan_only": plan_only }),
+                    "plan_only": plan_only, "request": request_text }),
             &[],
         )
         .map_err(|e| format!("capd refused to start {agent}: {e}"))?;
@@ -1003,6 +1010,12 @@ fn requests(args: &[String]) -> Result<i32> {
                 "wants to call {target} with {}",
                 shown(&q["detail"]["input"].to_string())
             ),
+            "sink" => format!(
+                "wants to call {} with {}\n      ! {}",
+                shown(q["detail"]["capability"].as_str().unwrap_or("?")),
+                shown(&q["detail"]["sinks"].to_string()),
+                shown(q["detail"]["why"].as_str().unwrap_or(""))
+            ),
             "suggest" => format!("suggests you run: {target}"),
             _ => format!("wants {target}"),
         };
@@ -1025,6 +1038,16 @@ fn plan_lines(q: &Value) -> Vec<String> {
         q["agent"].as_str().unwrap_or("?"),
         q["detail"]["effect_class"].as_str().unwrap_or("?")
     )];
+    // Values that may come from untrusted content, first and marked.
+    for f in q["detail"]["flags"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "  ! step {} {}: {} ({})",
+            f["step"].as_u64().map_or(0, |n| n + 1),
+            shown(f["sink"].as_str().unwrap_or("?")),
+            shown(&f["value"].to_string()),
+            shown(f["why"].as_str().unwrap_or("")),
+        ));
+    }
     let steps = q["detail"]["steps"].as_array().cloned().unwrap_or_default();
     for (n, s) in steps.iter().enumerate() {
         lines.push(format!(
@@ -1126,6 +1149,8 @@ fn do_cmd(args: &[String]) -> Result<i32> {
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     run_args.extend([
         "--plan-only".into(),
+        "--request".into(),
+        request.clone(),
         "--orchestrator".into(),
         bin.display().to_string(),
         "--trust".into(),
@@ -1553,34 +1578,224 @@ fn sys_command(args: &[&str], stdin: Option<&str>) -> Result<std::result::Result
         .map_err(|_| "wx-sys gave no result".into())
 }
 
-fn permissions(args: &[String]) -> Result<i32> {
-    let params = match args {
-        [] => json!({}),
-        [agent] => json!({ "agent": agent }),
-        _ => return Err("usage: wx permissions [AGENT]".into()),
+const CONTEXT_USAGE: &str = "usage: wx context [CATEGORY]
+       wx context add CATEGORY JSON [--readers A,B|*] [--sensitivity normal|personal|sensitive]
+                                    [--expires-days N]
+       wx context show ID | rm ID | edit ID JSON | readers ID A,B|*|none
+       wx context export FILE";
+
+/// What the OS knows about you (docs/milestones/m3-context.md).
+fn context(args: &[String]) -> Result<i32> {
+    let call = |method: &str, params: Value| -> Result<Value> {
+        capd_client()?
+            .request(method, params, &[])
+            .map_err(|e| e.message)
     };
-    let r = capd_client()?
-        .request("net.permissions", params, &[])
-        .map_err(|e| e.to_string())?;
+    let json_arg = |s: &str| -> Result<Value> {
+        serde_json::from_str(s).map_err(|e| format!("not JSON: {e}"))
+    };
+    let readers = |s: &str| -> Value {
+        if s == "none" {
+            json!([])
+        } else {
+            json!(s.split(',').filter(|r| !r.is_empty()).collect::<Vec<_>>())
+        }
+    };
+    match args {
+        [] => context_print(&call("context.all", json!({}))?),
+        [c] if !c.starts_with('-') && !["add", "show", "rm", "edit", "readers", "export"].contains(&c.as_str()) => {
+            context_print(&call("context.all", json!({ "category": c }))?)
+        }
+        [cmd, category, value, rest @ ..] if cmd == "add" => {
+            let mut params = json!({ "category": category, "value": json_arg(value)? });
+            let mut it = rest.iter();
+            while let Some(flag) = it.next() {
+                let v = it.next().ok_or(CONTEXT_USAGE)?;
+                match flag.as_str() {
+                    "--readers" => params["readers"] = readers(v),
+                    "--sensitivity" => params["sensitivity"] = json!(v),
+                    "--expires-days" => {
+                        let days: u64 = v.parse().map_err(|_| "--expires-days takes a number")?;
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs());
+                        params["expires_unix"] = json!(now + days * 86_400);
+                    }
+                    _ => return Err(CONTEXT_USAGE.into()),
+                }
+            }
+            println!("{}", call("context.add", params)?["id"].as_str().unwrap_or(""));
+        }
+        [cmd, id] if cmd == "show" => {
+            let all = call("context.all", json!({}))?;
+            let item = all["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|i| i["id"] == id.as_str())
+                .ok_or("no such context item")?;
+            println!("{}", serde_json::to_string_pretty(item).unwrap_or_default());
+        }
+        [cmd, id] if cmd == "rm" => {
+            call("context.delete", json!({ "id": id }))?;
+            println!("deleted {id}");
+        }
+        [cmd, id, value] if cmd == "edit" => {
+            call("context.update", json!({ "id": id, "value": json_arg(value)? }))?;
+            println!("updated {id}; it now counts as entered by you");
+        }
+        [cmd, id, list] if cmd == "readers" => {
+            call("context.update", json!({ "id": id, "readers": readers(list) }))?;
+            println!("updated {id}");
+        }
+        [cmd, file] if cmd == "export" => {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let all = call("context.all", json!({}))?;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(file)
+                .map_err(|e| format!("{file}: {e}"))?;
+            f.write_all(serde_json::to_string_pretty(&all).unwrap_or_default().as_bytes())
+                .map_err(|e| format!("{file}: {e}"))?;
+            println!("wrote {file} (plain JSON: keep it somewhere safe)");
+        }
+        _ => return Err(CONTEXT_USAGE.into()),
+    }
+    Ok(0)
+}
+
+fn context_print(all: &Value) {
+    let items = all["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        println!("nothing stored");
+    }
+    for i in items {
+        let readers: Vec<&str> = i["readers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let read_by: Vec<&String> = i["read_by"]
+            .as_object()
+            .map(|m| m.keys().collect())
+            .unwrap_or_default();
+        println!(
+            "{}  {:<8} {}  [{}, {}]  readers: {}{}",
+            i["id"].as_str().unwrap_or("?"),
+            i["category"].as_str().unwrap_or("?"),
+            i["value"],
+            i["trust"].as_str().unwrap_or("?"),
+            i["sensitivity"].as_str().unwrap_or("?"),
+            if readers.is_empty() { "none".to_owned() } else { readers.join(",") },
+            if read_by.is_empty() {
+                String::new()
+            } else {
+                format!("  read by: {}", read_by.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","))
+            },
+        );
+    }
+}
+
+const PERMISSIONS_USAGE: &str = "usage: wx permissions [AGENT | --agent A | --resource R]
+       wx permissions expired
+       wx permissions revoke KIND AGENT TARGET [--project DIR]
+       wx permissions restore KIND AGENT TARGET [--project DIR]
+KIND is grant, net, call or context";
+
+/// Every permission, by agent or by resource (docs/milestones/m3-permissions.md).
+fn permissions(args: &[String]) -> Result<i32> {
+    let mut c = capd_client()?;
+    let mut call = |method: &str, params: Value| -> Result<Value> {
+        c.request(method, params, &[]).map_err(|e| e.message)
+    };
+    let when = |v: &Value| match v.as_u64() {
+        Some(t) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let days = now.saturating_sub(t) / 86_400;
+            if days == 0 { "today".to_owned() } else { format!("{days}d ago") }
+        }
+        None => "never".to_owned(),
+    };
+    let change = |method: &str, rest: &[String], call: &mut dyn FnMut(&str, Value) -> Result<Value>| {
+        let (kind, agent, target, place) = match rest {
+            [k, a, t] => (k, a, t, None),
+            [k, a, t, flag, dir] if flag == "--project" => (k, a, t, Some(canonical(dir)?)),
+            _ => return Err(PERMISSIONS_USAGE.to_owned()),
+        };
+        let r = call(
+            method,
+            json!({ "kind": kind, "agent": agent, "target": target, "where": place }),
+        )?;
+        Ok(r["changed"].as_u64().unwrap_or(0))
+    };
+    let params = match args {
+        [] => json!({ "by": "agent" }),
+        [flag, a] if flag == "--agent" => json!({ "by": "agent", "agent": a }),
+        [flag, r] if flag == "--resource" => json!({ "by": "resource", "resource": r }),
+        [cmd] if cmd == "expired" => {
+            let r = call("permissions.expired", json!({}))?;
+            let list = r["permissions"].as_array().cloned().unwrap_or_default();
+            if list.is_empty() {
+                println!("nothing lapsed in the last 14 days");
+            }
+            for p in list {
+                println!(
+                    "{:<16} {:<8} {}  lapsed {}  (wx permissions restore {} {} {})",
+                    p["agent"].as_str().unwrap_or("?"),
+                    p["kind"].as_str().unwrap_or("?"),
+                    shown(p["target"].as_str().unwrap_or("?")),
+                    when(&p["expired"]),
+                    p["kind"].as_str().unwrap_or("?"),
+                    p["agent"].as_str().unwrap_or("?"),
+                    shown(p["target"].as_str().unwrap_or("?")),
+                );
+            }
+            return Ok(0);
+        }
+        [cmd, rest @ ..] if cmd == "revoke" || cmd == "restore" => {
+            let method = format!("permissions.{cmd}");
+            let n = change(&method, rest, &mut call)?;
+            println!("{cmd}d {n}");
+            return Ok(0);
+        }
+        [a] if !a.starts_with('-') => json!({ "by": "agent", "agent": a }),
+        _ => return Err(PERMISSIONS_USAGE.into()),
+    };
+    let by_resource = params["by"] == "resource";
+    let r = call("permissions.list", params)?;
     let list = r["permissions"].as_array().cloned().unwrap_or_default();
     if list.is_empty() {
-        println!("nothing remembered");
+        println!("no permissions");
     }
     for p in list {
-        let place = match p["project"].as_str() {
-            Some("") | None => "everywhere".to_owned(),
-            Some(dir) => format!("in {dir}"),
+        let place = match p["where"].as_str() {
+            Some(w) => format!(" in {}", shown(w)),
+            None => String::new(),
         };
-        let verb = match (p["kind"].as_str(), p["allowed"] == true) {
-            (Some("call"), true) => "may call    ",
-            (Some("call"), false) => "may not call",
-            (_, true) => "may reach   ",
-            (_, false) => "may not reach",
+        let verb = match (p["kind"].as_str().unwrap_or(""), p["allowed"] == true) {
+            ("grant", _) => "may use",
+            ("project", _) => "works in",
+            ("context", true) => "may read",
+            ("net", true) => "may reach",
+            ("call", true) => "may call",
+            (_, true) => "may",
+            (_, false) => "may not use",
+        };
+        let (first, second) = if by_resource {
+            (shown(p["target"].as_str().unwrap_or("?")), p["agent"].as_str().unwrap_or("?").to_owned())
+        } else {
+            (p["agent"].as_str().unwrap_or("?").to_owned(), shown(p["target"].as_str().unwrap_or("?")))
         };
         println!(
-            "{:<16} {verb} {} {place}",
-            p["agent"].as_str().unwrap_or("?"),
-            p["host"].as_str().unwrap_or("?"),
+            "{first:<24} {verb:<11} {second}{place}  (from {}, last used {})",
+            p["source"].as_str().unwrap_or("?"),
+            when(&p["last_used"]),
         );
     }
     Ok(0)
