@@ -263,6 +263,8 @@ export component Taskbar inherits Rectangle {
             Rectangle { width: 10px; }
             VerticalLayout { alignment: center; AskButton { compact: true; } }
             Rectangle { width: 14px; }
+            if root.state.agents-busy > 0: AgentsChip { state: root.state; }
+            if root.state.agents-busy > 0: Rectangle { width: 14px; }
             Status { state: root.state; }
             Rectangle { width: 14px; }
             Clock { state: root.state; stacked: true; }
