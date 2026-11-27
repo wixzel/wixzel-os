@@ -4,4 +4,5 @@
 ARG BASE=localhost/wixzel-os:latest
 FROM ${BASE}
 COPY image/dev/ssh.nft /etc/nftables/wixzel.d/ssh.nft
+COPY image/dev/journald-persistent.conf /usr/lib/systemd/journald.conf.d/90-dev-persistent.conf
 RUN systemctl enable sshd.service && bootc container lint

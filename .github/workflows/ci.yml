@@ -115,4 +115,4 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q systemd-container
           cd /tmp/rpi5 && sha256sum -c wixzel-os-rpi5.img.xz.sha256 && xz -d wixzel-os-rpi5.img.xz
-          sudo image/rpi5/boot-check.sh /tmp/rpi5/wixzel-os-rpi5.img
+          sudo "$GITHUB_WORKSPACE/image/rpi5/boot-check.sh" /tmp/rpi5/wixzel-os-rpi5.img
