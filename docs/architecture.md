@@ -693,7 +693,7 @@ The voice engine doesn't depend on the shell, so it starts in M1.
 5. ~~Broker IPC~~: JSON-RPC over a Unix socket (ADR-0007, accepted).
 6. Sandbox mechanism: bubblewrap + seccomp inside systemd scopes, with SELinux (ADR-0009, proposed).
 7. UI toolkit: Slint vs Flutter, settled by a spike (ADR-0006, proposed).
-8. How agents are launched so their identity is reliable (wrapper command, desktop integration, or both).
+8. How agents are launched so their identity is reliable (wrapper command, desktop integration, or both). To be settled by ADR-0011 before M2's launcher ([m2.md](milestones/m2.md#before-starting)).
 9. Wake word: whether to support it at all, and how to make the always-on mic acceptable.
 10. Approval-fatigue budget: how to keep it to at most one approval per typical task.
 11. Default browser shipped in the image: decided by the Pi 5 benchmark (§4.18).

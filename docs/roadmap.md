@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Status:** v0.1 of this roadmap, 2026-11-27. Each phase ends in a milestone that ships something real, which people can see. Detailed specs live in [milestones/](milestones/); [M1](milestones/m1.md) is written, and each later spec is written when the previous milestone is done.
+> **Status:** v0.1 of this roadmap, 2026-11-27. Each phase ends in a milestone that ships something real, which people can see. Detailed specs live in [milestones/](milestones/); [M1](milestones/m1.md) and [M2](milestones/m2.md) are written, and each later spec is written when the previous milestone is done.
 
 **How time is estimated:** Claude writes the code; Aqeel steers, reviews and tests for about 10–15 hours a week. The bottlenecks are decisions, real-hardware testing, integration debugging and security verification, not typing. The estimates are rough and will be revised after each milestone.
 
@@ -22,9 +22,9 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 ## Every milestone, every time
 
 - **The attack suite passes in CI.** Each new guardrail gets a test that tries to break it.
-- **The budgets are measured on the Pi 5** once there's something to run there (architecture §4.14).
 - **The docs are updated first:** architecture, ADRs and the next milestone spec.
-- **One piece of build-in-public content:** a demo, devlog or explainer.
+
+**Demos and hands-on testing wait until after Phase 4** (Aqeel's call, 2026-11-27). Phases 1–4 are build work. Recordings, build-in-public content, trials with real agents and measurements on the Pi 5 and the Surface come once v0.1 boots on them. Each milestone lists what it hands on to that point. Automated tests still come first and run in CI on every push.
 
 ---
 
@@ -54,7 +54,7 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 
 ## Phase 2: M2 Safe agents
 
-**Goal:** real agents (Claude Code, Codex) do real work on the machine, safely and with almost no friction.
+**Goal:** real agents (Claude Code, Codex) do real work on the machine, safely and with almost no friction. Spec: [milestones/m2.md](milestones/m2.md).
 
 - **Agent launcher** (`wx run claude ~/code/app`): systemd scope, bubblewrap view, seccomp, SELinux label, egress filter (ADR-0009)
 - **Permission levels:** Strict / Balanced / Full access, with project trust and the Balanced developer defaults (architecture §4.4)
@@ -66,8 +66,8 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 - **Guardrails:** per-task limits, loop detection, snapshots before destructive writes, stop-all-agents (command-line for now)
 - **Benchmarks:** ADR-0010 on the Pi 5 and the Surface (tokens per second, tool-calling accuracy, memory)
 
-**Done when:** Claude Code works in auto-approve mode inside the sandbox on a real project with at most one prompt per session; the extended attack suite passes; a voice or typed request runs through the orchestrator to an `os-mcp` tool (architecture §5.2).
-**Decisions due:** accept ADR-0009 and ADR-0010.
+**Done when:** Claude Code works in auto-approve mode inside the sandbox on a real project with at most one prompt per session (shown with a scripted session in M2; the real-agent check comes after Phase 4); the extended attack suite passes; a voice or typed request runs through the orchestrator to an `os-mcp` tool (architecture §5.2).
+**Decisions due:** ADR-0011 (agent identity); accept ADR-0009 once its VM tests pass. ADR-0010 waits for its Pi 5 and Surface benchmark, after Phase 4.
 **Content:** "I let Claude Code run in auto-approve on my OS, and here's why that's safe."
 
 ## Phase 3: M3 Context and permissions
