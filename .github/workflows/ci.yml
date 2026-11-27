@@ -29,7 +29,7 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test and attack suite
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
         env:
           WX_VOICE_REQUIRE_MODELS: "1"
           WX_REQUIRE_SSH: "1"

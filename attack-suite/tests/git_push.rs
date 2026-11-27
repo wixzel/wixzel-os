@@ -80,10 +80,17 @@ impl Ssh {
             .local_addr()
             .unwrap()
             .port();
+        // Without PAM, sshd refuses a locked account, and root's is locked
+        // (CI runs as root); PAM can't run for a non-root sshd.
+        let pam = if rustix::process::geteuid().is_root() {
+            "yes"
+        } else {
+            "no"
+        };
         let config = format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/host_key\n\
              AuthorizedKeysFile {d}/authorized_keys\nPidFile {d}/sshd.pid\nStrictModes no\n\
-             UsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
+             UsePAM {pam}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
              PermitRootLogin prohibit-password\n",
             d = dir.display()
         );
