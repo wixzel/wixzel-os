@@ -7,32 +7,38 @@
 //! through to Slint. One surface per process for now; the ask bar and voice
 //! pill will each get their own.
 
-use std::{error::Error, rc::Rc, time::Duration};
+use std::{
+    error::Error,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use slint::{
     platform::{
         software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType},
-        Platform, PointerEventButton, WindowAdapter, WindowEvent,
+        Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
     },
-    LogicalPosition, PhysicalSize, PlatformError,
+    LogicalPosition, PhysicalSize, PlatformError, SharedString,
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     delegate_registry,
     output::{OutputHandler, OutputState},
     reexports::{
-        calloop::EventLoop,
+        calloop::{EventLoop, LoopHandle},
         calloop_wayland_source::WaylandSource,
         protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
         client::{
             globals::registry_queue_init,
-            protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
+            protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
             Connection, QueueHandle,
         },
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
         pointer::{cursor_shape::CursorShapeManager, PointerEvent, PointerEventKind, PointerHandler},
         Capability, SeatHandler, SeatState,
     },
@@ -80,6 +86,13 @@ pub fn install() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
     Ok(window)
 }
 
+static QUIT: AtomicBool = AtomicBool::new(false);
+
+/// Close the surface and return from [`run`] (Esc in the ask bar, say).
+pub fn quit() {
+    QUIT.store(true, Ordering::Relaxed);
+}
+
 struct Surface {
     registry_state: RegistryState,
     seat_state: SeatState,
@@ -87,6 +100,8 @@ struct Surface {
     shm: Shm,
     pool: SlotPool,
     layer: LayerSurface,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    loop_handle: LoopHandle<'static, Surface>,
     pointer: Option<wl_pointer::WlPointer>,
     // The compositor draws the pointer from its cursor theme (Wixzel); we
     // only name the shape. None when the compositor lacks cursor-shape-v1.
@@ -123,6 +138,7 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
     layer.commit();
 
     let pool = SlotPool::new((place.width.max(1) * place.height.max(1) * 4) as usize, &shm)?;
+    let mut event_loop: EventLoop<'static, Surface> = EventLoop::try_new()?;
     let mut surface = Surface {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -130,6 +146,8 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
         shm,
         pool,
         layer,
+        keyboard: None,
+        loop_handle: event_loop.handle(),
         pointer: None,
         cursor_shapes: CursorShapeManager::bind(&globals, &qh).ok(),
         shape_device: None,
@@ -142,12 +160,11 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
         closed: false,
     };
 
-    let mut event_loop: EventLoop<Surface> = EventLoop::try_new()?;
     WaylandSource::new(conn, event_queue)
         .insert(event_loop.handle())
         .map_err(|e| e.error)?;
 
-    while !surface.closed {
+    while !surface.closed && !QUIT.load(Ordering::Relaxed) {
         slint::platform::update_timers_and_animations();
         surface.draw(&qh)?;
         // Sleep until Wayland has something for us or a Slint timer is due;
@@ -240,6 +257,11 @@ impl SeatHandler for Surface {
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            // Client-side repeat for compositors that don't repeat keys themselves.
+            let repeat = Box::new(|s: &mut Surface, _: &wl_keyboard::WlKeyboard, e: KeyEvent| s.key(e, true));
+            self.keyboard = self.seat_state.get_keyboard_with_repeat(qh, &seat, None, self.loop_handle.clone(), repeat).ok();
+        }
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
             if let (Some(p), Some(m)) = (&self.pointer, &self.cursor_shapes) {
@@ -248,6 +270,11 @@ impl SeatHandler for Surface {
         }
     }
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
+        if capability == Capability::Keyboard {
+            if let Some(k) = self.keyboard.take() {
+                k.release();
+            }
+        }
         if capability == Capability::Pointer {
             if let Some(d) = self.shape_device.take() {
                 d.destroy();
@@ -316,3 +343,74 @@ impl ProvidesRegistryState for Surface {
 }
 
 smithay_client_toolkit::delegate_dispatch2!(Surface);
+
+/// The Slint key for keys that type no text; None for the rest.
+fn special(sym: Keysym) -> Option<Key> {
+    Some(match sym {
+        Keysym::Escape => Key::Escape,
+        Keysym::Return | Keysym::KP_Enter => Key::Return,
+        Keysym::BackSpace => Key::Backspace,
+        Keysym::Delete | Keysym::KP_Delete => Key::Delete,
+        Keysym::Tab => Key::Tab,
+        Keysym::ISO_Left_Tab => Key::Backtab,
+        Keysym::Left | Keysym::KP_Left => Key::LeftArrow,
+        Keysym::Right | Keysym::KP_Right => Key::RightArrow,
+        Keysym::Up | Keysym::KP_Up => Key::UpArrow,
+        Keysym::Down | Keysym::KP_Down => Key::DownArrow,
+        Keysym::Home | Keysym::KP_Home => Key::Home,
+        Keysym::End | Keysym::KP_End => Key::End,
+        Keysym::Page_Up | Keysym::KP_Page_Up => Key::PageUp,
+        Keysym::Page_Down | Keysym::KP_Page_Down => Key::PageDown,
+        Keysym::Shift_L | Keysym::Shift_R => Key::Shift,
+        Keysym::Control_L | Keysym::Control_R => Key::Control,
+        Keysym::Alt_L | Keysym::Alt_R => Key::Alt,
+        Keysym::Super_L | Keysym::Super_R => Key::Meta,
+        _ => return None,
+    })
+}
+
+impl Surface {
+    /// Pass a key to Slint: a press (or a repeat, which is another press),
+    /// or a release.
+    fn key(&mut self, event: KeyEvent, pressed: bool) {
+        let text: SharedString = match special(event.keysym) {
+            Some(k) => k.into(),
+            None => match event.utf8.as_deref() {
+                Some(t) if !t.is_empty() && !t.chars().any(char::is_control) => t.into(),
+                // A release carries no text: name the key by its symbol's char.
+                _ => match event.keysym.key_char() {
+                    Some(c) if !c.is_control() => c.into(),
+                    _ => return,
+                },
+            },
+        };
+        let e = if pressed {
+            WindowEvent::KeyPressed { text }
+        } else {
+            WindowEvent::KeyReleased { text }
+        };
+        self.window.dispatch_event(e);
+    }
+}
+
+impl KeyboardHandler for Surface {
+    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
+        self.window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    }
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {
+        self.window.dispatch_event(WindowEvent::WindowActiveChanged(false));
+    }
+    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        self.key(event, true);
+    }
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        self.key(event, true);
+    }
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        self.key(event, false);
+    }
+    fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: Modifiers, _: RawModifiers, _: u32) {
+        // Slint tracks modifiers from the Shift, Control, Alt and Meta key
+        // events themselves.
+    }
+}

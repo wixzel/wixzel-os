@@ -71,5 +71,6 @@ Results go here. A blocker that can't be worked around goes to a new ADR (iced f
 - **Memory:** 16.0 MB resident, debug build, VM (14.7 MB before the static font weights). A ceiling, not the Pi figure.
 - **Fonts:** glyphs are baked at build time at each font file's default weight, and Manrope's variable font defaults to 200, so all text drew thin. Fixed by importing static Manrope files for the five weights we use (400 to 800), cut from the variable font with fontTools' instancer.
 - **Pointer:** on entering the dock, wx-shell asks the compositor for the default shape (cursor-shape-v1), drawn from the Wixzel cursor theme. The link hand over tiles needs Slint to report its `mouse-cursor`, which `MinimalSoftwareWindow` doesn't expose; the whole dock shows the arrow for now.
-- **Not done yet:** keyboard focus (the ask bar needs it), scale factors above 1, accessibility, input methods, and running on wx-hyprland.
+- **Keyboard (2026-11-28):** `wx-shell ask` opens the ask bar on a full-screen overlay surface with exclusive keyboard focus (xkbcommon through sctk, with key repeat). Typing, Up and Down, Enter and Esc work on headless Sway, driven by `wtype`; picking Terminal starts foot and closes the bar, and the dock's reserve keeps the new window above it. Requests show a "not yet" card until `wx do` can report its plan to the shell.
+- **Not done yet:** scale factors above 1, accessibility, input methods, and running on wx-hyprland.
 - **Status icons** show placeholder values until NetworkManager, PipeWire and `wx ps` are wired in.

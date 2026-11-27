@@ -14,7 +14,7 @@ workspace = true
 # Software renderer only: images and glyphs are pre-rendered at build time
 # (build.rs), so there is no GPU, SVG or font code in the binary.
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
-smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 
 [build-dependencies]
 slint-build = "1.19"

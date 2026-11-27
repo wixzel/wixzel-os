@@ -4,5 +4,5 @@
 fn main() {
     let config = slint_build::CompilerConfiguration::new()
         .embed_resources(slint_build::EmbedResourcesKind::EmbedForSoftwareRenderer);
-    slint_build::compile_with_config("../../ui/shell/shell.slint", config).expect("compile ui/shell/shell.slint");
+    slint_build::compile_with_config("../../ui/shell/wx-shell.slint", config).expect("compile ui/shell/shell.slint");
 }

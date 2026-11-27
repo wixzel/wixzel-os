@@ -1,5 +1,10 @@
-//! wx-shell: the Wixzel desktop's dock, on a layer surface at the bottom of
-//! the screen. The ask bar and the voice pill come next, as their own surfaces.
+//! wx-shell: the Wixzel desktop's own surfaces.
+//!
+//!   wx-shell          the dock, across the bottom of the screen
+//!   wx-shell ask      the ask bar (Super+Space), until Esc or a pick
+//!
+//! Each runs as its own short process: the ask bar costs nothing while it's
+//! closed. The voice pill comes next.
 //!
 //! Environment:
 //!   WX_THEME=dark     dark theme (light is the default)
@@ -24,10 +29,24 @@ fn main() {
     }
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn dark() -> bool {
+    std::env::var("WX_THEME").is_ok_and(|t| t == "dark")
+}
+
+fn run() -> Result<()> {
+    match std::env::args().nth(1).as_deref() {
+        None => dock(),
+        Some("ask") => ask(),
+        Some(other) => Err(format!("unknown mode {other:?}; use no argument for the dock, or ask").into()),
+    }
+}
+
+fn dock() -> Result<()> {
     let window = layer::install()?;
     let dock = Dock::new()?;
-    dock.set_dark(std::env::var("WX_THEME").is_ok_and(|t| t == "dark"));
+    dock.set_dark(dark());
     dock.set_state(bar_state());
 
     // Terminal is the only app in v0.
@@ -36,8 +55,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             spawn("foot");
         }
     });
-    // The ask bar is the next surface to build; until then the button says so.
-    dock.on_ask_clicked(|| eprintln!("wx-shell: the ask bar isn't built yet"));
+    dock.on_ask_clicked(|| match std::env::current_exe() {
+        Ok(me) => spawn_args(&me.display().to_string(), &["ask"]),
+        Err(e) => eprintln!("wx-shell: can't find myself to open the ask bar: {e}"),
+    });
 
     // Keep the clock right: update now, then on each minute boundary.
     let clock = Rc::new(Timer::default());
@@ -107,8 +128,108 @@ fn now() -> (String, String) {
     }
 }
 
+/// The apps the ask bar can open, by name and command. v0 has one.
+const APPS: &[(&str, &str)] = &[("Terminal", "foot")];
+
+fn ask() -> Result<()> {
+    let window = layer::install()?;
+    let ui = AskOverlay::new()?;
+    ui.set_dark(dark());
+
+    let w = ui.as_weak();
+    ui.on_edited(move |q| {
+        if let Some(ui) = w.upgrade() {
+            ui.set_phase(AskPhase::Suggest);
+            ui.set_suggestions(ModelRc::new(VecModel::from(suggestions(&ui, &q))));
+        }
+    });
+    let w = ui.as_weak();
+    ui.on_pick(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        let q = ui.get_query();
+        match matching_apps(&q).get(i as usize) {
+            Some((_, cmd)) => {
+                spawn(cmd);
+                layer::quit();
+            }
+            None => not_yet(&ui, &q),
+        }
+    });
+    let w = ui.as_weak();
+    ui.on_submit(move |q| {
+        if let Some(ui) = w.upgrade() {
+            if !q.trim().is_empty() {
+                not_yet(&ui, &q);
+            }
+        }
+    });
+    ui.on_dismiss(layer::quit);
+
+    ui.show()?;
+    layer::run(
+        window,
+        layer::Placement {
+            namespace: "wx-ask",
+            layer: Layer::Overlay,
+            anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+            width: 0,
+            height: 0,
+            // Cover the whole screen, dock included, and take the keyboard.
+            exclusive_zone: -1,
+            keyboard: KeyboardInteractivity::Exclusive,
+        },
+    )?;
+    Ok(())
+}
+
+fn matching_apps(q: &str) -> Vec<(&'static str, &'static str)> {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    APPS.iter().copied().filter(|(name, _)| name.to_lowercase().contains(&q)).collect()
+}
+
+/// Apps whose name matches, then a last row that asks Wixzel.
+fn suggestions(ui: &AskOverlay, q: &str) -> Vec<Suggestion> {
+    if q.trim().is_empty() {
+        return Vec::new();
+    }
+    let icons = ui.global::<Icons>();
+    let mut out: Vec<Suggestion> = matching_apps(q)
+        .into_iter()
+        .map(|(name, _)| Suggestion {
+            icon: icons.get_terminal_window(),
+            title: name.into(),
+            subtitle: "App".into(),
+            kind: "app".into(),
+        })
+        .collect();
+    out.push(Suggestion {
+        icon: icons.get_chat_circle(),
+        title: format!("Ask Wixzel: \"{}\"", q.trim()).into(),
+        subtitle: "Answer or do it with AI".into(),
+        kind: "ask".into(),
+    });
+    out
+}
+
+/// Requests need wx do to report its plan and steps to the shell, and the
+/// plan's confirmation needs its approved design; until both exist, say so
+/// and point at the terminal.
+fn not_yet(ui: &AskOverlay, q: &str) {
+    ui.set_phase(AskPhase::Failed);
+    ui.set_answer("".into());
+    ui.set_result_title("Requests don't run from here yet".into());
+    ui.set_result_detail(format!("This build opens apps. For now, in Terminal: wx do \"{}\"", q.trim()).into());
+}
+
 fn spawn(program: &str) {
-    match Command::new(program).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+    spawn_args(program, &[]);
+}
+
+fn spawn_args(program: &str, args: &[&str]) {
+    match Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         // Reap it when it exits, so no zombie is left behind.
         Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
         Err(e) => eprintln!("wx-shell: couldn't start {program}: {e}"),
