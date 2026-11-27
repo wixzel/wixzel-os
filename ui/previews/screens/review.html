@@ -125,7 +125,8 @@ const FLOWS = [
   ]},
   { id: "desktop", name: "Desktop", about: "The top bar, the wallpaper and windows in Wixzel frames, which Hyprland draws.", screens: [
     { file: "02-desktop-empty", title: "Empty desktop", note: "Where you land after setup. The terminal no longer opens by itself.", tag: "New: the centred hint" },
-    { file: "03-desktop-windows", title: "Windows", note: "Two terminals side by side: 10 px corners, 2 px border, a stronger border on the focused window." },
+    { file: "03-desktop-windows", title: "Windows", note: "Two terminals side by side, each with a title bar: the app's name, then minimise, maximise and close. 10 px corners, 2 px border; the focused window has the stronger border and title.", tag: "New: title bars" },
+    { file: "03b-window-controls", title: "Window buttons", note: "Every state: focused, not focused, pointer on each button (close turns red), and maximised, where the middle button restores. Minimise hides the window; type its name in the ask bar to bring it back.", tag: "New" },
   ]},
   { id: "ask", name: "Ask bar", about: "Super Space opens it from anywhere. It finds apps and settings, and runs anything else as a request with wx do.", numbered: true, screens: [
     { file: "04-ask-suggest", title: "Typing", note: "Matching apps and settings, and a last row that asks Wixzel." },

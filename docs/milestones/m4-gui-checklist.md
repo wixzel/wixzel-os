@@ -65,6 +65,7 @@ Reused everywhere. All of them appear in the gallery window.
 | ☐ | App launcher | Apps grid and search; may merge into the ask bar | v1 |
 | ☐ | Volume/brightness OSD | The small overlay when keys are pressed | v1 |
 | ☐ | Window frames | Borders, rounding, gaps, shadows and animations from the tokens, through Hyprland | v0 |
+| ☐ | **Title bar on every window** | The app's name, and minimise, maximise and close buttons on the right (Aqeel, 2026-11-27). Hyprland draws no title bars, so v0 draws it with the hyprbars plugin, built into `wx-hyprland` from pinned sources; still to check that it builds against 0.57 and its Lua config. Hyprland has no minimise: the button moves the window to a hidden workspace, and the ask bar lists hidden windows to bring them back. | v0 |
 | ☐ | Workspace overview | All windows at a glance | Later |
 | ☐ | Window switcher (Alt+Tab) | | Later |
 | ☐ | Power menu | Lock, sleep, restart, shut down | v1 |

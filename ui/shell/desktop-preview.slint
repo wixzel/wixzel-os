@@ -6,19 +6,14 @@ import { TopBar } from "top-bar.slint";
 import { AskBar, AskPhase } from "ask-bar.slint";
 import { VoiceOverlay, VoicePhase } from "voice-overlay.slint";
 import { Wallpaper } from "wallpaper.slint";
+import { WindowFrame } from "window-frame.slint";
 
-component FakeTerminal inherits Rectangle {
-    // Mirrors design/generated/foot-*.ini and the Hyprland frame.
-    border-radius: Desktop.window-radius;
-    border-width: Desktop.window-border;
-    border-color: Theme.border-strong;
-    background: Theme.bg;
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 5px;
-    drop-shadow-color: Theme.shadow;
-    clip: true;
+component FakeTerminal inherits WindowFrame {
+    // Mirrors design/generated/foot-*.ini and the Hyprland frame and title bar.
+    title: "Terminal — ~";
     VerticalLayout {
         padding: 16px;
+        padding-top: 6px;
         spacing: 2px;
         alignment: start;
         for line in [
@@ -66,7 +61,8 @@ export component DesktopPreview inherits Window {
         y: Desktop.bar-height + Desktop.window-gap-outer - 4px;
         width: root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
         height: root.height - self.y - Desktop.window-gap-outer;
-        border-color: Theme.border;
+        focused: false;
+        title: "Terminal — ~/Documents";
     }
     TopBar { x: 0; y: 0; width: root.width; }
     if ask-open: Rectangle {
