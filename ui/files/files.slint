@@ -1,0 +1,659 @@
+// Wixzel Files (direction A, sidebar and grid; screens approved by Aqeel
+// on 2026-11-28, m4-gui-checklist.md §6). Hyprland frames the window with
+// the Wixzel title bar (hyprbars), so this draws only what's inside it.
+//
+// Sidebar: Places (Home, Recent, Downloads, Documents, Pictures) and Devices
+// (This Pi, removable drives with Eject); the current place is a solid ink
+// pill. Toolbar: the path, "Search <folder>" and the grid/list switch.
+// Grid: folders as their icon on the plain ground, files on a card tile,
+// the selected tile on a soft tint. List: Name, Modified, Size. A drive
+// shows a bar with its space and Eject. An empty folder says what goes in
+// it. Right-click: Open, Open with…, Rename, Copy, Cut, Move to Trash, and
+// Move to Trash is undone from the toast; nothing asks first.
+//
+// The host (crates/wx-files) fills the models and does everything; this
+// file only draws and reports clicks and keys.
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast } from "../components/wx.slint";
+
+export { Icons, MenuItem, MenuLeaf, MenuKind }
+
+export struct FileItem {
+    name: string,
+    icon: image,
+    folder: bool,
+    modified: string,
+    size: string,
+}
+
+export struct PlaceRow {
+    label: string,
+    icon: image,
+    // A removable drive: an eject button at the end.
+    eject: bool,
+}
+
+export struct DriveBar {
+    shown: bool,
+    name: string,
+    icon: image,
+    // 0 to 1.
+    used: float,
+    free-text: string,
+    can-eject: bool,
+}
+
+export struct EmptyState {
+    shown: bool,
+    icon: image,
+    title: string,
+    line: string,
+}
+
+// Sizes that the host needs too (keyboard steps by a row of tiles).
+export global Grid {
+    out property <length> sidebar: 156px;
+    out property <length> pad: 20px;
+    out property <length> gap: 10px;
+    out property <length> tile-min: 146px;
+    out property <length> tile-h: 140px;
+    out property <length> row-h: 40px;
+}
+
+component SidebarRow inherits Rectangle {
+    in property <PlaceRow> place;
+    in property <bool> current;
+    callback clicked();
+    callback eject();
+    height: 32px;
+    border-radius: Radius.full;
+    background: current ? Theme.accent : touch.has-hover ? Theme.bg-muted : transparent;
+    animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+    accessible-role: list-item;
+    accessible-label: place.label;
+    accessible-checked: current;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: place.eject ? 4px : 10px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: place.icon; size: 16px; tint: root.current ? Theme.accent-fg : Theme.fg-muted; }
+        }
+        Label {
+            text: place.label;
+            spec: Type.body-sm;
+            font-weight: root.current ? 600 : 500;
+            color: root.current ? Theme.accent-fg : Theme.fg;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if place.eject: VerticalLayout {
+            alignment: center;
+            ej := Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: Radius.full;
+                background: et.has-hover ? (root.current ? Theme.accent-fg.with-alpha(0.18) : Theme.border) : transparent;
+                accessible-role: button;
+                accessible-label: "Eject " + root.place.label;
+                accessible-action-default => { root.eject(); }
+                Icon { source: Icons.eject; size: 14px; tint: root.current ? Theme.accent-fg : Theme.fg-subtle; }
+                et := TouchArea { clicked => { root.eject(); } }
+            }
+        }
+    }
+}
+
+component SectionTitle inherits Rectangle {
+    in property <string> text;
+    height: 28px;
+    Label { x: 10px; text: root.text; spec: Type.overline; color: Theme.fg-subtle; }
+}
+
+// A tile in the grid: a folder on the plain ground, a file on a card tile.
+component Tile inherits Rectangle {
+    in property <FileItem> item;
+    in property <bool> selected;
+    in property <bool> renaming;
+    in property <bool> cut;
+    callback clicked();
+    callback opened();
+    callback menu(length, length);
+    callback rename-done(string);
+    callback rename-cancelled();
+
+    border-radius: Radius.md;
+    background: selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-subtle : transparent;
+    animate background { duration: Motion.instant; easing: cubic-bezier(0.2, 0, 0, 1); }
+    opacity: cut ? 0.5 : 1;
+    accessible-role: list-item;
+    accessible-label: item.name;
+    accessible-checked: selected;
+    accessible-action-default => { root.opened(); }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.opened(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    // The picture: 84 px square, centred, 8 px from the top.
+    art := Rectangle {
+        y: 8px;
+        width: 84px;
+        height: 84px;
+        border-radius: Radius.md;
+        background: root.item.folder ? transparent : Theme.card;
+        border-width: root.item.folder ? 0 : 1px;
+        border-color: Theme.border;
+        Icon {
+            source: root.item.icon;
+            size: root.item.folder ? 64px : 38px;
+            tint: root.item.folder ? Theme.fg : Theme.fg-muted;
+        }
+    }
+
+    if !root.renaming: Label {
+        x: 8px;
+        y: 98px;
+        width: parent.width - 16px;
+        height: 36px;
+        text: root.item.name;
+        spec: Type.body-sm;
+        font-weight: root.selected ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    if root.renaming: Rectangle {
+        x: 6px;
+        y: 98px;
+        width: parent.width - 12px;
+        height: 28px;
+        border-radius: Radius.sm;
+        background: Theme.surface;
+        border-width: 2px;
+        border-color: Theme.accent-edge;
+        field := TextInput {
+            x: 8px;
+            width: parent.width - 16px;
+            text: root.item.name;
+            font-family: Type.sans;
+            font-size: Type.body-sm.size;
+            font-weight: 500;
+            color: Theme.fg;
+            selection-background-color: Theme.accent-subtle;
+            selection-foreground-color: Theme.fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            single-line: true;
+            init => { self.focus(); self.select-all(); }
+            accepted => { root.rename-done(self.text); }
+            key-pressed(e) => {
+                if e.text == Key.Escape { root.rename-cancelled(); return accept; }
+                reject
+            }
+        }
+    }
+}
+
+// A row in the list: icon and name, Modified, Size.
+component Row inherits Rectangle {
+    in property <FileItem> item;
+    in property <bool> selected;
+    in property <bool> renaming;
+    in property <bool> cut;
+    in property <length> modified-w;
+    in property <length> size-w;
+    callback clicked();
+    callback opened();
+    callback menu(length, length);
+    callback rename-done(string);
+    callback rename-cancelled();
+
+    height: Grid.row-h;
+    border-radius: Radius.sm + 2px;
+    background: selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-subtle : transparent;
+    animate background { duration: Motion.instant; easing: cubic-bezier(0.2, 0, 0, 1); }
+    opacity: cut ? 0.5 : 1;
+    accessible-role: list-item;
+    accessible-label: item.name;
+    accessible-checked: selected;
+    accessible-action-default => { root.opened(); }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.opened(); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: root.item.icon; size: 20px; tint: root.item.folder ? Theme.fg : Theme.fg-muted; }
+        }
+        if !root.renaming: Label {
+            text: root.item.name;
+            spec: Type.body-sm;
+            font-weight: root.selected ? 600 : 500;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.renaming: VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Rectangle {
+                height: 28px;
+                border-radius: Radius.sm;
+                background: Theme.surface;
+                border-width: 2px;
+                border-color: Theme.accent-edge;
+                TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: root.item.name;
+                    font-family: Type.sans;
+                    font-size: Type.body-sm.size;
+                    font-weight: 500;
+                    color: Theme.fg;
+                    selection-background-color: Theme.accent-subtle;
+                    selection-foreground-color: Theme.fg;
+                    vertical-alignment: center;
+                    single-line: true;
+                    init => { self.focus(); self.select-all(); }
+                    accepted => { root.rename-done(self.text); }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape { root.rename-cancelled(); return accept; }
+                        reject
+                    }
+                }
+            }
+        }
+        Label {
+            width: root.modified-w;
+            text: root.item.modified;
+            spec: Type.body-sm;
+            color: Theme.fg-subtle;
+            overflow: elide;
+        }
+        Label {
+            width: root.size-w;
+            text: root.item.size;
+            spec: Type.body-sm;
+            color: Theme.fg-subtle;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+    }
+}
+
+// The grid/list switch: two segments on the muted fill.
+component ViewSwitch inherits Rectangle {
+    in-out property <bool> list;
+    callback changed(bool);
+    width: 72px;
+    height: Control.sm;
+    border-radius: Radius.md;
+    background: Theme.bg-muted;
+    for seg[i] in [{ icon: Icons.squares-four, label: "Grid" }, { icon: Icons.list-bullets, label: "List" }]: Rectangle {
+        property <bool> on: (i == 1) == root.list;
+        x: 3px + i * 33px;
+        y: 3px;
+        width: 33px;
+        height: parent.height - 6px;
+        border-radius: Radius.sm;
+        background: on ? Theme.surface : ta.has-hover ? Theme.border : transparent;
+        drop-shadow-blur: on ? Elevation.sm-blur : 0;
+        drop-shadow-offset-y: Elevation.sm-y;
+        drop-shadow-color: Theme.shadow;
+        animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+        accessible-role: button;
+        accessible-label: seg.label;
+        accessible-checkable: true;
+        accessible-checked: on;
+        accessible-action-default => { root.list = i == 1; root.changed(root.list); }
+        Icon { source: seg.icon; size: 16px; tint: on ? Theme.fg : Theme.fg-subtle; }
+        ta := TouchArea { clicked => { root.list = i == 1; root.changed(root.list); } }
+    }
+}
+
+export component FilesWindow inherits Window {
+    in property <bool> dark;
+    in property <[PlaceRow]> places;
+    in property <[PlaceRow]> devices;
+    // Which sidebar row is current: places first, then devices; -1 for none.
+    in property <int> current: 0;
+    in property <[string]> crumbs;
+    in property <[FileItem]> items;
+    in-out property <int> selected: -1;
+    // An item whose cut is waiting to be pasted, drawn faded; -1 for none.
+    in property <int> cut-item: -1;
+    in-out property <bool> list-view;
+    in property <string> folder-name;
+    in-out property <string> search;
+    in property <DriveBar> drive;
+    in property <EmptyState> empty;
+    in-out property <int> renaming: -1;
+    in property <[MenuItem]> menu;
+    in property <string> toast-text;
+    in property <string> toast-action;
+
+    callback place-clicked(int);
+    callback device-clicked(int);
+    callback eject-clicked(int);
+    callback crumb-clicked(int);
+    callback opened(int);
+    callback menu-requested(int, length, length);
+    callback menu-activated(string);
+    callback search-edited(string);
+    callback view-changed(bool);
+    callback rename-done(int, string);
+    // Keys the host handles: "open", "trash", "rename", "copy", "cut",
+    // "paste", "up", "undo".
+    callback command(string);
+    callback toast-acted();
+    callback drive-eject();
+
+    public function show-menu(x: length, y: length) { cm.show-at(x, y); }
+    public function show-toast() { toast.show(); }
+    public function focus-list() { keys.focus(); }
+
+    title: "Files";
+    preferred-width: 1000px;
+    preferred-height: 640px;
+    min-width: 560px;
+    min-height: 360px;
+    background: Theme.bg;
+    default-font-family: Type.sans;
+    changed dark => { Theme.dark = root.dark; }
+    init => { Theme.dark = root.dark; keys.focus(); }
+
+    // Grid sizes from the width the content has.
+    property <length> content-w: root.width - Grid.sidebar - Grid.pad * 2;
+    property <int> cols: max(1, floor((content-w + Grid.gap) / (Grid.tile-min + Grid.gap)));
+    property <length> tile-w: (content-w - (cols - 1) * Grid.gap) / cols;
+    property <length> top: drive.shown ? 56px + 68px : 56px;
+
+    function reveal(i: int) {
+        if i < 0 { return; }
+        let y = list-view ? 32px + i * Grid.row-h : floor(i / cols) * (Grid.tile-h + Grid.gap);
+        let h = list-view ? Grid.row-h : Grid.tile-h;
+        if y + flick.content-y < 0 { flick.content-y = -y; }
+        if y + h + flick.content-y > flick.height - Grid.pad { flick.content-y = -(y + h - flick.height + Grid.pad); }
+    }
+    function step(d: int) {
+        if items.length == 0 { return; }
+        if selected < 0 { selected = 0; reveal(0); return; }
+        selected = clamp(selected + d, 0, items.length - 1);
+        reveal(selected);
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if renaming >= 0 { return reject; }
+            if e.modifiers.control && (e.text == "c" || e.text == "C") { root.command("copy"); return accept; }
+            if e.modifiers.control && (e.text == "x" || e.text == "X") { root.command("cut"); return accept; }
+            if e.modifiers.control && (e.text == "v" || e.text == "V") { root.command("paste"); return accept; }
+            if e.modifiers.control && (e.text == "z" || e.text == "Z") { root.command("undo"); return accept; }
+            if e.modifiers.control && (e.text == "f" || e.text == "F") { search-field.focus-input(); return accept; }
+            if e.modifiers.alt && e.text == Key.LeftArrow { root.command("up"); return accept; }
+            if e.text == Key.Backspace { root.command("up"); return accept; }
+            if e.text == Key.Return { root.command("open"); return accept; }
+            if e.text == Key.Delete { root.command("trash"); return accept; }
+            if e.text == Key.F2 { root.command("rename"); return accept; }
+            if e.text == Key.Escape { selected = -1; return accept; }
+            if e.text == Key.RightArrow { step(list-view ? 0 : 1); return accept; }
+            if e.text == Key.LeftArrow { step(list-view ? 0 : -1); return accept; }
+            if e.text == Key.DownArrow { step(list-view ? 1 : cols); return accept; }
+            if e.text == Key.UpArrow { step(list-view ? -1 : -cols); return accept; }
+            if e.text == Key.Home { selected = items.length > 0 ? 0 : -1; reveal(selected); return accept; }
+            if e.text == Key.End { selected = items.length - 1; reveal(selected); return accept; }
+            reject
+        }
+    }
+
+    // Sidebar.
+    Rectangle {
+        x: 0;
+        width: Grid.sidebar;
+        background: Theme.bg-subtle;
+        Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+        VerticalLayout {
+            padding: 10px;
+            padding-top: 12px;
+            spacing: 2px;
+            alignment: start;
+            SectionTitle { text: "Places"; }
+            for p[i] in root.places: SidebarRow {
+                place: p;
+                current: root.current == i;
+                clicked => { root.place-clicked(i); keys.focus(); }
+            }
+            Rectangle { height: 14px; }
+            SectionTitle { text: "Devices"; }
+            for d[i] in root.devices: SidebarRow {
+                place: d;
+                current: root.current == root.places.length + i;
+                clicked => { root.device-clicked(i); keys.focus(); }
+                eject => { root.eject-clicked(i); }
+            }
+        }
+    }
+
+    // Toolbar: the path, search and the switch.
+    Rectangle {
+        x: Grid.sidebar;
+        y: 0;
+        width: root.width - Grid.sidebar;
+        height: 56px;
+        HorizontalLayout {
+            padding-left: Grid.pad + 4px;
+            padding-right: Grid.pad;
+            spacing: 12px;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                alignment: start;
+                for c[i] in root.crumbs: HorizontalLayout {
+                    spacing: 6px;
+                    if i > 0: Label { text: "›"; spec: Type.body-md; color: Theme.fg-subtle; }
+                    Rectangle {
+                        width: cl.preferred-width;
+                        cl := Label {
+                            x: 0;
+                            text: c;
+                            spec: Type.body-md;
+                            font-weight: i == root.crumbs.length - 1 ? 700 : 500;
+                            color: i == root.crumbs.length - 1 ? Theme.fg : ct.has-hover ? Theme.fg : Theme.fg-subtle;
+                        }
+                        ct := TouchArea {
+                            enabled: i < root.crumbs.length - 1;
+                            clicked => { root.crumb-clicked(i); keys.focus(); }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                search-field := SearchField {
+                    width: 220px;
+                    size: Control.sm;
+                    placeholder: "Search " + root.folder-name;
+                    text <=> root.search;
+                    edited(t) => { root.search-edited(t); }
+                    accepted => { keys.focus(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ViewSwitch {
+                    list <=> root.list-view;
+                    changed(l) => { root.view-changed(l); keys.focus(); }
+                }
+            }
+        }
+    }
+
+    // A drive: its name, space and Eject.
+    if drive.shown: Rectangle {
+        x: Grid.sidebar + Grid.pad;
+        y: 56px;
+        width: root.width - Grid.sidebar - Grid.pad * 2;
+        height: 56px;
+        border-radius: Radius.lg;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.border;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 10px;
+            spacing: 12px;
+            VerticalLayout { alignment: center; Icon { source: root.drive.icon; size: 20px; tint: Theme.fg; } }
+            Label { text: root.drive.name; spec: Type.body-sm; font-weight: 700; overflow: elide; }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 160px;
+                    height: 6px;
+                    border-radius: Radius.full;
+                    background: Theme.bg-muted;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(root.drive.used, 0, 1);
+                        border-radius: Radius.full;
+                        background: Theme.accent;
+                    }
+                }
+            }
+            Label { text: root.drive.free-text; spec: Type.body-sm; color: Theme.fg-subtle; horizontal-stretch: 1; overflow: elide; }
+            if root.drive.can-eject: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Eject";
+                    icon: Icons.eject;
+                    kind: ButtonKind.secondary;
+                    size: Control.sm;
+                    clicked => { root.drive-eject(); }
+                }
+            }
+        }
+    }
+
+    // The folder.
+    flick := Flickable {
+        x: Grid.sidebar + Grid.pad;
+        y: root.top;
+        width: root.content-w;
+        height: root.height - root.top;
+        content-height: (root.list-view ? 32px + root.items.length * Grid.row-h
+            : ceil(root.items.length / root.cols) * (Grid.tile-h + Grid.gap)) + Grid.pad;
+
+        // A click on nothing clears the selection.
+        TouchArea {
+            width: flick.width;
+            height: max(flick.height, flick.content-height);
+            clicked => { root.selected = -1; root.renaming = -1; keys.focus(); }
+        }
+
+        if root.list-view: Rectangle {
+            y: 0;
+            height: 32px;
+            HorizontalLayout {
+                padding-left: 12px + 20px + 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Label { text: "Name"; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                Label { width: 170px; text: "Modified"; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; }
+                Label { width: 90px; text: "Size"; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; horizontal-alignment: right; }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+        }
+
+        for it[i] in root.items: Rectangle {
+            x: root.list-view ? 0 : mod(i, root.cols) * (root.tile-w + Grid.gap);
+            y: root.list-view ? 32px + 2px + i * Grid.row-h : floor(i / root.cols) * (Grid.tile-h + Grid.gap);
+            width: root.list-view ? flick.width : root.tile-w;
+            height: root.list-view ? Grid.row-h - 2px : Grid.tile-h;
+            if !root.list-view: Tile {
+                width: parent.width;
+                height: parent.height;
+                item: it;
+                selected: root.selected == i;
+                renaming: root.renaming == i;
+                cut: root.cut-item == i;
+                clicked => { root.selected = i; root.renaming = -1; keys.focus(); }
+                opened => { root.selected = i; root.opened(i); }
+                menu(x, y) => { root.selected = i; root.menu-requested(i, x, y); }
+                rename-done(t) => { root.renaming = -1; root.rename-done(i, t); keys.focus(); }
+                rename-cancelled => { root.renaming = -1; keys.focus(); }
+            }
+            if root.list-view: Row {
+                width: parent.width;
+                height: parent.height;
+                item: it;
+                selected: root.selected == i;
+                renaming: root.renaming == i;
+                cut: root.cut-item == i;
+                modified-w: 170px;
+                size-w: 90px;
+                clicked => { root.selected = i; root.renaming = -1; keys.focus(); }
+                opened => { root.selected = i; root.opened(i); }
+                menu(x, y) => { root.selected = i; root.menu-requested(i, x, y); }
+                rename-done(t) => { root.renaming = -1; root.rename-done(i, t); keys.focus(); }
+                rename-cancelled => { root.renaming = -1; keys.focus(); }
+            }
+        }
+    }
+
+    // An empty folder: its icon on a muted tile, and what goes in it.
+    if empty.shown: VerticalLayout {
+        x: Grid.sidebar;
+        y: root.top;
+        width: root.width - Grid.sidebar;
+        height: root.height - root.top - 40px;
+        alignment: center;
+        spacing: 6px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 72px;
+                height: 72px;
+                border-radius: Radius.lg;
+                background: Theme.bg-muted;
+                Icon { source: root.empty.icon; size: 34px; tint: Theme.fg-muted; }
+            }
+        }
+        Rectangle { height: 10px; }
+        Label { text: root.empty.title; spec: Type.heading-sm; horizontal-alignment: center; }
+        Label { text: root.empty.line; spec: Type.body-sm; color: Theme.fg-subtle; horizontal-alignment: center; }
+    }
+
+    toast := Toast {
+        x: Grid.sidebar + (root.width - Grid.sidebar - self.width) / 2;
+        y: root.height - self.height - 20px;
+        text: root.toast-text;
+        action-text: root.toast-action;
+        acted => { root.toast-acted(); }
+    }
+
+    cm := ContextMenu {
+        width: root.width;
+        height: root.height;
+        items: root.menu;
+        activated(id) => { root.menu-activated(id); }
+        closed => { keys.focus(); }
+    }
+}

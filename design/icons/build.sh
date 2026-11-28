@@ -46,7 +46,7 @@ tile() { # phosphor tile-colour shape-colour edge-colour > svg
 # Apps get a tile; "app-ink" gets the ink tile (Terminal).
 map='
 apps-ink   org.codeberg.dnkl.foot foot utilities-terminal org.gnome.Terminal = terminal-window
-apps       system-file-manager org.gnome.Nautilus = folder
+apps       system-file-manager org.gnome.Nautilus org.wixzel.Files = folder
 apps       web-browser firefox org.mozilla.firefox = globe
 apps       preferences-system org.wixzel.Settings preferences-desktop = gear
 apps       accessories-text-editor text-editor = note-pencil
