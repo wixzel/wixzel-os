@@ -6,8 +6,10 @@
 //! held to limits (file size, dimensions, memory), since a file on the
 //! desktop can come from anywhere. Results are kept in memory by path and
 //! modified time: a changed file is decoded again, a failed one is not
-//! retried until it changes. Each thumbnail is a centre square of SIZE px,
-//! about 50 KB.
+//! retried until it changes. Each thumbnail is a centre square exactly as
+//! big as the tile is drawn (TILE × the output scale, 70 px at 1.25), since
+//! the software renderer scales images with a single nearest sample per
+//! pixel, which roughens a bigger picture shrunk to fit (m4-pi-issues R2.10).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,8 +18,15 @@ use std::time::SystemTime;
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-/// The thumbnail's side: the 56 px desktop tile at scale 2.
+/// The desktop tile's side in logical pixels (ui/shell/desktop.slint).
+pub const TILE: f32 = 56.0;
+/// The thumbnail's side before the scale is known: the tile at scale 2.
 pub const SIZE: u32 = 112;
+
+/// The thumbnail's side in device pixels for an output scale.
+pub fn side_for(scale: f32) -> u32 {
+    ((TILE * scale.clamp(1.0, 4.0)).round() as u32).max(1)
+}
 /// Bigger files aren't decoded (they keep the image icon).
 const MAX_FILE: u64 = 64 << 20;
 /// Largest width or height accepted, and most memory one decode may take.
@@ -29,7 +38,7 @@ pub type Pixels = (u32, u32, Vec<u8>);
 
 /// Decodes `path` into a centred square thumbnail, upright, or None when it
 /// isn't a picture we read, is too big, or is broken.
-pub fn decode(path: &Path) -> Option<Pixels> {
+pub fn decode(path: &Path, size: u32) -> Option<Pixels> {
     use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
     if std::fs::metadata(path).ok()?.len() > MAX_FILE {
         return None;
@@ -52,31 +61,34 @@ pub fn decode(path: &Path) -> Option<Pixels> {
         return None;
     }
     let square = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
-    let t = square.thumbnail(SIZE, SIZE).to_rgba8();
+    let t = square.thumbnail(size, size).to_rgba8();
     Some((t.width(), t.height(), t.into_raw()))
 }
 
-type Done = (PathBuf, Option<SystemTime>, Option<Pixels>);
+/// A finished job: the file, its time, the side asked for, the pixels.
+type Done = (PathBuf, Option<SystemTime>, u32, Option<Pixels>);
 
 pub struct Thumbs {
     /// Decoded (or failed) pictures, by path, with the time they were read.
     cache: HashMap<PathBuf, (Option<SystemTime>, Option<Image>)>,
     /// Asked for and not back yet.
     asked: HashMap<PathBuf, Option<SystemTime>>,
-    jobs: Sender<(PathBuf, Option<SystemTime>)>,
+    jobs: Sender<(PathBuf, Option<SystemTime>, u32)>,
     done: Receiver<Done>,
+    /// The side thumbnails are made at now.
+    side: u32,
 }
 
 impl Thumbs {
     pub fn new() -> Self {
-        let (jobs, rx) = channel::<(PathBuf, Option<SystemTime>)>();
+        let (jobs, rx) = channel::<(PathBuf, Option<SystemTime>, u32)>();
         let (tx, done) = channel::<Done>();
         std::thread::Builder::new()
             .name("thumbs".into())
             .spawn(move || {
-                for (path, when) in rx {
-                    let px = decode(&path);
-                    if tx.send((path, when, px)).is_err() {
+                for (path, when, size) in rx {
+                    let px = decode(&path, size);
+                    if tx.send((path, when, size, px)).is_err() {
                         break;
                     }
                 }
@@ -87,13 +99,32 @@ impl Thumbs {
             asked: HashMap::new(),
             jobs,
             done,
+            side: SIZE,
         }
+    }
+
+    /// Makes thumbnails for this output scale. A different side drops the
+    /// ones made at the old one; they're decoded again as they're asked for.
+    /// True if it changed.
+    pub fn set_scale(&mut self, scale: f32) -> bool {
+        let side = side_for(scale);
+        if side == self.side {
+            return false;
+        }
+        self.side = side;
+        self.cache.clear();
+        self.asked.clear();
+        true
     }
 
     /// Takes in what the worker finished. True if anything new arrived.
     pub fn collect(&mut self) -> bool {
         let mut any = false;
-        while let Ok((path, when, px)) = self.done.try_recv() {
+        while let Ok((path, when, size, px)) = self.done.try_recv() {
+            // Made for a scale since changed: dropped; it's asked for again.
+            if size != self.side {
+                continue;
+            }
             self.asked.remove(&path);
             let img = px.map(|(w, h, bytes)| {
                 Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
@@ -117,7 +148,7 @@ impl Thumbs {
         }
         if self.asked.get(path) != Some(&when) {
             self.asked.insert(path.to_path_buf(), when);
-            let _ = self.jobs.send((path.to_path_buf(), when));
+            let _ = self.jobs.send((path.to_path_buf(), when, self.side));
         }
         None
     }
@@ -154,10 +185,27 @@ mod tests {
         });
         let p = tmp("wide.png");
         img.save(&p).unwrap();
-        let (w, h, px) = decode(&p).unwrap();
+        let (w, h, px) = decode(&p, SIZE).unwrap();
         // The middle 100 px square, all green, scaled to SIZE.
         assert_eq!((w, h), (SIZE, SIZE));
         assert!(px.chunks(4).all(|c| c[1] > 200 && c[0] < 50 && c[2] < 50));
+    }
+
+    #[test]
+    fn thumbnails_are_made_at_the_drawn_size() {
+        assert_eq!(side_for(1.0), 56);
+        assert_eq!(side_for(1.25), 70);
+        assert_eq!(side_for(2.0), SIZE);
+        let p = tmp("scaled.png");
+        image::RgbaImage::from_pixel(400, 300, image::Rgba([9, 9, 9, 255]))
+            .save(&p)
+            .unwrap();
+        let (w, h, _) = decode(&p, side_for(1.25)).unwrap();
+        assert_eq!((w, h), (70, 70));
+        let mut t = Thumbs::new();
+        assert!(!t.set_scale(2.0));
+        assert!(t.set_scale(1.25));
+        assert!(!t.set_scale(1.25));
     }
 
     #[test]
@@ -165,7 +213,7 @@ mod tests {
         let img = image::RgbImage::from_pixel(1200, 800, image::Rgb([30, 60, 90]));
         let p = tmp("big.jpg");
         img.save(&p).unwrap();
-        let (w, h, _) = decode(&p).unwrap();
+        let (w, h, _) = decode(&p, SIZE).unwrap();
         assert_eq!((w, h), (SIZE, SIZE));
     }
 
@@ -173,10 +221,10 @@ mod tests {
     fn broken_and_disguised_files_give_nothing() {
         let p = tmp("broken.jpg");
         std::fs::write(&p, b"\xff\xd8\xff\xe0 not really a jpeg").unwrap();
-        assert!(decode(&p).is_none());
+        assert!(decode(&p, SIZE).is_none());
         let p = tmp("text.png");
         std::fs::write(&p, b"hello").unwrap();
-        assert!(decode(&p).is_none());
+        assert!(decode(&p, SIZE).is_none());
         assert!(decode(&tmp("missing.png")).is_none());
     }
 
@@ -192,7 +240,7 @@ mod tests {
         bytes[16..20].copy_from_slice(&20_000u32.to_be_bytes());
         bytes[20..24].copy_from_slice(&20_000u32.to_be_bytes());
         std::fs::write(&p, bytes).unwrap();
-        assert!(decode(&p).is_none());
+        assert!(decode(&p, SIZE).is_none());
     }
 
     #[test]

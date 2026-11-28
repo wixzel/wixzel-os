@@ -731,6 +731,10 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
         s.agents = Some(rx);
     }
     ui.set_data(desk_data(&s.agents_last, &home()));
+    // Thumbnails at the size the tile is drawn, for the scale now.
+    if s.thumbs.set_scale(crate::layer::scale()) {
+        s.dirty = true;
+    }
     // A thumbnail came in: show it on the next rebuild (this one).
     if s.thumbs.collect() {
         s.dirty = true;
