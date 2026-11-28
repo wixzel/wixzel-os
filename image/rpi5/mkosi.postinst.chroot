@@ -73,20 +73,27 @@ hl.config({
 })
 LUA
   # The Wixzel desktop (wx-shell, no terminal at start) and its frames and
-  # motion, generated from the tokens.
-  cat /usr/share/wixzel/hypr/desktop.lua /usr/share/wixzel/theme/hyprland-theme-light.lua \
+  # motion, generated from the tokens, in the stored light/dark choice.
+  cat /usr/share/wixzel/hypr/desktop.lua /usr/share/wixzel/hypr/theme.lua \
     >> /etc/skel/.config/hypr/hyprland.lua
   grep -q '^local terminal    = "foot"' /etc/skel/.config/hypr/hyprland.lua
   grep -q 'wx-shell desktop' /etc/skel/.config/hypr/hyprland.lua
+  grep -q 'hyprland-theme-' /etc/skel/.config/hypr/hyprland.lua
 fi
 # The Wixzel look everywhere else: the pointer and icon themes by default
 # (never Adwaita, which isn't installed), and foot themed from the tokens.
+# These are the light defaults; `wx-shell theme dark` overrides them per user
+# (~/.config/gtk-*/settings.ini, ~/.config/wixzel/foot-theme.ini).
 mkdir -p /usr/share/icons/default
 printf '[Icon Theme]\nInherits=Wixzel\n' > /usr/share/icons/default/index.theme
 for v in 3.0 4.0; do
   mkdir -p /etc/gtk-$v
   printf '[Settings]\ngtk-icon-theme-name=Wixzel\ngtk-cursor-theme-name=Wixzel\n' > /etc/gtk-$v/settings.ini
 done
-mkdir -p /etc/skel/.config/foot
-cp /usr/share/wixzel/theme/foot-light.ini /etc/skel/.config/foot/foot.ini
+# foot: both palettes from the shared file, then the user's start theme
+# (foot refuses a missing include, so skel ships the light one).
+mkdir -p /etc/skel/.config/foot /etc/skel/.config/wixzel
+printf 'include=/usr/share/wixzel/theme/foot.ini\ninclude=~/.config/wixzel/foot-theme.ini\n' \
+  > /etc/skel/.config/foot/foot.ini
+printf 'initial-color-theme=light\n' > /etc/skel/.config/wixzel/foot-theme.ini
 fc-cache -s >/dev/null 2>&1 || true

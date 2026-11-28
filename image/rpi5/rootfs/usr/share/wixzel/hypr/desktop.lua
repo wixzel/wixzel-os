@@ -3,6 +3,9 @@
 -- comes from swaybg; the desktop's apps, files and widgets, the dock, the
 -- ask bar and Wixzel Home are wx-shell, each its own small process.
 hl.on("hyprland.start", function()
+    -- Bring foot's and GTK's files in line with the stored light/dark
+    -- choice before anything opens (the shell reads the choice itself).
+    hl.exec_cmd("wx-shell theme --apply")
     hl.exec_cmd("swaybg -m fill -i /usr/share/backgrounds/wixzel/pastel-sea.jpg")
     hl.exec_cmd("wx-shell desktop")
     hl.exec_cmd("wx-shell")
