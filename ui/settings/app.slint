@@ -499,7 +499,14 @@ export component SettingsApp inherits Window {
     callback page-opened(int);
     property <int> menu-for;               // 0 resolution, 1 refresh rate
 
+    // Placed, not sized from: the page column's width follows the window's,
+    // which made a binding loop while the window also sized itself from
+    // this layout (Slint 1.19 warns it may panic).
     HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
         Nav {
             page: root.page;
             user-name: root.user-name;

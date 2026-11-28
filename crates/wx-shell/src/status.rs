@@ -34,7 +34,7 @@ fn out(prog: &str, args: &[&str]) -> Option<String> {
 }
 
 /// The same, where only success matters.
-fn run(prog: &str, args: &[&str]) -> bool {
+fn succeeds(prog: &str, args: &[&str]) -> bool {
     out(prog, args).is_some()
 }
 
@@ -117,11 +117,11 @@ pub fn level(signal: u8) -> i32 {
 /// with a password returns false (Settings asks for it).
 pub fn join(n: &Net) -> bool {
     if saved(n) {
-        run("nmcli", &["connection", "up", "id", &n.ssid]);
+        succeeds("nmcli", &["connection", "up", "id", &n.ssid]);
         return true;
     }
     if !n.secure {
-        run("nmcli", &["device", "wifi", "connect", &n.ssid]);
+        succeeds("nmcli", &["device", "wifi", "connect", &n.ssid]);
         return true;
     }
     false
@@ -604,12 +604,12 @@ fn show(panel: i32) -> crate::Result<()> {
             "wifi" => {
                 let on = cur.borrow().wifi == Some(true);
                 let arg = if on { "off" } else { "on" };
-                std::thread::spawn(move || run("nmcli", &["radio", "wifi", arg]));
+                std::thread::spawn(move || succeeds("nmcli", &["radio", "wifi", arg]));
             }
             "bt" => {
                 let on = cur.borrow().bt == Some(true);
                 let arg = if on { "off" } else { "on" };
-                std::thread::spawn(move || run("bluetoothctl", &["power", arg]));
+                std::thread::spawn(move || succeeds("bluetoothctl", &["power", arg]));
             }
             "dark" => set_theme(if theme::current().is_dark() { 0 } else { 1 }),
             "dnd" => set_dnd(if dnd() == Dnd::Off { Some(2) } else { None }),
@@ -662,7 +662,7 @@ fn show(panel: i32) -> crate::Result<()> {
             return;
         };
         let verb = if d.connected { "disconnect" } else { "connect" };
-        std::thread::spawn(move || run("bluetoothctl", &[verb, &d.mac]));
+        std::thread::spawn(move || succeeds("bluetoothctl", &[verb, &d.mac]));
         r(Duration::from_millis(2500));
         r(Duration::from_millis(6000));
     });
