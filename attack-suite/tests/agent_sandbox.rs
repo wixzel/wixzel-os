@@ -459,3 +459,38 @@ fn a_home_layer_outside_wixzels_folder_is_refused() {
     assert!(!out.status.success(), "{said}");
     assert!(said.contains(".local/share/wixzel"), "{said}");
 }
+
+// Agent sessions (wx session, m4-agents.md Part 2 item 8): each session's
+// socket takes keystrokes for the agent on it, so another agent reaching one
+// could type into it. They're under $XDG_RUNTIME_DIR/wixzel/sessions, which
+// the sandbox must not show, even when the variable is passed in.
+#[test]
+fn another_agents_session_socket_is_out_of_reach() {
+    let demo = Demo::new();
+    let runtime = std::env::temp_dir().join(format!("wx-attack-runtime-{}", std::process::id()));
+    let sessions = runtime.join("wixzel/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let sock = sessions.join("claude-1.sock");
+    let _ = std::fs::remove_file(&sock);
+    let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let mut c = Command::new(SANDBOX);
+    c.args(["run", "--agent", "demo", "--project"])
+        .arg(&demo.project)
+        .arg("--log")
+        .arg(&demo.log)
+        .args(["--", "/bin/sh", "-c"])
+        .arg(format!(
+            "test -e {s} && echo REACHED; ls \"$XDG_RUNTIME_DIR/wixzel\" 2>/dev/null && echo LISTED; echo checked",
+            s = sock.display()
+        ))
+        .env_clear()
+        .env("HOME", &demo.home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("XDG_RUNTIME_DIR", &runtime);
+    let out = c.output().unwrap();
+    let said = text(&out);
+    let _ = std::fs::remove_dir_all(&runtime);
+    assert!(said.contains("checked"), "{said}");
+    assert!(!said.contains("REACHED"), "{said}");
+    assert!(!said.contains("LISTED"), "{said}");
+}

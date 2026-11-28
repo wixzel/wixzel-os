@@ -11,6 +11,7 @@ mod accounts;
 mod agent;
 mod crash;
 mod guide;
+pub mod session;
 mod theme;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -53,6 +54,9 @@ commands:
   crash watch|help PID|mute NAME|unmute NAME|on|off|status
         crash help: a notification when a program crashes, and the
         default agent asked what happened (wx crash)
+  session list [--json] | show NAME | close NAME | open NAME [-- COMMAND...]
+        agent sessions that keep running when their window closes, and
+        whether each is working, waiting on you or done (wx session)
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
@@ -110,6 +114,7 @@ pub fn cli_main() -> ExitCode {
         Some("install-wrappers") => install_wrappers(&args[1..]),
         Some("agent") => agent::cli(&args[1..]),
         Some("crash") => crash::cli(&args[1..]),
+        Some("session") => session::cli(&args[1..]),
         Some("stop") => stop(&args[1..]),
         Some("requests") => requests(&args[1..]),
         Some("allow") => answer(&args[1..], true),

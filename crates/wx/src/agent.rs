@@ -750,21 +750,43 @@ fn copy_to_clipboard(text: &str) -> bool {
     wrote && child.wait().is_ok_and(|s| s.success())
 }
 
-/// The Terminal command `start` runs: foot in `dir`, running
+/// The Terminal command `start` runs: foot in `dir`, on the session `name`
+/// (crate::session, so the agent outlasts the window), which runs
 /// `wx agent launch` (with the task as its argument when the agent takes one).
-pub fn terminal_command(wx: &Path, e: &Entry, dir: &Path, prompt: Option<&str>) -> Vec<String> {
-    let mut c = vec![
+pub fn terminal_command(
+    wx: &Path,
+    e: &Entry,
+    dir: &Path,
+    prompt: Option<&str>,
+    name: &str,
+) -> Vec<String> {
+    let w = wx.display().to_string();
+    let d = dir.display().to_string();
+    let mut c: Vec<String> = [
         "foot".to_owned(),
-        format!("--working-directory={}", dir.display()),
+        format!("--app-id={}", crate::session::app_id(name)),
+        format!("--working-directory={d}"),
         format!("--title={}", e.title),
         "--".to_owned(),
-        wx.display().to_string(),
+        w.clone(),
+        "session".to_owned(),
+        "open".to_owned(),
+        name.to_owned(),
+        "--title".to_owned(),
+        e.title.clone(),
+        "--agent".to_owned(),
+        e.id.clone(),
+        "--project".to_owned(),
+        d.clone(),
+        "--".to_owned(),
+        w,
         "agent".to_owned(),
         "launch".to_owned(),
         e.id.clone(),
         "--in".to_owned(),
-        dir.display().to_string(),
-    ];
+        d,
+    ]
+    .into();
     if let Some(p) = prompt.filter(|p| !e.prompt.is_empty() && !p.is_empty()) {
         c.push("--".to_owned());
         c.extend(e.prompt.iter().map(|a| {
@@ -823,7 +845,13 @@ pub(crate) fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> 
             "Paste it in when it opens.",
         );
     }
-    let c = terminal_command(&wx, e, &dir, prompt.as_deref());
+    let c = terminal_command(
+        &wx,
+        e,
+        &dir,
+        prompt.as_deref(),
+        &crate::session::new_name(&e.id),
+    );
     Command::new(&c[0])
         .args(&c[1..])
         .spawn()
@@ -1204,13 +1232,31 @@ mod tests {
     fn the_terminal_gets_the_task_only_when_the_agent_takes_one() {
         let mut e = Entry::parse(&profile(r#", "prompt": ["-i", "{task}"]"#)).unwrap();
         let wx = Path::new("/usr/bin/wx");
-        let c = terminal_command(wx, &e, Path::new("/home/a/p"), Some("fix the tests"));
+        let c = terminal_command(
+            wx,
+            &e,
+            Path::new("/home/a/p"),
+            Some("fix the tests"),
+            "gemini-1",
+        );
         assert_eq!(
             c,
             [
                 "foot",
+                "--app-id=wixzel-session-gemini-1",
                 "--working-directory=/home/a/p",
                 "--title=Gemini CLI",
+                "--",
+                "/usr/bin/wx",
+                "session",
+                "open",
+                "gemini-1",
+                "--title",
+                "Gemini CLI",
+                "--agent",
+                "gemini",
+                "--project",
+                "/home/a/p",
                 "--",
                 "/usr/bin/wx",
                 "agent",
@@ -1224,7 +1270,13 @@ mod tests {
             ]
         );
         e.prompt.clear();
-        let c = terminal_command(wx, &e, Path::new("/home/a/p"), Some("fix the tests"));
+        let c = terminal_command(
+            wx,
+            &e,
+            Path::new("/home/a/p"),
+            Some("fix the tests"),
+            "gemini-1",
+        );
         assert_eq!(c.last().map(String::as_str), Some("/home/a/p"));
     }
 
