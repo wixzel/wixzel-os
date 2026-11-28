@@ -40,6 +40,7 @@ export struct DeskData {
     device: string,
     model: string,
     note: [string],
+    note-text: string,       // the whole note, for typing in it
 }
 
 export global Grid {
@@ -153,6 +154,30 @@ component Meter inherits VerticalLayout {
 export component Widget inherits Plate {
     in property <string> kind;
     in property <DeskData> data;
+    // The note: typing in it (a click starts, clicking elsewhere ends).
+    in property <bool> editing;
+    callback note-edited(string);
+    changed editing => {
+        if self.editing { note-input.focus(); }
+    }
+    note-input := TextInput {
+        visible: root.kind == "note" && root.editing;
+        x: 18px;
+        y: 48px;
+        width: root.width - 36px;
+        height: root.height - 64px;
+        text: root.data.note-text;
+        single-line: false;
+        wrap: word-wrap;
+        font-family: Type.sans;
+        font-size: Type.body-sm.size;
+        color: Theme.fg;
+        selection-background-color: Theme.fg.with-alpha(0.18);
+        selection-foreground-color: Theme.fg;
+        // Typing ends on a click elsewhere, not on losing keyboard focus:
+        // focus blips (a new keyboard, a popup) shouldn't end the note.
+        edited => { root.note-edited(self.text); }
+    }
     if kind == "clock": VerticalLayout {
         padding-left: 22px;
         padding-right: 22px;
@@ -199,13 +224,18 @@ export component Widget inherits Plate {
         spacing: 8px;
         alignment: start;
         WidgetHead { icon: Icons.note-pencil; title: "Note"; aside: ""; }
-        for line in root.data.note: Label { text: "·  " + line; spec: Type.body-sm; overflow: elide; }
+        if !root.editing: VerticalLayout {
+            spacing: 8px;
+            for line in root.data.note: Label { text: "·  " + line; spec: Type.body-sm; overflow: elide; }
+        }
     }
 }
 
 // A small round button on a tile's corner in edit mode.
 component CornerButton inherits Rectangle {
     in property <image> icon;
+    callback clicked();
+    TouchArea { clicked => { root.clicked(); } }
     width: 24px;
     height: 24px;
     border-radius: 12px;
@@ -216,11 +246,18 @@ component CornerButton inherits Rectangle {
     Icon { source: root.icon; size: 12px; tint: Theme.fg-inverse; }
 }
 
-export struct PickerItem { kind: string, title: string, about: string, size: string, icon: image, on-desk: bool }
+export struct PickerItem { kind: string, title: string, about: string, w: int, h: int, icon: image, on-desk: bool }
 
 // Add widget: a card per widget with what it shows and its size.
 export component WidgetPicker inherits Plate {
     in property <[PickerItem]> items;
+    callback close();
+    // A click puts it in the first free space; a drag carries it out
+    // (positions are from the window's top left).
+    callback picked(string);
+    callback drag-start(string, length, length);
+    callback drag-move(length, length);
+    callback drag-end();
     width: 784px;
     height: 330px;
     border-radius: Radius.xl + 4px;
@@ -234,7 +271,7 @@ export component WidgetPicker inherits Plate {
                 Label { text: "Add a widget"; spec: Type.heading-md; }
                 Label { text: "Click one to put it in the first free space, or drag it where you want it."; spec: Type.body-sm; color: Theme.fg-muted; }
             }
-            VerticalLayout { alignment: start; Button { text: "Close"; kind: ButtonKind.ghost; } }
+            VerticalLayout { alignment: start; Button { text: "Close"; kind: ButtonKind.ghost; clicked => { root.close(); } } }
         }
         HorizontalLayout {
             spacing: 14px;
@@ -242,7 +279,36 @@ export component WidgetPicker inherits Plate {
                 width: 170px;
                 height: 196px;
                 border-radius: Radius.lg;
-                background: Theme.card;
+                background: card-ta.has-hover && !w.on-desk ? Theme.bg-muted : Theme.card;
+                opacity: w.on-desk ? 0.55 : 1;
+                card-ta := TouchArea {
+                    // A widget already on the desktop isn't added twice.
+                    enabled: !w.on-desk;
+                    property <bool> dragging;
+                    property <length> px;
+                    property <length> py;
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                            self.dragging = false;
+                            self.px = self.mouse-x;
+                            self.py = self.mouse-y;
+                        }
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.dragging {
+                            root.drag-end();
+                        }
+                    }
+                    moved => {
+                        if self.dragging {
+                            root.drag-move(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        } else if self.pressed && (abs(self.mouse-x - self.px) > 6px || abs(self.mouse-y - self.py) > 6px) {
+                            self.dragging = true;
+                            root.drag-start(w.kind, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                    clicked => {
+                        if !self.dragging { root.picked(w.kind); }
+                    }
+                }
                 VerticalLayout {
                     padding: 16px;
                     spacing: 6px;
@@ -261,7 +327,7 @@ export component WidgetPicker inherits Plate {
                     Label { text: w.about; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; height: 54px; vertical-alignment: top; }
                     HorizontalLayout {
                         spacing: 6px;
-                        Label { text: w.size; spec: Type.caption; font-weight: 600; }
+                        Label { text: w.w + " × " + w.h; spec: Type.caption; font-weight: 600; }
                         Label { text: w.on-desk ? "· on your desktop" : ""; spec: Type.caption; color: Theme.fg-subtle; }
                     }
                 }
@@ -273,35 +339,114 @@ export component WidgetPicker inherits Plate {
 export component DesktopSurface inherits Rectangle {
     in property <[Tile]> tiles;
     in property <DeskData> data;
-    in property <int> selected: -1;
-    in property <int> mode: 0;
-    // Moving: which tile, where the pointer holds it, and the target cell.
-    in property <int> moving: -1;
-    in property <length> hold-x;
-    in property <length> hold-y;
-    in property <int> drop-col;
-    in property <int> drop-row;
-    in property <bool> drop-ok: true;
+    in-out property <int> selected: -1;
+    in-out property <int> mode: 0;
+    // Moving: which tile, where the pointer is, where on the tile it was
+    // picked up, and the cell it would land in.
+    in-out property <int> moving: -1;
+    in-out property <length> hold-x;
+    in-out property <length> hold-y;
+    in-out property <length> grab-x: 46px;
+    in-out property <length> grab-y: 40px;
+    in-out property <int> drop-col;
+    in-out property <int> drop-row;
+    in-out property <bool> drop-ok: true;
     // Edit: which widget shows its resize frame.
-    in property <int> resizing: -1;
+    in-out property <int> resizing: -1;
+    // The note being typed in, or -1.
+    in-out property <int> note-tile: -1;
     callback clicked(int);
     callback opened(int);
     callback background-clicked();
     // Right-click: the tile's index, or -1 for the desktop itself, and where.
     callback menu-requested(int, length, length);
+    // Arranging. The host says what fits and keeps where things are.
+    pure callback can-place(int, int, int, int, int) -> bool; // tile, col, row, w, h
+    callback dropped(int, int, int);                          // tile, col, row
+    callback drag-cancelled(int);
+    callback resized(int, int, int, int, int);                // while dragging a handle
+    callback resize-done(int);
+    callback removed(int);
+    callback edit-requested();
+    callback add-widget();
+    callback done();
+    callback note-edited(string);
 
     out property <int> cols: floor((self.width - 2 * Grid.margin) / Grid.cell-w);
     out property <int> rows: floor((self.height - 2 * Grid.margin) / Grid.cell-h);
     // The grid sits in the middle of the space it has.
     property <length> ox: (self.width - root.cols * Grid.cell-w) / 2;
     property <length> oy: Grid.margin;
-    property <bool> show-cells: mode >= 1;
+    property <bool> show-cells: mode >= 1 || moving >= 0;
 
+    // Pick up tile `i`, held at (gx, gy) from its corner, with the pointer at (x, y).
+    public function lift(i: int, gx: length, gy: length, x: length, y: length) {
+        root.moving = i;
+        root.grab-x = gx;
+        root.grab-y = gy;
+        root.selected = -1;
+        root.note-tile = -1;
+        root.hold-at(i, x, y);
+    }
+    // The pointer moved while holding tile `i`: the cell under it, and whether it's free.
+    public function hold-at(i: int, x: length, y: length) {
+        root.hold-x = x;
+        root.hold-y = y;
+        root.drop-col = clamp(round((x - root.grab-x - root.ox) / Grid.cell-w), 0, max(0, root.cols - root.tiles[i].w));
+        root.drop-row = clamp(round((y - root.grab-y - root.oy) / Grid.cell-h), 0, max(0, root.rows - root.tiles[i].h));
+        root.drop-ok = root.can-place(i, root.drop-col, root.drop-row, root.tiles[i].w, root.tiles[i].h);
+    }
+    // Let go: it lands if the cell is free, and goes back if not.
+    public function let-go(i: int) {
+        if root.drop-ok {
+            root.dropped(i, root.drop-col, root.drop-row);
+        } else {
+            root.drag-cancelled(i);
+        }
+        root.moving = -1;
+    }
+
+    // A long press on an empty spot starts edit mode.
+    property <length> press-x;
+    property <length> press-y;
+    property <bool> long-pressed;
+    hold-timer := Timer {
+        interval: 500ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.long-pressed = true;
+            root.edit-requested();
+        }
+    }
     TouchArea {
-        clicked => { root.background-clicked(); }
+        clicked => {
+            if root.long-pressed {
+                root.long-pressed = false;
+            } else if root.mode >= 2 {
+                root.resizing = -1;
+            } else {
+                root.note-tile = -1;
+                root.background-clicked();
+            }
+        }
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 root.menu-requested(-1, self.mouse-x, self.mouse-y);
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.long-pressed = false;
+                root.press-x = self.mouse-x;
+                root.press-y = self.mouse-y;
+                hold-timer.running = root.mode < 2;
+            }
+            if e.kind == PointerEventKind.up {
+                hold-timer.running = false;
+            }
+        }
+        moved => {
+            if abs(self.mouse-x - root.press-x) > 6px || abs(self.mouse-y - root.press-y) > 6px {
+                hold-timer.running = false;
             }
         }
     }
@@ -321,7 +466,9 @@ export component DesktopSurface inherits Rectangle {
     }
 
     // Where the moving tile would land.
-    if root.mode == 1 && root.moving >= 0: Rectangle {
+    if root.moving >= 0 && root.moving < root.tiles.length: Rectangle {
+        // Above the other tiles, so a refused cell shows over a widget.
+        z: 5;
         x: root.ox + root.drop-col * Grid.cell-w + 3px;
         y: root.oy + root.drop-row * Grid.cell-h + 3px;
         width: root.tiles[root.moving].w * Grid.cell-w - 6px;
@@ -333,30 +480,70 @@ export component DesktopSurface inherits Rectangle {
     }
 
     for t[i] in root.tiles: Rectangle {
-        property <bool> lifted: root.mode == 1 && i == root.moving;
-        property <bool> wiggle: root.mode >= 2;
-        x: lifted ? root.hold-x - self.width / 2 : root.ox + t.col * Grid.cell-w + (t.kind == "widget" ? Grid.gap / 2 : 4px);
-        y: lifted ? root.hold-y - 40px : root.oy + t.row * Grid.cell-h + (t.kind == "widget" ? Grid.gap / 2 : 0px);
+        property <bool> lifted: i == root.moving;
+        x: lifted ? root.hold-x - root.grab-x : root.ox + t.col * Grid.cell-w + (t.kind == "widget" ? Grid.gap / 2 : 4px);
+        y: lifted ? root.hold-y - root.grab-y : root.oy + t.row * Grid.cell-h + (t.kind == "widget" ? Grid.gap / 2 : 0px);
+        // Lifted things are drawn last, above the rest.
+        z: lifted ? 10 : 0;
         width: t.kind == "widget" ? t.w * Grid.cell-w - Grid.gap : 92px;
         height: t.kind == "widget" ? t.h * Grid.cell-h - Grid.gap : 116px;
         opacity: lifted ? 0.94 : 1;
         if t.kind == "widget": Widget {
             kind: t.widget;
             data: root.data;
+            editing: i == root.note-tile;
             drop-shadow-blur: lifted ? Elevation.lg-blur * 2 : Elevation.md-blur;
+            note-edited(text) => { root.note-edited(text); }
         }
         if t.kind != "widget": DeskIcon { item: t; selected: i == root.selected; }
         TouchArea {
-            clicked => { root.clicked(i); }
-            double-clicked => { root.opened(i); }
+            // While typing in the note, clicks go to the text.
+            enabled: i != root.note-tile;
+            property <bool> dragging;
+            property <length> px;
+            property <length> py;
             pointer-event(e) => {
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                     root.menu-requested(i, parent.x + self.mouse-x, parent.y + self.mouse-y);
                 }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.dragging = false;
+                    self.px = self.mouse-x;
+                    self.py = self.mouse-y;
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.dragging {
+                    root.let-go(i);
+                }
+            }
+            // Press and drag moves anything, in edit mode or not.
+            moved => {
+                if self.dragging {
+                    root.hold-at(i, parent.x + self.mouse-x, parent.y + self.mouse-y);
+                } else if self.pressed && (abs(self.mouse-x - self.px) > 6px || abs(self.mouse-y - self.py) > 6px) {
+                    self.dragging = true;
+                    root.lift(i, self.px, self.py, parent.x + self.mouse-x, parent.y + self.mouse-y);
+                }
+            }
+            clicked => {
+                if self.dragging {
+                    // A drag, not a click.
+                } else if root.mode >= 2 {
+                    root.resizing = t.kind == "widget" ? i : -1;
+                } else if t.widget == "note" {
+                    root.selected = -1;
+                    root.note-tile = i;
+                } else {
+                    root.note-tile = -1;
+                    root.clicked(i);
+                }
+            }
+            double-clicked => {
+                if root.mode < 2 && !self.dragging { root.opened(i); }
             }
         }
-        // The resize frame: an ink edge and a handle on each side.
-        if root.mode >= 2 && i == root.resizing: Rectangle {
+        // The resize frame: an ink edge and a handle on each side; dragging
+        // a handle grows or shrinks the widget a cell at a time.
+        if root.mode >= 2 && i == root.resizing && !lifted: Rectangle {
             border-radius: Radius.xl + 4px;
             x: -4px;
             y: -4px;
@@ -364,7 +551,7 @@ export component DesktopSurface inherits Rectangle {
             height: parent.height + 8px;
             border-width: 2px;
             border-color: Theme.fg;
-            for h in [{ x: 0.5, y: 0 }, { x: 1, y: 0.5 }, { x: 0.5, y: 1 }, { x: 0, y: 0.5 }]: Rectangle {
+            for h in [{ x: 0.5, y: 0, side: 0 }, { x: 1, y: 0.5, side: 1 }, { x: 0.5, y: 1, side: 2 }, { x: 0, y: 0.5, side: 3 }]: Rectangle {
                 x: parent.width * h.x - self.width / 2;
                 y: parent.height * h.y - self.height / 2;
                 width: h.y == 0.5 ? 8px : 28px;
@@ -373,14 +560,69 @@ export component DesktopSurface inherits Rectangle {
                 background: Theme.fg;
                 border-width: 2px;
                 border-color: Theme.surface-overlay;
+                TouchArea {
+                    // A bigger target than the handle itself.
+                    x: -10px;
+                    y: -10px;
+                    width: parent.width + 20px;
+                    height: parent.height + 20px;
+                    mouse-cursor: h.y == 0.5 ? ew-resize : ns-resize;
+                    property <length> sx;
+                    property <length> sy;
+                    property <int> c0;
+                    property <int> r0;
+                    property <int> w0;
+                    property <int> h0;
+                    property <int> nc;
+                    property <int> nr;
+                    property <int> nw;
+                    property <int> nh;
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                            self.sx = self.absolute-position.x + self.mouse-x;
+                            self.sy = self.absolute-position.y + self.mouse-y;
+                            self.c0 = t.col;
+                            self.r0 = t.row;
+                            self.w0 = t.w;
+                            self.h0 = t.h;
+                        }
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                            root.resize-done(i);
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            self.nc = self.c0;
+                            self.nr = self.r0;
+                            self.nw = self.w0;
+                            self.nh = self.h0;
+                            if h.side == 0 {
+                                self.nr = self.r0 + round((self.absolute-position.y + self.mouse-y - self.sy) / Grid.cell-h);
+                                self.nh = self.h0 - (self.nr - self.r0);
+                            } else if h.side == 1 {
+                                self.nw = self.w0 + round((self.absolute-position.x + self.mouse-x - self.sx) / Grid.cell-w);
+                            } else if h.side == 2 {
+                                self.nh = self.h0 + round((self.absolute-position.y + self.mouse-y - self.sy) / Grid.cell-h);
+                            } else {
+                                self.nc = self.c0 + round((self.absolute-position.x + self.mouse-x - self.sx) / Grid.cell-w);
+                                self.nw = self.w0 - (self.nc - self.c0);
+                            }
+                            if (self.nc != t.col || self.nr != t.row || self.nw != t.w || self.nh != t.h)
+                                && root.can-place(i, self.nc, self.nr, self.nw, self.nh) {
+                                root.resized(i, self.nc, self.nr, self.nw, self.nh);
+                            }
+                        }
+                    }
+                }
             }
         }
         // Edit mode: remove on apps and widgets (files stay; removing a file
         // from the desktop would mean deleting it).
-        if root.mode >= 2 && (t.kind == "app" || t.kind == "widget"): CornerButton {
+        if root.mode >= 2 && !lifted && (t.kind == "app" || t.kind == "widget"): CornerButton {
             x: t.kind == "widget" ? -8px : 12px;
             y: t.kind == "widget" ? -8px : 2px;
             icon: Icons.x-bold;
+            clicked => { root.removed(i); }
         }
     }
 
@@ -391,14 +633,16 @@ export component DesktopSurface inherits Rectangle {
         width: edit-row.preferred-width;
         height: 52px;
         border-radius: Radius.lg;
+        // Clicks on the bar stay on the bar.
+        TouchArea { }
         edit-row := HorizontalLayout {
             padding-left: 18px;
             padding-right: 8px;
             spacing: 10px;
             Label { text: "Drag anything to move it"; spec: Type.body-sm; color: Theme.fg-muted; }
             Rectangle { width: 6px; }
-            VerticalLayout { alignment: center; Button { text: "Add widget"; kind: ButtonKind.secondary; } }
-            VerticalLayout { alignment: center; Button { text: "Done"; } }
+            VerticalLayout { alignment: center; Button { text: "Add widget"; kind: ButtonKind.secondary; clicked => { root.add-widget(); } } }
+            VerticalLayout { alignment: center; Button { text: "Done"; clicked => { root.done(); } } }
         }
     }
 }
@@ -408,7 +652,10 @@ export component DesktopWindow inherits Window {
     in-out property <bool> dark <=> Theme.dark;
     in property <[Tile]> tiles;
     in property <DeskData> data;
-    in property <int> selected: -1;
+    in-out property <int> selected <=> surface.selected;
+    in-out property <int> mode <=> surface.mode;
+    in-out property <int> moving <=> surface.moving;
+    in-out property <int> resizing <=> surface.resizing;
     out property <int> cols: surface.cols;
     out property <int> rows: surface.rows;
     callback clicked(int);
@@ -424,9 +671,47 @@ export component DesktopWindow inherits Window {
     in property <string> toast-text;
     in property <string> toast-action;
     public function show-toast() { toast.show(); }
+    // Arranging, passed through from the surface.
+    pure callback can-place(int, int, int, int, int) -> bool;
+    callback dropped(int, int, int);
+    callback drag-cancelled(int);
+    callback resized(int, int, int, int, int);
+    callback resize-done(int);
+    callback removed(int);
+    callback note-edited(string);
+    // The widget picker: what it offers, a click, and a drag out of it (the
+    // host adds a tile for the widget being dragged and says its index).
+    in property <[PickerItem]> picker-items;
+    callback picker-picked(string);
+    callback picker-new(string) -> int;
+    public function edit() {
+        surface.mode = 2;
+        keys.focus();
+    }
+    property <int> new-tile: -1;
+
     background: transparent;
     preferred-width: 1600px;
     preferred-height: 828px;
+
+    // Esc leaves the picker, then edit mode.
+    keys := FocusScope {
+        width: 0;
+        height: 0;
+        key-pressed(e) => {
+            if e.text == Key.Escape && surface.mode == 3 {
+                surface.mode = 2;
+                return accept;
+            }
+            if e.text == Key.Escape && surface.mode == 2 {
+                surface.mode = 0;
+                surface.resizing = -1;
+                return accept;
+            }
+            reject
+        }
+    }
+
     surface := DesktopSurface {
         x: 0;
         y: 0;
@@ -434,12 +719,57 @@ export component DesktopWindow inherits Window {
         height: root.height;
         tiles: root.tiles;
         data: root.data;
-        selected: root.selected;
         clicked(i) => { root.clicked(i); }
         opened(i) => { root.opened(i); }
         background-clicked => { root.background-clicked(); }
         menu-requested(i, x, y) => { root.menu-requested(i, x, y); }
+        can-place(i, c, r, w, h) => { return root.can-place(i, c, r, w, h); }
+        dropped(i, c, r) => { root.dropped(i, c, r); }
+        drag-cancelled(i) => { root.drag-cancelled(i); }
+        resized(i, c, r, w, h) => { root.resized(i, c, r, w, h); }
+        resize-done(i) => { root.resize-done(i); }
+        removed(i) => { root.removed(i); }
+        note-edited(text) => { root.note-edited(text); }
+        edit-requested => { root.edit(); }
+        add-widget => { surface.mode = 3; surface.resizing = -1; }
+        done => {
+            surface.mode = 0;
+            surface.resizing = -1;
+        }
     }
+
+    // The widget picker, over a light scrim; both fade out while a widget is
+    // carried out of it.
+    if surface.mode == 3: Rectangle {
+        background: Theme.dark ? #0000004D : #12120F1F;
+        opacity: surface.moving >= 0 ? 0 : 1;
+        TouchArea { clicked => { surface.mode = 2; } }
+    }
+    if surface.mode == 3: WidgetPicker {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        items: root.picker-items;
+        opacity: surface.moving >= 0 ? 0 : 1;
+        close => { surface.mode = 2; }
+        picked(kind) => {
+            root.picker-picked(kind);
+            surface.mode = 2;
+        }
+        drag-start(kind, x, y) => {
+            root.new-tile = root.picker-new(kind);
+            if root.new-tile >= 0 {
+                surface.lift(root.new-tile, (surface.tiles[root.new-tile].w * Grid.cell-w - Grid.gap) / 2, 40px, x, y);
+            }
+        }
+        drag-move(x, y) => {
+            if surface.moving >= 0 { surface.hold-at(surface.moving, x, y); }
+        }
+        drag-end => {
+            if surface.moving >= 0 { surface.let-go(surface.moving); }
+            surface.mode = 2;
+        }
+    }
+
     toast := Toast {
         x: (root.width - self.width) / 2;
         y: root.height - self.height - 16px;

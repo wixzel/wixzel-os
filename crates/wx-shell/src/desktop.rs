@@ -2,8 +2,10 @@
 //! "The desktop"). Where each thing sits is kept in
 //! ~/.config/wixzel/desktop.json, a protected location no agent can see.
 //!
-//! v0 draws the approved Classic layout and keeps it current; moving things,
-//! edit mode and the widget picker are designed and wait for approval.
+//! Direction A, approved 2026-11-28, with arranging (approved the same day):
+//! press and drag moves anything; edit mode (long press, or Edit desktop in
+//! the menu) removes apps and widgets and resizes widgets a cell at a time;
+//! the widget picker adds one by a click or a drag.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,9 +17,9 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use crate::{AgentRow, DeskData, DesktopWindow, Icons, Tile, desktop_menu as menu};
+use crate::{AgentRow, DeskData, DesktopWindow, Icons, PickerItem, Tile, desktop_menu as menu};
 
 /// One thing on the desktop, before it becomes a Slint tile.
 #[derive(Clone, Debug, PartialEq)]
@@ -118,33 +120,64 @@ fn layout_path() -> PathBuf {
     home().join(".config/wixzel/desktop.json")
 }
 
-fn load_layout(path: &Path) -> HashMap<String, Cell> {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    v["items"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|e| {
-                    let id = e["id"].as_str()?.to_string();
-                    let col = i32::try_from(e["col"].as_i64()?).ok()?;
-                    let row = i32::try_from(e["row"].as_i64()?).ok()?;
-                    Some((id, Cell { col, row }))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// What desktop.json keeps: where each thing sits, the size of widgets that
+/// were resized, and apps taken off the desktop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layout {
+    pub cells: HashMap<String, Cell>,
+    pub sizes: HashMap<String, (i32, i32)>,
+    pub hidden: Vec<String>,
+    /// False before the first save: a new desktop gets the default widgets.
+    pub exists: bool,
 }
 
-fn save_layout(path: &Path, cells: &HashMap<String, Cell>) {
-    let mut ids: Vec<&String> = cells.keys().collect();
+fn load_layout(path: &Path) -> Layout {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Layout::default();
+    };
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let mut out = Layout {
+        exists: true,
+        ..Layout::default()
+    };
+    for e in v["items"].as_array().into_iter().flatten() {
+        let Some(id) = e["id"].as_str() else { continue };
+        let num = |k: &str| e[k].as_i64().and_then(|n| i32::try_from(n).ok());
+        if let (Some(col), Some(row)) = (num("col"), num("row")) {
+            out.cells.insert(id.to_string(), Cell { col, row });
+        }
+        if let (Some(w), Some(h)) = (num("w"), num("h")) {
+            out.sizes.insert(id.to_string(), (w, h));
+        }
+    }
+    out.hidden = v["hidden"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|h| h.as_str().map(String::from))
+        .collect();
+    out
+}
+
+fn save_layout(path: &Path, l: &Layout) {
+    let mut ids: Vec<&String> = l.cells.keys().collect();
     ids.sort();
     let items: Vec<Value> = ids
         .iter()
-        .map(|id| json!({ "id": id, "col": cells[*id].col, "row": cells[*id].row }))
+        .map(|id| {
+            let c = l.cells[*id];
+            match l.sizes.get(*id) {
+                Some((w, h)) => json!({ "id": id, "col": c.col, "row": c.row, "w": w, "h": h }),
+                None => json!({ "id": id, "col": c.col, "row": c.row }),
+            }
+        })
         .collect();
+    let mut hidden = l.hidden.clone();
+    hidden.sort();
+    hidden.dedup();
     let text =
-        serde_json::to_string_pretty(&json!({ "version": 1, "items": items })).unwrap_or_default();
+        serde_json::to_string_pretty(&json!({ "version": 1, "items": items, "hidden": hidden }))
+            .unwrap_or_default();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -152,6 +185,49 @@ fn save_layout(path: &Path, cells: &HashMap<String, Cell>) {
     if std::fs::write(&tmp, text + "\n").is_ok() {
         let _ = std::fs::rename(&tmp, path);
     }
+}
+
+/// The sizes a widget may be resized to, in cells.
+fn size_ok(kind: &str, w: i32, h: i32) -> bool {
+    match kind {
+        "clock" => (2..=6).contains(&w) && (1..=2).contains(&h),
+        _ => (2..=6).contains(&w) && (2..=4).contains(&h),
+    }
+}
+
+/// Whether a `w` × `h` thing fits at (`col`, `row`) on a `cols` × `rows` grid
+/// without covering any of `others` (col, row, w, h).
+fn fits(
+    others: &[(i32, i32, i32, i32)],
+    col: i32,
+    row: i32,
+    w: i32,
+    h: i32,
+    cols: i32,
+    rows: i32,
+) -> bool {
+    col >= 0
+        && row >= 0
+        && w > 0
+        && h > 0
+        && col + w <= cols
+        && row + h <= rows
+        && others
+            .iter()
+            .all(|&(c, r, ow, oh)| col + w <= c || c + ow <= col || row + h <= r || r + oh <= row)
+}
+
+/// The first free space for a `w` × `h` thing, column by column from the top left.
+fn first_free(
+    others: &[(i32, i32, i32, i32)],
+    w: i32,
+    h: i32,
+    cols: i32,
+    rows: i32,
+) -> Option<Cell> {
+    (0..cols)
+        .flat_map(|col| (0..rows).map(move |row| Cell { col, row }))
+        .find(|c| fits(others, c.col, c.row, w, h, cols, rows))
 }
 
 /// What's in ~/Desktop: visible names, sorted, folders marked.
@@ -194,13 +270,52 @@ struct State {
     ui: slint::Weak<DesktopWindow>,
     layout: PathBuf,
     desk: PathBuf,
-    /// Everything shown last time, to skip rebuilding when nothing changed.
-    shown: (Vec<(String, bool)>, i32, i32, Vec<String>),
-    /// What each tile index opens.
+    /// Everything shown last time (files, grid, desktop.json), to skip
+    /// rebuilding when nothing changed.
+    shown: (Vec<(String, bool)>, i32, i32, String),
+    /// What each tile index opens, and its id in desktop.json.
     opens: Vec<Open>,
+    ids: Vec<String>,
+    /// The tiles on screen; changed in place while resizing.
+    tiles: Rc<VecModel<Tile>>,
+    /// A widget being dragged out of the picker: its tile index and id.
+    pending: Option<(usize, String)>,
+    /// A widget is being resized: don't rebuild under the pointer.
+    resizing: bool,
+    /// Rebuild on the next refresh even if nothing seems to have changed.
+    dirty: bool,
     agents: Option<Receiver<Agents>>,
     agents_last: Agents,
     tick: u32,
+}
+
+/// The widgets v0 offers: kind, title, what it shows, and its icon.
+const WIDGETS: &[(&str, &str, &str)] = &[
+    ("clock", "Clock", "The time and the date, large."),
+    (
+        "agents",
+        "Agents",
+        "What agents are doing now and what they just did.",
+    ),
+    (
+        "device",
+        "This device",
+        "Storage, memory and the local model.",
+    ),
+    ("note", "Note", "A few lines to remember. Click to type."),
+];
+
+fn note_path() -> PathBuf {
+    home().join(".config/wixzel/note.txt")
+}
+
+/// The other tiles' rectangles, for fit checks: everything but `skip`.
+fn rects(model: &VecModel<Tile>, skip: usize) -> Vec<(i32, i32, i32, i32)> {
+    (0..model.row_count())
+        .filter(|&k| k != skip)
+        .filter_map(|k| model.row_data(k))
+        .map(|t| (t.col, t.row, t.w, t.h))
+        .collect()
 }
 
 #[derive(Clone)]
@@ -227,8 +342,13 @@ pub fn run() -> crate::Result<()> {
         ui: ui.as_weak(),
         layout: layout_path(),
         desk: desktop_dir(),
-        shown: (Vec::new(), 0, 0, Vec::new()),
+        shown: (Vec::new(), 0, 0, String::new()),
         opens: Vec::new(),
+        ids: Vec::new(),
+        tiles: Rc::new(VecModel::default()),
+        pending: None,
+        resizing: false,
+        dirty: false,
         agents: None,
         agents_last: Agents::default(),
         tick: 0,
@@ -291,6 +411,12 @@ pub fn run() -> crate::Result<()> {
     ui.on_menu_activated({
         let (ui, st, target, trashed) = (ui.as_weak(), st.clone(), target.clone(), trashed.clone());
         move |id| {
+            if id == "edit" {
+                if let Some(u) = ui.upgrade() {
+                    u.invoke_edit();
+                }
+                return;
+            }
             let desk = st.borrow().desk.clone();
             let t = target.borrow().clone();
             if let Some(gone) = menu::act(&id, &t, &desk) {
@@ -315,6 +441,8 @@ pub fn run() -> crate::Result<()> {
             refresh(&st);
         }
     });
+
+    arrange(&ui, &st);
 
     // Files, the grid's size and the widgets: now, then every 2 s. The
     // clock's minute is checked at the same time, so one timer does it all.
@@ -344,6 +472,200 @@ pub fn run() -> crate::Result<()> {
     )?;
     drop(timer);
     Ok(())
+}
+
+type Shared = Rc<std::cell::RefCell<State>>;
+
+/// Moving, resizing, removing and adding things. Each change goes straight
+/// into desktop.json and the desktop redraws from it.
+fn arrange(ui: &DesktopWindow, st: &Shared) {
+    ui.set_tiles(ModelRc::from(st.borrow().tiles.clone()));
+
+    ui.on_can_place({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |i, col, row, w, h| {
+            let Some(u) = ui.upgrade() else { return false };
+            let s = st.borrow();
+            let Some(t) = s.tiles.row_data(i as usize) else {
+                return false;
+            };
+            let resized = t.w != w || t.h != h;
+            if resized && (t.kind != "widget" || !size_ok(&t.widget, w, h)) {
+                return false;
+            }
+            fits(
+                &rects(&s.tiles, i as usize),
+                col,
+                row,
+                w,
+                h,
+                u.get_cols(),
+                u.get_rows(),
+            )
+        }
+    });
+    ui.on_dropped({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |i, col, row| {
+            // Let go, so the rebuild below isn't held off.
+            if let Some(u) = ui.upgrade() {
+                u.set_moving(-1);
+            }
+            let mut s = st.borrow_mut();
+            let i = i as usize;
+            let id = match s.pending.take() {
+                Some((k, id)) if k == i => id,
+                _ => match s.ids.get(i) {
+                    Some(id) => id.clone(),
+                    None => return,
+                },
+            };
+            // Put it there at once; the rebuild from desktop.json follows.
+            if let Some(mut t) = s.tiles.row_data(i) {
+                t.col = col;
+                t.row = row;
+                s.tiles.set_row_data(i, t);
+            }
+            let mut l = load_layout(&s.layout);
+            l.cells.insert(id, Cell { col, row });
+            save_layout(&s.layout, &l);
+            s.dirty = true;
+            drop(s);
+            refresh(&st);
+        }
+    });
+    ui.on_drag_cancelled({
+        let st = st.clone();
+        move |i| {
+            let mut s = st.borrow_mut();
+            // A widget carried out of the picker and let go nowhere free.
+            if matches!(&s.pending, Some((k, _)) if *k == i as usize) {
+                s.pending = None;
+                s.tiles.remove(i as usize);
+            }
+        }
+    });
+    ui.on_resized({
+        let st = st.clone();
+        move |i, col, row, w, h| {
+            let mut s = st.borrow_mut();
+            if let Some(mut t) = s.tiles.row_data(i as usize) {
+                (t.col, t.row, t.w, t.h) = (col, row, w, h);
+                s.tiles.set_row_data(i as usize, t);
+                s.resizing = true;
+            }
+        }
+    });
+    ui.on_resize_done({
+        let st = st.clone();
+        move |i| {
+            let mut s = st.borrow_mut();
+            if !std::mem::take(&mut s.resizing) {
+                return;
+            }
+            let (Some(t), Some(id)) =
+                (s.tiles.row_data(i as usize), s.ids.get(i as usize).cloned())
+            else {
+                return;
+            };
+            let mut l = load_layout(&s.layout);
+            l.cells.insert(
+                id.clone(),
+                Cell {
+                    col: t.col,
+                    row: t.row,
+                },
+            );
+            l.sizes.insert(id, (t.w, t.h));
+            save_layout(&s.layout, &l);
+            s.dirty = true;
+            drop(s);
+            refresh(&st);
+        }
+    });
+    // Apps leave the desktop but stay in Home; widgets go.
+    ui.on_removed({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |i| {
+            let mut s = st.borrow_mut();
+            let Some(id) = s.ids.get(i as usize).cloned() else {
+                return;
+            };
+            let mut l = load_layout(&s.layout);
+            if id.starts_with("app:") {
+                l.hidden.push(id);
+            } else if id.starts_with("widget:") {
+                l.cells.remove(&id);
+                l.sizes.remove(&id);
+            } else {
+                return;
+            }
+            save_layout(&s.layout, &l);
+            s.dirty = true;
+            drop(s);
+            if let Some(u) = ui.upgrade() {
+                u.set_resizing(-1);
+            }
+            refresh(&st);
+        }
+    });
+    ui.on_picker_picked({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |kind| {
+            let Some(u) = ui.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let (w, h) = widget_size(&kind);
+            match first_free(
+                &rects(&s.tiles, usize::MAX),
+                w,
+                h,
+                u.get_cols(),
+                u.get_rows(),
+            ) {
+                Some(c) => {
+                    let mut l = load_layout(&s.layout);
+                    l.cells.insert(format!("widget:{kind}"), c);
+                    save_layout(&s.layout, &l);
+                    s.dirty = true;
+                    drop(s);
+                    refresh(&st);
+                }
+                None => {
+                    u.set_toast_text(
+                        "There's no room for it. Move or remove something first.".into(),
+                    );
+                    u.set_toast_action("".into());
+                    u.invoke_show_toast();
+                }
+            }
+        }
+    });
+    ui.on_picker_new({
+        let st = st.clone();
+        move |kind| {
+            let mut s = st.borrow_mut();
+            let (w, h) = widget_size(&kind);
+            s.tiles.push(Tile {
+                kind: "widget".into(),
+                widget: kind.clone(),
+                w,
+                h,
+                ..Tile::default()
+            });
+            let i = s.tiles.row_count() - 1;
+            s.pending = Some((i, format!("widget:{kind}")));
+            i as i32
+        }
+    });
+    ui.on_note_edited(|text| {
+        let p = note_path();
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::write(&p, text.as_str()) {
+            eprintln!("wx-shell: couldn't save the note: {e}");
+        }
+    });
 }
 
 fn open_it(open: &Open) {
@@ -382,58 +704,62 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
     ui.set_data(desk_data(&s.agents_last, &home()));
 
     let (cols, rows) = (ui.get_cols(), ui.get_rows());
-    if cols <= 0 || rows <= 0 {
+    // Not while something is held or resized: the tiles are under the pointer.
+    if cols <= 0 || rows <= 0 || ui.get_moving() >= 0 || s.resizing {
         return;
     }
     let files = desktop_files(&s.desk);
-    let saved = load_layout(&s.layout);
+    let text = std::fs::read_to_string(&s.layout).unwrap_or_default();
+    let key = (files.clone(), cols, rows, text);
+    if key == s.shown && !s.dirty {
+        return;
+    }
+    s.dirty = false;
+    let loaded = load_layout(&s.layout);
+    let mut saved = loaded.clone();
     let mut widgets: Vec<String> = saved
+        .cells
         .keys()
         .filter(|k| k.starts_with("widget:"))
         .cloned()
         .collect();
     widgets.sort();
-    let key = (files.clone(), cols, rows, widgets.clone());
-    if key == s.shown {
-        return;
-    }
 
     // Widgets: the saved ones, or the defaults on a new desktop.
     let mut items: Vec<Item> = Vec::new();
-    let mut saved = saved;
-    if widgets.is_empty() {
-        for (i, (kind, w, h)) in DEFAULT_WIDGETS.iter().enumerate() {
+    if !saved.exists {
+        for (i, (kind, w, _)) in DEFAULT_WIDGETS.iter().enumerate() {
             let id = format!("widget:{kind}");
-            items.push(Item {
-                id: id.clone(),
-                w: *w,
-                h: *h,
-            });
             // Down the right-hand side.
             let row = DEFAULT_WIDGETS[..i].iter().map(|d| d.2).sum::<i32>();
-            saved.insert(id, Cell { col: cols - w, row });
+            saved.cells.insert(id.clone(), Cell { col: cols - w, row });
+            widgets.push(id);
         }
-    } else {
-        for id in &widgets {
-            let kind = id
-                .trim_start_matches("widget:")
-                .split('#')
-                .next()
-                .unwrap_or("");
-            let (w, h) = widget_size(kind);
-            items.push(Item {
-                id: id.clone(),
-                w,
-                h,
-            });
-        }
+        saved.exists = true;
+    }
+    for id in &widgets {
+        let kind = id
+            .trim_start_matches("widget:")
+            .split('#')
+            .next()
+            .unwrap_or("");
+        let (w, h) = saved
+            .sizes
+            .get(id)
+            .copied()
+            .filter(|&(w, h)| size_ok(kind, w, h))
+            .unwrap_or_else(|| widget_size(kind));
+        items.push(Item {
+            id: id.clone(),
+            w,
+            h,
+        });
     }
     for (name, _) in APPS {
-        items.push(Item {
-            id: format!("app:{name}"),
-            w: 1,
-            h: 1,
-        });
+        let id = format!("app:{name}");
+        if !saved.hidden.contains(&id) {
+            items.push(Item { id, w: 1, h: 1 });
+        }
     }
     for (name, _) in &files {
         items.push(Item {
@@ -442,27 +768,27 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
             h: 1,
         });
     }
-    let (cells, fresh) = place(&items, &saved, cols, rows);
+    let (cells, fresh) = place(&items, &saved.cells, cols, rows);
 
     // Save new arrivals, and forget files that are gone; keep saved places of
     // things that just don't fit right now.
     let present: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
-    let mut keep: HashMap<String, Cell> = saved
-        .into_iter()
-        .filter(|(id, _)| present.contains(id.as_str()))
-        .collect();
+    saved.cells.retain(|id, _| present.contains(id.as_str()));
+    saved.sizes.retain(|id, _| present.contains(id.as_str()));
     for id in &fresh {
-        keep.insert(id.clone(), cells[id]);
+        saved.cells.insert(id.clone(), cells[id]);
     }
-    if !fresh.is_empty() || keep.len() != load_layout(&s.layout).len() || widgets.is_empty() {
-        save_layout(&s.layout, &keep);
+    if saved != loaded {
+        save_layout(&s.layout, &saved);
     }
 
     let icons = ui.global::<Icons>();
     let mut tiles = Vec::new();
     let mut opens = Vec::new();
+    let mut ids = Vec::new();
     for it in &items {
         let Some(c) = cells.get(&it.id) else { continue };
+        ids.push(it.id.clone());
         let (kind, rest) = it.id.split_once(':').unwrap_or(("", ""));
         let mut t = Tile {
             col: c.col,
@@ -508,9 +834,43 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
         opens.push(open);
     }
     ui.set_selected(-1);
-    ui.set_tiles(ModelRc::new(VecModel::from(tiles)));
+    s.tiles.set_vec(tiles);
     s.opens = opens;
-    s.shown = key;
+    s.ids = ids;
+    ui.set_picker_items(picker_items(&ui, &s.ids));
+    // What was just saved counts as shown, so it isn't rebuilt twice.
+    s.shown = (
+        key.0,
+        key.1,
+        key.2,
+        std::fs::read_to_string(&s.layout).unwrap_or_default(),
+    );
+}
+
+/// The widget picker's cards, each marked when it's already on the desktop.
+fn picker_items(ui: &DesktopWindow, ids: &[String]) -> ModelRc<PickerItem> {
+    let icons = ui.global::<Icons>();
+    let items: Vec<PickerItem> = WIDGETS
+        .iter()
+        .map(|(kind, title, about)| {
+            let (w, h) = widget_size(kind);
+            PickerItem {
+                kind: (*kind).into(),
+                title: (*title).into(),
+                about: (*about).into(),
+                w,
+                h,
+                icon: match *kind {
+                    "clock" => icons.get_clock(),
+                    "agents" => icons.get_robot(),
+                    "device" => icons.get_hard_drives(),
+                    _ => icons.get_note_pencil(),
+                },
+                on_desk: ids.iter().any(|i| i == &format!("widget:{kind}")),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
 }
 
 fn desk_data(a: &Agents, home: &Path) -> DeskData {
@@ -520,8 +880,9 @@ fn desk_data(a: &Agents, home: &Path) -> DeskData {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let note: Vec<SharedString> = std::fs::read_to_string(home.join(".config/wixzel/note.txt"))
-        .unwrap_or_default()
+    let note_text =
+        std::fs::read_to_string(home.join(".config/wixzel/note.txt")).unwrap_or_default();
+    let note: Vec<SharedString> = note_text
         .lines()
         .filter(|l| !l.trim().is_empty())
         .take(5)
@@ -553,6 +914,7 @@ fn desk_data(a: &Agents, home: &Path) -> DeskData {
         } else {
             note
         })),
+        note_text: note_text.into(),
     }
 }
 
@@ -789,6 +1151,49 @@ mod tests {
         assert_eq!(a.done[0], ("Moved 3 files".to_string(), 210));
         let bad = agents_from(&json!({ "tampered": true, "tasks": v["tasks"] }));
         assert!(bad.working.is_empty() && bad.done.is_empty());
+    }
+
+    #[test]
+    fn fits_refuses_overlaps_and_the_edge() {
+        let others = [(0, 0, 3, 2), (5, 0, 1, 1)];
+        assert!(fits(&others, 3, 0, 2, 2, 8, 4));
+        assert!(!fits(&others, 2, 1, 1, 1, 8, 4), "inside the widget");
+        assert!(!fits(&others, 4, 0, 2, 1, 8, 4), "over the icon");
+        assert!(!fits(&others, 7, 0, 2, 1, 8, 4), "off the right edge");
+        assert!(!fits(&others, -1, 0, 1, 1, 8, 4));
+        assert_eq!(
+            first_free(&others, 1, 1, 8, 4),
+            Some(Cell { col: 0, row: 2 })
+        );
+        assert_eq!(first_free(&others, 9, 1, 8, 4), None);
+    }
+
+    #[test]
+    fn widgets_resize_within_their_limits() {
+        assert!(size_ok("clock", 2, 1) && size_ok("clock", 6, 2));
+        assert!(!size_ok("clock", 1, 1) && !size_ok("clock", 3, 3));
+        assert!(size_ok("note", 2, 2) && size_ok("note", 4, 4));
+        assert!(!size_ok("note", 3, 1) && !size_ok("agents", 7, 2));
+    }
+
+    #[test]
+    fn the_layout_keeps_cells_sizes_and_hidden_apps() {
+        let p = std::env::temp_dir().join(format!("wx-desk-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        assert!(!load_layout(&p).exists, "no file: a new desktop");
+        let mut l = Layout::default();
+        l.cells
+            .insert("widget:note".into(), Cell { col: 6, row: 0 });
+        l.sizes.insert("widget:note".into(), (4, 3));
+        l.cells.insert("file:a.txt".into(), Cell { col: 0, row: 1 });
+        l.hidden.push("app:Terminal".into());
+        save_layout(&p, &l);
+        let back = load_layout(&p);
+        assert!(back.exists);
+        assert_eq!(back.cells, l.cells);
+        assert_eq!(back.sizes, l.sizes);
+        assert_eq!(back.hidden, l.hidden);
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]

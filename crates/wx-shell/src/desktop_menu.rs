@@ -63,6 +63,7 @@ pub fn items(ui: &DesktopWindow, target: &Target) -> Vec<MenuItem> {
                 ..ask("ask", "Ask Wixzel…", icons.get_chat_teardrop_text())
             },
             ask("tidy", "Tidy up the desktop", icons.get_magic_wand()),
+            row("edit", "Edit desktop", icons.get_pencil_simple()),
             separator(),
             MenuItem {
                 kind: MenuKind::Submenu,

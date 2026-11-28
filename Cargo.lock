@@ -5570,6 +5570,8 @@ dependencies = [
  "slint",
  "slint-build",
  "smithay-client-toolkit",
+ "wayland-client",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]
