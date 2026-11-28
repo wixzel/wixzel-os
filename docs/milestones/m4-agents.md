@@ -210,7 +210,29 @@ What the screens read, all from `wx`, so the screens never reach a network or an
 - `wx session list --json` and `wx session show NAME`: what's running and its state (item 8).
 - `wx agent usage --json [--refresh]`: per agent and account, the plan, a meter per limit (`label`, `percent`, `resets_at`), or a balance, with `fetched_at`, `stale` and whether the source is documented. Records are kept in `~/.local/state/wixzel/usage/`. `wx agent usage auto ID on|off` is the per-agent switch.
 - `wx crash status --json`, `wx crash on|off`, and the notification's hints `x-wixzel-crash-pid` and `x-wixzel-crash-name` for Ask (`wx crash help PID`) and Mute (`wx crash mute NAME`).
-- `wx timeline --json` for Activity, and `wx context` for Context.
+- `wx timeline --json` for Activity, and `wx context --json` and `wx context walls --json` for Context.
+
+**Built (2026-11-28; CI builds it, none of it run yet, not tried on the Pi).** Each was checked only by rendering its `.slint` file in slint-viewer.
+- **Picker:** `wx-shell pick-agent`, opened by `wx agent start` (Super+A) when there's no default. One click makes the agent the default and opens it.
+- **Agents popover:** a click on the Ask pill opens Ask until an agent has run today, then this popover. It has running sessions (waiting first) with Open, Stop and Undo, limits with the account switch, and links to Settings.
+  - The dock's pill shows an amber count of sessions waiting on you.
+- **Crash help:** the clock's panel draws a notification's buttons. Ask runs `wx crash help PID` and Mute runs `wx crash mute NAME`. Other apps' buttons go back to them as the standard ActionInvoked signal.
+- **Home:** the default agent pinned first, and "Get more", hidden while `wx get list` is empty, as it is now.
+- **Files:** "Open in *the default agent*" (Super A) heads a folder's menu and an open folder's background menu.
+- **Setup:** "Where should Wixzel think?" is step 5 of 8. Keys go to `~/.config/wixzel/keys/<id>` (folder 0700, file 0600, owned by the user), where the model service reads them. Setup's record holds the choice, never the keys.
+- **Settings:**
+  - Agents: default agent, Limits with accounts and the auto switch, Installed, Where models run, and When an app crashes.
+  - Activity: each agent's day, with Undo.
+  - Context: facts by project and about you, with guesses and web facts marked; Correct, Add, and walls.
+
+**Gaps:**
+- **Keys aren't used yet.** The model service only uses a key named by a cloud backend in `models.json`, and nothing writes one from setup's choice. Writing one means choosing which cloud models each account offers and which agents may use them, which is a decision for Aqeel.
+- **Not drawn yet:**
+  - Setup has no cloud sign-in (only a key) and no "already here" model line, since none ships.
+  - Activity has no reached-sites rows (the timeline doesn't have them) and no Open on waiting rows.
+  - Get more shows "Getting it…" with no percent.
+  - The Undo toast.
+- The day filter in Activity uses UTC days, like `wx timeline`.
 
 ## Our own, not someone else's
 

@@ -1925,6 +1925,11 @@ fn context(args: &[String]) -> Result<i32> {
     };
     match args {
         [] => context_print(&call("context.all", json!({}))?),
+        // For Settings > Context: the store's answers as they are.
+        [j] if j == "--json" => println!("{}", call("context.all", json!({}))?),
+        [cmd, j] if cmd == "walls" && j == "--json" => {
+            println!("{}", call("context.walls", json!({}))?)
+        }
         [c] if !c.starts_with('-')
             && !["add", "show", "rm", "edit", "readers", "export", "walls"]
                 .contains(&c.as_str()) =>
