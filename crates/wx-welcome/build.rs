@@ -4,11 +4,12 @@
 
 fn main() {
     // The workspace bakes the type tokens' sizes (.cargo/config.toml); the
-    // welcome also uses heading-xl (30) and display-md (36), so it adds
+    // welcome also uses heading-xl (30), display-md (36) and the hello word
+    // (96, or 56 when compact), so it adds
     // those here rather than growing every other binary.
     let sizes = std::env::var("SLINT_FONT_SIZES").unwrap_or_default();
     let mut all: Vec<&str> = sizes.split(',').filter(|s| !s.is_empty()).collect();
-    for extra in ["30", "36"] {
+    for extra in ["30", "36", "56", "96"] {
         if !all.contains(&extra) {
             all.push(extra);
         }

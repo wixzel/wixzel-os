@@ -133,7 +133,7 @@ Status: built and run on headless Sway in the dev VM (2026-11-28), and packaged 
 | Screen | What happens | Skip |
 |---|---|---|
 | Language and keyboard | A pick calls the helper: `localectl set-locale LANG=…` and `localectl set-x11-keymap …` (console too). The keyboard also changes live in the setup session (`hyprctl keyword input:kb_layout`, or `swaymsg` on Sway), so "Type here to try it" types in the new layout. The new user's Hyprland config gets the layout when the account is made. | Continue keeps English (US) and the US layout |
-| Wi-Fi | `nmcli` lists networks (rescans every 10 s while the screen is open) and joins one. It runs as the setup user, which NetworkManager allows for the active local session. On Ethernet the screen is passed over in both directions. | "Skip for now" |
+| Wi-Fi | `nmcli` lists networks and joins one. While none are listed the card says "Looking for networks…" with a spinner and rescans every 3 s; after four empty scans it says none were found, with Try again. If Wi-Fi is off it is turned on; if NetworkManager isn't running, there is no wireless device, or it is unavailable or unmanaged, the card says so in plain words with Try again (the nmcli error goes to the journal). Once networks show, it rescans every 10 s. It runs as the setup user; a polkit rule (`50-wixzel-welcome-network.rules`) lets that user scan, turn Wi-Fi on and join. On Ethernet the screen is passed over in both directions. | "Skip for now" |
 | Account | Name, username (made from the name until you edit it) and any non-empty password. The helper runs `useradd -m -G wheel -c NAME USER` and `chpasswd`. No password rules, no "type it again". If setup restarts after this step, the same username updates that account instead of failing. | Can't be skipped |
 | Agents | The picks are saved in the user's `~/.config/wixzel/agents.json`. An agent whose installer ships in `/usr/libexec/wixzel/agent-install/` is installed as the user, in the background, with its log in `~/.cache/wixzel/agent-install.log`. In v0 that is Claude Code and OpenCode (their own native installers); Codex and Gemini CLI need Node, which the image doesn't have, so they are saved as picked and installed later from Settings. The cards have no "Sign in" button (Aqeel's call): the setup session runs as a different user and can't open the user's terminal, so you sign in to each agent from the terminal after setup. The subtitle says so. | Untick all, then Continue |
 | Ready | "Start using Wixzel" calls the helper's `finish`: it saves the agents, starts the installs, writes the marker and adds a one-boot autologin for the new user on tty1 (in `/run`, gone at the next restart). Then the setup session ends and tty1 starts the desktop as the user. | — |
@@ -147,7 +147,9 @@ Known limits in v0:
 - The account is made when you press "Create account", so the button doesn't show its spinner (it takes well under a second).
 - The hello screen redraws the whole screen every frame in software while its words animate.
 - Networks, languages and agents can only be picked with the pointer: list rows and agent cards don't take keyboard focus.
-- With no Wi-Fi networks in range and no cable, the Wi-Fi card is empty; the design has no empty state yet.
+- The Wi-Fi looking, none-found and problem states were added after a real Pi showed an empty card (2026-11-28); they reuse the card, Spinner and secondary button, with no new design.
+
+Fits any screen (2026-11-28, found on the Pi): the window is the full output at its real size and scale. Under 900 × 640 logical px the layout goes compact (smaller Hello and headings, narrower padding), columns shrink to the width, and every page scrolls when it is taller than the screen, so nothing is clipped. Checked on headless Sway at 1024 × 768 (scale 1 and 2), 1920 × 1080 and 2560 × 1440.
 
 ## 6. Wixzel apps
 

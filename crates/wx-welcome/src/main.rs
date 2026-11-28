@@ -39,6 +39,14 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// Rows the Wi-Fi card fits.
 const MAX_NETWORKS: usize = 6;
 const RESCAN: Duration = Duration::from_secs(10);
+/// While nothing has been found yet, look again sooner, and give up (say so)
+/// after this many empty scans.
+const RESCAN_LOOKING: Duration = Duration::from_secs(3);
+const EMPTY_SCANS: u32 = 4;
+/// The Wi-Fi card's states (welcome.slint `wifi-state`).
+const LOOKING: i32 = 0;
+const LISTED: i32 = 1;
+const PROBLEM: i32 = 2;
 const WIFI_PAGE: i32 = 2;
 
 fn main() {
@@ -50,7 +58,8 @@ fn main() {
 
 /// Answers from work done off the UI thread.
 enum Done {
-    Networks(Vec<Wifi>),
+    /// A scan's networks, or why there's no list.
+    Networks(std::result::Result<Vec<Wifi>, String>),
     Joined(std::result::Result<(), String>),
 }
 
@@ -100,6 +109,7 @@ fn run() -> Result<()> {
     ui.set_wired(wired);
     ui.set_online(wired);
     ui.set_networks(ModelRc::new(VecModel::from(Vec::<Network>::new())));
+    ui.set_wifi_state(LOOKING);
     let networks: Rc<RefCell<Vec<Wifi>>> = Rc::default();
     let (tx, rx) = mpsc::channel::<Done>();
     scan(tx.clone());
@@ -200,19 +210,54 @@ fn run() -> Result<()> {
         });
     }
 
+    // "Try again" after a problem or an empty scan.
+    let empty_scans = Rc::new(std::cell::Cell::new(0u32));
+    {
+        let w = ui.as_weak();
+        let tx = tx.clone();
+        let empty_scans = empty_scans.clone();
+        ui.on_rescan(move || {
+            let Some(ui) = w.upgrade() else { return };
+            empty_scans.set(0);
+            ui.set_wifi_state(LOOKING);
+            scan(tx.clone());
+        });
+    }
+
     // Answers from the background, and rescans while the Wi-Fi screen is open.
     let poll = Timer::default();
     {
         let w = ui.as_weak();
+        let empty_scans = empty_scans.clone();
         let mut last_scan = Instant::now();
         poll.start(TimerMode::Repeated, Duration::from_millis(100), move || {
             let Some(ui) = w.upgrade() else { return };
             while let Ok(done) = rx.try_recv() {
                 match done {
-                    Done::Networks(list) => {
+                    Done::Networks(Err(why)) => {
+                        eprintln!("wx-welcome: Wi-Fi: {why}");
+                        if ui.get_wifi_state() != LISTED {
+                            ui.set_wifi_state(PROBLEM);
+                            ui.set_wifi_status(why.into());
+                        }
+                    }
+                    Done::Networks(Ok(list)) if list.is_empty() => {
+                        empty_scans.set(empty_scans.get() + 1);
+                        if ui.get_wifi_state() == LOOKING && empty_scans.get() >= EMPTY_SCANS {
+                            eprintln!("wx-welcome: Wi-Fi: {EMPTY_SCANS} scans found nothing");
+                            ui.set_wifi_state(PROBLEM);
+                            ui.set_wifi_status(
+                                "No Wi-Fi networks found nearby. Try again, or skip for now."
+                                    .into(),
+                            );
+                        }
+                    }
+                    Done::Networks(Ok(list)) => {
+                        empty_scans.set(0);
                         // Don't move rows under a network being joined.
                         if ui.get_network() < 0 && !ui.get_connecting() {
                             show_networks(&ui, &networks, list);
+                            ui.set_wifi_state(LISTED);
                         }
                     }
                     Done::Joined(r) => {
@@ -230,7 +275,16 @@ fn run() -> Result<()> {
                     }
                 }
             }
-            if ui.get_page() == WIFI_PAGE && last_scan.elapsed() >= RESCAN && !ui.get_connecting() {
+            let every = if ui.get_wifi_state() == LOOKING {
+                RESCAN_LOOKING
+            } else {
+                RESCAN
+            };
+            if ui.get_page() == WIFI_PAGE
+                && ui.get_wifi_state() != PROBLEM
+                && last_scan.elapsed() >= every
+                && !ui.get_connecting()
+            {
                 last_scan = Instant::now();
                 scan(tx.clone());
             }
@@ -272,20 +326,45 @@ fn show_networks(ui: &Welcome, networks: &Rc<RefCell<Vec<Wifi>>>, list: Vec<Wifi
 
 fn scan(tx: mpsc::Sender<Done>) {
     std::thread::spawn(move || {
-        let out = nmcli(&[
-            "-t",
-            "-f",
-            "IN-USE,SSID,SIGNAL,SECURITY",
-            "device",
-            "wifi",
-            "list",
-        ])
-        .unwrap_or_default();
-        let _ = tx.send(Done::Networks(wx_welcome::parse_wifi_list(
-            &out,
-            MAX_NETWORKS,
-        )));
+        let _ = tx.send(Done::Networks(look_for_networks()));
     });
+}
+
+/// One scan, or a plain reason there can't be one: NetworkManager missing
+/// or stopped, no Wi-Fi device, the radio off (turned on if it can be), the
+/// device not ready, or the scan itself failing.
+fn look_for_networks() -> std::result::Result<Vec<Wifi>, String> {
+    let devices = || {
+        nmcli(&["-t", "-f", "DEVICE,TYPE,STATE", "device"])
+            .map_err(|e| format!("Wi-Fi isn't available: {}.", wx_welcome::first_line(&e)))
+    };
+    let mut list = devices()?;
+    if nmcli(&["radio", "wifi"]).is_ok_and(|r| r.trim() == "disabled") {
+        nmcli(&["radio", "wifi", "on"]).map_err(|e| {
+            format!(
+                "Wi-Fi is turned off, and turning it on failed: {}.",
+                wx_welcome::first_line(&e)
+            )
+        })?;
+        std::thread::sleep(Duration::from_secs(2));
+        list = devices()?;
+    }
+    wx_welcome::wifi_readiness(&list)?;
+    let out = nmcli(&[
+        "-t",
+        "-f",
+        "IN-USE,SSID,SIGNAL,SECURITY",
+        "device",
+        "wifi",
+        "list",
+    ])
+    .map_err(|e| {
+        format!(
+            "Couldn't look for networks: {}.",
+            wx_welcome::first_line(&e)
+        )
+    })?;
+    Ok(wx_welcome::parse_wifi_list(&out, MAX_NETWORKS))
 }
 
 /// Runs nmcli; Ok(stdout) or Err(stderr).
@@ -296,7 +375,7 @@ fn nmcli(args: &[&str]) -> std::result::Result<String, String> {
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("nmcli: {e}"))?;
+        .map_err(|e| format!("nmcli couldn't run ({e})"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {

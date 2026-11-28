@@ -87,7 +87,7 @@ shot 2c-wifi-joined 3
 key Return
 shot 3a-account
 click 640 245     # Your name
-type_ "Aqeel Shamz"
+type_ "Alex Morgan"
 click 640 405     # Password
 type_ pw
 shot 3b-account-filled
@@ -105,7 +105,7 @@ swaymsg exit >/dev/null 2>&1 || true
 echo "== wx-welcome stdout"; cat "$run/welcome.out"
 echo "== wx-welcome stderr"; cat "$run/welcome.err"
 echo "== helper commands"; cat "$root/commands.log"
-echo "== agents.json"; cat "$root/home/aqeel/.config/wixzel/agents.json"
-echo "== hyprland.lua"; cat "$root/home/aqeel/.config/hypr/hyprland.lua"
+echo "== agents.json"; cat "$root/home/alex/.config/wixzel/agents.json"
+echo "== hyprland.lua"; cat "$root/home/alex/.config/hypr/hyprland.lua"
 echo "== autologin"; cat "$root/run/systemd/system/getty@tty1.service.d/wixzel-welcome.conf"
 ls -l "$root/var/lib/wixzel/welcome-done"

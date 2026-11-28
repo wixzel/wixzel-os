@@ -2,6 +2,18 @@
 -- Wixzel OS: the desktop (docs/milestones/m4-toolkit.md). The wallpaper
 -- comes from swaybg; the desktop's apps, files and widgets, the dock, the
 -- ask bar and Wixzel Home are wx-shell, each its own small process.
+-- The monitor's highest resolution, at scale 1. With "preferred" and an
+-- automatic scale, a 2560 x 1440 MSI monitor on the Pi came up as a 4:3
+-- picture of about 510 x 380 logical pixels, too small for the welcome and
+-- the desktop (2026-11-28). "highres" skips a preferred mode the Pi can't
+-- send. Until there's a display setting, scale 1; the shell draws sharp at
+-- any integer scale the output asks for.
+hl.monitor({
+    output   = "",
+    mode     = "highres",
+    position = "auto",
+    scale    = 1,
+})
 hl.on("hyprland.start", function()
     -- Bring foot's and GTK's files in line with the stored light/dark
     -- choice before anything opens (the shell reads the choice itself).

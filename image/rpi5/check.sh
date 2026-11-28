@@ -148,6 +148,19 @@ for l in en es fr de pt it tr; do
   ls -d "$r"/usr/lib/locale/${l}_*.utf8 >/dev/null 2>&1 \
     && ok "welcome: locale $l" || no "welcome: no $l locale (glibc-langpack-$l)"
 done
+grep -q 'start-hyprland' "$r/usr/lib/systemd/system/wixzel-welcome.service" 2>/dev/null \
+  && ok "welcome: Hyprland starts through start-hyprland" || no "welcome: Hyprland isn't started through start-hyprland"
+grep -q 'hl.dsp.exit()' "$r/usr/share/wixzel/welcome/hyprland.lua" 2>/dev/null \
+  && ok "welcome: Hyprland exits when setup ends" || no "welcome: Hyprland's exit isn't the 0.57 dispatcher"
+# Wi-Fi in the welcome: NetworkManager drives iwd, and polkit lets the
+# welcome user scan and join.
+grep -qx 'wifi.backend=iwd' "$r/usr/lib/NetworkManager/conf.d/50-wixzel-iwd.conf" 2>/dev/null \
+  && ok "wifi: NetworkManager uses iwd" || no "wifi: NetworkManager isn't set to iwd"
+[ -L "$r/etc/systemd/system/multi-user.target.wants/iwd.service" ] \
+  && ok "wifi: iwd starts at boot" || no "wifi: iwd.service isn't enabled"
+[ -x "$r/usr/lib/polkit-1/polkitd" ] && ok "wifi: polkit" || no "wifi: polkit isn't installed"
+grep -q 'wifi.scan' "$r/usr/share/polkit-1/rules.d/50-wixzel-welcome-network.rules" 2>/dev/null \
+  && ok "wifi: the welcome may scan and join" || no "wifi: no polkit rule for the welcome user"
 for c in clear reset awk which tar nano less sudo wixzel-selftest; do
   [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
 done

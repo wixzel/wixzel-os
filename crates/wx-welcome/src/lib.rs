@@ -100,7 +100,7 @@ pub fn is_agent(id: &str) -> bool {
 
 /// The username the account screen suggests from a name, until the user
 /// edits it: the first word, lowercased, letters and digits only.
-/// "Aqeel Shamz" → "aqeel"; "José María" → "jose".
+/// "Alex Morgan" → "alex"; "José María" → "jose".
 pub fn derive_username(name: &str) -> String {
     let first = name.split_whitespace().next().unwrap_or("");
     let mut out = String::new();
@@ -282,6 +282,42 @@ pub fn parse_wired(out: &str) -> bool {
             && f[1].starts_with("connected")
             && !f[1].contains("externally")
     })
+}
+
+/// Whether there's a Wi-Fi device ready to scan, from
+/// `nmcli -t -f DEVICE,TYPE,STATE device`: Ok(its name), or Err(what to show
+/// instead of a list).
+pub fn wifi_readiness(devices: &str) -> std::result::Result<String, String> {
+    let wifi = devices
+        .lines()
+        .map(split_terse)
+        .find(|f| f.len() >= 3 && f[1] == "wifi");
+    let Some(f) = wifi else {
+        return Err("This computer's Wi-Fi didn't start. Plug in a cable, or skip for now.".into());
+    };
+    let (dev, state) = (f[0].as_str(), f[2].as_str());
+    match state {
+        "unavailable" => Err(format!(
+            "Wi-Fi isn't ready ({dev} is unavailable). Plug in a cable, or skip for now."
+        )),
+        "unmanaged" => Err(format!(
+            "Wi-Fi isn't set up on this computer ({dev} isn't managed). Plug in a cable, or skip for now."
+        )),
+        _ => Ok(dev.to_owned()),
+    }
+}
+
+/// The first line of an `nmcli` error, without its "Error: " prefix.
+pub fn first_line(stderr: &str) -> String {
+    let l = stderr
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    l.strip_prefix("Error: ")
+        .unwrap_or(l)
+        .trim_end_matches('.')
+        .to_owned()
 }
 
 /// What to show when joining a network failed, from `nmcli`'s error.
@@ -709,25 +745,51 @@ mod tests {
         helper(
             sys,
             "account",
-            &json!({ "full_name": "Aqeel Shamz", "username": user, "password": pw }),
+            &json!({ "full_name": "Alex Morgan", "username": user, "password": pw }),
         )
     }
 
     #[test]
+    fn wifi_readiness_names_the_problem() {
+        assert_eq!(
+            wifi_readiness("wld0:wifi:disconnected\nlo:loopback:connected (externally)\n"),
+            Ok("wld0".into())
+        );
+        assert_eq!(wifi_readiness("wld0:wifi:connected\n"), Ok("wld0".into()));
+        let e = wifi_readiness("wld0:wifi:unavailable\n").unwrap_err();
+        assert!(e.contains("wld0 is unavailable"), "{e}");
+        assert!(
+            wifi_readiness("wld0:wifi:unmanaged\n")
+                .unwrap_err()
+                .contains("isn't managed")
+        );
+        assert!(
+            wifi_readiness("eth0:ethernet:connected\n")
+                .unwrap_err()
+                .contains("didn't start")
+        );
+        assert!(wifi_readiness("").is_err());
+        assert_eq!(
+            first_line("Error: NetworkManager is not running.\n"),
+            "NetworkManager is not running"
+        );
+    }
+
+    #[test]
     fn usernames_come_from_the_name() {
-        assert_eq!(derive_username("Aqeel Shamz"), "aqeel");
+        assert_eq!(derive_username("Alex Morgan"), "alex");
         assert_eq!(derive_username("  José María"), "jose");
         assert_eq!(derive_username("Çağrı"), "cagri");
         assert_eq!(derive_username("42 Bob"), "");
         assert_eq!(derive_username("R2D2"), "r2d2");
         assert_eq!(derive_username("王"), "");
         assert_eq!(derive_username(&"a".repeat(50)).len(), 32);
-        for good in ["aqeel", "a", "dev-1", "x_y"] {
+        for good in ["alex", "a", "dev-1", "x_y"] {
             check_username(good).unwrap();
         }
         for bad in [
             "",
-            "Aqeel",
+            "Alex",
             "1abc",
             "-r",
             "a b",
@@ -746,7 +808,7 @@ mod tests {
         }
         assert!(check_password("").is_err());
         assert!(check_password("a\nroot:x").is_err());
-        assert_eq!(clean_full_name("  Aqeel: Shamz,\n "), "Aqeel Shamz");
+        assert_eq!(clean_full_name("  Alex: Morgan,\n "), "Alex Morgan");
     }
 
     #[test]
@@ -827,11 +889,11 @@ mod tests {
         for taken in ["root", "sshd", "wx-welcome"] {
             assert!(make(&sys, taken, "x").is_err(), "{taken}");
         }
-        assert!(make(&sys, "aqeel", "").is_err());
-        make(&sys, "aqeel", "1").unwrap();
+        assert!(make(&sys, "alex", "").is_err());
+        make(&sys, "alex", "1").unwrap();
         let l = log(&sys);
         assert!(
-            l.contains("/usr/sbin/useradd -m -G wheel -c Aqeel Shamz -- aqeel\n"),
+            l.contains("/usr/sbin/useradd -m -G wheel -c Alex Morgan -- alex\n"),
             "{l}"
         );
         assert!(
@@ -840,7 +902,7 @@ mod tests {
         );
         assert!(!l.contains(":1"), "{l}");
         let hypr =
-            std::fs::read_to_string(sys.root.join("home/aqeel/.config/hypr/hyprland.lua")).unwrap();
+            std::fs::read_to_string(sys.root.join("home/alex/.config/hypr/hyprland.lua")).unwrap();
         assert!(
             hypr.starts_with("-- skel\n")
                 && hypr.ends_with("hl.config({ input = { kb_layout = \"de\" } })\n"),
@@ -848,10 +910,10 @@ mod tests {
         );
 
         // Setup restarted: the same username updates it; another is refused.
-        make(&sys, "aqeel", "2").unwrap();
-        assert!(log(&sys).contains("/usr/sbin/usermod -c Aqeel Shamz -- aqeel\n"));
+        make(&sys, "alex", "2").unwrap();
+        assert!(log(&sys).contains("/usr/sbin/usermod -c Alex Morgan -- alex\n"));
         assert_eq!(
-            std::fs::read_to_string(sys.root.join("home/aqeel/.config/hypr/hyprland.lua")).unwrap(),
+            std::fs::read_to_string(sys.root.join("home/alex/.config/hypr/hyprland.lua")).unwrap(),
             hypr,
             "the keyboard line is added once"
         );
@@ -869,7 +931,7 @@ mod tests {
             helper(&sys, "finish", &json!({ "agents": [], "sign_in": [] })).is_err(),
             "no account yet"
         );
-        make(&sys, "aqeel", "pw").unwrap();
+        make(&sys, "alex", "pw").unwrap();
         std::fs::create_dir_all(sys.root.join(INSTALLERS)).unwrap();
         std::fs::write(sys.root.join(INSTALLERS).join("claude-code"), "#!/bin/sh\n").unwrap();
         assert!(
@@ -902,13 +964,13 @@ mod tests {
         assert_eq!(r["install_later"], json!(["codex"]));
         assert_eq!(r["sign_in"], json!(["codex"]), "only picked agents sign in");
         let saved: Value = serde_json::from_str(
-            &std::fs::read_to_string(sys.root.join("home/aqeel/.config/wixzel/agents.json"))
+            &std::fs::read_to_string(sys.root.join("home/alex/.config/wixzel/agents.json"))
                 .unwrap(),
         )
         .unwrap();
         assert_eq!(saved, r);
         let l = log(&sys);
-        assert!(l.contains("/usr/bin/systemd-run --no-block --collect --unit=wixzel-agent-install-claude-code --uid=1000 --gid=1000 --setenv=HOME=/home/aqeel"), "{l}");
+        assert!(l.contains("/usr/bin/systemd-run --no-block --collect --unit=wixzel-agent-install-claude-code --uid=1000 --gid=1000 --setenv=HOME=/home/alex"), "{l}");
         assert!(
             l.contains("/bin/sh /usr/libexec/wixzel/agent-install/claude-code\n"),
             "{l}"
@@ -916,11 +978,11 @@ mod tests {
         assert!(!l.contains("install-codex"), "{l}");
         assert!(
             sys.root
-                .join("home/aqeel/.cache/wixzel/agent-install.log")
+                .join("home/alex/.cache/wixzel/agent-install.log")
                 .exists()
         );
         let conf = std::fs::read_to_string(sys.root.join(AUTOLOGIN)).unwrap();
-        assert!(conf.contains("--autologin aqeel "), "{conf}");
+        assert!(conf.contains("--autologin alex "), "{conf}");
         assert!(sys.done());
 
         // Once done, the helper (and so the sudo rule) does nothing.
@@ -942,12 +1004,12 @@ mod tests {
     #[test]
     fn a_symlinked_home_folder_cant_redirect_a_write() {
         let sys = temp_root("symlink");
-        make(&sys, "aqeel", "pw").unwrap();
+        make(&sys, "alex", "pw").unwrap();
         // ~/.config/wixzel pointing at a root-owned folder.
         std::fs::create_dir_all(sys.root.join("etc/sudoers.d")).unwrap();
         std::os::unix::fs::symlink(
             sys.root.join("etc/sudoers.d"),
-            sys.root.join("home/aqeel/.config/wixzel"),
+            sys.root.join("home/alex/.config/wixzel"),
         )
         .unwrap();
         assert!(helper(&sys, "finish", &json!({ "agents": [], "sign_in": [] })).is_err());

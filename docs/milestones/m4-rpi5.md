@@ -88,6 +88,20 @@ Also fixed before this boot, found by CI or in the VM: `wx do` refused its own w
 
 **Not checked yet on hardware:** a Wi-Fi connection; boot time without the account prompt; a power cut after first boot (the `bootc` image loses first-boot writes, [m4-images.md](m4-images.md)); NVMe; the display at 60 fps (needs the compositor).
 
+## Third boot on the Pi 5: the welcome setup (2026-11-28)
+
+Aqeel ran the first image with the welcome setup, on a 2K (2560 × 1440) MSI monitor. Found, and fixed on `m4-desktop` (**not yet built in CI or booted**):
+
+1. **The Wi-Fi list was empty**, with no spinner and no error. NetworkManager's Wi-Fi plugin needs wpa_supplicant or iwd and the image has only iwd, so it needs `wifi.backend=iwd` (`/usr/lib/NetworkManager/conf.d/50-wixzel-iwd.conf`), and iwd is now enabled by preset. polkit is now installed, with a rule letting the `wx-welcome` user scan, turn Wi-Fi on and join. The screen now shows looking, none-found and problem states (m4-gui-checklist.md §5). Not changed: rfkill and the regulatory country (the defaults are assumed fine; not checked).
+2. **Red banner "started without start-hyprland":** the welcome service now runs `start-hyprland -- --config …`.
+3. **The welcome didn't fit** (Hello cut off, black bars, the keyboard card clipped), **and the desktop came up 4:3 and pillarboxed**: both Hyprland configs now ask for the monitor's highest resolution at scale 1 (`hl.monitor{ mode = "highres" }`), and the welcome adapts to any size and scale. Why the output came up 4:3 isn't known yet: the monitor's mode list or preferred mode may not have been read. Needs `cat /sys/class/drm/card*-HDMI-A-*/modes` and `hyprctl monitors` from the Pi.
+4. **The keyboard card listed no layouts, and Language showed only English (US):** both lists were there but squeezed to zero height by the clipped window; they now keep at least 64 px and the page scrolls.
+5. **A white screen with only the pointer after setup** (blocked v0): the welcome's Hyprland session didn't end, because Hyprland 0.57 ignores `hyprctl dispatch exit`, so tty1's login for the new user never started. It is now `hyprctl dispatch "hl.dsp.exit()"`, and if the session is still up 5 s later every process of the setup user is sent SIGTERM, so setup can't leave a blank screen. The account and marker were already written by then, so restarting gets past it.
+6. **The account fields' examples were a real person's name:** now "First and last name" and "Made from your name" (the username is still made from the name as it's typed). The tests and `dev/welcome-run.sh` use "Alex Morgan".
+7. **The account page's buttons overlapped the fields:** the same fit bug as 3; the page now scrolls above the footer (checked at 1024 × 768, scale 2, and 2560 × 1440).
+
+After a restart the text login on tty1 is by design in v0: the autologin lasts one boot, and the graphical login screen is v1. `check.sh` checks the iwd backend, the iwd unit, polkit and its rule, start-hyprland and the exit dispatcher.
+
 ## The Wixzel desktop in the image (wired 2026-11-28, branch `m4-desktop`)
 
 Built and checked locally; **not yet built in CI or booted on the Pi.** New users' Hyprland config (`/etc/skel/.config/hypr/hyprland.lua`) ends with `/usr/share/wixzel/hypr/desktop.lua` and the light Hyprland theme from `design/generated`. At login Hyprland starts:

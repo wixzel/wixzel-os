@@ -121,8 +121,15 @@ struct Surface {
     shape_device: Option<WpCursorShapeDeviceV1>,
     window: Rc<MinimalSoftwareWindow>,
     pixels: Vec<PremultipliedRgbaColor>,
+    /// The surface's size in logical pixels (what the compositor configures).
     width: u32,
     height: u32,
+    /// The output's scale: the buffer is width × scale by height × scale
+    /// device pixels, so text is sharp on a scaled monitor instead of being
+    /// stretched by the compositor. Integer only (wl_surface buffer scale);
+    /// at a fractional scale the compositor sends the next integer up and
+    /// shrinks our buffer, which still looks sharp.
+    scale: u32,
     configured: bool,
     /// A frame callback is outstanding: the compositor hasn't shown the last
     /// frame yet, so drawing now would be wasted.
@@ -172,6 +179,7 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
         pixels: Vec::new(),
         width: 0,
         height: 0,
+        scale: 1,
         configured: false,
         waiting_for_frame: false,
         closed: false,
@@ -201,7 +209,8 @@ impl Surface {
         if !self.configured || self.waiting_for_frame || self.width == 0 || self.height == 0 {
             return Ok(());
         }
-        let (w, h) = (self.width as usize, self.height as usize);
+        let (bw, bh) = (self.width * self.scale, self.height * self.scale);
+        let (w, h) = (bw as usize, bh as usize);
         self.pixels.resize(w * h, PremultipliedRgbaColor::default());
         let pixels = &mut self.pixels;
         let drawn = self.window.draw_if_needed(|renderer| {
@@ -212,13 +221,10 @@ impl Surface {
             return Ok(());
         }
 
-        let stride = self.width as i32 * 4;
-        let (buffer, canvas) = self.pool.create_buffer(
-            self.width as i32,
-            self.height as i32,
-            stride,
-            wl_shm::Format::Argb8888,
-        )?;
+        let stride = bw as i32 * 4;
+        let (buffer, canvas) =
+            self.pool
+                .create_buffer(bw as i32, bh as i32, stride, wl_shm::Format::Argb8888)?;
         // wl_shm ARGB8888 is premultiplied and little-endian: B, G, R, A in memory.
         for (out, p) in canvas
             .as_chunks_mut::<4>()
@@ -229,12 +235,25 @@ impl Surface {
             out.copy_from_slice(&[p.blue, p.green, p.red, p.alpha]);
         }
         let s = self.layer.wl_surface();
-        s.damage_buffer(0, 0, self.width as i32, self.height as i32);
+        s.set_buffer_scale(self.scale as i32);
+        s.damage_buffer(0, 0, bw as i32, bh as i32);
         s.frame(qh, FrameCallbackData(s.clone()));
         buffer.attach_to(s)?;
         self.layer.commit();
         self.waiting_for_frame = true;
         Ok(())
+    }
+}
+
+impl Surface {
+    /// Tells Slint the buffer's new size in device pixels (logical size ×
+    /// scale); Slint lays out in logical pixels, size / scale factor.
+    fn resized(&mut self) {
+        self.window.set_size(PhysicalSize::new(
+            self.width * self.scale,
+            self.height * self.scale,
+        ));
+        self.window.request_redraw();
     }
 }
 
@@ -244,8 +263,16 @@ impl CompositorHandler for Surface {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_surface::WlSurface,
-        _: i32,
+        factor: i32,
     ) {
+        let scale = factor.clamp(1, 4) as u32;
+        if scale != self.scale {
+            self.scale = scale;
+            self.window.dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale as f32,
+            });
+            self.resized();
+        }
     }
     fn transform_changed(
         &mut self,
@@ -302,8 +329,7 @@ impl LayerShellHandler for Surface {
         if (w, h) != (self.width, self.height) {
             self.width = w;
             self.height = h;
-            self.window.set_size(PhysicalSize::new(w, h));
-            self.window.request_redraw();
+            self.resized();
         }
         self.configured = true;
         // A configure can arrive while we wait for a frame; the next frame

@@ -3,3 +3,5 @@ enable systemd-repart.service
 # The welcome setup, full screen on tty1; the console prompt is its fallback.
 enable wixzel-welcome.service
 enable wixzel-firstboot-user.service
+# NetworkManager's Wi-Fi backend (usr/lib/NetworkManager/conf.d).
+enable iwd.service
