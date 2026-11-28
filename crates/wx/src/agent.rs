@@ -394,6 +394,72 @@ fn status(cmd: &mut Command, what: &str) -> Result<()> {
     }
 }
 
+/// Like `status`, but when `quiet` is off and stderr is a terminal, shows
+/// the time so far every few seconds: vendors' installers can download for
+/// minutes without a word, which looks frozen (and a session that says
+/// nothing for 5 s reads as waiting on you).
+fn status_ticking(cmd: &mut Command, what: &str, quiet: bool) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+    if quiet || !std::io::stderr().is_terminal() {
+        return status(cmd, what);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("{what}: couldn't run it ({e})"))?;
+    let start = std::time::Instant::now();
+    let mut shown = 0;
+    let s = loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            break s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let secs = start.elapsed().as_secs();
+        if secs >= shown + 3 {
+            shown = secs;
+            let mut err = std::io::stderr().lock();
+            let _ = write!(err, "\r\x1b[K  {}:{:02} so far", secs / 60, secs % 60);
+            let _ = err.flush();
+        }
+    };
+    if shown > 0 {
+        eprint!("\r\x1b[K");
+    }
+    if s.success() {
+        Ok(())
+    } else {
+        Err(format!("{what} failed ({s})"))
+    }
+}
+
+/// Holds the agent's install lock: one install at a time per agent, whether
+/// it's setup's background install, the daily update or a first launch (two
+/// at once shared one script file and the vendor's own lock, and hung).
+fn install_lock(e: &Entry, at: &Places, quiet: bool) -> Result<std::fs::File> {
+    let dir = at.agents().join(&e.id);
+    std::fs::create_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    let path = dir.join(".install.lock");
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+    match f.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            if !quiet {
+                eprintln!("{} is already being installed; waiting for it…", e.title);
+            }
+            f.lock()
+                .map_err(|err| format!("{}: {err}", path.display()))?;
+        }
+        Err(std::fs::TryLockError::Error(err)) => {
+            return Err(format!("{}: {err}", path.display()));
+        }
+    }
+    Ok(f)
+}
+
 /// Downloads `url` to `to`, with curl's progress bar when `quiet` is off.
 fn fetch(url: &str, to: &Path, quiet: bool) -> Result<()> {
     let mut c = Command::new("curl");
@@ -526,6 +592,21 @@ fn stamp() -> String {
 /// Installs (or updates) the agent. An npm install goes into a new folder
 /// and `current` moves to it only when it worked.
 pub fn install(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
+    let _lock = install_lock(e, at, quiet)?;
+    install_locked(e, at, quiet)
+}
+
+/// Installs the agent unless it's there by the time no other install is
+/// under way (setup's may have just finished it).
+pub fn install_if_missing(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
+    let _lock = install_lock(e, at, quiet)?;
+    match installed(e, at) {
+        Some(p) => Ok(p),
+        None => install_locked(e, at, quiet),
+    }
+}
+
+fn install_locked(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
     log_line(at, &format!("{}: installing", e.id));
     let r = install_inner(e, at, quiet);
     match &r {
@@ -560,7 +641,7 @@ fn install_inner(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
             if quiet {
                 c.stdout(Stdio::null());
             }
-            let ran = status(&mut c, &format!("{}'s installer", e.title));
+            let ran = status_ticking(&mut c, &format!("{}'s installer", e.title), quiet);
             let _ = std::fs::remove_file(&script);
             ran?;
             let p = at.home.join(bin);
@@ -597,7 +678,7 @@ fn install_inner(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
             if quiet {
                 c.stdout(Stdio::null());
             }
-            if let Err(err) = status(&mut c, &format!("installing {package}")) {
+            if let Err(err) = status_ticking(&mut c, &format!("installing {package}"), quiet) {
                 let _ = std::fs::remove_dir_all(&new);
                 return Err(err);
             }
@@ -878,9 +959,21 @@ fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
         Some(p) => p,
         None => {
             eprintln!("Installing {}…", e.title);
-            let p = install(e, at, false)?;
-            eprintln!("{} is installed.", e.title);
-            p
+            match install_if_missing(e, at, false) {
+                Ok(p) => {
+                    eprintln!("{} is installed.", e.title);
+                    p
+                }
+                Err(err) => {
+                    // The window closes when this exits: keep the reason on
+                    // screen until it's read.
+                    eprintln!("Couldn't install {}: {err}", e.title);
+                    eprintln!("Press Enter to close.");
+                    let mut line = String::new();
+                    let _ = std::io::stdin().read_line(&mut line);
+                    return Ok(1);
+                }
+            }
         }
     };
     let dir = match dir {
