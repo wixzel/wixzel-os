@@ -1,0 +1,29 @@
+[package]
+name = "wx-welcome"
+description = "Wixzel OS welcome setup: the first-boot screens, and the small root helper that does their changes"
+version.workspace = true
+edition.workspace = true
+# Slint is used under GPLv3 for the shell binaries (ADR-0006, m4-toolkit.md).
+license = "GPL-3.0-only"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "wx-welcome"
+path = "src/main.rs"
+
+[[bin]]
+name = "wx-welcome-helper"
+path = "src/bin/wx-welcome-helper.rs"
+
+[dependencies]
+# Same renderer and backend as wx-shell (its layer.rs is shared, not copied).
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+serde_json.workspace = true
+rustix.workspace = true
+
+[build-dependencies]
+slint-build = "1.19"
