@@ -15,11 +15,11 @@ use std::{
 };
 
 use slint::{
-    platform::{
-        software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType},
-        Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
-    },
     LogicalPosition, PhysicalSize, PlatformError, SharedString,
+    platform::{
+        Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
+        software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType},
+    },
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
@@ -28,28 +28,32 @@ use smithay_client_toolkit::{
     reexports::{
         calloop::{EventLoop, LoopHandle},
         calloop_wayland_source::WaylandSource,
-        protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
         client::{
+            Connection, QueueHandle,
             globals::registry_queue_init,
             protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
-            Connection, QueueHandle,
+        },
+        protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
+            Shape, WpCursorShapeDeviceV1,
         },
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
-        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
-        pointer::{cursor_shape::CursorShapeManager, PointerEvent, PointerEventKind, PointerHandler},
         Capability, SeatHandler, SeatState,
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
+        pointer::{
+            PointerEvent, PointerEventKind, PointerHandler, cursor_shape::CursorShapeManager,
+        },
     },
     shell::{
+        WaylandSurface,
         wlr_layer::{
             Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
             LayerSurfaceConfigure,
         },
-        WaylandSurface,
     },
-    shm::{slot::SlotPool, Shm, ShmHandler},
+    shm::{Shm, ShmHandler, slot::SlotPool},
 };
 
 /// Where a surface sits and how much of the screen it keeps for itself.
@@ -81,8 +85,10 @@ pub fn install() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
     // NewBuffer: we hand Slint a fresh buffer each frame and it paints all of
     // it. Fine for a 72 px strip; damage tracking can come with the overlays.
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(LayerPlatform { window: window.clone() }))
-        .map_err(|e| PlatformError::Other(e.to_string()))?;
+    slint::platform::set_platform(Box::new(LayerPlatform {
+        window: window.clone(),
+    }))
+    .map_err(|e| PlatformError::Other(e.to_string()))?;
     Ok(window)
 }
 
@@ -129,7 +135,8 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
     let shm = Shm::bind(&globals, &qh)?;
 
     let wl_surface = compositor.create_surface(&qh);
-    let layer = layer_shell.create_layer_surface(&qh, wl_surface, place.layer, Some(place.namespace), None);
+    let layer =
+        layer_shell.create_layer_surface(&qh, wl_surface, place.layer, Some(place.namespace), None);
     layer.set_anchor(place.anchor);
     layer.set_size(place.width, place.height);
     layer.set_exclusive_zone(place.exclusive_zone);
@@ -137,7 +144,10 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
     // The first commit has no buffer; the compositor answers with a configure.
     layer.commit();
 
-    let pool = SlotPool::new((place.width.max(1) * place.height.max(1) * 4) as usize, &shm)?;
+    let pool = SlotPool::new(
+        (place.width.max(1) * place.height.max(1) * 4) as usize,
+        &shm,
+    )?;
     let mut event_loop: EventLoop<'static, Surface> = EventLoop::try_new()?;
     let mut surface = Surface {
         registry_state: RegistryState::new(&globals),
@@ -196,11 +206,19 @@ impl Surface {
         }
 
         let stride = self.width as i32 * 4;
-        let (buffer, canvas) =
-            self.pool
-                .create_buffer(self.width as i32, self.height as i32, stride, wl_shm::Format::Argb8888)?;
+        let (buffer, canvas) = self.pool.create_buffer(
+            self.width as i32,
+            self.height as i32,
+            stride,
+            wl_shm::Format::Argb8888,
+        )?;
         // wl_shm ARGB8888 is premultiplied and little-endian: B, G, R, A in memory.
-        for (out, p) in canvas.chunks_exact_mut(4).zip(self.pixels.iter()) {
+        for (out, p) in canvas
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.pixels.iter())
+        {
             out.copy_from_slice(&[p.blue, p.green, p.red, p.alpha]);
         }
         let s = self.layer.wl_surface();
@@ -214,13 +232,41 @@ impl Surface {
 }
 
 impl CompositorHandler for Surface {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
-    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: i32,
+    ) {
+    }
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
         self.waiting_for_frame = false;
     }
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
-    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
 }
 
 impl OutputHandler for Surface {
@@ -237,7 +283,14 @@ impl LayerShellHandler for Surface {
         self.closed = true;
     }
 
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _: u32,
+    ) {
         let (w, h) = configure.new_size;
         if (w, h) != (self.width, self.height) {
             self.width = w;
@@ -256,11 +309,22 @@ impl SeatHandler for Surface {
         &mut self.seat_state
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
-    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             // Client-side repeat for compositors that don't repeat keys themselves.
-            let repeat = Box::new(|s: &mut Surface, _: &wl_keyboard::WlKeyboard, e: KeyEvent| s.key(e, true));
-            self.keyboard = self.seat_state.get_keyboard_with_repeat(qh, &seat, None, self.loop_handle.clone(), repeat).ok();
+            let repeat = Box::new(
+                |s: &mut Surface, _: &wl_keyboard::WlKeyboard, e: KeyEvent| s.key(e, true),
+            );
+            self.keyboard = self
+                .seat_state
+                .get_keyboard_with_repeat(qh, &seat, None, self.loop_handle.clone(), repeat)
+                .ok();
         }
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
@@ -269,11 +333,17 @@ impl SeatHandler for Surface {
             }
         }
     }
-    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
-        if capability == Capability::Keyboard {
-            if let Some(k) = self.keyboard.take() {
-                k.release();
-            }
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard
+            && let Some(k) = self.keyboard.take()
+        {
+            k.release();
         }
         if capability == Capability::Pointer {
             if let Some(d) = self.shape_device.take() {
@@ -298,7 +368,13 @@ fn button(code: u32) -> PointerEventButton {
 }
 
 impl PointerHandler for Surface {
-    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
         for event in events {
             if &event.surface != self.layer.wl_surface() {
                 continue;
@@ -314,9 +390,19 @@ impl PointerHandler for Surface {
                 }
                 PointerEventKind::Motion { .. } => WindowEvent::PointerMoved { position },
                 PointerEventKind::Leave { .. } => WindowEvent::PointerExited,
-                PointerEventKind::Press { button: b, .. } => WindowEvent::PointerPressed { position, button: button(b) },
-                PointerEventKind::Release { button: b, .. } => WindowEvent::PointerReleased { position, button: button(b) },
-                PointerEventKind::Axis { horizontal, vertical, .. } => WindowEvent::PointerScrolled {
+                PointerEventKind::Press { button: b, .. } => WindowEvent::PointerPressed {
+                    position,
+                    button: button(b),
+                },
+                PointerEventKind::Release { button: b, .. } => WindowEvent::PointerReleased {
+                    position,
+                    button: button(b),
+                },
+                PointerEventKind::Axis {
+                    horizontal,
+                    vertical,
+                    ..
+                } => WindowEvent::PointerScrolled {
                     position,
                     delta_x: -horizontal.absolute as f32,
                     delta_y: -vertical.absolute as f32,
@@ -394,22 +480,70 @@ impl Surface {
 }
 
 impl KeyboardHandler for Surface {
-    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
-        self.window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+        self.window
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
     }
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {
-        self.window.dispatch_event(WindowEvent::WindowActiveChanged(false));
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        self.window
+            .dispatch_event(WindowEvent::WindowActiveChanged(false));
     }
-    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
         self.key(event, true);
     }
-    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
         self.key(event, true);
     }
-    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
         self.key(event, false);
     }
-    fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: Modifiers, _: RawModifiers, _: u32) {
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
         // Slint tracks modifiers from the Shift, Control, Alt and Meta key
         // events themselves.
     }

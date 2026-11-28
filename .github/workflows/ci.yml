@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install tools
         run: |
-          dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ git bubblewrap bzip2 curl openssh-server openssh-clients espeak-ng
+          dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ git bubblewrap bzip2 curl openssh-server openssh-clients libxkbcommon-devel
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component rustfmt --component clippy
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Fetch the voice and model engines and their test models (hash-checked)
@@ -30,11 +30,102 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Build the voice names test set (synthetic speech, docs/milestones/m3-voice.md)
-        run: dev/voice-names-set.sh
       - name: Test and attack suite
         run: cargo test --workspace --no-fail-fast
         env:
           TMPDIR: /wxtmp
           WX_VOICE_REQUIRE_MODELS: "1"
           WX_REQUIRE_SSH: "1"
+      - name: Voice WER on names (prints the numbers in docs/milestones/m3-voice.md)
+        shell: bash
+        run: cargo test -p wx-voice --test names -- --nocapture 2>&1 | grep -E "moonshine|test result"
+        env:
+          WX_VOICE_REQUIRE_MODELS: "1"
+
+  # The bootc image (docs/milestones/m4-images.md), built on each
+  # architecture's own runner and checked without booting it.
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64-generic
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the image
+        run: podman build -f image/Containerfile -t localhost/wixzel-os:ci .
+      - name: Check the image
+        run: podman run --rm -v "$PWD/image/check.sh:/check.sh:ro" localhost/wixzel-os:ci /check.sh
+      - name: Image size
+        run: podman image ls localhost/wixzel-os
+
+  # The Raspberry Pi 5 SD-card image (docs/milestones/m4-rpi5.md): mkosi on
+  # Fedora 44 arm64, checked without the Pi, uploaded as an artifact.
+  rpi5:
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: fedora:44
+      options: --privileged
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+      # The compositor: the wx-hyprland RPM from the hyprland workflow
+      # (packaging/hyprland), from a known good run until it's a release.
+      - uses: actions/download-artifact@v4
+        with:
+          name: wx-hyprland-aarch64
+          path: /tmp/extra-rpms
+          run-id: 46028777150
+          github-token: ${{ github.token }}
+      - name: Install tools
+        run: |
+          # mkosi with what it recommends (distribution-gpg-keys among them).
+          dnf install -y mkosi distribution-gpg-keys systemd-container systemd-udev mtools createrepo_c \
+            dosfstools e2fsprogs util-linux xz
+          dnf install -y --setopt=install_weak_deps=False curl git gcc gcc-c++ bzip2 rpm-build systemd-rpm-macros libxkbcommon-devel
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build the image
+        env:
+          WX_EXTRA_RPMS: /tmp/extra-rpms
+        run: image/rpi5/build.sh /wxout
+      - name: Check the image (without the Pi)
+        run: image/rpi5/check.sh /wxout/wixzel-os-rpi5.img
+      - name: Compress
+        run: |
+          cd /wxout
+          xz -T0 -6 wixzel-os-rpi5.img
+          sha256sum wixzel-os-rpi5.img.xz > wixzel-os-rpi5.img.xz.sha256
+          ls -l wixzel-os-rpi5.img.xz && cat wixzel-os-rpi5.img.xz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wixzel-os-rpi5
+          path: |
+            /wxout/wixzel-os-rpi5.img.xz
+            /wxout/wixzel-os-rpi5.img.xz.sha256
+          retention-days: 14
+          compression-level: 0
+
+  # Boots the Pi image's root in systemd-nspawn on the runner itself (the
+  # rpi5 job's container has no systemd). The build machine's kernel, not
+  # the Pi's: it shows the root's units start, not that a Pi boots it.
+  rpi5-boot:
+    needs: rpi5
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: wixzel-os-rpi5
+          path: /tmp/rpi5
+      - name: Boot the root in a container
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q systemd-container
+          cd /tmp/rpi5 && sha256sum -c wixzel-os-rpi5.img.xz.sha256 && xz -d wixzel-os-rpi5.img.xz
+          sudo "$GITHUB_WORKSPACE/image/rpi5/boot-check.sh" /tmp/rpi5/wixzel-os-rpi5.img

@@ -1,0 +1,8 @@
+# The dev variant: the Wixzel image plus an SSH server, for booting in the
+# dev setup and smoke-testing over SSH (dev/image-boot.sh). Never shipped:
+# the SSH server is off by default in Wixzel OS (architecture §4.18).
+ARG BASE=localhost/wixzel-os:latest
+FROM ${BASE}
+COPY image/dev/ssh.nft /etc/nftables/wixzel.d/ssh.nft
+COPY image/dev/journald-persistent.conf /usr/lib/systemd/journald.conf.d/90-dev-persistent.conf
+RUN systemctl enable sshd.service && bootc container lint

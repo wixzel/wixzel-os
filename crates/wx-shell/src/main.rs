@@ -56,7 +56,10 @@ fn run() -> Result<()> {
         Some("desktop") => desktop::run(),
         Some("home") => home::run(&args[1..]),
         Some("voice") => voice::run(&args[1..]),
-        Some(other) => Err(format!("unknown mode {other:?}; use no argument for the dock, ask, desktop, home or voice").into()),
+        Some(other) => Err(format!(
+            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home or voice"
+        )
+        .into()),
     }
 }
 
@@ -190,17 +193,24 @@ fn schedule_clock(dock: slint::Weak<Dock>, timer: Rc<Timer>) {
         d.set_state(s);
     }
     // Time zones are whole minutes, so UTC's second-of-minute is local's too.
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let wait = Duration::from_secs(60 - secs % 60) + Duration::from_millis(50);
     let t = timer.clone();
-    timer.start(TimerMode::SingleShot, wait, move || schedule_clock(dock.clone(), t.clone()));
+    timer.start(TimerMode::SingleShot, wait, move || {
+        schedule_clock(dock.clone(), t.clone())
+    });
 }
 
 /// The local time and date, from `date` once a minute; this avoids pulling a
 /// time-zone library into the shell.
 fn now() -> (String, String) {
     let out = Command::new("date").arg("+%H:%M|%a %-d %b").output();
-    let text = out.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let text = out
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
     match text.split_once('|') {
         Some((c, d)) => (c.to_string(), d.to_string()),
         None => (String::new(), String::new()),
@@ -262,7 +272,12 @@ fn ask(args: &[String]) -> Result<()> {
     ui.on_dismiss(layer::quit);
 
     // From Home: run a request at once, or start with some text typed in.
-    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     if let Some(text) = flag("--text") {
         ui.set_query(text.as_str().into());
         ui.invoke_edited(text.as_str().into());
@@ -293,7 +308,10 @@ fn matching_apps(q: &str) -> Vec<(&'static str, &'static str)> {
     if q.is_empty() {
         return Vec::new();
     }
-    APPS.iter().copied().filter(|(name, _)| name.to_lowercase().contains(&q)).collect()
+    APPS.iter()
+        .copied()
+        .filter(|(name, _)| name.to_lowercase().contains(&q))
+        .collect()
 }
 
 /// Apps whose name matches, then a last row that asks Wixzel.
@@ -325,7 +343,13 @@ pub(crate) fn spawn(program: &str) {
 }
 
 pub(crate) fn spawn_args(program: &str, args: &[&str]) {
-    match Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+    match Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
         // Reap it when it exits, so no zombie is left behind.
         Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
         Err(e) => eprintln!("wx-shell: couldn't start {program}: {e}"),

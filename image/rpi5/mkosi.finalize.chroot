@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs inside the image after mkosi has applied the presets. Enabling
+# NetworkManager by preset also enables NetworkManager-wait-online
+# (Also=), which cost the Pi 5 six seconds of boot; nothing needs the
+# network before login.
+set -eux
+systemctl disable NetworkManager-wait-online.service

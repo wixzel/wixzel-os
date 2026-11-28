@@ -1,0 +1,6 @@
+target
+.cache
+local
+.git
+.claude
+crates/voice/tests/data

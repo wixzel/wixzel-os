@@ -1,0 +1,118 @@
+#!/bin/sh
+# Checks the Pi 5 image without the Pi (docs/milestones/m4-rpi5.md):
+# partitions, boot files, config.txt and cmdline.txt, the kernel's modules
+# and config. The root's settings (image/check.sh) and a boot of the root
+# in a container are image/rpi5/boot-check.sh. Runs as root (loop devices).
+# QEMU can't emulate a Pi 5, so none of this shows the Pi boots it.
+# Usage: image/rpi5/check.sh IMAGE.img
+set -u
+img=$1
+here=$(cd "$(dirname "$0")" && pwd)
+fail=0
+ok() { echo "ok   $1"; }
+no() { echo "FAIL $1"; fail=1; }
+
+uuid=$(sed -n 's/^UUID=//p' "$here/mkosi.repart/10-root.conf")
+parts=$(sfdisk --json "$img")
+echo "$parts" | grep -q '"label": *"gpt"' && ok "GPT partition table" || no "not GPT"
+esp=$(echo "$parts" | grep -c 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B')
+[ "$esp" = 1 ] && ok "one FAT boot partition (ESP type)" || no "$esp boot partitions"
+# The Pi's bootloader reads only 512-byte-sector FAT ("clusters 0", "Unable
+# to read partition as FAT" otherwise): bytes per sector at offset 11.
+bstart=$(echo "$parts" | tr -d ' \n' | sed 's/},{/}\n{/g' | grep '"node"' | sed -n 1p | sed 's/.*"start":\([0-9]*\).*/\1/')
+bps=$(dd if="$img" bs=1 skip=$((bstart * 512 + 11)) count=2 2>/dev/null | od -An -tu2 | tr -d ' ')
+[ "$bps" = 512 ] && ok "boot FAT has 512-byte sectors" || no "boot FAT has $bps-byte sectors (the Pi needs 512)"
+echo "$parts" | grep -qi "B921B045-1DF0-41C3-AF44-4C6F280D3FAE" && ok "an arm64 root partition" || no "no arm64 root partition"
+echo "$parts" | grep -qi "\"uuid\": *\"$uuid\"" && ok "root partition UUID $uuid" || no "root partition UUID isn't $uuid"
+
+# Partition N's offset and size in bytes, as mount options.
+part() {
+  sfdisk --json "$img" | tr -d ' \n' | sed 's/},{/}\n{/g' | grep '"node"' | sed -n "${1}p" \
+    | sed 's/.*"start":\([0-9]*\).*"size":\([0-9]*\).*/\1 \2/' \
+    | awk '{ printf "offset=%d,sizelimit=%d", $1 * 512, $2 * 512 }'
+}
+mnt=$(mktemp -d)
+mkdir -p "$mnt/boot" "$mnt/root"
+trap 'umount "$mnt/boot" "$mnt/root" 2>/dev/null; rm -rf "$mnt"' EXIT
+mount -o "ro,loop,$(part 1)" "$img" "$mnt/boot" || { no "can't mount the boot partition"; exit 1; }
+mount -o "ro,loop,$(part 2)" "$img" "$mnt/root" || { no "can't mount the root partition"; exit 1; }
+
+b=$mnt/boot
+for f in kernel_2712.img bcm2712-rpi-5-b.dtb bcm2712d0-rpi-5-b.dtb config.txt cmdline.txt overlays/vc4-kms-v3d-pi5.dtbo overlays/overlay_map.dtb; do
+  [ -s "$b/$f" ] && ok "boot/$f" || no "boot/$f is missing"
+done
+grep -qx 'kernel=kernel_2712.img' "$b/config.txt" && grep -qx 'arm_64bit=1' "$b/config.txt" \
+  && grep -qx 'auto_initramfs=0' "$b/config.txt" && ok "config.txt loads kernel_2712.img, 64-bit, no initramfs" || no "config.txt"
+[ "$(wc -l < "$b/cmdline.txt")" = 1 ] && grep -q "root=PARTUUID=$uuid " "$b/cmdline.txt" \
+  && ok "cmdline.txt is one line and names the root partition" || no "cmdline.txt"
+
+r=$mnt/root
+kver=$(ls "$r/usr/lib/modules" | grep -- '-v8-16k+$')
+[ -n "$kver" ] && ok "modules for kernel $kver" || no "no -v8-16k+ modules"
+[ -s "$r/usr/lib/modules/$kver/modules.dep" ] && ok "modules.dep built for $kver" || no "no modules.dep"
+for m in nf_tables zram vc4 v3d brcmfmac; do
+  grep -q "/$m\.ko" "$r/usr/lib/modules/$kver/modules.dep" && ok "module $m" || no "module $m missing"
+done
+# The kernel image names its version; it must match the modules.
+if LC_ALL=C grep -qa "Linux version $kver " "$b/kernel_2712.img" \
+  || { gzip -dc < "$b/kernel_2712.img" 2>/dev/null | LC_ALL=C grep -qa "Linux version $kver "; }; then
+  ok "kernel_2712.img is $kver"
+else
+  no "kernel_2712.img isn't $kver"
+fi
+# The kernel's own config (configs.ko): what the image relies on.
+cfg=$(mktemp)
+ko=$(find "$r/usr/lib/modules/$kver" -name 'configs.ko*' | head -1)
+case $ko in *.xz) xz -dc "$ko" ;; *) cat "$ko" ;; esac > "$cfg.ko"
+off=$(LC_ALL=C grep -obUa IKCFG_ST "$cfg.ko" | head -1 | cut -d: -f1)
+tail -c +$((off + 9)) "$cfg.ko" | gzip -dc 2>/dev/null > "$cfg"
+for o in EFI_PARTITION EXT4_FS MMC_SDHCI_BRCMSTB BLK_DEV_NVME ARM64_16K_PAGES; do
+  grep -qx "CONFIG_$o=y" "$cfg" && ok "kernel has $o built in" || no "kernel lacks CONFIG_$o=y"
+done
+for o in SECURITY_SELINUX SECURITY_LANDLOCK; do
+  grep -qx "CONFIG_$o=y" "$cfg" && echo "note $o: yes" || echo "note $o: not in this kernel"
+done
+rm -f "$cfg" "$cfg.ko"
+grep -q '^PARTLABEL=boot */boot/firmware' "$r/etc/fstab" && ok "fstab mounts the boot partition" || no "fstab"
+[ -f "$r/usr/lib/repart.d/10-root.conf" ] && ok "first boot grows the root partition" || no "no repart.d"
+grep -q "^PARTUUID=$uuid .*x-systemd.growfs" "$r/etc/fstab" && ok "first boot grows the root file system" || no "fstab doesn't grow the root file system"
+[ -z "$(ls "$r/boot" 2>/dev/null | grep -v firmware)" ] && ! ls "$r"/usr/lib/modules | grep -q fc44 \
+  && ok "no Fedora kernel or bootloader" || no "a Fedora kernel or bootloader is installed"
+if awk -F: '$2 !~ /^[!*]/ { bad = 1 } END { exit !bad }' "$r/etc/shadow" 2>/dev/null; then
+  no "an account has a password, or an empty one, in the image"
+else
+  ok "no password baked in (every account locked)"
+fi
+ls "$r"/root/.ssh/authorized_keys "$r"/home/*/.ssh/authorized_keys >/dev/null 2>&1 && no "an SSH key is baked in" || ok "no SSH key baked in"
+# Raspberry Pi's kernel reads only uncompressed firmware.
+n=$(find "$r/usr/lib/firmware" -name '*.xz' | wc -l)
+[ "$n" = 0 ] && ok "firmware is uncompressed" || no "$n compressed firmware files (the Pi's kernel can't read them)"
+for f in cypress/cyfmac43455-sdio.bin brcm/brcmfmac43455-sdio.bin brcm/brcmfmac43455-sdio.clm_blob brcm/brcmfmac43455-sdio.raspberrypi,5-model-b.txt; do
+  [ -e "$r/usr/lib/firmware/$f" ] && ok "Wi-Fi firmware $f" || no "Wi-Fi firmware $f is missing"
+done
+# The desktop.
+for f in usr/bin/Hyprland usr/bin/start-hyprland usr/bin/foot usr/bin/wx-shell usr/bin/swaybg etc/profile.d/wixzel-desktop.sh; do
+  # Resolve links inside the image (wx-hyprland's /usr/bin entries are absolute links).
+  p=$r/$f
+  [ -L "$p" ] && { t=$(readlink "$p"); case $t in /*) p=$r$t ;; *) p=${p%/*}/$t ;; esac; }
+  # Programs must be executable; profile.d scripts are only read.
+  { [ -f "$p" ] && { [ -x "$p" ] || [ "${f#etc/}" != "$f" ]; }; } && ok "desktop: /$f" || no "desktop: /$f is missing"
+done
+grep -q '^local terminal *= *"foot"' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: new users get a Hyprland config with foot" || no "desktop: no default Hyprland config"
+grep -q 'disable_hyprland_guiutils_check *= *true' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: no Hyprland branding or nags" || no "desktop: Hyprland's branding and nags are on"
+ls "$r"/usr/share/fonts/google-noto*/ >/dev/null 2>&1 && ok "desktop: fonts" || no "desktop: no fonts"
+grep -q "wx-shell desktop" "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: the Wixzel shell starts with Hyprland" || no "desktop: the Wixzel shell doesn't start"
+for f in icons/Wixzel/index.theme icons/Wixzel/cursors/default icons/Wixzel-Dark/index.theme \
+  backgrounds/wixzel/pastel-sea.jpg fonts/wixzel/JetBrainsMono-Regular.ttf wixzel/hypr/desktop.lua; do
+  [ -e "$r/usr/share/$f" ] && ok "desktop: /usr/share/$f" || no "desktop: /usr/share/$f is missing"
+done
+grep -q "Inherits=Wixzel" "$r/usr/share/icons/default/index.theme" 2>/dev/null \
+  && ok "desktop: Wixzel pointers by default" || no "desktop: not the Wixzel pointers"
+for c in clear reset awk which tar nano less sudo wixzel-selftest; do
+  [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
+done
+
+exit $fail

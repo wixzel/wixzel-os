@@ -34,5 +34,9 @@ fn main() -> ExitCode {
         }
         println!("wrote {}", o.path);
     }
-    if stale { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+    if stale {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }

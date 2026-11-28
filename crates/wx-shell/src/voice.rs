@@ -19,17 +19,17 @@ use std::{
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     rc::Rc,
-    sync::mpsc::{channel, Receiver},
+    sync::mpsc::{Receiver, channel},
     time::Duration,
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 
 use crate::{
-    request::{self, Job, JobView},
     AskStep, VoicePhase, VoiceWindow,
+    request::{self, Job, JobView},
 };
 
 /// How long done shows before the pill closes.
@@ -177,7 +177,11 @@ impl Voice {
                 } else if ok {
                     self.fail("Couldn't tell what to do", &mut out);
                 } else {
-                    let why = if why.trim().is_empty() { "Voice stopped without saying why".to_string() } else { why };
+                    let why = if why.trim().is_empty() {
+                        "Voice stopped without saying why".to_string()
+                    } else {
+                        why
+                    };
                     self.fail(&why, &mut out);
                 }
             }
@@ -219,15 +223,18 @@ impl Voice {
                 self.confirm = false;
                 self.steps = steps;
                 let answer = answer.trim();
-                self.status = if answer.is_empty() || answer.contains('\n') || answer.chars().count() > 90 {
-                    "Done".into()
-                } else {
-                    answer.into()
-                };
+                self.status =
+                    if answer.is_empty() || answer.contains('\n') || answer.chars().count() > 90 {
+                        "Done".into()
+                    } else {
+                        answer.into()
+                    };
                 out.push(Effect::CloseIn(DONE_FOR));
             }
             Input::JobFailed { why } if self.phase == Phase::Doing => self.fail(&why, &mut out),
-            Input::Timeout if matches!(self.phase, Phase::Done | Phase::Failed) => self.quit(&mut out),
+            Input::Timeout if matches!(self.phase, Phase::Done | Phase::Failed) => {
+                self.quit(&mut out)
+            }
             _ => {}
         }
         out
@@ -236,7 +243,11 @@ impl Voice {
 
 /// One line of at most `n` characters.
 fn clip_line(s: &str, n: usize) -> String {
-    let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let line = s
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
     if line.chars().count() <= n {
         line.to_string()
     } else {
@@ -288,7 +299,12 @@ pub fn run(args: &[String]) -> crate::Result<()> {
         Some(i) => (&args[..i], &args[i + 1..]),
         None => (args, &[][..]),
     };
-    let flag = |name: &str| ours.iter().position(|a| a == name).and_then(|i| ours.get(i + 1)).cloned();
+    let flag = |name: &str| {
+        ours.iter()
+            .position(|a| a == name)
+            .and_then(|i| ours.get(i + 1))
+            .cloned()
+    };
     let has = |name: &str| ours.iter().any(|a| a == name);
 
     // A second press, or the key let go: send. A voice is already running.
@@ -303,7 +319,13 @@ pub fn run(args: &[String]) -> crate::Result<()> {
     let _ = std::fs::remove_file(socket());
     let listener = UnixListener::bind(socket())?;
     std::fs::write(pid_file(), std::process::id().to_string())?;
-    let result = listen(listener, flag("--file"), has("--home"), flag("--mark-x"), engine_args);
+    let result = listen(
+        listener,
+        flag("--file"),
+        has("--home"),
+        flag("--mark-x"),
+        engine_args,
+    );
     let _ = std::fs::remove_file(socket());
     let _ = std::fs::remove_file(pid_file());
     result
@@ -324,8 +346,13 @@ fn listen(
     if let Some(f) = &file {
         cmd.args(["--file", f]);
     }
-    cmd.args(engine_args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut engine = cmd.spawn().map_err(|e| format!("couldn't start wx voice: {e}"))?;
+    cmd.args(engine_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut engine = cmd
+        .spawn()
+        .map_err(|e| format!("couldn't start wx voice: {e}"))?;
     let engine_in = engine.stdin.take();
     if let Some(err) = engine.stderr.take() {
         let tx = tx.clone();
@@ -351,7 +378,10 @@ fn listen(
             let _ = tx.send(Msg::EngineExit(ok));
         });
     }
-    let engine = Engine { stdin: Rc::new(RefCell::new(engine_in)), pid: engine_pid };
+    let engine = Engine {
+        stdin: Rc::new(RefCell::new(engine_in)),
+        pid: engine_pid,
+    };
 
     // "send" from the socket (the key let go, a second press) or stdin (the dock).
     {
@@ -391,7 +421,10 @@ fn listen(
             home_args.extend(["--mark-x".to_string(), x]);
         }
         let me = std::env::current_exe()?;
-        let mut child: Child = Command::new(me).args(&home_args).stdin(Stdio::piped()).spawn()?;
+        let mut child: Child = Command::new(me)
+            .args(&home_args)
+            .stdin(Stdio::piped())
+            .spawn()?;
         let mut feed = child.stdin.take();
         {
             let tx = tx.clone();
@@ -408,7 +441,10 @@ fn listen(
                     last_err = e;
                     continue;
                 }
-                Msg::EngineExit(ok) => Input::EngineEnded { ok, why: last_err.clone() },
+                Msg::EngineExit(ok) => Input::EngineEnded {
+                    ok,
+                    why: last_err.clone(),
+                },
             };
             let line = match &input {
                 Input::Level(l) => Some(json!({ "level": l })),
@@ -470,16 +506,26 @@ struct Pill(Rc<RefCell<VecDeque<Input>>>);
 impl JobView for Pill {
     fn started(&self) {}
     fn plan(&self, steps: &[AskStep], effect: &str) {
-        self.0.borrow_mut().push_back(Input::Plan { steps: steps.to_vec(), effect: effect.into() });
+        self.0.borrow_mut().push_back(Input::Plan {
+            steps: steps.to_vec(),
+            effect: effect.into(),
+        });
     }
     fn approved(&self) {
         self.0.borrow_mut().push_back(Input::Approved);
     }
     fn done(&self, answer: &str, steps: &[AskStep]) {
-        self.0.borrow_mut().push_back(Input::JobDone { answer: answer.into(), steps: steps.to_vec() });
+        self.0.borrow_mut().push_back(Input::JobDone {
+            answer: answer.into(),
+            steps: steps.to_vec(),
+        });
     }
     fn failed(&self, title: &str, detail: &str, _answer: &str) {
-        let why = if detail.is_empty() { title.to_string() } else { detail.to_string() };
+        let why = if detail.is_empty() {
+            title.to_string()
+        } else {
+            detail.to_string()
+        };
         self.0.borrow_mut().push_back(Input::JobFailed { why });
     }
 }
@@ -502,8 +548,14 @@ fn show(
     let last_err = Rc::new(RefCell::new(last_err));
 
     let apply: Rc<dyn Fn(Vec<Effect>)> = {
-        let (w, voice, job, engine, closer, queue) =
-            (ui.as_weak(), voice.clone(), job.clone(), engine.clone(), closer.clone(), queue.clone());
+        let (w, voice, job, engine, closer, queue) = (
+            ui.as_weak(),
+            voice.clone(),
+            job.clone(),
+            engine.clone(),
+            closer.clone(),
+            queue.clone(),
+        );
         Rc::new(move |effects: Vec<Effect>| {
             for e in effects {
                 match e {
@@ -511,7 +563,9 @@ fn show(
                     Effect::Answer(allow) => job.answer(allow),
                     Effect::CloseIn(after) => {
                         let q = queue.clone();
-                        closer.start(TimerMode::SingleShot, after, move || q.borrow_mut().push_back(Input::Timeout));
+                        closer.start(TimerMode::SingleShot, after, move || {
+                            q.borrow_mut().push_back(Input::Timeout)
+                        });
                     }
                     Effect::Quit => crate::layer::quit(),
                     Effect::CloseHome => {}
@@ -572,11 +626,15 @@ fn show(
     // Open on the next frame, so the pill fades in.
     let w = ui.as_weak();
     let opener = Timer::default();
-    opener.start(TimerMode::SingleShot, Duration::from_millis(16), move || {
-        if let Some(ui) = w.upgrade() {
-            ui.set_open(true);
-        }
-    });
+    opener.start(
+        TimerMode::SingleShot,
+        Duration::from_millis(16),
+        move || {
+            if let Some(ui) = w.upgrade() {
+                ui.set_open(true);
+            }
+        },
+    );
     crate::layer::run(
         window,
         crate::layer::Placement {
@@ -605,7 +663,11 @@ fn draw(ui: &VoiceWindow, v: &Voice) {
     });
     // While listening the words are the pill's text; after, the status is
     // (review screens 08–10).
-    let transcript: SharedString = if v.phase == Phase::Listening { v.words.as_str().into() } else { "".into() };
+    let transcript: SharedString = if v.phase == Phase::Listening {
+        v.words.as_str().into()
+    } else {
+        "".into()
+    };
     ui.set_transcript(transcript);
     ui.set_status_text(v.status.as_str().into());
     ui.set_level(v.level);
@@ -619,7 +681,11 @@ mod tests {
     use super::*;
 
     fn step(text: &str, status: i32) -> AskStep {
-        AskStep { text: text.into(), status, flag: "".into() }
+        AskStep {
+            text: text.into(),
+            status,
+            flag: "".into(),
+        }
     }
 
     fn listening_to(v: &mut Voice, words: &str) {
@@ -635,17 +701,30 @@ mod tests {
         assert_eq!(v.words, "make a folder");
         assert_eq!(v.level, 0.7);
         assert_eq!(v.on(Input::Send), [Effect::Release]);
-        assert_eq!(v.phase, Phase::Listening, "listening until wx-voice says it let go");
+        assert_eq!(
+            v.phase,
+            Phase::Listening,
+            "listening until wx-voice says it let go"
+        );
         assert!(v.on(Input::Released).is_empty());
         assert_eq!(v.phase, Phase::Thinking);
         assert_eq!(v.level, 0.0);
         v.on(Input::Heard("Make a folder called invoices.".into()));
         assert_eq!(v.words, "Make a folder called invoices.");
         let e = v.on(Input::Intent("Make a folder called invoices.".into()));
-        assert_eq!(e, [Effect::StartJob("Make a folder called invoices.".into())]);
+        assert_eq!(
+            e,
+            [Effect::StartJob("Make a folder called invoices.".into())]
+        );
         assert_eq!(v.phase, Phase::Doing);
         // wx-voice exits 0 after the intent: nothing changes.
-        assert!(v.on(Input::EngineEnded { ok: true, why: String::new() }).is_empty());
+        assert!(
+            v.on(Input::EngineEnded {
+                ok: true,
+                why: String::new()
+            })
+            .is_empty()
+        );
         assert_eq!(v.phase, Phase::Doing);
     }
 
@@ -654,13 +733,19 @@ mod tests {
         let mut v = Voice::new(false);
         v.on(Input::Released);
         v.on(Input::Intent("x".into()));
-        v.on(Input::Plan { steps: vec![step("fs.mkdir invoices", 0)], effect: "Changes files on this device.".into() });
+        v.on(Input::Plan {
+            steps: vec![step("fs.mkdir invoices", 0)],
+            effect: "Changes files on this device.".into(),
+        });
         assert!(v.confirm);
         assert_eq!(v.status, "Waiting for you");
         assert_eq!(v.on(Input::Enter), [Effect::Answer(true)]);
         assert!(!v.confirm);
         assert!(v.on(Input::Run).is_empty(), "a second Run sends nothing");
-        let e = v.on(Input::JobDone { answer: "Made it.".into(), steps: vec![step("fs.mkdir invoices", 2)] });
+        let e = v.on(Input::JobDone {
+            answer: "Made it.".into(),
+            steps: vec![step("fs.mkdir invoices", 2)],
+        });
         assert_eq!(e, [Effect::CloseIn(DONE_FOR)]);
         assert_eq!(v.phase, Phase::Done);
         assert_eq!(v.status, "Made it.");
@@ -674,7 +759,10 @@ mod tests {
     fn a_long_answer_shows_as_done() {
         let mut v = Voice::new(false);
         v.on(Input::Intent("x".into()));
-        v.on(Input::JobDone { answer: "line one\nline two".into(), steps: vec![] });
+        v.on(Input::JobDone {
+            answer: "line one\nline two".into(),
+            steps: vec![],
+        });
         assert_eq!(v.status, "Done");
     }
 
@@ -683,7 +771,10 @@ mod tests {
         for input in [Input::Cancel, Input::Esc] {
             let mut v = Voice::new(false);
             v.on(Input::Intent("x".into()));
-            v.on(Input::Plan { steps: vec![step("mail.send", 0)], effect: String::new() });
+            v.on(Input::Plan {
+                steps: vec![step("mail.send", 0)],
+                effect: String::new(),
+            });
             assert_eq!(v.on(input), [Effect::Answer(false), Effect::Quit]);
             assert_eq!(v.phase, Phase::Closed);
         }
@@ -710,7 +801,10 @@ mod tests {
     fn nothing_heard_closes_at_once() {
         let mut v = Voice::new(false);
         v.on(Input::Released);
-        let e = v.on(Input::EngineEnded { ok: false, why: "nothing was heard".into() });
+        let e = v.on(Input::EngineEnded {
+            ok: false,
+            why: "nothing was heard".into(),
+        });
         assert_eq!(e, [Effect::Quit]);
     }
 
@@ -718,7 +812,10 @@ mod tests {
     fn an_engine_failure_shows_its_reason_then_closes() {
         let mut v = Voice::new(false);
         listening_to(&mut v, "open the");
-        let e = v.on(Input::EngineEnded { ok: false, why: "couldn't start the recorder (arecord): not found\nmore".into() });
+        let e = v.on(Input::EngineEnded {
+            ok: false,
+            why: "couldn't start the recorder (arecord): not found\nmore".into(),
+        });
         assert_eq!(e, [Effect::CloseIn(FAILED_FOR)]);
         assert_eq!(v.phase, Phase::Failed);
         assert_eq!(v.status, "couldn't start the recorder (arecord): not found");
@@ -729,7 +826,9 @@ mod tests {
     fn a_failed_request_shows_why() {
         let mut v = Voice::new(false);
         v.on(Input::Intent("x".into()));
-        v.on(Input::JobFailed { why: "wx: the plan wasn't run".into() });
+        v.on(Input::JobFailed {
+            why: "wx: the plan wasn't run".into(),
+        });
         assert_eq!(v.phase, Phase::Failed);
         assert_eq!(v.status, "wx: the plan wasn't run");
     }
@@ -742,7 +841,10 @@ mod tests {
         assert_eq!(v.on(Input::Released), [Effect::CloseHome]);
         assert!(!v.home);
         assert_eq!(v.phase, Phase::Thinking);
-        assert!(v.on(Input::HomeClosed).is_empty(), "Home closing after the hand-off is expected");
+        assert!(
+            v.on(Input::HomeClosed).is_empty(),
+            "Home closing after the hand-off is expected"
+        );
         assert_eq!(v.phase, Phase::Thinking);
     }
 
@@ -764,7 +866,13 @@ mod tests {
     #[test]
     fn nothing_heard_from_home_closes_home_too() {
         let mut v = Voice::new(true);
-        assert_eq!(v.on(Input::EngineEnded { ok: false, why: String::new() }), [Effect::CloseHome, Effect::Quit]);
+        assert_eq!(
+            v.on(Input::EngineEnded {
+                ok: false,
+                why: String::new()
+            }),
+            [Effect::CloseHome, Effect::Quit]
+        );
     }
 
     #[test]
@@ -781,14 +889,28 @@ mod tests {
 
     #[test]
     fn engine_events_parse() {
-        assert_eq!(engine_event(r#"{"event":"level","level":0.25}"#), Some(Input::Level(0.25)));
-        assert_eq!(engine_event(r#"{"event":"words","text":"hi there"}"#), Some(Input::Words("hi there".into())));
-        assert_eq!(engine_event(r#"{"event":"released"}"#), Some(Input::Released));
         assert_eq!(
-            engine_event(r#"{"event":"heard","mode":"intent","raw":"a","heard":"a","text":"A.","cleanup":"off"}"#),
+            engine_event(r#"{"event":"level","level":0.25}"#),
+            Some(Input::Level(0.25))
+        );
+        assert_eq!(
+            engine_event(r#"{"event":"words","text":"hi there"}"#),
+            Some(Input::Words("hi there".into()))
+        );
+        assert_eq!(
+            engine_event(r#"{"event":"released"}"#),
+            Some(Input::Released)
+        );
+        assert_eq!(
+            engine_event(
+                r#"{"event":"heard","mode":"intent","raw":"a","heard":"a","text":"A.","cleanup":"off"}"#
+            ),
             Some(Input::Heard("A.".into()))
         );
-        assert_eq!(engine_event(r#"{"event":"intent","request":"open terminal"}"#), Some(Input::Intent("open terminal".into())));
+        assert_eq!(
+            engine_event(r#"{"event":"intent","request":"open terminal"}"#),
+            Some(Input::Intent("open terminal".into()))
+        );
         assert_eq!(engine_event("not json"), None);
         assert_eq!(engine_event(r#"{"event":"what"}"#), None);
     }

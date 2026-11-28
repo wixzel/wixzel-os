@@ -1102,9 +1102,12 @@ fn approve_plans(capd: PathBuf, task: String, events: bool) {
                 if events {
                     emit(&plan_event(id, &q));
                     let mut line = String::new();
-                    let allowed = std::io::stdin().read_line(&mut line).is_ok() && answer_allows(&line, id);
+                    let allowed =
+                        std::io::stdin().read_line(&mut line).is_ok() && answer_allows(&line, id);
                     let method = if allowed { "net.allow" } else { "net.deny" };
-                    let sent = c.request(method, json!({ "id": id, "scope": "once" }), &[]).is_ok();
+                    let sent = c
+                        .request(method, json!({ "id": id, "scope": "once" }), &[])
+                        .is_ok();
                     emit(&json!({ "event": "answered", "id": id, "allowed": allowed && sent }));
                     continue;
                 }
@@ -1146,7 +1149,9 @@ fn plan_event(id: u64, q: &Value) -> Value {
 /// Only `allow N` for this plan's id allows; anything else denies.
 fn answer_allows(line: &str, id: u64) -> bool {
     let mut words = line.split_whitespace();
-    words.next() == Some("allow") && words.next().and_then(|n| n.parse().ok()) == Some(id) && words.next().is_none()
+    words.next() == Some("allow")
+        && words.next().and_then(|n| n.parse().ok()) == Some(id)
+        && words.next().is_none()
 }
 
 /// One event line on stdout, written whole so it can't interleave with the
@@ -1211,7 +1216,7 @@ fn do_cmd(args: &[String]) -> Result<i32> {
     // Its own empty folder to work in: plans act through capd, not files.
     // Not under the home layers (~/.local/share/wixzel), which the sandbox
     // refuses as a project because no agent may see them.
-    let work = home()?.join(".cache/wixzel/orchestrator");
+    let work = orchestrator_work(&home()?);
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     run_args.extend([
         "--plan-only".into(),
@@ -1227,6 +1232,17 @@ fn do_cmd(args: &[String]) -> Result<i32> {
         request,
     ]);
     run(&run_args)
+}
+
+/// The orchestrator's (empty) working folder. Not under
+/// `~/.local/share/wixzel`, which the sandbox never shows an agent: it was
+/// there, and `wx do` refused itself (found on the Raspberry Pi 5).
+fn orchestrator_work(home: &Path) -> PathBuf {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".cache"));
+    cache.join("wixzel").join("orchestrator")
 }
 
 /// `wx voice …`: the voice engine (crates/voice), which `wx` doesn't link.
@@ -2321,13 +2337,40 @@ fn stop(args: &[String]) -> Result<i32> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_orchestrator_work_folder_passes_the_sandbox_check() {
+        let home = std::env::temp_dir().join(format!("wx-orch-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(wx_sandbox::LAYERS)).unwrap();
+        let work = orchestrator_work(&home);
+        std::fs::create_dir_all(&work).unwrap();
+        let checked = wx_sandbox::Config {
+            agent: "orchestrator".into(),
+            home: home.clone(),
+            project: work,
+            ..wx_sandbox::Config::default()
+        }
+        .check();
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(checked.is_ok(), "{:?}", checked.err());
+    }
     use super::*;
 
     #[test]
     fn only_allow_with_this_plans_id_allows() {
         assert!(answer_allows("allow 7\n", 7));
         assert!(answer_allows("  allow   7 ", 7));
-        for no in ["deny 7", "allow 8", "allow", "allow 7 now", "ALLOW 7", "", "yes", "allow -7"] {
+        for no in [
+            "deny 7",
+            "allow 8",
+            "allow",
+            "allow 7 now",
+            "ALLOW 7",
+            "",
+            "yes",
+            "allow -7",
+        ] {
             assert!(!answer_allows(no, 7), "{no:?} allowed");
         }
     }

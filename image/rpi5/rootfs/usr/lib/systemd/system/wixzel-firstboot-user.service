@@ -1,0 +1,21 @@
+# First boot: ask on the console for the first user's name and password.
+# Nothing is baked into the image. Skipped once a user exists.
+[Unit]
+Description=Create the first Wixzel OS user
+After=systemd-firstboot.service systemd-sysusers.service
+Before=getty@tty1.service serial-getty@ttyAMA10.service systemd-user-sessions.service
+ConditionKernelCommandLine=!wixzel.firstboot=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/wixzel/firstboot-user
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/console
+TTYReset=yes
+TTYVHangup=yes
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

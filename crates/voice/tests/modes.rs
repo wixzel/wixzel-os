@@ -1,6 +1,6 @@
 //! Each mode on recorded audio, through the `wx-voice` binary, with a
 //! stand-in for the model (docs/milestones/m3-voice.md#tests). Needs
-//! dev/voice-models.sh vad moonshine-tiny and dev/voice-names-set.sh.
+//! dev/voice-models.sh vad moonshine-tiny; the names set is in tests/data/names.
 
 mod common;
 
