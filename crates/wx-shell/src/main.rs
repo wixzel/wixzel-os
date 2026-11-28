@@ -7,12 +7,16 @@
 //!                     --quick for the quick menu
 //!   wx-shell ask --run TEXT    the ask bar, running TEXT at once
 //!   wx-shell ask --text TEXT   the ask bar with TEXT typed in
+//!   wx-shell theme [light|dark]  print or set the light/dark choice, and
+//!                     update the desktop (--apply: update without setting)
 //!
 //! Each runs as its own short process: the ask bar costs nothing while it's
 //! closed. The voice pill comes next.
 //!
 //! Environment:
-//!   WX_THEME=dark     dark theme (light is the default)
+//!   WX_THEME=light|dark  overrides the stored choice (~/.config/wixzel/theme;
+//!                     light is the default) and stops the dock and desktop
+//!                     following it
 //!   WX=path           the wx to run requests with (tests use a stand-in)
 
 mod desktop;
@@ -20,6 +24,7 @@ mod desktop_menu;
 mod home;
 mod layer;
 mod request;
+mod theme;
 
 use std::{
     process::{Command, Stdio},
@@ -41,8 +46,9 @@ fn main() {
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Whether to draw dark now: the stored choice, or `WX_THEME`.
 pub(crate) fn dark() -> bool {
-    std::env::var("WX_THEME").is_ok_and(|t| t == "dark")
+    theme::current().is_dark()
 }
 
 fn run() -> Result<()> {
@@ -52,8 +58,9 @@ fn run() -> Result<()> {
         Some("ask") => ask(&args[1..]),
         Some("desktop") => desktop::run(),
         Some("home") => home::run(&args[1..]),
+        Some("theme") => theme::cli(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, desktop or home"
+            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home or theme"
         )
         .into()),
     }
@@ -63,6 +70,7 @@ fn dock() -> Result<()> {
     let window = layer::install()?;
     let dock = Dock::new()?;
     dock.set_dark(dark());
+    let _theme = theme::follow(dock.as_weak(), |d, dark| d.set_dark(dark));
     dock.set_state(bar_state());
 
     // Terminal is the only app in v0.

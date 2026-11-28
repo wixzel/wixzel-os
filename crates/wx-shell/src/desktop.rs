@@ -223,6 +223,7 @@ pub fn run() -> crate::Result<()> {
     let window = crate::layer::install()?;
     let ui = DesktopWindow::new()?;
     ui.set_dark(crate::dark());
+    let _theme = crate::theme::follow(ui.as_weak(), |u, dark| u.set_dark(dark));
     let st = Rc::new(std::cell::RefCell::new(State {
         ui: ui.as_weak(),
         layout: layout_path(),

@@ -1,3 +1,21 @@
+# Light and dark (m4-toolkit.md): both themes installed, and new users'
+# Hyprland and foot configs read the stored choice.
+for f in hyprland-theme-light.lua hyprland-theme-dark.lua foot.ini; do
+  [ -f "$r/usr/share/wixzel/theme/$f" ] && ok "theme: /usr/share/wixzel/theme/$f" || no "theme: /usr/share/wixzel/theme/$f is missing"
+done
+grep -q '^\[colors-dark\]' "$r/usr/share/wixzel/theme/foot.ini" 2>/dev/null \
+  && grep -q '^\[colors-light\]' "$r/usr/share/wixzel/theme/foot.ini" \
+  && ok "theme: foot has both palettes" || no "theme: foot.ini lacks a palette"
+grep -q 'wixzel/theme"' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && grep -q 'hyprland-theme-' "$r/etc/skel/.config/hypr/hyprland.lua" \
+  && ok "theme: Hyprland reads the stored choice" || no "theme: Hyprland doesn't read the stored choice"
+grep -q 'wx-shell theme --apply' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "theme: applied at login" || no "theme: not applied at login"
+grep -qx 'include=/usr/share/wixzel/theme/foot.ini' "$r/etc/skel/.config/foot/foot.ini" 2>/dev/null \
+  && grep -qx 'include=~/.config/wixzel/foot-theme.ini' "$r/etc/skel/.config/foot/foot.ini" \
+  && grep -qx 'initial-color-theme=light' "$r/etc/skel/.config/wixzel/foot-theme.ini" \
+  && ok "theme: foot follows the choice, light by default" || no "theme: foot doesn't follow the choice"
+[ -e "$r/etc/skel/.config/wixzel/theme" ] && no "theme: a choice is baked into skel" || ok "theme: light until the user picks"
 #!/bin/sh
 # Checks the Pi 5 image without the Pi (docs/milestones/m4-rpi5.md):
 # partitions, boot files, config.txt and cmdline.txt, the kernel's modules

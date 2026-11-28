@@ -42,12 +42,8 @@ pub fn generate(t: &Value) -> Result<Vec<Output>, String> {
             text: hyprland(t, "light")?,
         },
         Output {
-            path: "design/generated/foot-dark.ini",
-            text: foot(t, "dark")?,
-        },
-        Output {
-            path: "design/generated/foot-light.ini",
-            text: foot(t, "light")?,
+            path: "design/generated/foot.ini",
+            text: foot(t)?,
         },
     ])
 }
@@ -373,7 +369,33 @@ fn hyprland(t: &Value, mode: &str) -> Result<String, String> {
     Ok(s)
 }
 
-fn foot(t: &Value, mode: &str) -> Result<String, String> {
+/// foot's config: the font and both palettes, as foot 1.27's `[colors-light]`
+/// and `[colors-dark]`. Which one a terminal starts in, and switching while it
+/// runs, is the stored theme choice's job (m4-toolkit.md, "Light and dark").
+fn foot(t: &Value) -> Result<String, String> {
+    let mono = obj(t, "font")?
+        .get("mono")
+        .and_then(Value::as_str)
+        .ok_or("tokens: font.mono")?;
+    let mut s = String::new();
+    writeln!(s, "# {HEADER}").unwrap();
+    writeln!(
+        s,
+        "# foot, themed from the Wixzel tokens, light and dark.\n"
+    )
+    .unwrap();
+    writeln!(s, "[main]").unwrap();
+    writeln!(s, "font={mono}:size=11").unwrap();
+    writeln!(s, "pad=14x12 center").unwrap();
+    writeln!(s, "\n[cursor]\nstyle=beam\nblink=yes").unwrap();
+    for mode in ["light", "dark"] {
+        writeln!(s).unwrap();
+        foot_colors(&mut s, t, mode)?;
+    }
+    Ok(s)
+}
+
+fn foot_colors(s: &mut String, t: &Value, mode: &str) -> Result<(), String> {
     let c = obj(t, &format!("color.{mode}"))?;
     let col = |k: &str| {
         c.get(k)
@@ -381,18 +403,7 @@ fn foot(t: &Value, mode: &str) -> Result<String, String> {
             .and_then(|v| hex(v, k))
     };
     let bare = |h: String| h[..6].to_lowercase();
-    let mono = obj(t, "font")?
-        .get("mono")
-        .and_then(Value::as_str)
-        .ok_or("tokens: font.mono")?;
-    let mut s = String::new();
-    writeln!(s, "# {HEADER}").unwrap();
-    writeln!(s, "# foot, themed from the Wixzel tokens ({mode}).\n").unwrap();
-    writeln!(s, "[main]").unwrap();
-    writeln!(s, "font={mono}:size=11").unwrap();
-    writeln!(s, "pad=14x12 center").unwrap();
-    writeln!(s, "\n[cursor]\nstyle=beam\nblink=yes\n").unwrap();
-    writeln!(s, "[colors]").unwrap();
+    writeln!(s, "[colors-{mode}]").unwrap();
     writeln!(s, "background={}", bare(col("bg")?)).unwrap();
     writeln!(s, "foreground={}", bare(col("fg")?)).unwrap();
     writeln!(s, "selection-background={}", bare(col("bg-muted")?)).unwrap();
@@ -410,7 +421,7 @@ fn foot(t: &Value, mode: &str) -> Result<String, String> {
             writeln!(s, "{kind}{i}={}", bare(hex(v, kind)?)).unwrap();
         }
     }
-    Ok(s)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -449,6 +460,22 @@ mod tests {
         let mut t = t;
         t["default-theme"] = Value::from("dim");
         assert!(generate(&t).is_err());
+    }
+
+    #[test]
+    fn foot_gets_both_palettes_and_no_deprecated_section() {
+        let t = load(&repo_root()).unwrap();
+        let out = generate(&t).unwrap();
+        let foot = &out
+            .iter()
+            .find(|o| o.path.ends_with("foot.ini"))
+            .unwrap()
+            .text;
+        assert!(foot.contains("\n[colors-light]\nbackground=fcfcfb\n"));
+        assert!(foot.contains("\n[colors-dark]\n"));
+        assert!(!foot.contains("[colors]"));
+        // Which palette starts is the user's choice, never this file's.
+        assert!(!foot.contains("initial-color-theme"));
     }
 
     #[test]
