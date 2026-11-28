@@ -110,6 +110,10 @@ struct Surface {
     shape_device: Option<WpCursorShapeDeviceV1>,
     window: Rc<MinimalSoftwareWindow>,
     pixels: Vec<PremultipliedRgbaColor>,
+    /// The buffer size (device pixels) of the last frame drawn. When it
+    /// changes, the whole window is painted again: the kept pixels are laid
+    /// out for the old size, and Slint would only paint what changed.
+    drawn_size: (u32, u32),
     /// The surface's size in logical pixels (what the compositor configures).
     width: u32,
     height: u32,
@@ -163,6 +167,7 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, spec: WindowSpec) -> Result<(), Bo
         shape_device: None,
         window: window.clone(),
         pixels: Vec::new(),
+        drawn_size: (0, 0),
         width: 0,
         height: 0,
         scale: 1,
@@ -199,17 +204,31 @@ impl Surface {
         let (w, h) = (bw as usize, bh as usize);
         // Kept between frames (ReusedBuffer): Slint paints only what changed,
         // and all of it after a resize.
+        let new_size = self.drawn_size != (bw, bh);
+        if new_size {
+            self.pixels.clear();
+        }
         self.pixels.resize(w * h, PremultipliedRgbaColor::default());
         let pixels = &mut self.pixels;
         let mut dirty = None;
         let drawn = self.window.draw_if_needed(|renderer| {
+            // A new buffer size (a resize, or the output's scale changing
+            // after the window opened): paint all of it. Changing the repaint
+            // type drops what the renderer kept from earlier frames.
+            if new_size {
+                renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            }
             let region = renderer.render(pixels, w);
+            if new_size {
+                renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+            }
             let (o, s) = (region.bounding_box_origin(), region.bounding_box_size());
             dirty = Some((o.x, o.y, s.width as i32, s.height as i32));
         });
         if !drawn {
             return Ok(());
         }
+        self.drawn_size = (bw, bh);
 
         let stride = bw as i32 * 4;
         let (buffer, canvas) =
@@ -228,7 +247,10 @@ impl Surface {
         s.set_buffer_scale(self.scale as i32);
         // The whole buffer is new to the compositor, but only the changed
         // part differs from the last frame.
-        let (x, y, dw, dh) = dirty.unwrap_or((0, 0, bw as i32, bh as i32));
+        let (x, y, dw, dh) = match dirty {
+            Some(d) if !new_size => d,
+            _ => (0, 0, bw as i32, bh as i32),
+        };
         s.damage_buffer(x, y, dw.max(1), dh.max(1));
         s.frame(qh, FrameCallbackData(s.clone()));
         buffer.attach_to(s)?;
