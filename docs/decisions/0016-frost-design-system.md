@@ -19,12 +19,12 @@ Wixzel OS uses the **Frost** design system. The previews are the reference:
 
 ### Materials
 - **Frost frame (Mica-like).** Each window's frame is the wallpaper as it would look behind that window, heavily blurred, then covered with a veil (light `rgba(240,245,252,.64)`, dark `rgba(14,17,24,.58)`) and a fine grain texture. It is a **static texture**: we blur the wallpaper once when it changes, and each frame samples it at the window's position. There is no live blur behind windows.
-- **Content pane.** A lighter, nearly opaque pane is set into the frame and holds the app's content. The frame shows around it and behind the sidebar.
+- **Content pane.** A lighter, nearly opaque pane holds the app's content. It runs flush to the window's top, right and bottom edges, so no frame shows around it as a border. The frost shows only in the sidebar, which is part of the frame.
 - **Live blur only on the bar and Ask.** These are the only surfaces with backdrop blur (light veil `rgba(240,245,252,.5)` plus grain). If the Pi can't hold 60 fps with it, they fall back to the same static Frost texture.
 - **Grain.** A small tiled noise texture over every frosted surface takes away the plastic look of a flat tint. It's a prebuilt image, never generated per frame.
 
 ### Shape
-- Corner radii: **window 8, content pane 6, controls 5, bar 10, Ask 10.** These replace the 10/16/20 window and card radii.
+- Corner radii: **window 8, cards and tiles 6, controls 5, bar 10, Ask 10.** These replace the 10/16/20 window and card radii.
 - **No title bar.** The window controls sit in the top-right corner of the frame. The app's own header (title, search, actions) shares that row.
 - **Window buttons stay as today:** 46×40 tiles flush in the corner, clear at rest, a light grey fill on hover, red (`danger`) on close. The close tile follows the window's corner radius.
 - **Selected item:** a tinted row only. No accent rail, left border or other active-state bar anywhere (sidebars, Ask results, lists).
@@ -32,7 +32,7 @@ Wixzel OS uses the **Frost** design system. The previews are the reference:
 ### Bar and Ask
 - **One combined glass bar** at the bottom, 64 px tall, floating with a margin. It replaces the separate dock and top bar. In order: app icons (48 px), the Ask field, an agents pill, a status pill, and the clock.
 - **No running indicators** under app icons.
-- **Ask is a search field** in the bar ("Ask or search", Super Space). When opened, it is one frosted panel: the input on top, a hairline, then the results. No floating islands.
+- **Ask is a search field** in the bar ("Ask or search", Super Space). When opened, it splits into two panels: the input on top, results below.
 - The agents pill shows the number of running agents with a drawn robot icon. The status pill groups network, sound and battery.
 
 ### Icons
