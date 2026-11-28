@@ -109,7 +109,7 @@ fn save(home: &Path, s: &Settings) -> Result<()> {
 /// program again within a minute (a crash loop is one notification).
 pub fn worth_telling(s: &Settings, c: &Crash, last: Option<(&str, u64)>, now: u64) -> bool {
     s.enabled
-        && !s.muted.iter().any(|m| *m == c.name)
+        && !s.muted.contains(&c.name)
         && !last.is_some_and(|(name, at)| name == c.name && now.saturating_sub(at) < 60)
 }
 
