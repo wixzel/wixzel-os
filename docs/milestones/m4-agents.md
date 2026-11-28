@@ -8,8 +8,8 @@
 | Piece | State |
 |---|---|
 | `wx run <agent>` (sandboxed launch, `--mcp-config` to os-mcp), `wx ps`, `wx stop`, `wx timeline`, `wx undo`, `wx install-wrappers` | Built (M2, M3), tested in the VM. Never run on the Pi. |
-| Agent profiles | `profiles/claude.json`, `profiles/codex.json` only. |
-| Installers in setup | Claude Code (Anthropic's native installer, no Node), OpenCode. Run once, at the end of setup, as the user. |
+| Agent profiles | 16, one per catalogue agent (M1, below). |
+| Installs in setup | Every picked agent, through `wx agent install`, at the end of setup, as the user (M1, below). |
 | `wx do` (the ask bar's plan and run), os-mcp, wx-model, wx-voice | Built and tested in the VM; never run on the Pi. **The image has no local model**, so on the Pi `wx do` has only cloud models, and nowhere friendly to give it a key. |
 | Dock | The Ask pill becomes "Claude Code · editing 3 files" while an agent runs through `wx` (built; not seen on the Pi). |
 | Home | Lists running agents from `wx timeline` (built). |
@@ -59,23 +59,32 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
   |---|---|---|---|---|
   | claude | Claude Code (Anthropic) | script | `claude "task"` | yes (`--mcp-config`) |
   | codex | Codex (OpenAI) | script (sh) | `codex "task"` | yes (TOML) |
-  | gemini | Gemini CLI (Google) | npm | `-i` | not yet |
-  | opencode | OpenCode (Anomaly) | script | none (v2 unverified) | not yet |
-  | copilot | GitHub Copilot CLI | script | `-i` | not yet |
-  | cursor | Cursor CLI (`agent`) | script | positional | not yet |
-  | amp | Amp | script | none (unverified) | not yet |
-  | qwen | Qwen Code (Alibaba) | script | none (unverified) | not yet |
-  | kimi | Kimi Code (Moonshot AI) | script | none (unverified) | not yet |
-  | crush | Crush (Charm) | npm | none (unverified) | not yet |
+  | gemini | Gemini CLI (Google) | npm | `-i` | yes (JSON) |
+  | opencode | OpenCode (Anomaly) | script | none (v2 unverified) | yes (JSON, `mcp.servers`) |
+  | copilot | GitHub Copilot CLI | script | `-i` | yes (JSON; top key unverified) |
+  | cursor | Cursor CLI (`agent`) | script | positional | yes (JSON) |
+  | amp | Amp | script | none (unverified) | yes (JSON, `amp.mcpServers`) |
+  | qwen | Qwen Code (Alibaba) | script | none (unverified) | yes (JSON) |
+  | kimi | Kimi Code (Moonshot AI) | script | none (unverified) | yes (JSON) |
+  | crush | Crush (Charm) | npm | none (unverified) | no (gap) |
   | grok | Grok Build (xAI) | script | none (unverified) | yes (TOML) |
-  | kiro | Kiro (AWS, `kiro-cli chat`) | script | positional | not yet |
-  | devin | Devin (Cognition) | script | positional | not yet |
-  | antigravity | Antigravity (Google, `agy`) | script | `-i` | not yet |
-  | pi | Pi (Earendil) | npm | positional | not yet |
-  | ori | Ori Code (OpenRouter, `ori code`) | script | none (unverified) | not yet |
+  | kiro | Kiro (AWS, `kiro-cli chat`) | script | positional | yes (JSON) |
+  | devin | Devin (Cognition) | script | positional | no (gap) |
+  | antigravity | Antigravity (Google, `agy`) | script | `-i` | yes (JSON) |
+  | pi | Pi (Earendil) | npm | positional | no (gap) |
+  | ori | Ori Code (OpenRouter, `ori code`) | script | none (unverified) | no (gap) |
 
-  All 16 have Linux arm64 builds, so none is left out. Node for the npm three is v26.13.1 (LTS), hash-checked. **Gaps:** os-mcp reaches only Claude Code, Codex and Grok Build, since `wx run` knows a flag and a TOML table; the others keep MCP servers in JSON settings files (`~/.gemini/settings.json` and the like), which needs a third kind in `wx run` (next). Most agents' network hosts aren't published, so their profiles list only the known ones, and the sandbox asks for the rest. Agents' own updaters are off where a switch exists (Claude Code, Copilot, Amp); Cursor, Devin and Antigravity document none.
-- **Not in this step:** the picker screen, Settings > AI & agents choosing the default, Files' "Open in …" item and Home's pin (each needs a preview or the Settings page turned on); setup still uses its own two installers.
+  All 16 have Linux arm64 builds, so none is left out. Node for the npm three is v26.13.1 (LTS), hash-checked. **Gaps:** os-mcp reaches 12 of the 16 (see "M1 status" below for the four it doesn't). Most agents' network hosts aren't published, so their profiles list only the known ones, and the sandbox asks for the rest. Agents' own updaters are off where a switch exists (Claude Code, Copilot, Amp); Cursor, Devin and Antigravity document none.
+- **os-mcp in JSON settings files (2026-11-28).** `wx run` knows a third MCP kind besides `flag` (Claude Code) and `toml` (Codex, Grok): `{"kind": "json", "file": ".gemini/settings.json", "at": ["mcpServers"], "server": {"command": "{os_mcp}", "args": []}}`.
+  - `at` is the key path to the servers object: `["mcp", "servers"]` for OpenCode v2, `["amp.mcpServers"]` (one key with a dot in it) for Amp. `server` is the entry; every `{os_mcp}` in its strings becomes `/run/wx/os-mcp`.
+  - The entry, `wixzel`, goes into the file in the agent's home layer only, never the real home. It starts from the layer's copy, else the real home's, else `{}`, so the agent's own servers stay. As with the TOML kind, once the layer has its copy, later edits to the real home's file don't reach the agent.
+  - A file that isn't plain JSON (JSONC with comments) is left alone: `wx run` says so and starts the agent without os-mcp. The path must be relative with no `..`, and a link the agent leaves in its layer at that path (or a folder on the way) isn't followed; the TOML kind now refuses those links too. Unit tests and attack-suite tests (`launcher.rs`) cover each.
+  - Profiles with it: Gemini CLI, OpenCode, Copilot (`.copilot/mcp-config.json` under `mcpServers`, with `"type": "local"` and `"tools": ["*"]`; **the top key is unverified**), Cursor, Amp, Qwen Code, Kimi Code, Kiro and Antigravity, each in the shape its vendor documents (agents-catalogue notes). OpenCode's file is `opencode.json`; a user who keeps only `opencode.jsonc` gets a second file, and whether OpenCode merges the two is **unverified**.
+- **Setup installs through `wx agent` (2026-11-28).** The welcome setup's `finish` starts `wx agent install <setup id>` for every picked agent (ids such as `claude-code` and `gemini-cli` are profile aliases), each in its own transient unit, `wixzel-agent-install-<id>`, as the user, after waiting up to 10 minutes for the network (`nm-online`). The log stays `~/.cache/wixzel/agent-install.log`. So all four setup agents install, Codex and Gemini CLI included, and one that fails installs on first launch. The old per-agent scripts in `crates/wx-welcome/installers/` and their packaging are gone.
+- **Not in this step:** the picker screen, Settings > AI & agents choosing the default, Files' "Open in …" item and Home's pin (each needs a preview or the Settings page turned on).
+- **M1 status (2026-11-28):** written, with tests; CI builds and runs them. **None of it has been tried on the Pi.** What M1 still lacks:
+  - **A Pi check:** each of the 16 installing by a first launch, starting sandboxed with os-mcp attached, and updating; setup's four installing at the end of setup.
+  - **Four agents without os-mcp:** Crush (its new `crushrc` is shell-style lines, and the legacy JSON shape is unverified), Devin (`.devin/mcp_config.json`, shape unverified), Pi (`mcp.json`, shape unverified) and Ori (MCP not documented). Each needs its shape confirmed from the vendor (for Crush, perhaps a fourth kind that writes `crushrc` lines) before it gets an `mcp` entry.
 
 ### M3. Usage and limits
 

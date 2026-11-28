@@ -170,8 +170,8 @@ grep -q 'wixzel/display' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
 grep -q 'isInGroup("wheel")' "$r/usr/share/polkit-1/rules.d/50-wixzel-settings-network.rules" 2>/dev/null \
   && ok "settings: network rule for wheel" || no "settings: no network rule"
 # The first-boot welcome setup (m4-gui-checklist.md §5).
-for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/libexec/wixzel/agent-install/claude-code \
-  usr/libexec/wixzel/agent-install/opencode usr/bin/curl usr/bin/bash; do
+for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/bin/wx usr/bin/nm-online \
+  usr/bin/curl usr/bin/bash; do
   [ -x "$r/$f" ] && ok "welcome: /$f" || no "welcome: /$f is missing"
 done
 for f in usr/share/wixzel/welcome/hyprland.lua usr/lib/systemd/system/wixzel-welcome.service usr/lib/sysusers.d/wixzel-welcome.conf; do

@@ -22,8 +22,6 @@ pub type Result<T> = std::result::Result<T, String>;
 pub const MARKER: &str = "var/lib/wixzel/welcome-done";
 /// What the helper remembers between its runs (root's, not the UI's).
 pub const STATE: &str = "var/lib/wixzel/welcome.json";
-/// Agent installers that ship with the OS, one POSIX sh script per agent id.
-pub const INSTALLERS: &str = "usr/libexec/wixzel/agent-install";
 /// One-boot autologin for the new user, so Ready goes straight to the desktop.
 pub const AUTOLOGIN: &str = "run/systemd/system/getty@tty1.service.d/wixzel-welcome.conf";
 /// The autologin's ticket: tty1's login takes it (removes it) the one time
@@ -240,9 +238,8 @@ pub struct AgentInfo {
     pub default: bool,
 }
 
-/// Agents on the agents screen. Installers for them are separate files in
-/// [`INSTALLERS`]; an agent without one is saved as picked and installed
-/// later from Settings.
+/// Agents on the agents screen. Each is a catalogue entry (`profiles/`),
+/// installed with `wx agent install` (setup's ids are profile aliases).
 pub const AGENTS: &[AgentInfo] = &[
     AgentInfo {
         id: "claude-code",
@@ -926,14 +923,11 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
         .ok_or("Make your account first.")?;
     let user = user_entry(sys, &username)?;
 
-    // The picks, for Settings and for the first login (sign-ins).
-    let (with, without): (Vec<&String>, Vec<&String>) = agents
-        .iter()
-        .partition(|id| sys.path(&format!("{INSTALLERS}/{id}")).is_file());
+    // The picks, for Settings and for the first login (sign-ins). Every
+    // pick is installed.
     let record = json!({
         "picked": agents,
-        "installing": with,
-        "install_later": without,
+        "installing": agents,
         "sign_in": sign_in.iter().filter(|s| agents.contains(*s)).collect::<Vec<_>>(),
     });
     let dir = open_home_dir(sys, &user, ".config/wixzel", true)?;
@@ -950,13 +944,16 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
     }
 
     // Installs run as the user in their own transient units, so they outlive
-    // the setup session; the log is the user's.
-    if !with.is_empty() {
+    // the setup session; the log is the user's. Each waits up to 10 minutes
+    // for the network first, then `wx agent install` does the rest (the
+    // vendor's installer, or Node and npm, into the home). One that fails is
+    // installed on first launch instead.
+    if !agents.is_empty() {
         let cache = open_home_dir(sys, &user, ".cache/wixzel", true)?;
         put_user_file(sys, &cache, &user, "agent-install.log", "")?;
     }
     let log = format!("{}/.cache/wixzel/agent-install.log", user.home);
-    for id in &with {
+    for id in agents {
         let unit = format!("--unit=wixzel-agent-install-{id}");
         let uid = format!("--uid={}", user.uid);
         let gid = format!("--gid={}", user.gid);
@@ -964,7 +961,6 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
         let name = format!("--setenv=USER={username}");
         let out = format!("--property=StandardOutput=append:{log}");
         let err = format!("--property=StandardError=append:{log}");
-        let script = format!("/{INSTALLERS}/{id}");
         sys.command(
             "/usr/bin/systemd-run",
             &[
@@ -979,7 +975,10 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
                 &out,
                 &err,
                 "/bin/sh",
-                &script,
+                "-c",
+                INSTALL,
+                "sh",
+                id,
             ],
             None,
         )?;
@@ -992,6 +991,11 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
     write_root_file(&sys.path(MARKER), "")?;
     Ok(record)
 }
+
+/// The install unit's script: `$1` is the agent's setup id.
+const INSTALL: &str = "/usr/bin/nm-online -q -t 600 || true; \
+     echo \"$(date -Is) $1: installing\"; \
+     exec /usr/bin/wx agent install \"$1\"";
 
 /// tty1's login for the boot setup finishes on: the new user, once (while
 /// the ticket is there), then the usual login.
@@ -1224,6 +1228,26 @@ mod tests {
     }
 
     #[test]
+    fn every_setup_agent_is_in_the_catalogue() {
+        // `wx agent install` finds them by profile name or alias.
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../profiles"));
+        let mut known = Vec::new();
+        for f in std::fs::read_dir(dir).unwrap().flatten() {
+            if f.path().extension().is_some_and(|x| x == "json") {
+                let v: Value =
+                    serde_json::from_str(&std::fs::read_to_string(f.path()).unwrap()).unwrap();
+                known.push(v["name"].as_str().unwrap().to_owned());
+                for a in v["aliases"].as_array().into_iter().flatten() {
+                    known.push(a.as_str().unwrap().to_owned());
+                }
+            }
+        }
+        for a in AGENTS {
+            assert!(known.iter().any(|k| k == a.id), "{} has no profile", a.id);
+        }
+    }
+
+    #[test]
     fn finish_saves_agents_installs_and_hands_over_once() {
         let sys = temp_root("finish");
         assert!(
@@ -1231,8 +1255,6 @@ mod tests {
             "no account yet"
         );
         make(&sys, "alex", "pw").unwrap();
-        std::fs::create_dir_all(sys.root.join(INSTALLERS)).unwrap();
-        std::fs::write(sys.root.join(INSTALLERS).join("claude-code"), "#!/bin/sh\n").unwrap();
         assert!(
             helper(
                 &sys,
@@ -1259,8 +1281,7 @@ mod tests {
             &json!({ "agents": ["claude-code", "codex"], "sign_in": ["codex", "opencode"] }),
         )
         .unwrap();
-        assert_eq!(r["installing"], json!(["claude-code"]));
-        assert_eq!(r["install_later"], json!(["codex"]));
+        assert_eq!(r["installing"], json!(["claude-code", "codex"]));
         assert_eq!(r["sign_in"], json!(["codex"]), "only picked agents sign in");
         let saved: Value = serde_json::from_str(
             &std::fs::read_to_string(sys.root.join("home/alex/.config/wixzel/agents.json"))
@@ -1270,11 +1291,20 @@ mod tests {
         assert_eq!(saved, r);
         let l = log(&sys);
         assert!(l.contains("/usr/bin/systemd-run --no-block --collect --unit=wixzel-agent-install-claude-code --uid=1000 --gid=1000 --setenv=HOME=/home/alex"), "{l}");
-        assert!(
-            l.contains("/bin/sh /usr/libexec/wixzel/agent-install/claude-code\n"),
-            "{l}"
-        );
-        assert!(!l.contains("install-codex"), "{l}");
+        for id in ["claude-code", "codex"] {
+            assert!(
+                l.contains(&format!(
+                    "--unit=wixzel-agent-install-{id} --uid=1000 --gid=1000 --setenv=HOME=/home/alex"
+                )),
+                "{l}"
+            );
+            assert!(
+                l.contains(&format!("/bin/sh -c {INSTALL} sh {id}\n")),
+                "{l}"
+            );
+        }
+        assert!(INSTALL.contains("exec /usr/bin/wx agent install \"$1\""));
+        assert!(!l.contains("install-opencode"), "only picked agents: {l}");
         assert!(
             sys.root
                 .join("home/alex/.cache/wixzel/agent-install.log")

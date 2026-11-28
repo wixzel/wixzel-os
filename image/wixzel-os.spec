@@ -63,14 +63,11 @@ install -Dm644 -t %{buildroot}%{_datadir}/wixzel/titlebar %{wx_src}/design/title
 install -Dm644 %{wx_src}/design/fonts/JetBrainsMono-Regular.ttf %{buildroot}%{_datadir}/fonts/wixzel/JetBrainsMono-Regular.ttf
 install -Dm644 %{wx_src}/design/fonts/OFL-JetBrainsMono.txt %{buildroot}%{_datadir}/fonts/wixzel/OFL-JetBrainsMono.txt
 # The first-boot welcome setup (m4-gui-checklist.md §5): its root helper
-# (the sudoers rule names this path), the agent installers, its own Hyprland
-# session, the unit (off unless an image's preset turns it on), the sudoers
+# (the sudoers rule names this path; it installs the picked agents with
+# `wx agent install`), its own Hyprland session, the unit (off unless an image's preset turns it on), the sudoers
 # rule and its user.
 w=%{wx_src}/crates/wx-welcome
 install -Dm755 %{wx_bin}/wx-welcome-helper %{buildroot}%{_libexecdir}/wixzel/wx-welcome-helper
-for f in $w/installers/*; do
-  install -Dm755 "$f" %{buildroot}%{_libexecdir}/wixzel/agent-install/$(basename "$f")
-done
 install -Dm644 $w/dist/hyprland.lua %{buildroot}%{_datadir}/wixzel/welcome/hyprland.lua
 # Settings, as an app Home, the dock and the ask bar list (.desktop entry).
 install -Dm644 %{wx_src}/crates/wx-settings/dist/wixzel-settings.desktop %{buildroot}%{_datadir}/applications/wixzel-settings.desktop
