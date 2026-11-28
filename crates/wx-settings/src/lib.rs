@@ -96,6 +96,9 @@ pub fn parse_monitors(json: &str) -> Vec<Monitor> {
         .collect()
 }
 
+/// Rates offered for a size a monitor didn't describe, highest first.
+pub const COMMON_RATES: &[u32] = &[144, 120, 100, 75, 60];
+
 /// Sizes to offer a monitor that didn't describe itself.
 pub const COMMON_SIZES: &[(u32, u32)] = &[
     (3840, 2160),
@@ -170,7 +173,25 @@ impl Monitor {
         self.modes.iter().any(|m| m.w == w && m.h == h)
     }
 
-    /// Refresh rates for a size, highest first; 60 Hz when it offered none.
+    /// Whether the monitor itself offered this size at this rate.
+    pub fn offers_rate(&self, w: u32, h: u32, hz: u32) -> bool {
+        self.modes.iter().any(|m| m.w == w && m.h == h && m.hz == hz)
+    }
+
+    /// The rate to start a size at: its best offered one, or 60 Hz for a
+    /// size it didn't offer (safest; faster ones are picked by hand).
+    pub fn start_rate(&self, w: u32, h: u32) -> u32 {
+        if self.offers(w, h) {
+            self.rates(w, h)[0]
+        } else {
+            60
+        }
+    }
+
+    /// Refresh rates for a size, highest first. For a size it didn't offer:
+    /// the usual rates on a monitor that didn't describe itself (the MSI on
+    /// the Pi gave no EDID, so 2560 × 1440 ran at 60 Hz with nothing faster
+    /// to pick, 2026-11-28), each kept only if "Keep" is pressed; else 60 Hz.
     pub fn rates(&self, w: u32, h: u32) -> Vec<u32> {
         let mut r: Vec<u32> = self
             .modes
@@ -179,7 +200,11 @@ impl Monitor {
             .map(|m| m.hz)
             .collect();
         if r.is_empty() {
-            r.push(60);
+            if self.undescribed() {
+                r.extend_from_slice(COMMON_RATES);
+            } else {
+                r.push(60);
+            }
         }
         r.sort_unstable_by(|a, b| b.cmp(a));
         r.dedup();
@@ -460,8 +485,14 @@ mod tests {
         assert_eq!(s[0], (3840, 2160));
         assert!(s.contains(&(2560, 1440)) && s.contains(&(1024, 768)));
         assert!(!m.offers(2560, 1440) && m.offers(800, 600));
-        assert_eq!(m.rates(2560, 1440), vec![60]);
+        // A size it didn't offer: the usual rates, but it starts at 60 Hz,
+        // and every one of them is untested (so "Keep" is asked).
+        assert_eq!(m.rates(2560, 1440), vec![144, 120, 100, 75, 60]);
+        assert_eq!(m.start_rate(2560, 1440), 60);
+        assert!(!m.offers_rate(2560, 1440, 120));
         assert_eq!(m.rates(800, 600), vec![60, 56]);
+        assert_eq!(m.start_rate(800, 600), 60);
+        assert!(m.offers_rate(800, 600, 56));
     }
 
     #[test]

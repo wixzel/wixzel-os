@@ -150,6 +150,14 @@ Not done yet:
     4K60). Whether this monitor and cable do needs trying.
   - If a higher rate works, the display default (and the welcome setup's mode
     choice) should pick the highest rate at the best resolution.
+- **Fixed in code (2026-11-28, untested on the Pi):** the MSI monitor gave no
+  EDID on the Pi, so Settings treated 2560×1440 as a size the monitor didn't
+  list and offered only 60 Hz there. For a monitor that didn't describe
+  itself, Settings now offers 144, 120, 100, 75 and 60 Hz at such a size. A
+  new size still starts at 60 Hz, and any rate the monitor didn't list goes
+  through the "Keep this resolution?" countdown, so a blank screen reverts by
+  itself. To try: Settings → Display → Refresh rate → 120 Hz, then Keep if the
+  picture holds.
 - **To measure:** compare 1920×1080 and 2560×1440 with no windows open, then
   over a Slint app, then over a title bar. Watch CPU and GPU use with `top`
   and the Hyprland debug overlay.

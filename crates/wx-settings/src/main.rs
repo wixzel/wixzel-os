@@ -572,7 +572,7 @@ fn display_wire(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
                         let Some(&(w, h)) = s.sizes.get(i) else {
                             return;
                         };
-                        let hz = m.rates(w, h)[0];
+                        let hz = m.start_rate(w, h);
                         (
                             Mode { w, h, hz },
                             m.offers(w, h),
@@ -582,7 +582,8 @@ fn display_wire(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
                     "rate" => {
                         let Some(&hz) = s.rates.get(i) else { return };
                         let (w, h) = (m.mode.w, m.mode.h);
-                        (Mode { w, h, hz }, true, m.scale)
+                        // A rate it didn't offer may show nothing: ask "Keep".
+                        (Mode { w, h, hz }, m.offers_rate(w, h, hz), m.scale)
                     }
                     _ => return,
                 }
