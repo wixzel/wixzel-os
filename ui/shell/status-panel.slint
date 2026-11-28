@@ -1,0 +1,518 @@
+// What `wx-shell status` shows: quick settings, from the dock's Wi-Fi and
+// sound pill, or the calendar and notifications, from its clock (direction
+// C, approved 2026-11-28). The surface covers the screen; the panel sits
+// above the dock's right end, and a click outside it closes it.
+import { Theme, Type, Radius, Motion, Icons, Label, Icon, Switch, Slider } from "../components/wx.slint";
+
+export struct QuickRow {
+    icon: image,
+    text: string,
+    detail: string,     // shown on the right ("Connected"), or empty
+    locked: bool,       // a lock on the right (a Wi-Fi network with a password)
+    selected: bool,
+}
+
+export struct QuickState {
+    wifi-on: bool,
+    wifi-name: string,  // the network joined, or empty
+    wifi-level: int,    // -1 off, 0 none, 1..3
+    bt-ready: bool,     // there's an adapter
+    bt-on: bool,
+    bt-name: string,    // the device connected, or empty
+    dark: bool,
+    theme-choice: int,  // 0 light, 1 dark, 2 match the time of day
+    dnd: bool,
+    dnd-label: string,  // "Until 14:30", "Until I turn it off"
+    dnd-choice: int,    // 0 for an hour, 1 until tomorrow morning, 2 until I turn it off; -1 none
+    volume: float,
+    muted: bool,
+    sound-ready: bool,  // PipeWire answers
+}
+
+export struct CalDay {
+    day: string,
+    other: bool,        // the month before or after
+    today: bool,
+}
+
+export struct NoteRow {
+    title: string,
+    detail: string,     // "Edited 3 files · 2 min ago"
+}
+
+// Down to 96% while pressed, like everything in the dock.
+component Press inherits Rectangle {
+    in property <bool> down;
+    transform-scale: down ? Motion.press-scale : 1;
+    animate transform-scale { duration: Motion.instant; easing: cubic-bezier(0.2, 0, 0, 1); }
+}
+
+// A quick setting, split: the big part toggles it, the chevron opens its
+// details. On is ink.
+component QuickTile inherits Rectangle {
+    in property <image> icon;
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> on;
+    callback toggle();
+    callback details();
+    height: 52px;
+    property <color> ink: on ? Theme.fg-inverse : Theme.fg;
+    Press {
+        down: main.pressed || chev.pressed;
+        border-radius: 13px;
+        clip: true;
+        background: root.on ? Theme.bg-inverse : Theme.bg-muted;
+        animate background { duration: Motion.fast; }
+        HorizontalLayout {
+            Rectangle {
+                horizontal-stretch: 1;
+                main := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(); } }
+                VerticalLayout {
+                    padding-left: 9px;
+                    padding-right: 4px;
+                    alignment: center;
+                    spacing: 1px;
+                    HorizontalLayout {
+                        spacing: 5px;
+                        Rectangle { width: 15px; Icon { source: root.icon; size: 15px; tint: root.ink; } }
+                        Label { text: root.name; spec: Type.overline; letter-spacing: 0px; font-weight: 600; color: root.ink; overflow: elide; horizontal-stretch: 1; }
+                    }
+                    Label { text: root.detail; spec: Type.overline; letter-spacing: 0px; font-weight: 500; color: root.ink; opacity: 0.7; overflow: elide; }
+                }
+            }
+            Rectangle { width: 1px; background: root.on ? Theme.fg-muted : Theme.bg; }
+            Rectangle {
+                width: 24px;
+                background: chev.has-hover ? (root.on ? Theme.fg-muted : Theme.border) : transparent;
+                Icon { source: Icons.caret-right; size: 14px; tint: root.ink; }
+                chev := TouchArea { mouse-cursor: pointer; clicked => { root.details(); } }
+            }
+        }
+    }
+}
+
+// The volume: click the speaker to mute, drag to set; the chevron opens Sound.
+component VolumeRow inherits Rectangle {
+    in property <float> volume;
+    in property <bool> muted;
+    in property <bool> chevron;
+    callback set(float);
+    callback mute();
+    callback details();
+    height: 38px;
+    border-radius: 13px;
+    background: Theme.bg-muted;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 8px;
+        Rectangle {
+            width: 26px;
+            Icon {
+                size: 16px;
+                tint: Theme.fg-muted;
+                source: root.muted || root.volume <= 0 ? Icons.speaker-x : root.volume < 0.4 ? Icons.speaker-low : Icons.speaker-high;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { root.mute(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Slider { value: root.muted ? 0 : root.volume; changed(v) => { root.set(v); } }
+        }
+        if root.chevron: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 9px;
+                background: c.has-hover ? Theme.border : transparent;
+                Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-muted; }
+                c := TouchArea { mouse-cursor: pointer; clicked => { root.details(); } }
+            }
+        }
+    }
+}
+
+// A detail view's header: back, the title, and its switch.
+component Back inherits HorizontalLayout {
+    in property <string> title;
+    in property <bool> has-switch;
+    in property <bool> on;
+    callback back();
+    callback toggled();
+    spacing: 8px;
+    padding-bottom: 8px;
+    Rectangle {
+        width: 28px;
+        height: 28px;
+        border-radius: 9px;
+        background: b.has-hover ? Theme.border : Theme.bg-muted;
+        Icon { source: Icons.caret-left; size: 15px; tint: Theme.fg; }
+        b := TouchArea { mouse-cursor: pointer; clicked => { root.back(); } }
+    }
+    Label { text: root.title; spec: Type.body-sm; font-weight: 600; horizontal-stretch: 1; }
+    if root.has-switch: VerticalLayout {
+        alignment: center;
+        Switch { checked: root.on; toggled => { root.toggled(); } }
+    }
+}
+
+// A row in a list; the chosen one is ink.
+component Row inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> locked;
+    in property <bool> selected;
+    in property <bool> link;     // goes somewhere else (Settings): muted text
+    callback clicked();
+    height: 34px;
+    border-radius: 10px;
+    background: selected ? Theme.bg-inverse : ta.has-hover ? Theme.bg-muted : transparent;
+    property <color> ink: selected ? Theme.fg-inverse : link ? Theme.fg-muted : Theme.fg;
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 9px;
+        if root.icon.width > 0: Rectangle { width: 16px; Icon { source: root.icon; size: 16px; tint: root.ink; } }
+        Label { text: root.text; spec: Type.caption; font-weight: 500; color: root.ink; overflow: elide; horizontal-stretch: 1; }
+        if root.detail != "": Label { text: root.detail; spec: Type.overline; letter-spacing: 0px; font-weight: 500; color: root.ink; opacity: 0.7; }
+        if root.selected && root.detail == "": Rectangle { width: 15px; Icon { source: Icons.check; size: 15px; tint: root.ink; } }
+        if root.locked && !root.selected: Rectangle { width: 14px; Icon { source: Icons.lock; size: 14px; tint: Theme.fg-subtle; } }
+    }
+}
+
+component Sub inherits Label {
+    spec: Type.overline;
+    letter-spacing: 0px;
+    font-weight: 500;
+    color: Theme.fg-subtle;
+}
+
+component Empty inherits HorizontalLayout {
+    in property <string> text;
+    padding: 10px;
+    alignment: center;
+    Label { text: root.text; spec: Type.caption; color: Theme.fg-subtle; }
+}
+
+export component StatusWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    // 1 quick settings, 2 the calendar and notifications.
+    in property <int> panel: 1;
+    // The dock's right edge, from the screen's left edge; below zero when
+    // unknown.
+    in property <length> right-x: -1px;
+    // False for the first frame, so the panel animates in.
+    in property <bool> open;
+
+    // Quick settings: main, wifi, bt, dark, dnd, sound.
+    in-out property <string> view: "main";
+    in property <QuickState> quick;
+    in property <[QuickRow]> networks;
+    in property <[QuickRow]> devices;
+    in property <[QuickRow]> outputs;
+    callback toggle(string);         // wifi, bt, dark, dnd
+    callback set-volume(float);
+    callback mute();
+    callback pick-network(int);
+    callback pick-device(int);
+    callback pick-output(int);
+    callback set-theme(int);
+    callback set-dnd(int);
+    callback open-settings(string);  // a page of Settings
+    callback opened(string);         // a detail view opened: fetch its list
+
+    // The clock's panel.
+    in property <string> month;
+    in property <[CalDay]> days;
+    in property <[NoteRow]> notes;
+    callback dismiss-note(int);
+    callback clear-notes();
+
+    callback dismiss();
+
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    background: transparent;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                if root.view != "main" { root.view = "main"; } else { root.dismiss(); }
+                return accept;
+            }
+            reject
+        }
+        // A click anywhere outside the panel closes it.
+        TouchArea { clicked => { root.dismiss(); } }
+    }
+
+    card := Rectangle {
+        width: 310px;
+        height: body.preferred-height;
+        x: root.right-x < 0 ? root.width - self.width - 24px : max(16px, min(root.width - self.width - 16px, root.right-x - self.width));
+        y: root.height - self.height - 72px + (root.open ? 0 : 6px);
+        opacity: root.open ? 1 : 0;
+        animate y, opacity { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
+        border-radius: 20px;
+        background: Theme.card;
+        border-width: 0.5px;
+        border-color: Theme.border;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: Theme.shadow;
+        // Swallow clicks on the panel itself, so they don't close it.
+        TouchArea { }
+
+        body := VerticalLayout {
+            padding: 12px;
+            spacing: 0px;
+
+            // ---- Quick settings: the main view
+            if root.panel == 1 && root.view == "main": VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    QuickTile {
+                        // Half the row each, whatever the label: (310 - 24 padding - 6 gap) / 2.
+                        width: 140px;
+                        icon: root.quick.wifi-on ? Icons.wifi-high : Icons.wifi-slash;
+                        name: "Wi-Fi";
+                        detail: !root.quick.wifi-on ? "Off" : root.quick.wifi-name != "" ? root.quick.wifi-name : "Not connected";
+                        on: root.quick.wifi-on;
+                        toggle => { root.toggle("wifi"); }
+                        details => { root.view = "wifi"; root.opened("wifi"); }
+                    }
+                    QuickTile {
+                        // Half the row each, whatever the label: (310 - 24 padding - 6 gap) / 2.
+                        width: 140px;
+                        icon: Icons.bluetooth;
+                        name: "Bluetooth";
+                        detail: !root.quick.bt-ready ? "No adapter" : !root.quick.bt-on ? "Off" : root.quick.bt-name != "" ? root.quick.bt-name : "On";
+                        on: root.quick.bt-on;
+                        toggle => { root.toggle("bt"); }
+                        details => { root.view = "bt"; root.opened("bt"); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    QuickTile {
+                        // Half the row each, whatever the label: (310 - 24 padding - 6 gap) / 2.
+                        width: 140px;
+                        icon: Icons.moon;
+                        name: "Dark";
+                        detail: root.quick.dark ? "On" : "Off";
+                        on: root.quick.dark;
+                        toggle => { root.toggle("dark"); }
+                        details => { root.view = "dark"; }
+                    }
+                    QuickTile {
+                        // Half the row each, whatever the label: (310 - 24 padding - 6 gap) / 2.
+                        width: 140px;
+                        icon: Icons.bell;
+                        name: "Do not disturb";
+                        detail: root.quick.dnd ? root.quick.dnd-label : "Off";
+                        on: root.quick.dnd;
+                        toggle => { root.toggle("dnd"); }
+                        details => { root.view = "dnd"; }
+                    }
+                }
+                Rectangle { height: 2px; }
+                if root.quick.sound-ready: VolumeRow {
+                    volume: root.quick.volume;
+                    muted: root.quick.muted;
+                    chevron: true;
+                    set(v) => { root.set-volume(v); }
+                    mute => { root.mute(); }
+                    details => { root.view = "sound"; root.opened("sound"); }
+                }
+                if !root.quick.sound-ready: Empty { text: "No sound device"; }
+            }
+
+            // ---- Wi-Fi
+            if root.panel == 1 && root.view == "wifi": VerticalLayout {
+                Back {
+                    title: "Wi-Fi";
+                    has-switch: true;
+                    on: root.quick.wifi-on;
+                    back => { root.view = "main"; }
+                    toggled => { root.toggle("wifi"); }
+                }
+                if root.quick.wifi-on: VerticalLayout {
+                    for n[i] in root.networks: Row {
+                        icon: n.icon;
+                        text: n.text;
+                        detail: n.detail;
+                        locked: n.locked;
+                        selected: n.selected;
+                        clicked => { root.pick-network(i); }
+                    }
+                    if root.networks.length == 0: Empty { text: "Looking for networks"; }
+                }
+                if !root.quick.wifi-on: Empty { text: "Wi-Fi is off"; }
+                Row { icon: Icons.gear; text: "Wi-Fi settings"; link: true; clicked => { root.open-settings("wifi"); } }
+            }
+
+            // ---- Bluetooth
+            if root.panel == 1 && root.view == "bt": VerticalLayout {
+                Back {
+                    title: "Bluetooth";
+                    has-switch: root.quick.bt-ready;
+                    on: root.quick.bt-on;
+                    back => { root.view = "main"; }
+                    toggled => { root.toggle("bt"); }
+                }
+                if !root.quick.bt-ready: Empty { text: "No Bluetooth adapter"; }
+                if root.quick.bt-ready && !root.quick.bt-on: Empty { text: "Bluetooth is off"; }
+                if root.quick.bt-ready && root.quick.bt-on: VerticalLayout {
+                    HorizontalLayout { padding-left: 8px; padding-top: 4px; padding-bottom: 2px; Sub { text: "Your devices"; } }
+                    for d[i] in root.devices: Row {
+                        icon: d.icon;
+                        text: d.text;
+                        detail: d.detail;
+                        selected: d.selected;
+                        clicked => { root.pick-device(i); }
+                    }
+                    if root.devices.length == 0: Empty { text: "No devices yet"; }
+                }
+                Row { icon: Icons.plus; text: "Pair a new device"; link: true; clicked => { root.open-settings("bluetooth"); } }
+            }
+
+            // ---- Appearance
+            if root.panel == 1 && root.view == "dark": VerticalLayout {
+                Back { title: "Appearance"; back => { root.view = "main"; } }
+                for t[i] in ["Light", "Dark", "Match the time of day"]: Row {
+                    text: t;
+                    selected: root.quick.theme-choice == i;
+                    clicked => { root.set-theme(i); }
+                }
+                Row { icon: Icons.palette; text: "Wallpaper and colours"; link: true; clicked => { root.open-settings("appearance"); } }
+            }
+
+            // ---- Do not disturb
+            if root.panel == 1 && root.view == "dnd": VerticalLayout {
+                Back {
+                    title: "Do not disturb";
+                    has-switch: true;
+                    on: root.quick.dnd;
+                    back => { root.view = "main"; }
+                    toggled => { root.toggle("dnd"); }
+                }
+                HorizontalLayout { padding-left: 8px; padding-bottom: 2px; Sub { text: "Silence notifications"; } }
+                for t[i] in ["For 1 hour", "Until tomorrow morning", "Until I turn it off"]: Row {
+                    text: t;
+                    selected: root.quick.dnd && root.quick.dnd-choice == i;
+                    clicked => { root.set-dnd(i); }
+                }
+            }
+
+            // ---- Sound
+            if root.panel == 1 && root.view == "sound": VerticalLayout {
+                Back { title: "Sound"; back => { root.view = "main"; } }
+                VolumeRow {
+                    volume: root.quick.volume;
+                    muted: root.quick.muted;
+                    set(v) => { root.set-volume(v); }
+                    mute => { root.mute(); }
+                }
+                HorizontalLayout { padding-left: 8px; padding-top: 8px; padding-bottom: 2px; Sub { text: "Output"; } }
+                for o[i] in root.outputs: Row {
+                    text: o.text;
+                    selected: o.selected;
+                    clicked => { root.pick-output(i); }
+                }
+                if root.outputs.length == 0: Empty { text: "No outputs"; }
+                Row { icon: Icons.gear; text: "Sound settings"; link: true; clicked => { root.open-settings("sound"); } }
+            }
+
+            // ---- The clock: calendar, then notifications
+            if root.panel == 2: VerticalLayout {
+                HorizontalLayout { padding-left: 4px; padding-bottom: 8px; Sub { text: root.month; } }
+                cal := Rectangle {
+                    property <length> cell: self.width / 7;
+                    height: 26px * (1 + ceil(root.days.length / 7));
+                    for h[i] in ["M", "T", "W", "T", "F", "S", "S"]: Label {
+                        x: cal.cell * i;
+                        y: 0;
+                        width: cal.cell;
+                        height: 26px;
+                        text: h;
+                        spec: Type.overline;
+                        letter-spacing: 0px;
+                        color: Theme.fg-subtle;
+                        horizontal-alignment: center;
+                    }
+                    for d[i] in root.days: Rectangle {
+                        x: cal.cell * mod(i, 7) + 2px;
+                        y: 26px * (1 + floor(i / 7)) + 1px;
+                        width: cal.cell - 4px;
+                        height: 24px;
+                        border-radius: 7px;
+                        background: d.today ? Theme.bg-inverse : transparent;
+                        Label {
+                            text: d.day;
+                            spec: Type.overline;
+                            letter-spacing: 0px;
+                            font-weight: d.today ? 700 : 500;
+                            color: d.today ? Theme.fg-inverse : d.other ? Theme.fg-disabled : Theme.fg;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    padding-top: 14px;
+                    padding-bottom: 2px;
+                    Sub { text: "Notifications"; horizontal-stretch: 1; }
+                    if root.notes.length > 0: Label {
+                        text: "Clear all";
+                        spec: Type.overline;
+                        letter-spacing: 0px;
+                        font-weight: 600;
+                        color: clr.has-hover ? Theme.fg : Theme.fg-muted;
+                        clr := TouchArea { mouse-cursor: pointer; clicked => { root.clear-notes(); } }
+                    }
+                }
+                if root.quick.dnd: Empty { text: "Do not disturb is on"; }
+                for n[i] in root.notes: VerticalLayout {
+                    padding-top: 6px;
+                    Rectangle {
+                        height: col.preferred-height;
+                        border-radius: 12px;
+                        background: Theme.bg;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            spacing: 8px;
+                            col := VerticalLayout {
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                horizontal-stretch: 1;
+                                Label { text: n.title; spec: Type.caption; font-weight: 600; overflow: elide; }
+                                Label { text: n.detail; spec: Type.overline; letter-spacing: 0px; font-weight: 500; color: Theme.fg-subtle; wrap: word-wrap; }
+                            }
+                            VerticalLayout {
+                                alignment: start;
+                                padding-top: 6px;
+                                Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 7px;
+                                    background: xb.has-hover ? Theme.bg-muted : transparent;
+                                    Icon { source: Icons.x; size: 13px; tint: Theme.fg-subtle; }
+                                    xb := TouchArea { mouse-cursor: pointer; clicked => { root.dismiss-note(i); } }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.notes.length == 0: Empty { text: "You're all caught up"; }
+            }
+        }
+    }
+
+    init => { keys.focus(); }
+}

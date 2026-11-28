@@ -7,6 +7,8 @@
 //!                     --quick for the quick menu
 //!   wx-shell ask --run TEXT    the ask bar, running TEXT at once
 //!   wx-shell ask --text TEXT   the ask bar with TEXT typed in
+//!   wx-shell status --panel quick|clock  quick settings, or the calendar
+//!                     and notifications, above the dock (status.rs)
 //!   wx-shell voice    the voice pill, listening until --send (voice.rs)
 //!   wx-shell theme [light|dark]  print or set the light/dark choice, and
 //!                     update the desktop (--apply: update without setting)
@@ -25,7 +27,9 @@ mod desktop;
 mod desktop_menu;
 mod home;
 mod layer;
+mod notify;
 mod request;
+mod status;
 mod theme;
 mod thumbs;
 mod voice;
@@ -64,10 +68,11 @@ fn run() -> Result<()> {
         Some("ask") => ask(&args[1..]),
         Some("desktop") => desktop::run(),
         Some("home") => home::run(&args[1..]),
+        Some("status") => status::run(&args[1..]),
         Some("voice") => voice::run(&args[1..]),
         Some("theme") => theme::cli(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home, voice or theme"
+            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home, status, voice or theme"
         )
         .into()),
     }
@@ -79,6 +84,9 @@ fn dock() -> Result<()> {
     dock.set_dark(dark());
     let _theme = theme::follow(dock.as_weak(), |d, dark| d.set_dark(dark));
     dock.set_state(bar_state());
+    // The desktop's notification service; the list is what the clock shows.
+    notify::serve();
+    let counts: Rc<std::cell::RefCell<std::collections::HashMap<String, i32>>> = Rc::default();
 
     // The apps: the pinned ones, then whatever else is open, from the
     // compositor's window list. A click brings an open app forward, or
@@ -88,25 +96,26 @@ fn dock() -> Result<()> {
     let entries: Rc<std::cell::RefCell<Vec<apps::DockEntry>>> = Rc::new(std::cell::RefCell::new(
         apps::dock_entries(&pinned, &installed, &[]),
     ));
-    show_apps(&dock, &entries.borrow());
+    show_apps(&dock, &entries.borrow(), &counts.borrow());
     let watcher = windows::Watcher::start().map(Rc::new);
     if watcher.is_none() {
         eprintln!("wx-shell: the compositor doesn't list windows; the dock shows pinned apps only");
     }
     let windows_timer = Timer::default();
     if let Some(wt) = watcher.clone() {
-        let (w, e, i, p) = (
+        let (w, e, i, p, c) = (
             dock.as_weak(),
             entries.clone(),
             installed.clone(),
             pinned.clone(),
+            counts.clone(),
         );
         windows_timer.start(TimerMode::Repeated, Duration::from_millis(120), move || {
             let Some(wins) = wt.latest() else { return };
             let next = apps::dock_entries(&p, &i, &wins);
             if *e.borrow() != next {
                 if let Some(d) = w.upgrade() {
-                    show_apps(&d, &next);
+                    show_apps(&d, &next, &c.borrow());
                 }
                 *e.borrow_mut() = next;
             }
@@ -126,6 +135,12 @@ fn dock() -> Result<()> {
         }
     });
     dock.on_ask_clicked(|| me(&["ask"]));
+    dock.on_status_clicked(|| me(&["status", "--panel", "quick"]));
+    dock.on_clock_clicked(|| me(&["status", "--panel", "clock"]));
+    dock.on_right_moved(|x| {
+        let _ = std::fs::create_dir_all(home::runtime_dir());
+        let _ = std::fs::write(status::right_file(), format!("{x}"));
+    });
     // The Wixzel mark opens Home where the mark is. Holding it starts voice:
     // Home opens listening, and letting go sends (m4-toolkit.md, "The voice
     // overlay").
@@ -157,7 +172,8 @@ fn dock() -> Result<()> {
         let _ = std::fs::create_dir_all(home::runtime_dir());
         let _ = std::fs::write(home::mark_file(), format!("{x}"));
     });
-    // The ring on the mark follows whether Home is open, however it opened.
+    // The ring on the mark follows whether Home is open, however it opened;
+    // the pill and the clock show when their panel is.
     let home_timer = Timer::default();
     let w = dock.as_weak();
     home_timer.start(TimerMode::Repeated, Duration::from_millis(300), move || {
@@ -166,7 +182,70 @@ fn dock() -> Result<()> {
             if d.get_home_open() != open {
                 d.set_home_open(open);
             }
+            let panel = status::open_panel();
+            if d.get_panel() != panel {
+                d.set_panel(panel);
+            }
         }
+    });
+
+    // Notifications: the clock's red dot and the apps' counts follow the
+    // list (a stat a second; it's read again only when it changes).
+    let notes_timer = Timer::default();
+    let (w, e, c) = (dock.as_weak(), entries.clone(), counts.clone());
+    // None until the first read; then the file's time (None: no file yet).
+    let seen: std::cell::Cell<Option<Option<SystemTime>>> = std::cell::Cell::new(None);
+    let notes_tick = move || {
+        let Some(d) = w.upgrade() else { return };
+        let stamp = std::fs::metadata(notify::path())
+            .and_then(|m| m.modified())
+            .ok();
+        let dnd = status::dnd() != status::Dnd::Off;
+        let mut s = d.get_state();
+        if s.dnd != dnd {
+            s.dnd = dnd;
+            d.set_state(s.clone());
+        }
+        if seen.get() == Some(stamp) {
+            return;
+        }
+        seen.set(Some(stamp));
+        let notes = notify::load();
+        s.unread = notes.len() as i32;
+        d.set_state(s);
+        *c.borrow_mut() = notify::counts(&notes);
+        show_apps(&d, &e.borrow(), &c.borrow());
+    };
+    notes_tick();
+    notes_timer.start(TimerMode::Repeated, Duration::from_secs(1), notes_tick);
+
+    // Wi-Fi, sound and what agents are doing, read off the UI thread every
+    // few seconds (the layer platform has no event-loop proxy, so a timer
+    // picks them up).
+    let (btx, brx) = std::sync::mpsc::channel::<status::Bar>();
+    std::thread::spawn(move || {
+        loop {
+            if btx.send(status::bar()).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+    let bar_timer = Timer::default();
+    let w = dock.as_weak();
+    bar_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+        let Some(d) = w.upgrade() else { return };
+        let Some(b) = brx.try_iter().last() else {
+            return;
+        };
+        let mut s = d.get_state();
+        s.wifi = b.wifi;
+        s.wifi_name = b.wifi_name.into();
+        s.volume = b.volume;
+        s.muted = b.muted;
+        s.agents_busy = b.agents;
+        s.agent_line = b.agent_line.into();
+        d.set_state(s);
     });
 
     // Keep the clock right: update now, then on each minute boundary.
@@ -174,6 +253,7 @@ fn dock() -> Result<()> {
     schedule_clock(dock.as_weak(), clock.clone());
 
     let reserve = dock.get_reserve().round() as u32;
+    let headroom = dock.get_headroom().round() as u32;
     // The surface needs a size before Slint lays out; show() maps it.
     dock.show()?;
     layer::run(
@@ -183,15 +263,22 @@ fn dock() -> Result<()> {
             layer: Layer::Top,
             anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
             width: 0,
-            height: reserve,
+            height: reserve + headroom,
+            // Windows keep clear of the reserve only; the headroom above it
+            // shows app names and takes no clicks.
             exclusive_zone: reserve as i32,
             keyboard: KeyboardInteractivity::None,
+            input_height: reserve,
         },
     )?;
     Ok(())
 }
 
-fn show_apps(dock: &Dock, entries: &[apps::DockEntry]) {
+fn show_apps(
+    dock: &Dock,
+    entries: &[apps::DockEntry],
+    counts: &std::collections::HashMap<String, i32>,
+) {
     let icons = dock.global::<Icons>();
     let items: Vec<AppItem> = entries
         .iter()
@@ -201,6 +288,7 @@ fn show_apps(dock: &Dock, entries: &[apps::DockEntry]) {
             running: e.running,
             focused: e.focused,
             ink: e.app.ink(),
+            badge: counts.get(&e.app.name.to_lowercase()).copied().unwrap_or(0),
         })
         .collect();
     dock.set_apps(ModelRc::new(VecModel::from(items)));
@@ -236,20 +324,25 @@ fn bar_state() -> BarState {
         date: date.into(),
         workspaces: ModelRc::new(VecModel::from(vec![1])),
         active: 1,
-        // Status is placeholder until NetworkManager, PipeWire and `wx ps`
-        // are wired in; the values are the design's.
-        wifi: 3,
+        // Wi-Fi, sound and agents arrive from status::bar() within a moment;
+        // until then the pill shows nothing joined.
+        wifi: 0,
         wifi_name: "".into(),
-        volume: 0.6,
+        volume: 0.0,
         muted: false,
         battery: -1.0,
         charging: false,
         mic_live: false,
         agents_busy: 0,
+        agent_line: "".into(),
+        unread: 0,
+        dnd: false,
     }
 }
 
 fn schedule_clock(dock: slint::Weak<Dock>, timer: Rc<Timer>) {
+    // "Match the time of day" switches light and dark on the hour.
+    status::follow_time_of_day();
     if let Some(d) = dock.upgrade() {
         let mut s = d.get_state();
         let (clock, date) = now();
@@ -361,6 +454,7 @@ fn ask(args: &[String]) -> Result<()> {
             // Cover the whole screen, dock included, and take the keyboard.
             exclusive_zone: -1,
             keyboard: KeyboardInteractivity::Exclusive,
+            input_height: 0,
         },
     )?;
     Ok(())

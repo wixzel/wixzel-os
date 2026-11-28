@@ -264,6 +264,17 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     });
     ui.on_sleep(|| system("suspend"));
     ui.on_restart(|| system("reboot"));
+    // Ends this session: logind closes it and the login screen comes back.
+    ui.on_log_out(|| {
+        match std::env::var("XDG_SESSION_ID") {
+            Ok(id) if !id.is_empty() => crate::spawn_args("loginctl", &["terminate-session", &id]),
+            _ => {
+                let user = std::env::var("USER").unwrap_or_default();
+                crate::spawn_args("loginctl", &["terminate-user", &user]);
+            }
+        }
+        crate::layer::quit();
+    });
     ui.on_shut_down(|| system("poweroff"));
 
     ui.show()?;
@@ -291,6 +302,7 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
             // Stop above the dock, which stays visible under the mark.
             exclusive_zone: 0,
             keyboard: KeyboardInteractivity::Exclusive,
+            input_height: 0,
         },
     )?;
     Ok(())
@@ -439,7 +451,7 @@ fn agent_rows(agents: Vec<(String, String, String)>) -> Vec<HomeAgent> {
         .collect()
 }
 
-fn running_agents() -> Vec<(String, String, String)> {
+pub(crate) fn running_agents() -> Vec<(String, String, String)> {
     let out = Command::new(crate::request::wx_path())
         .args(["timeline", "--json"])
         .output();

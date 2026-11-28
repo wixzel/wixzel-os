@@ -16,6 +16,9 @@ export struct BarState {
     charging: bool,
     mic-live: bool,
     agents-busy: int,
+    agent-line: string, // what the agents are doing, for the dock's Ask pill
+    unread: int,        // notifications waiting in the clock's list
+    dnd: bool,          // do not disturb: no red dot
 }
 
 component BarButton inherits Rectangle {

@@ -646,6 +646,7 @@ fn show(
             height: 380,
             exclusive_zone: 0,
             keyboard: KeyboardInteractivity::Exclusive,
+            input_height: 0,
         },
     )?;
     // A wx-voice still running when we're gone fails its next write and

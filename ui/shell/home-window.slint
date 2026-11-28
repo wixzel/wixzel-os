@@ -13,6 +13,8 @@ export component HomeWindow inherits Window {
     property <length> mx: root.mark-x < 0 ? root.width / 2 - 250px : root.mark-x;
     // Show the quick menu instead of Home.
     in-out property <bool> quick;
+    // The power menu over Home's footer.
+    in-out property <bool> power-open <=> home.power-open;
     // False for the first frame, so the panel animates in.
     in property <bool> open;
 
@@ -44,6 +46,7 @@ export component HomeWindow inherits Window {
     callback lock();
     callback sleep();
     callback restart();
+    callback log-out();
     callback shut-down();
 
     public function focus-field() {
@@ -95,7 +98,10 @@ export component HomeWindow inherits Window {
         account => { root.settings(); }
         settings => { root.settings(); }
         lock => { root.lock(); }
-        power => { root.quick = true; keys.focus(); }
+        sleep => { root.sleep(); }
+        restart => { root.restart(); }
+        log-out => { root.log-out(); }
+        shut-down => { root.shut-down(); }
     }
 
     if root.quick: QuickMenu {
@@ -107,6 +113,7 @@ export component HomeWindow inherits Window {
         lock => { root.lock(); }
         sleep => { root.sleep(); }
         restart => { root.restart(); }
+        log-out => { root.log-out(); }
         shut-down => { root.shut-down(); }
     }
 }

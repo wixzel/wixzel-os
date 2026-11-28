@@ -23,7 +23,7 @@ use slint::{
     },
 };
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
     delegate_registry,
     output::{OutputHandler, OutputState},
     reexports::{
@@ -72,6 +72,10 @@ pub struct Placement {
     /// Pixels other windows keep clear of (the dock's reserve).
     pub exclusive_zone: i32,
     pub keyboard: KeyboardInteractivity,
+    /// Take clicks only on the bottom this many pixels (0: the whole
+    /// surface). The dock is taller than its reserve so app names can show
+    /// above it; clicks above the reserve go to the window underneath.
+    pub input_height: u32,
 }
 
 /// The Slint platform: every component gets the one software window.
@@ -191,6 +195,17 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
     layer.set_size(place.width, place.height);
     layer.set_exclusive_zone(place.exclusive_zone);
     layer.set_keyboard_interactivity(place.keyboard);
+    if place.input_height > 0 && place.height > place.input_height {
+        // The region is copied when it's set, so it can go right after.
+        if let Ok(region) = Region::new(&compositor) {
+            let top = (place.height - place.input_height) as i32;
+            // Wider than any screen: the surface stretches along the bottom.
+            region.add(0, top, 1 << 16, place.input_height as i32);
+            layer
+                .wl_surface()
+                .set_input_region(Some(region.wl_region()));
+        }
+    }
     // The first commit has no buffer; the compositor answers with a configure.
     layer.commit();
     serve(

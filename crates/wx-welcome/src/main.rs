@@ -302,6 +302,7 @@ fn run() -> Result<()> {
             height: 0,
             exclusive_zone: -1,
             keyboard: KeyboardInteractivity::Exclusive,
+            input_height: 0,
         },
     )?;
     Ok(())

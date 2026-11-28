@@ -164,6 +164,57 @@ One setting decides the theme for the whole desktop. It applies at login and swi
 
 **Not proven (needs the Pi):** `hyprctl reload` redrawing the frames in the new theme under a running Hyprland (the VM can't run Hyprland, only check its config), and that the reload doesn't disturb the running session (no second dock: the loader has no start hook, but this is unobserved). GTK apps picking up the icon theme (none in v0). The 500 ms check's cost on the Pi, expected to be negligible (one small file read per tick in two processes).
 
+## The dock and its status area (built 2026-11-28)
+
+Direction C, approved by Aqeel (m4-gui-checklist.md, "Bottom bar"). One pill:
+the Wixzel tile, the apps, the Ask pill, the Wi-Fi and sound pill, the clock.
+
+- **The surface.** The dock's layer surface is its 72 px reserve plus 40 px of
+  headroom, where app names show above their icons. Windows keep clear of the
+  reserve only, and an input region (`Placement::input_height`, new in the
+  layer backend) makes the headroom take no clicks, so they reach the window
+  underneath.
+- **Apps.** Hover shows the name in an ink label; a press shrinks the tile to
+  96%; starting an app that isn't running hops its tile once. A count badge
+  shows the app's waiting notifications, matched by the notification's app
+  name to the app's name.
+- **Ask pill.** "Ask" while nothing runs; while agents run through `wx`, the
+  first one's latest step ("Claude Code · editing 3 files") or "2 agents
+  working", with a green dot that pulses every 0.8 s. The pulse redraws the
+  dock while agents work, and only then.
+- **Status.** A thread reads Wi-Fi (nmcli), the default output's volume
+  (wpctl) and running agents (`wx timeline --json`) every 3 s; each tool is
+  held to 3 s, and one that's missing or fails shows as off, never as a
+  guessed value.
+- **Panels** are `wx-shell status --panel quick|clock`, short processes like
+  Home: an Overlay layer over the screen, Esc or a click outside closes them,
+  and the dock shows which one is open from their pid file. They line up with
+  the dock's right end (the dock writes it to `dock-right-x`).
+  - Quick settings: Wi-Fi (radio on/off, the networks from NetworkManager's
+    last scan and a fresh scan on opening; a saved or open network joins at
+    once, a new one with a password opens Settings' Wi-Fi page), Bluetooth
+    (power, paired devices to connect or disconnect; "Pair a new device"
+    opens Settings' Bluetooth page; without an adapter it says so), Dark
+    (Light, Dark, or match the time of day: light 07:00 to 19:00, checked by
+    the dock each minute, stored as `~/.config/wixzel/theme-auto`), Do not
+    disturb (`~/.config/wixzel/dnd`: an hour, until 07:00 tomorrow, or until
+    turned off), and the volume with the outputs.
+  - The clock's panel: the month (from `date`, Monday first) and the
+    notifications, newest first, each dismissable, with Clear all.
+- **Notifications.** The dock serves `org.freedesktop.Notifications` on the
+  session bus (zbus, blocking, on its own thread; zbus was already in the
+  tree through Slint). Each one is kept in
+  `$XDG_RUNTIME_DIR/wixzel/notifications.json` (the newest 50; gone at
+  logout); the dock reads it when it changes for the red dot and the counts.
+  No pop-up toasts yet: they aren't designed. With another notification
+  service already on the bus, the dock logs it and goes on without.
+- **Power** moved into Home's footer: its button opens Sleep, Restart, Log
+  out and Shut down (red), with no confirm step. Log out ends the session
+  through logind. The right-click quick menu gained Log out too.
+- **Not as designed:** popups fade and rise but don't blur (Slint has no
+  blur); Do not disturb keeps the bell icon when on (no bell-slash in the
+  icon set yet); battery shows only where there is one.
+
 ## Files (built 2026-11-28, not yet on the Pi)
 
 Aqeel's approved design A (sidebar and grid), as specified in the GUI checklist §6. Code: `crates/wx-files` (a library for the file work, `wx-files` for the window), `ui/files/files.slint`. Review screens: `ui/previews/screens/27-files-*-{light,dark}.png`, made by `dev/files-run.sh light|dark` on headless Sway in the VM.

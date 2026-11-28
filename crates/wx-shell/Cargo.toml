@@ -24,6 +24,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # wlr protocols, already in the tree through smithay-client-toolkit.
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# The notification service (notify.rs): org.freedesktop.Notifications on the
+# session bus. Already in the tree through Slint's winit backend; pure Rust.
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 [build-dependencies]
 slint-build = "1.19"

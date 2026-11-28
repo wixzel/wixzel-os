@@ -178,6 +178,57 @@ component MakeTile inherits Rectangle {
     }
 }
 
+// Power, from the button in Home's footer (direction C, approved
+// 2026-11-28). No confirm step: each does what it says at once.
+component PowerMenu inherits Rectangle {
+    in property <bool> open;
+    callback sleep();
+    callback restart();
+    callback log-out();
+    callback shut-down();
+    width: 190px;
+    height: m.preferred-height;
+    border-radius: 14px;
+    background: Theme.surface-overlay;
+    border-width: 0.5px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.lg-blur;
+    drop-shadow-offset-y: Elevation.lg-y;
+    drop-shadow-color: Theme.shadow;
+    opacity: open ? 1 : 0;
+    transform-origin: { x: self.width - 20px, y: self.height };
+    transform-scale: open ? 1 : 0.94;
+    animate opacity, transform-scale { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
+    m := VerticalLayout {
+        padding: 5px;
+        for it[i] in [
+            { icon: Icons.moon, text: "Sleep" },
+            { icon: Icons.arrow-clockwise, text: "Restart" },
+            { icon: Icons.arrow-square-out, text: "Log out" },
+            { icon: Icons.power, text: "Shut down" },
+        ]: Rectangle {
+            height: 34px;
+            border-radius: 10px;
+            background: ta.has-hover ? Theme.bg-muted : transparent;
+            property <color> ink: i == 3 ? Theme.danger-ink : Theme.fg;
+            ta := TouchArea {
+                enabled: root.open;
+                mouse-cursor: pointer;
+                clicked => {
+                    if (i == 0) { root.sleep(); } else if (i == 1) { root.restart(); } else if (i == 2) { root.log-out(); } else { root.shut-down(); }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 9px;
+                spacing: 9px;
+                Rectangle { width: 16px; Icon { source: it.icon; size: 16px; tint: ink; } }
+                Label { text: it.text; spec: Type.caption; font-weight: 500; color: ink; horizontal-stretch: 1; }
+            }
+        }
+    }
+}
+
 export component WixzelHome inherits Rectangle {
     // State
     in property <bool> open: true;
@@ -216,7 +267,13 @@ export component WixzelHome inherits Rectangle {
     callback account();
     callback settings();
     callback lock();
-    callback power();               // opens the quick menu
+    callback power();               // no longer used: power opens its menu here
+    callback sleep();
+    callback restart();
+    callback log-out();
+    callback shut-down();
+    // The power menu over the footer.
+    in-out property <bool> power-open;
     public function focus-field() { field.focus-input(); }
 
     property <bool> typing: (mode == HomeMode.typing || mode == HomeMode.apps) && query != "";
@@ -461,17 +518,30 @@ export component WixzelHome inherits Rectangle {
                     for b[i] in [Icons.gear, Icons.lock, Icons.power]: VerticalLayout {
                         alignment: center;
                         Rectangle {
+                            property <bool> on: i == 2 && root.power-open;
                             width: 38px;
                             height: 38px;
                             border-radius: Radius.md;
-                            background: bt.has-hover ? Theme.bg-muted : transparent;
-                            Icon { source: b; size: 19px; tint: bt.has-hover ? Theme.fg : Theme.fg-muted; }
+                            background: on ? Theme.bg-inverse : bt.has-hover ? Theme.bg-muted : transparent;
+                            transform-scale: bt.pressed ? Motion.press-scale : 1;
+                            animate transform-scale { duration: Motion.instant; }
+                            Icon { source: b; size: 19px; tint: on ? Theme.fg-inverse : bt.has-hover ? Theme.fg : Theme.fg-muted; }
                             bt := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { if (i == 0) { root.settings(); } else if (i == 1) { root.lock(); } else { root.power(); } }
+                                clicked => { if (i == 0) { root.settings(); } else if (i == 1) { root.lock(); } else { root.power-open = !root.power-open; } }
                             }
                         }
                     }
+                }
+                // Over the footer, its right end above the power button.
+                PowerMenu {
+                    x: parent.width - self.width - 4px;
+                    y: -self.height - 8px;
+                    open: root.power-open;
+                    sleep => { root.sleep(); }
+                    restart => { root.restart(); }
+                    log-out => { root.log-out(); }
+                    shut-down => { root.shut-down(); }
                 }
             }
         }
@@ -485,6 +555,7 @@ export component QuickMenu inherits Rectangle {
     callback lock();
     callback sleep();
     callback restart();
+    callback log-out();
     callback shut-down();
     width: 220px;
     height: m.preferred-height;
@@ -507,6 +578,7 @@ export component QuickMenu inherits Rectangle {
             { icon: Icons.lock, text: "Lock", key: "Super L" },
             { icon: Icons.moon, text: "Sleep", key: "" },
             { icon: Icons.arrow-clockwise, text: "Restart", key: "" },
+            { icon: Icons.arrow-square-out, text: "Log out", key: "" },
             { icon: Icons.power, text: "Shut down", key: "" },
         ]: VerticalLayout {
             if i == 1 || i == 2: Rectangle { height: 7px; Divider { y: 3px; } }
@@ -517,15 +589,15 @@ export component QuickMenu inherits Rectangle {
                 ta := TouchArea {
                     mouse-cursor: pointer;
                     clicked => {
-                        if (i == 0) { root.settings(); } else if (i == 1) { root.lock(); } else if (i == 2) { root.sleep(); } else if (i == 3) { root.restart(); } else { root.shut-down(); }
+                        if (i == 0) { root.settings(); } else if (i == 1) { root.lock(); } else if (i == 2) { root.sleep(); } else if (i == 3) { root.restart(); } else if (i == 4) { root.log-out(); } else { root.shut-down(); }
                     }
                 }
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
                     spacing: 10px;
-                    Rectangle { width: 17px; Icon { source: it.icon; size: 17px; tint: Theme.fg-muted; } }
-                    Label { text: it.text; spec: Type.body-sm; font-weight: 500; horizontal-stretch: 1; }
+                    Rectangle { width: 17px; Icon { source: it.icon; size: 17px; tint: i == 5 ? Theme.danger-ink : Theme.fg-muted; } }
+                    Label { text: it.text; spec: Type.body-sm; font-weight: 500; color: i == 5 ? Theme.danger-ink : Theme.fg; horizontal-stretch: 1; }
                     if it.key != "": Label { text: it.key; spec: Type.caption; color: Theme.fg-subtle; }
                 }
             }

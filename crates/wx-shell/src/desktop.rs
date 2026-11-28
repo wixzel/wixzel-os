@@ -474,6 +474,7 @@ pub fn run() -> crate::Result<()> {
             exclusive_zone: 0,
             // The keyboard only when clicked, for the menu's arrows and Esc.
             keyboard: KeyboardInteractivity::OnDemand,
+            input_height: 0,
         },
     )?;
     drop(timer);
