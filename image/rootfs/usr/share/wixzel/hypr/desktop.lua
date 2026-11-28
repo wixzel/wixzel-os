@@ -69,6 +69,12 @@ hl.bind(mainMod .. " + SUPER_L", hl.dsp.exec_cmd("wx-shell home"), { release = t
 -- Super+H: show or hide minimised windows (the title bar's minimise moves a
 -- window to this hidden workspace). A stopgap until the ask bar lists them.
 hl.bind(mainMod .. " + H", hl.dsp.workspace.toggle_special("minimized"))
+-- Super+L: the lock screen (wx-shell lock; a second one does nothing). It
+-- works while locked too, so if the lock screen ever dies, Super+L puts a
+-- new one up in its place (allow_session_lock_restore) instead of leaving
+-- Hyprland's "lock screen died" screen with no way back in.
+hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("wx-shell lock"), { locked = true })
+hl.config({ misc = { allow_session_lock_restore = true } })
 -- Windows float and stack, as on any desktop, never tile (architecture
 -- §4.10: a tiling look is a Linux tell). The title bar's buttons assume it:
 -- maximise fills the screen above the dock, dragging the bar moves the

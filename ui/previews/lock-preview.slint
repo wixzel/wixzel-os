@@ -1,0 +1,70 @@
+// The lock and login screens, live, with a pretend password check:
+// "wixzel" unlocks (preview only; the real check is PAM, run by the host).
+//   slint-viewer -p ui --auto-reload ui/previews/lock-preview.slint
+//   --load-data '{"screen":1}' for login, '{"wrong":true}' for the error, "dark":true
+import { Theme, Type, Radius, Icons, Label } from "../components/wx.slint";
+import { LockScreen, LoginScreen, Person } from "../lock/lock.slint";
+import { Wallpapers } from "../wallpapers/photos.slint";
+
+export component LockPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> screen: 0;          // 0 lock, 1 login
+    in property <bool> wrong;             // preview: start showing a wrong try
+    in property <int> photo: 0;
+    property <bool> checking;
+    property <string> error: wrong ? "Wrong password. Try again." : "";
+    property <int> errors;
+    property <string> pending;
+    property <bool> unlocked;
+    title: "Wixzel lock and login";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+
+    // Pretend the check takes a moment, as PAM does.
+    check := Timer {
+        interval: 600ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.checking = false;
+            if root.pending == "wixzel" || root.pending == "<guest>" {
+                root.unlocked = true;
+                root.error = "";
+            } else {
+                root.error = "Wrong password. Try again.";
+                root.errors += 1;
+            }
+        }
+    }
+
+    if screen == 0 && !unlocked: lock := LockScreen {
+        wallpaper: Wallpapers.photos[root.photo].full;
+        checking: root.checking;
+        error: root.error;
+        errors: root.errors;
+        unlock(p) => { root.pending = p; root.checking = true; check.running = true; }
+        init => { self.focus-field(); }
+    }
+    if screen == 1 && !unlocked: LoginScreen {
+        wallpaper: Wallpapers.photos[root.photo].full;
+        people: [
+            { name: "Aqeel", initial: "A" },
+            { name: "Guest", initial: "G", no-password: true },
+        ];
+        checking: root.checking;
+        error: root.error;
+        errors: root.errors;
+        login(i, p) => { root.pending = self.people[i].no-password ? "<guest>" : p; root.checking = true; check.running = true; }
+        init => { self.focus-field(); }
+    }
+    if unlocked: Rectangle {
+        background: Theme.bg;
+        VerticalLayout {
+            alignment: center;
+            spacing: 12px;
+            Label { text: root.screen == 0 ? "Unlocked" : "Signed in"; spec: Type.heading-lg; horizontal-alignment: center; }
+            Label { text: "Click to go back"; spec: Type.body-sm; color: Theme.fg-subtle; horizontal-alignment: center; }
+        }
+        TouchArea { clicked => { root.unlocked = false; } }
+    }
+}

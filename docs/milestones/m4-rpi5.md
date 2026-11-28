@@ -119,6 +119,16 @@ Also installed: the Wixzel pointer and icon themes (`/usr/share/icons/Wixzel`, `
 
 **Title bars (2026-11-28):** `wx-hyprland` now also builds `hyprbars.so` (our tile-button patch) into `/usr/lib/wixzel/hyprland/lib`; the desktop config loads it when present, and the themes set its look. The image needs a wx-hyprland built with it: CI's image job takes wx-hyprland from a pinned run (`run-id` in `ci.yml`), which has to move to the first run that has the plugin. `check.sh` checks the plugin, its icons and that it's loaded and themed. Details in m4-gui-checklist.md, "Title bar on every window".
 
+**The lock screen (2026-11-28, branch `lock-screen`, not yet built in CI or tried on the Pi):** `wx-shell lock` puts up the approved lock screen (direction A, quiet: `ui/lock/lock.slint`) on an ext-session-lock-v1 lock. The first screen gets the lock screen; every other screen, and any plugged in while locked, gets a plain dark surface. It locks on Super+L, on `loginctl lock-session` (Home's Lock item runs that), and before sleep: the dock holds a logind "delay" sleep inhibitor and lets go once the screen is locked, or after 2 s. Only one lock screen runs at a time (a `flock` on `$XDG_RUNTIME_DIR/wixzel/lock.pid`).
+
+- **Password:** checked by pam_unix's setuid helper `/usr/sbin/unix_chkpwd` (from the `pam` package), on a worker thread, with `nonull`, so an empty password never unlocks. That is the same check pam_unix makes for a program that isn't root. It checks only the local password, so no PAM service file is added: other modules (faillock, a fingerprint reader) need libpam itself, through unsafe FFI the workspace denies. If that is wanted later, it means a small PAM helper crate allowed `unsafe`, plus `/etc/pam.d/wixzel-lock`. Wrong tries aren't counted or locked out (the design: "nothing is locked out"); unix_chkpwd logs each failure to the journal.
+- **Fails closed:** if the lock screen crashes, the session stays locked (the compositor keeps the lock). Hyprland then shows its own "lock screen died" screen.
+- **Getting back in:** press Super+L. It's bound with `locked = true` and `misc:allow_session_lock_restore` is on, so it starts a new lock screen in place of the dead one. If that doesn't work, press Ctrl+Alt+F2, log in on the console, and run `loginctl unlock-session` (or `pkill -f "wx-shell lock"` then `loginctl unlock-session`), then press Ctrl+Alt+F1 to get back. Over SSH, `loginctl unlock-session <id>` does the same.
+- **Idle lock (proposed, not built):** dim after 4 min idle and lock at 5 min, through ext-idle-notify-v1 in the dock, with a row in Settings to change it (Never, 1, 5, 15 or 30 min). Not built: it needs Aqeel's say on the default and a Settings row.
+- **Not wired yet:** the lock screen's Wi-Fi, language and power buttons do nothing yet, and its battery icon is always "high" when there's a battery.
+
+`check.sh` checks that `unix_chkpwd` is present and setuid, and that desktop.lua binds Super+L and allows lock restore.
+
 Not done yet: the dark theme at login, switching theme live, the boot screen, and memory on the Pi with the shell running (budget ≤ 400 MB; on the VM's debug build the dock is 20 MB, the desktop 38 MB and Home 38 MB while open).
 
 ## Security note: the Pi's kernel has no SELinux or Landlock

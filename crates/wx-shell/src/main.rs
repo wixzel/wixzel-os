@@ -12,6 +12,9 @@
 //!   wx-shell voice    the voice pill, listening until --send (voice.rs)
 //!   wx-shell switch [next|prev]  the Alt+Tab switcher (switch.rs); run
 //!                     again while it's open, it moves the pick
+//!   wx-shell lock     the lock screen (lock.rs), until the password; the
+//!                     dock also starts it on loginctl lock-session and
+//!                     before sleep (logind.rs)
 //!   wx-shell theme [light|dark]  print or set the light/dark choice, and
 //!                     update the desktop (--apply: update without setting)
 //!
@@ -34,6 +37,8 @@ mod desktop;
 mod desktop_menu;
 mod home;
 mod layer;
+mod lock;
+mod logind;
 mod notify;
 mod request;
 mod status;
@@ -79,9 +84,10 @@ fn run() -> Result<()> {
         Some("status") => status::run(&args[1..]),
         Some("voice") => voice::run(&args[1..]),
         Some("switch") => switch::run(&args[1..]),
+        Some("lock") => lock::run(&args[1..]),
         Some("theme") => theme::cli(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home, status, switch, voice or theme"
+            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home, lock, status, switch, voice or theme"
         )
         .into()),
     }
@@ -96,6 +102,8 @@ fn dock() -> Result<()> {
     dock.set_state(bar_state());
     // The desktop's notification service; the list is what the clock shows.
     notify::serve();
+    // Lock on logind's Lock (Home's Lock item, loginctl) and before sleep.
+    logind::watch();
     let counts: Rc<std::cell::RefCell<std::collections::HashMap<String, i32>>> = Rc::default();
 
     // The apps: the pinned ones, then whatever else is open, from the
