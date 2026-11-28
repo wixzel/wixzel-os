@@ -89,6 +89,13 @@ fn run() -> Result<()> {
         .and_then(|a| PAGES.iter().position(|p| *p == a))
         .map_or(DISPLAY_PAGE, |i| i as i32);
 
+    // One Settings window. Opened again (from Home, the dock, a panel), it
+    // hands the page asked for to the window already open and brings that
+    // forward, instead of opening another (several opened, on the Pi).
+    let Some(_only) = only_window() else {
+        return Ok(());
+    };
+
     let window = layer::install()?;
     let ui = SettingsApp::new()?;
     wx_exact_icons!(ui.global::<Icons>());
@@ -210,6 +217,21 @@ fn run() -> Result<()> {
         });
     }
 
+    // A page asked for by a later launch (see only_window).
+    let asked = Timer::default();
+    {
+        let w = ui.as_weak();
+        asked.start(TimerMode::Repeated, Duration::from_millis(400), move || {
+            let f = runtime_dir().join("settings-page");
+            if let Ok(word) = std::fs::read_to_string(&f) {
+                let _ = std::fs::remove_file(&f);
+                if let (Some(ui), Some(i)) = (w.upgrade(), PAGES.iter().position(|p| *p == word.trim())) {
+                    ui.set_page(i as i32);
+                }
+            }
+        });
+    }
+
     layer::run_window(
         window,
         layer::WindowSpec {
@@ -223,6 +245,45 @@ fn run() -> Result<()> {
     )?;
     drop(ui);
     Ok(())
+}
+
+// ---------------------------------------------------------------- one window
+
+fn runtime_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+    base.join("wixzel")
+}
+
+/// The lock that makes this the only Settings window, held while it runs.
+/// None when another is already open: then the page asked for goes to that
+/// one (it checks settings-page), and Hyprland brings it forward (and back
+/// from minimised, desktop.lua).
+fn only_window() -> Option<std::fs::File> {
+    let dir = runtime_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(lock) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("settings.lock"))
+    else {
+        // No runtime folder to lock in: open anyway.
+        return std::fs::File::open("/dev/null").ok();
+    };
+    if rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok() {
+        let _ = std::fs::remove_file(dir.join("settings-page"));
+        return Some(lock);
+    }
+    if let Some(page) = std::env::args().nth(1) {
+        let _ = std::fs::write(dir.join("settings-page"), page);
+    }
+    let _ = Command::new("hyprctl")
+        .args(["dispatch", r#"hl.dsp.focus({ window = "class:^wixzel-settings$" })"#])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    None
 }
 
 // ---------------------------------------------------------------- account
