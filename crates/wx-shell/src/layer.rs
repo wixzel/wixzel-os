@@ -103,15 +103,19 @@ pub fn install() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
 
 static QUIT: AtomicBool = AtomicBool::new(false);
 
+/// A listener for whether Alt is held.
+type AltListener = Option<Box<dyn Fn(bool)>>;
+
 thread_local! {
     /// Called with whether Alt is held, each time the held modifiers change
     /// (and once when the surface gets the keyboard). The switcher acts when
     /// Alt is let go, even if that happened before it got the keyboard.
-    static ON_ALT: std::cell::RefCell<Option<Box<dyn Fn(bool)>>> =
-        const { std::cell::RefCell::new(None) };
+    static ON_ALT: std::cell::RefCell<AltListener> = const { std::cell::RefCell::new(None) };
 }
 
-/// Hear whether Alt is held (see `ON_ALT`). One listener per process.
+/// Hear whether Alt is held (see `ON_ALT`). One listener per process (only
+/// the shell's switcher; Settings and Welcome share this file).
+#[allow(dead_code)]
 pub fn on_alt(f: impl Fn(bool) + 'static) {
     ON_ALT.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
