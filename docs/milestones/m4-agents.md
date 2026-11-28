@@ -36,7 +36,7 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 - **Omarchy:** `omarchy default agent <name>` or a menu; **Super+Shift+Ctrl+A** opens it in a terminal; `omarchy agent prompt "…"` starts it with a task; one-letter terminal shortcuts (`a`, `c`, `cx`, `cy`). A fresh install asks once which to use.
 - **Wixzel:**
   - Setup's agents step marks the first agent picked as the default; Settings > AI & agents changes it.
-  - **Super+A** opens the default agent in a new Terminal window in the last-used project folder (Home if none). If no default is set, it opens the picker.
+  - **Super+A** (Aqeel, 2026-11-28) opens the default agent in a new Terminal window in the last-used project folder (Home if none). If no default is set, it opens the picker.
   - Files: right-click a folder > "Open in Claude Code" (the default's name). Home: the default agent pinned in Home's apps.
   - `wx agent start [<id>] [--in <folder>] [--prompt "…"]`, used by all of the above. Agents that take no starting prompt get it on the clipboard, with a toast saying so.
 - **Done when:** Super+A, the Files item and Home each start the default agent in the right folder on the Pi.
@@ -101,6 +101,5 @@ Part 1 needs the round-2 fixes (m4-pi-issues.md) in the image first, so each ste
 
 ## Open questions for Aqeel
 
-- The hotkey for the default agent: **Super+A** proposed (Omarchy uses Super+Shift+Ctrl+A).
 - The first catalogue (16 above): add or drop any?
 - The local model: Gemma 4 E2B as proposed, once measured on the Pi?
