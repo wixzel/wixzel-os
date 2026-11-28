@@ -62,10 +62,34 @@ pub struct AgentInfo {
 /// [`INSTALLERS`]; an agent without one is saved as picked and installed
 /// later from Settings.
 pub const AGENTS: &[AgentInfo] = &[
-    AgentInfo { id: "claude-code", name: "Claude Code", vendor: "Anthropic", about: "Writes and runs code with you, in the terminal", default: true },
-    AgentInfo { id: "codex", name: "Codex", vendor: "OpenAI", about: "Coding agent for the terminal", default: false },
-    AgentInfo { id: "gemini-cli", name: "Gemini CLI", vendor: "Google", about: "Google's agent for the terminal", default: false },
-    AgentInfo { id: "opencode", name: "OpenCode", vendor: "Open source", about: "Works with any model, local or cloud", default: false },
+    AgentInfo {
+        id: "claude-code",
+        name: "Claude Code",
+        vendor: "Anthropic",
+        about: "Writes and runs code with you, in the terminal",
+        default: true,
+    },
+    AgentInfo {
+        id: "codex",
+        name: "Codex",
+        vendor: "OpenAI",
+        about: "Coding agent for the terminal",
+        default: false,
+    },
+    AgentInfo {
+        id: "gemini-cli",
+        name: "Gemini CLI",
+        vendor: "Google",
+        about: "Google's agent for the terminal",
+        default: false,
+    },
+    AgentInfo {
+        id: "opencode",
+        name: "OpenCode",
+        vendor: "Open source",
+        about: "Works with any model, local or cloud",
+        default: false,
+    },
 ];
 
 pub fn is_agent(id: &str) -> bool {
@@ -116,9 +140,12 @@ fn fold_accent(c: char) -> char {
 pub fn check_username(u: &str) -> Result<()> {
     let ok = (1..=32).contains(&u.len())
         && u.starts_with(|c: char| c.is_ascii_lowercase())
-        && u.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+        && u.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
     if !ok {
-        return Err("Use lowercase letters and digits for the username, starting with a letter.".into());
+        return Err(
+            "Use lowercase letters and digits for the username, starting with a letter.".into(),
+        );
     }
     Ok(())
 }
@@ -126,7 +153,10 @@ pub fn check_username(u: &str) -> Result<()> {
 /// The name as `useradd -c` takes it: no colon (it ends the passwd field),
 /// comma (it splits GECOS) or control characters. Removed, not refused.
 pub fn clean_full_name(name: &str) -> String {
-    let s: String = name.chars().filter(|c| !c.is_control() && *c != ':' && *c != ',').collect();
+    let s: String = name
+        .chars()
+        .filter(|c| !c.is_control() && *c != ':' && *c != ',')
+        .collect();
     s.trim().chars().take(100).collect()
 }
 
@@ -247,14 +277,21 @@ pub fn parse_wifi_list(out: &str, max: usize) -> Vec<Wifi> {
 pub fn parse_wired(out: &str) -> bool {
     out.lines().any(|l| {
         let f = split_terse(l);
-        f.len() >= 2 && f[0] == "ethernet" && f[1].starts_with("connected") && !f[1].contains("externally")
+        f.len() >= 2
+            && f[0] == "ethernet"
+            && f[1].starts_with("connected")
+            && !f[1].contains("externally")
     })
 }
 
 /// What to show when joining a network failed, from `nmcli`'s error.
 pub fn wifi_error(ssid: &str, stderr: &str) -> String {
     let e = stderr.to_lowercase();
-    if e.contains("secrets were required") || e.contains("psk: property is invalid") || e.contains("no secrets") || e.contains("802-1x") {
+    if e.contains("secrets were required")
+        || e.contains("psk: property is invalid")
+        || e.contains("no secrets")
+        || e.contains("802-1x")
+    {
         "That password didn't work. Check it and try again.".into()
     } else if e.contains("no network with ssid") {
         format!("{ssid} is out of range now. Pick another network.")
@@ -298,15 +335,22 @@ impl Sys {
             .env_clear()
             .env("PATH", "/usr/bin:/usr/sbin")
             .env("LANG", "C")
-            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("{program}: {e}"))?;
         if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            pipe.write_all(text.as_bytes()).map_err(|e| format!("{program}: {e}"))?;
+            pipe.write_all(text.as_bytes())
+                .map_err(|e| format!("{program}: {e}"))?;
         }
-        let out = child.wait_with_output().map_err(|e| format!("{program}: {e}"))?;
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("{program}: {e}"))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             let last: String = err.lines().last().unwrap_or("").chars().take(300).collect();
@@ -349,14 +393,28 @@ pub fn helper(sys: &Sys, action: &str, input: &Value) -> Result<Value> {
     if sys.done() {
         return Err("Setup is already done.".into());
     }
-    let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    let s = |k: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
     match action {
         "locale" => set_locale(sys, &s("locale"), &s("layout")),
         "account" => account(sys, &s("full_name"), &s("username"), &s("password")),
         "finish" => {
             let ids = |k: &str| -> Result<Vec<String>> {
-                let list = input.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
-                let ids: Vec<String> = list.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                let list = input
+                    .get(k)
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let ids: Vec<String> = list
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
                 if ids.len() != list.len() || ids.iter().any(|i| !is_agent(i)) {
                     return Err(format!("{k} must name known agents"));
                 }
@@ -394,23 +452,38 @@ fn account(sys: &Sys, full_name: &str, username: &str, password: &str) -> Result
     let ours = sys.state()["user"].as_str().map(str::to_owned);
     if let Some(u) = users.iter().find(|u| u.name == username) {
         if ours.as_deref() != Some(username) {
-            let msg = if is_regular_uid(u.uid) { "That username is taken." } else { "That name belongs to the system. Pick another username." };
+            let msg = if is_regular_uid(u.uid) {
+                "That username is taken."
+            } else {
+                "That name belongs to the system. Pick another username."
+            };
             return Err(msg.into());
         }
         // Setup restarted after making this account: update it.
         sys.command("/usr/sbin/usermod", &["-c", &name, "--", username], None)?;
     } else {
         if let Some(other) = users.iter().find(|u| is_regular_uid(u.uid)) {
-            return Err(format!("This computer already has an account ({}).", other.name));
+            return Err(format!(
+                "This computer already has an account ({}).",
+                other.name
+            ));
         }
-        sys.command("/usr/sbin/useradd", &["-m", "-G", "wheel", "-c", &name, "--", username], None)?;
+        sys.command(
+            "/usr/sbin/useradd",
+            &["-m", "-G", "wheel", "-c", &name, "--", username],
+            None,
+        )?;
         if !sys.real() {
             simulate_useradd(sys, username, &name)?;
         }
         sys.save_state("user", json!(username))?;
         add_keyboard(sys, username)?;
     }
-    sys.command("/usr/sbin/chpasswd", &[], Some(&format!("{username}:{password}\n")))?;
+    sys.command(
+        "/usr/sbin/chpasswd",
+        &[],
+        Some(&format!("{username}:{password}\n")),
+    )?;
     Ok(json!({ "user": username, "name": name }))
 }
 
@@ -419,7 +492,9 @@ fn account(sys: &Sys, full_name: &str, username: &str, password: &str) -> Result
 fn simulate_useradd(sys: &Sys, username: &str, name: &str) -> Result<()> {
     let passwd = sys.path("etc/passwd");
     let mut text = std::fs::read_to_string(&passwd).unwrap_or_default();
-    text.push_str(&format!("{username}:x:1000:1000:{name}:/home/{username}:/bin/bash\n"));
+    text.push_str(&format!(
+        "{username}:x:1000:1000:{name}:/home/{username}:/bin/bash\n"
+    ));
     write_root_file(&passwd, &text)?;
     let home = sys.path(&format!("home/{username}"));
     copy_dir(&sys.path("etc/skel"), &home).map_err(|e| e.to_string())
@@ -427,7 +502,9 @@ fn simulate_useradd(sys: &Sys, username: &str, name: &str) -> Result<()> {
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
-    let Ok(entries) = std::fs::read_dir(from) else { return Ok(()) };
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return Ok(());
+    };
     for e in entries {
         let e = e?;
         let target = to.join(e.file_name());
@@ -449,14 +526,25 @@ fn add_keyboard(sys: &Sys, username: &str) -> Result<()> {
         return Ok(());
     }
     let user = user_entry(sys, username)?;
-    let Ok(dir) = open_home_dir(sys, &user, ".config/hypr", false) else { return Ok(()) };
-    let fd = match rustix::fs::openat(&dir, "hyprland.lua", OFlags::WRONLY | OFlags::APPEND | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty()) {
+    let Ok(dir) = open_home_dir(sys, &user, ".config/hypr", false) else {
+        return Ok(());
+    };
+    let fd = match rustix::fs::openat(
+        &dir,
+        "hyprland.lua",
+        OFlags::WRONLY | OFlags::APPEND | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
         Ok(fd) => fd,
         Err(rustix::io::Errno::NOENT) => return Ok(()),
         Err(e) => return Err(format!("hyprland.lua: {e}")),
     };
-    let line = format!("\n-- Keyboard picked in the welcome setup.\nhl.config({{ input = {{ kb_layout = \"{layout}\" }} }})\n");
-    std::fs::File::from(fd).write_all(line.as_bytes()).map_err(|e| format!("hyprland.lua: {e}"))
+    let line = format!(
+        "\n-- Keyboard picked in the welcome setup.\nhl.config({{ input = {{ kb_layout = \"{layout}\" }} }})\n"
+    );
+    std::fs::File::from(fd)
+        .write_all(line.as_bytes())
+        .map_err(|e| format!("hyprland.lua: {e}"))
 }
 
 fn user_entry(sys: &Sys, username: &str) -> Result<PasswdEntry> {
@@ -475,13 +563,20 @@ fn open_home_dir(sys: &Sys, user: &PasswdEntry, rel: &str, create: bool) -> Resu
         return Err("bad home folder".into());
     }
     let mut fd = rustix::fs::open(&sys.root, flags, Mode::empty()).map_err(|e| e.to_string())?;
-    for (i, part) in home.split('/').chain(rel.split('/')).filter(|p| !p.is_empty()).enumerate() {
+    for (i, part) in home
+        .split('/')
+        .chain(rel.split('/'))
+        .filter(|p| !p.is_empty())
+        .enumerate()
+    {
         let in_home = i >= home.split('/').filter(|p| !p.is_empty()).count();
         fd = match rustix::fs::openat(&fd, part, flags, Mode::empty()) {
             Ok(next) => next,
             Err(rustix::io::Errno::NOENT) if create && in_home => {
-                rustix::fs::mkdirat(&fd, part, Mode::from_raw_mode(0o755)).map_err(|e| format!("{part}: {e}"))?;
-                let next = rustix::fs::openat(&fd, part, flags, Mode::empty()).map_err(|e| format!("{part}: {e}"))?;
+                rustix::fs::mkdirat(&fd, part, Mode::from_raw_mode(0o755))
+                    .map_err(|e| format!("{part}: {e}"))?;
+                let next = rustix::fs::openat(&fd, part, flags, Mode::empty())
+                    .map_err(|e| format!("{part}: {e}"))?;
                 chown(sys, &next, user)?;
                 next
             }
@@ -495,12 +590,22 @@ fn chown(sys: &Sys, fd: &OwnedFd, user: &PasswdEntry) -> Result<()> {
     if !sys.real() {
         return Ok(());
     }
-    rustix::fs::fchown(fd, Some(rustix::fs::Uid::from_raw(user.uid)), Some(rustix::fs::Gid::from_raw(user.gid)))
-        .map_err(|e| e.to_string())
+    rustix::fs::fchown(
+        fd,
+        Some(rustix::fs::Uid::from_raw(user.uid)),
+        Some(rustix::fs::Gid::from_raw(user.gid)),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// Writes `name` in a user-owned folder, through a new file and a rename.
-fn put_user_file(sys: &Sys, dir: &OwnedFd, user: &PasswdEntry, name: &str, content: &str) -> Result<()> {
+fn put_user_file(
+    sys: &Sys,
+    dir: &OwnedFd,
+    user: &PasswdEntry,
+    name: &str,
+    content: &str,
+) -> Result<()> {
     let tmp = format!(".{name}.wx-new");
     let _ = rustix::fs::unlinkat(dir, tmp.as_str(), rustix::fs::AtFlags::empty());
     let fd = rustix::fs::openat(
@@ -511,17 +616,23 @@ fn put_user_file(sys: &Sys, dir: &OwnedFd, user: &PasswdEntry, name: &str, conte
     )
     .map_err(|e| format!("{name}: {e}"))?;
     chown(sys, &fd, user)?;
-    std::fs::File::from(fd).write_all(content.as_bytes()).map_err(|e| format!("{name}: {e}"))?;
+    std::fs::File::from(fd)
+        .write_all(content.as_bytes())
+        .map_err(|e| format!("{name}: {e}"))?;
     rustix::fs::renameat(dir, tmp.as_str(), dir, name).map_err(|e| format!("{name}: {e}"))
 }
 
 fn finish(sys: &Sys, agents: &[String], sign_in: &[String]) -> Result<Value> {
-    let username = sys.state()["user"].as_str().map(str::to_owned).ok_or("Make your account first.")?;
+    let username = sys.state()["user"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or("Make your account first.")?;
     let user = user_entry(sys, &username)?;
 
     // The picks, for Settings and for the first login (sign-ins).
-    let (with, without): (Vec<&String>, Vec<&String>) =
-        agents.iter().partition(|id| sys.path(&format!("{INSTALLERS}/{id}")).is_file());
+    let (with, without): (Vec<&String>, Vec<&String>) = agents
+        .iter()
+        .partition(|id| sys.path(&format!("{INSTALLERS}/{id}")).is_file());
     let record = json!({
         "picked": agents,
         "installing": with,
@@ -549,7 +660,20 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String]) -> Result<Value> {
         let script = format!("/{INSTALLERS}/{id}");
         sys.command(
             "/usr/bin/systemd-run",
-            &["--no-block", "--collect", &unit, &uid, &gid, &home, &name, "--setenv=PATH=/usr/local/bin:/usr/bin", &out, &err, "/bin/sh", &script],
+            &[
+                "--no-block",
+                "--collect",
+                &unit,
+                &uid,
+                &gid,
+                &home,
+                &name,
+                "--setenv=PATH=/usr/local/bin:/usr/bin",
+                &out,
+                &err,
+                "/bin/sh",
+                &script,
+            ],
             None,
         )?;
     }
@@ -582,7 +706,11 @@ mod tests {
     }
 
     fn make(sys: &Sys, user: &str, pw: &str) -> Result<Value> {
-        helper(sys, "account", &json!({ "full_name": "Aqeel Shamz", "username": user, "password": pw }))
+        helper(
+            sys,
+            "account",
+            &json!({ "full_name": "Aqeel Shamz", "username": user, "password": pw }),
+        )
     }
 
     #[test]
@@ -597,7 +725,16 @@ mod tests {
         for good in ["aqeel", "a", "dev-1", "x_y"] {
             check_username(good).unwrap();
         }
-        for bad in ["", "Aqeel", "1abc", "-r", "a b", "a:b", "ü", &"a".repeat(33)] {
+        for bad in [
+            "",
+            "Aqeel",
+            "1abc",
+            "-r",
+            "a b",
+            "a:b",
+            "ü",
+            &"a".repeat(33),
+        ] {
             assert!(check_username(bad).is_err(), "{bad:?}");
         }
     }
@@ -626,22 +763,47 @@ mod tests {
         let names: Vec<&str> = list.iter().map(|w| w.ssid.as_str()).collect();
         assert_eq!(names, ["Cafe: Guest", "Home-5G", "Home", "Lab\\1"]);
         assert!(list[0].connected && !list[0].secure && list[0].strength == 1);
-        assert_eq!((list[2].strength, list[2].secure), (3, true), "the strongest Home wins");
+        assert_eq!(
+            (list[2].strength, list[2].secure),
+            (3, true),
+            "the strongest Home wins"
+        );
         assert!(!list[3].secure, "-- is open");
         assert_eq!(parse_wifi_list(out, 2).len(), 2);
         assert!(parse_wired("ethernet:connected\nwifi:disconnected\n"));
-        assert!(!parse_wired("ethernet:unavailable\nwifi:connected\nloopback:connected (externally)\n"));
-        assert!(!parse_wired("ethernet:connecting (getting IP configuration)\n"));
-        assert!(wifi_error("Home", "Error: Connection activation failed: Secrets were required, but not provided.").contains("password"));
-        assert!(wifi_error("Home", "Error: No network with SSID 'Home' found.").contains("out of range"));
+        assert!(!parse_wired(
+            "ethernet:unavailable\nwifi:connected\nloopback:connected (externally)\n"
+        ));
+        assert!(!parse_wired(
+            "ethernet:connecting (getting IP configuration)\n"
+        ));
+        assert!(
+            wifi_error(
+                "Home",
+                "Error: Connection activation failed: Secrets were required, but not provided."
+            )
+            .contains("password")
+        );
+        assert!(
+            wifi_error("Home", "Error: No network with SSID 'Home' found.")
+                .contains("out of range")
+        );
         assert!(wifi_error("Home", "Error: something else").contains("Couldn't join Home"));
     }
 
     #[test]
     fn locale_takes_only_the_listed_choices() {
         let sys = temp_root("locale");
-        helper(&sys, "locale", &json!({ "locale": "en_GB.UTF-8", "layout": "gb" })).unwrap();
-        assert_eq!(log(&sys), "/usr/bin/localectl set-locale LANG=en_GB.UTF-8\n/usr/bin/localectl set-x11-keymap gb\n");
+        helper(
+            &sys,
+            "locale",
+            &json!({ "locale": "en_GB.UTF-8", "layout": "gb" }),
+        )
+        .unwrap();
+        assert_eq!(
+            log(&sys),
+            "/usr/bin/localectl set-locale LANG=en_GB.UTF-8\n/usr/bin/localectl set-x11-keymap gb\n"
+        );
         for bad in [
             json!({ "locale": "en_GB.UTF-8; rm -rf /", "layout": "gb" }),
             json!({ "locale": "xx_XX.UTF-8", "layout": "gb" }),
@@ -656,49 +818,107 @@ mod tests {
     #[test]
     fn the_account_is_made_once_with_its_keyboard() {
         let sys = temp_root("account");
-        helper(&sys, "locale", &json!({ "locale": "de_DE.UTF-8", "layout": "de" })).unwrap();
+        helper(
+            &sys,
+            "locale",
+            &json!({ "locale": "de_DE.UTF-8", "layout": "de" }),
+        )
+        .unwrap();
         for taken in ["root", "sshd", "wx-welcome"] {
             assert!(make(&sys, taken, "x").is_err(), "{taken}");
         }
         assert!(make(&sys, "aqeel", "").is_err());
         make(&sys, "aqeel", "1").unwrap();
         let l = log(&sys);
-        assert!(l.contains("/usr/sbin/useradd -m -G wheel -c Aqeel Shamz -- aqeel\n"), "{l}");
-        assert!(l.ends_with("/usr/sbin/chpasswd  < <secret>\n"), "the password goes on stdin, never in argv: {l}");
+        assert!(
+            l.contains("/usr/sbin/useradd -m -G wheel -c Aqeel Shamz -- aqeel\n"),
+            "{l}"
+        );
+        assert!(
+            l.ends_with("/usr/sbin/chpasswd  < <secret>\n"),
+            "the password goes on stdin, never in argv: {l}"
+        );
         assert!(!l.contains(":1"), "{l}");
-        let hypr = std::fs::read_to_string(sys.root.join("home/aqeel/.config/hypr/hyprland.lua")).unwrap();
-        assert!(hypr.starts_with("-- skel\n") && hypr.ends_with("hl.config({ input = { kb_layout = \"de\" } })\n"), "{hypr}");
+        let hypr =
+            std::fs::read_to_string(sys.root.join("home/aqeel/.config/hypr/hyprland.lua")).unwrap();
+        assert!(
+            hypr.starts_with("-- skel\n")
+                && hypr.ends_with("hl.config({ input = { kb_layout = \"de\" } })\n"),
+            "{hypr}"
+        );
 
         // Setup restarted: the same username updates it; another is refused.
         make(&sys, "aqeel", "2").unwrap();
         assert!(log(&sys).contains("/usr/sbin/usermod -c Aqeel Shamz -- aqeel\n"));
-        assert_eq!(std::fs::read_to_string(sys.root.join("home/aqeel/.config/hypr/hyprland.lua")).unwrap(), hypr, "the keyboard line is added once");
-        assert!(make(&sys, "other", "x").unwrap_err().contains("already has an account"));
+        assert_eq!(
+            std::fs::read_to_string(sys.root.join("home/aqeel/.config/hypr/hyprland.lua")).unwrap(),
+            hypr,
+            "the keyboard line is added once"
+        );
+        assert!(
+            make(&sys, "other", "x")
+                .unwrap_err()
+                .contains("already has an account")
+        );
     }
 
     #[test]
     fn finish_saves_agents_installs_and_hands_over_once() {
         let sys = temp_root("finish");
-        assert!(helper(&sys, "finish", &json!({ "agents": [], "sign_in": [] })).is_err(), "no account yet");
+        assert!(
+            helper(&sys, "finish", &json!({ "agents": [], "sign_in": [] })).is_err(),
+            "no account yet"
+        );
         make(&sys, "aqeel", "pw").unwrap();
         std::fs::create_dir_all(sys.root.join(INSTALLERS)).unwrap();
         std::fs::write(sys.root.join(INSTALLERS).join("claude-code"), "#!/bin/sh\n").unwrap();
-        assert!(helper(&sys, "finish", &json!({ "agents": ["claude-code", "../../bin/sh"], "sign_in": [] })).is_err());
-        assert!(helper(&sys, "finish", &json!({ "agents": "claude-code" , "sign_in": [] })).is_ok(), "a non-list is no agents");
+        assert!(
+            helper(
+                &sys,
+                "finish",
+                &json!({ "agents": ["claude-code", "../../bin/sh"], "sign_in": [] })
+            )
+            .is_err()
+        );
+        assert!(
+            helper(
+                &sys,
+                "finish",
+                &json!({ "agents": "claude-code" , "sign_in": [] })
+            )
+            .is_ok(),
+            "a non-list is no agents"
+        );
         // That run finished setup; start again for the real check.
         std::fs::remove_file(sys.root.join(MARKER)).unwrap();
 
-        let r = helper(&sys, "finish", &json!({ "agents": ["claude-code", "codex"], "sign_in": ["codex", "opencode"] })).unwrap();
+        let r = helper(
+            &sys,
+            "finish",
+            &json!({ "agents": ["claude-code", "codex"], "sign_in": ["codex", "opencode"] }),
+        )
+        .unwrap();
         assert_eq!(r["installing"], json!(["claude-code"]));
         assert_eq!(r["install_later"], json!(["codex"]));
         assert_eq!(r["sign_in"], json!(["codex"]), "only picked agents sign in");
-        let saved: Value = serde_json::from_str(&std::fs::read_to_string(sys.root.join("home/aqeel/.config/wixzel/agents.json")).unwrap()).unwrap();
+        let saved: Value = serde_json::from_str(
+            &std::fs::read_to_string(sys.root.join("home/aqeel/.config/wixzel/agents.json"))
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(saved, r);
         let l = log(&sys);
         assert!(l.contains("/usr/bin/systemd-run --no-block --collect --unit=wixzel-agent-install-claude-code --uid=1000 --gid=1000 --setenv=HOME=/home/aqeel"), "{l}");
-        assert!(l.contains("/bin/sh /usr/libexec/wixzel/agent-install/claude-code\n"), "{l}");
+        assert!(
+            l.contains("/bin/sh /usr/libexec/wixzel/agent-install/claude-code\n"),
+            "{l}"
+        );
         assert!(!l.contains("install-codex"), "{l}");
-        assert!(sys.root.join("home/aqeel/.cache/wixzel/agent-install.log").exists());
+        assert!(
+            sys.root
+                .join("home/aqeel/.cache/wixzel/agent-install.log")
+                .exists()
+        );
         let conf = std::fs::read_to_string(sys.root.join(AUTOLOGIN)).unwrap();
         assert!(conf.contains("--autologin aqeel "), "{conf}");
         assert!(sys.done());
@@ -706,10 +926,16 @@ mod tests {
         // Once done, the helper (and so the sudo rule) does nothing.
         for (action, input) in [
             ("locale", json!({ "locale": "en_US.UTF-8", "layout": "us" })),
-            ("account", json!({ "full_name": "X", "username": "x", "password": "x" })),
+            (
+                "account",
+                json!({ "full_name": "X", "username": "x", "password": "x" }),
+            ),
             ("finish", json!({ "agents": [], "sign_in": [] })),
         ] {
-            assert_eq!(helper(&sys, action, &input).unwrap_err(), "Setup is already done.");
+            assert_eq!(
+                helper(&sys, action, &input).unwrap_err(),
+                "Setup is already done."
+            );
         }
     }
 
@@ -719,9 +945,18 @@ mod tests {
         make(&sys, "aqeel", "pw").unwrap();
         // ~/.config/wixzel pointing at a root-owned folder.
         std::fs::create_dir_all(sys.root.join("etc/sudoers.d")).unwrap();
-        std::os::unix::fs::symlink(sys.root.join("etc/sudoers.d"), sys.root.join("home/aqeel/.config/wixzel")).unwrap();
+        std::os::unix::fs::symlink(
+            sys.root.join("etc/sudoers.d"),
+            sys.root.join("home/aqeel/.config/wixzel"),
+        )
+        .unwrap();
         assert!(helper(&sys, "finish", &json!({ "agents": [], "sign_in": [] })).is_err());
-        assert!(std::fs::read_dir(sys.root.join("etc/sudoers.d")).unwrap().next().is_none());
+        assert!(
+            std::fs::read_dir(sys.root.join("etc/sudoers.d"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
         assert!(!sys.done());
     }
 
@@ -730,13 +965,23 @@ mod tests {
         // ui/welcome/welcome.slint's preview data, which the program replaces.
         let slint = include_str!("../../../ui/welcome/welcome.slint");
         for (name, native, _) in LANGUAGES {
-            assert!(slint.contains(&format!("{{ name: \"{name}\", native: \"{native}\" }}")), "{name}");
+            assert!(
+                slint.contains(&format!("{{ name: \"{name}\", native: \"{native}\" }}")),
+                "{name}"
+            );
         }
         for (name, _) in LAYOUTS {
             assert!(slint.contains(&format!("\"{name}\"")), "{name}");
         }
         for a in AGENTS {
-            assert!(slint.contains(&format!("id: \"{}\", name: \"{}\", vendor: \"{}\", about: \"{}\", selected: {}", a.id, a.name, a.vendor, a.about, a.default)), "{}", a.id);
+            assert!(
+                slint.contains(&format!(
+                    "id: \"{}\", name: \"{}\", vendor: \"{}\", about: \"{}\", selected: {}",
+                    a.id, a.name, a.vendor, a.about, a.default
+                )),
+                "{}",
+                a.id
+            );
         }
     }
 }

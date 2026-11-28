@@ -56,7 +56,8 @@ enum Done {
 
 fn run() -> Result<()> {
     let force = std::env::args().any(|a| a == "--force");
-    let root = std::env::var_os("WX_WELCOME_ROOT").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+    let root =
+        std::env::var_os("WX_WELCOME_ROOT").map_or_else(|| PathBuf::from("/"), PathBuf::from);
     if !force && root.join(MARKER).exists() {
         return Ok(());
     }
@@ -66,9 +67,20 @@ fn run() -> Result<()> {
     ui.set_dark(std::env::var("WX_THEME").is_ok_and(|t| t == "dark"));
 
     ui.set_languages(ModelRc::new(VecModel::from(
-        LANGUAGES.iter().map(|(n, native, _)| Language { name: (*n).into(), native: (*native).into() }).collect::<Vec<_>>(),
+        LANGUAGES
+            .iter()
+            .map(|(n, native, _)| Language {
+                name: (*n).into(),
+                native: (*native).into(),
+            })
+            .collect::<Vec<_>>(),
     )));
-    ui.set_layouts(ModelRc::new(VecModel::from(LAYOUTS.iter().map(|(n, _)| SharedString::from(*n)).collect::<Vec<_>>())));
+    ui.set_layouts(ModelRc::new(VecModel::from(
+        LAYOUTS
+            .iter()
+            .map(|(n, _)| SharedString::from(*n))
+            .collect::<Vec<_>>(),
+    )));
     ui.set_agents(ModelRc::new(VecModel::from(
         AGENTS
             .iter()
@@ -83,7 +95,8 @@ fn run() -> Result<()> {
     )));
 
     // Wi-Fi: on a cable the screen is passed over.
-    let wired = wx_welcome::parse_wired(&nmcli(&["-t", "-f", "TYPE,STATE", "device"]).unwrap_or_default());
+    let wired =
+        wx_welcome::parse_wired(&nmcli(&["-t", "-f", "TYPE,STATE", "device"]).unwrap_or_default());
     ui.set_wired(wired);
     ui.set_online(wired);
     ui.set_networks(ModelRc::new(VecModel::from(Vec::<Network>::new())));
@@ -124,7 +137,9 @@ fn run() -> Result<()> {
         let tx = tx.clone();
         ui.on_connect(move |i, password| {
             let Some(ui) = w.upgrade() else { return };
-            let Some(net) = networks.borrow().get(i as usize).cloned() else { return };
+            let Some(net) = networks.borrow().get(i as usize).cloned() else {
+                return;
+            };
             if net.secure && password.is_empty() {
                 ui.set_wifi_error("Type the network's password.".into());
                 return;
@@ -138,7 +153,9 @@ fn run() -> Result<()> {
                 if net.secure {
                     args.extend(["password", password.as_str()]);
                 }
-                let r = nmcli(&args).map(|_| ()).map_err(|e| wx_welcome::wifi_error(&net.ssid, &e));
+                let r = nmcli(&args)
+                    .map(|_| ())
+                    .map_err(|e| wx_welcome::wifi_error(&net.ssid, &e));
                 let _ = tx.send(Done::Joined(r));
             });
         });
@@ -167,7 +184,12 @@ fn run() -> Result<()> {
         let root = root.clone();
         ui.on_finish(move || {
             let Some(ui) = w.upgrade() else { return };
-            let picked: Vec<String> = ui.get_agents().iter().filter(|a| a.selected).map(|a| a.id.to_string()).collect();
+            let picked: Vec<String> = ui
+                .get_agents()
+                .iter()
+                .filter(|a| a.selected)
+                .map(|a| a.id.to_string())
+                .collect();
             let input = json!({ "agents": picked });
             match helper(&root, "finish", &input) {
                 Ok(v) => println!("{v}"),
@@ -234,7 +256,12 @@ fn run() -> Result<()> {
 fn show_networks(ui: &Welcome, networks: &Rc<RefCell<Vec<Wifi>>>, list: Vec<Wifi>) {
     let rows: Vec<Network> = list
         .iter()
-        .map(|w| Network { name: w.ssid.as_str().into(), strength: w.strength, secure: w.secure, connected: w.connected })
+        .map(|w| Network {
+            name: w.ssid.as_str().into(),
+            strength: w.strength,
+            secure: w.secure,
+            connected: w.connected,
+        })
         .collect();
     if list.iter().any(|w| w.connected) {
         ui.set_online(true);
@@ -245,8 +272,19 @@ fn show_networks(ui: &Welcome, networks: &Rc<RefCell<Vec<Wifi>>>, list: Vec<Wifi
 
 fn scan(tx: mpsc::Sender<Done>) {
     std::thread::spawn(move || {
-        let out = nmcli(&["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"]).unwrap_or_default();
-        let _ = tx.send(Done::Networks(wx_welcome::parse_wifi_list(&out, MAX_NETWORKS)));
+        let out = nmcli(&[
+            "-t",
+            "-f",
+            "IN-USE,SSID,SIGNAL,SECURITY",
+            "device",
+            "wifi",
+            "list",
+        ])
+        .unwrap_or_default();
+        let _ = tx.send(Done::Networks(wx_welcome::parse_wifi_list(
+            &out,
+            MAX_NETWORKS,
+        )));
     });
 }
 
@@ -269,14 +307,19 @@ fn nmcli(args: &[&str]) -> std::result::Result<String, String> {
 /// The picked layout, now, in the setup session's compositor, so the
 /// try-it field types in it.
 fn live_keymap(xkb: &str) {
-    let (program, args): (&str, Vec<&str>) = if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        ("hyprctl", vec!["keyword", "input:kb_layout", xkb])
-    } else if std::env::var_os("SWAYSOCK").is_some() {
-        ("swaymsg", vec!["input", "type:keyboard", "xkb_layout", xkb])
-    } else {
-        return;
-    };
-    let _ = Command::new(program).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let (program, args): (&str, Vec<&str>) =
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            ("hyprctl", vec!["keyword", "input:kb_layout", xkb])
+        } else if std::env::var_os("SWAYSOCK").is_some() {
+            ("swaymsg", vec!["input", "type:keyboard", "xkb_layout", xkb])
+        } else {
+            return;
+        };
+    let _ = Command::new(program)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// One helper action. Ok(its JSON) or Err(the message to show).
@@ -298,14 +341,19 @@ fn helper(root: &Path, action: &str, input: &Value) -> std::result::Result<Value
         .spawn()
         .map_err(|e| format!("Setup couldn't start its helper ({e})."))?;
     if let Some(mut pipe) = child.stdin.take() {
-        pipe.write_all(input.to_string().as_bytes()).map_err(|e| e.to_string())?;
+        pipe.write_all(input.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if out.status.success() {
         serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
-        let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Something went wrong. Try again.");
+        let last = err
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("Something went wrong. Try again.");
         Err(last.trim().to_owned())
     }
 }

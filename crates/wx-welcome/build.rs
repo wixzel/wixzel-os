@@ -19,5 +19,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=SLINT_FONT_SIZES");
     let config = slint_build::CompilerConfiguration::new()
         .embed_resources(slint_build::EmbedResourcesKind::EmbedForSoftwareRenderer);
-    slint_build::compile_with_config("../../ui/welcome/welcome.slint", config).expect("compile ui/welcome/welcome.slint");
+    slint_build::compile_with_config("../../ui/welcome/welcome.slint", config)
+        .expect("compile ui/welcome/welcome.slint");
 }
