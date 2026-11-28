@@ -213,16 +213,23 @@ pub(crate) fn run(args: &[String]) -> crate::Result<()> {
     r
 }
 
-/// Bring a window forward and raise it, as a click on it would.
+/// Bring a window forward and raise it, as a click on it would. The raise
+/// names the window, so it lands on the pick even if the focus was refused.
+/// (`bring_to_top` raises whichever window has focus: the old one, when the
+/// switcher still held the keyboard, R2.20.)
 fn focus(w: &Client) {
-    let expr = format!(
-        "hl.dsp.focus({{ window = \"address:{}\" }})",
-        w.address.replace(['"', '\\'], "")
-    );
-    let _ = Command::new("hyprctl").args(["dispatch", &expr]).status();
-    let _ = Command::new("hyprctl")
-        .args(["dispatch", "hl.dsp.window.bring_to_top()"])
-        .status();
+    for cmd in dispatches(&w.address) {
+        let _ = Command::new("hyprctl").args(["dispatch", &cmd]).status();
+    }
+}
+
+/// The hyprctl dispatches that focus and raise the window at `address`.
+fn dispatches(address: &str) -> [String; 2] {
+    let a = address.replace(['"', '\\'], "");
+    [
+        format!("hl.dsp.focus({{ window = \"address:{a}\" }})"),
+        format!("hl.dsp.window.alter_zorder({{ mode = \"top\", window = \"address:{a}\" }})"),
+    ]
 }
 
 #[cfg(test)]
@@ -251,5 +258,18 @@ mod tests {
         assert_eq!(first_pick(3, false), 2);
         assert_eq!(first_pick(2, false), 1);
         assert_eq!(first_pick(1, true), 0);
+    }
+
+    #[test]
+    fn focuses_and_raises_the_pick_by_address() {
+        let [f, r] = dispatches("0xb");
+        assert_eq!(f, r#"hl.dsp.focus({ window = "address:0xb" })"#);
+        assert_eq!(
+            r,
+            r#"hl.dsp.window.alter_zorder({ mode = "top", window = "address:0xb" })"#
+        );
+        // A quote can't end the Lua string early.
+        let [f, _] = dispatches("0x\"b\\");
+        assert_eq!(f, r#"hl.dsp.focus({ window = "address:0xb" })"#);
     }
 }
