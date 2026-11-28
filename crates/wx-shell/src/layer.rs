@@ -480,6 +480,12 @@ fn serve(
         };
         event_loop.dispatch(timeout, &mut surface)?;
     }
+    // Take the surface down and wait until the compositor has done the same,
+    // so what the caller does next happens after it's gone. Hyprland refuses
+    // to focus a window while a layer that holds the keyboard is mapped:
+    // Alt+Tab's pick stayed behind until the switcher had gone (Pi, R2.20).
+    drop(surface);
+    let _ = flush.roundtrip();
     Ok(())
 }
 
