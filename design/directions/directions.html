@@ -653,6 +653,13 @@ svg.i { width: 1em; height: 1em; display: inline-block; vertical-align: middle; 
 .dir-i { --accent: #f2f3f5; --dot: #f2f3f5; --accsoft: rgba(255,255,255,.1); --accink: #ffffff; --accfg: #111318; }
 :is(.dir-h,.dir-i) .btn.p { color: var(--accfg); }
 .dir-i .toggle.on::after { background: #111318; }
+/* Dark mode is neutral black, not blue-grey */
+.dir-i { --win: #0f0f10; --frame: #161617; --pane: #0d0d0e; --soft: #1b1b1d; --ink: #f2f2f3; --ink2: #a2a2a8; --ink3: #6f6f76; --selbg: rgba(255,255,255,.08); --line: rgba(255,255,255,.07); --island: rgba(16,16,17,.62); --tile: rgba(255,255,255,.06); --accfg: #0d0d0e; }
+.dir-i .mica::after { background: var(--grain), rgba(8,8,9,.72); background-size: 160px 160px, auto; }
+.dir-i .mica { filter: blur(56px) saturate(1.1) brightness(.5); }
+.dir-i .bar { background: var(--grain), rgba(14,14,15,.66); background-size: 160px 160px, auto; }
+.dir-i .ask { background: linear-gradient(rgba(16,16,17,.9), rgba(16,16,17,.9)), var(--grain), rgba(16,16,17,.92); background-size: auto, 160px 160px, auto; }
+.dir-i .toggle { background: #3a3a3d; } .dir-i .toggle.on::after { background: #0d0d0e; }
 </style>
 </head>
 <body>

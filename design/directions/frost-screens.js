@@ -8,7 +8,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 :is(.dir-h,.dir-i) .pnl { position: absolute; color: var(--ink); border-radius: 10px; overflow: hidden;
   background: var(--grain), rgba(240,244,251,.86); background-size: 160px 160px, auto; backdrop-filter: blur(40px) saturate(1.6);
   box-shadow: 0 0 0 1px var(--edge), 0 8px 24px -10px var(--shadow); }
-.dir-i .pnl { background: linear-gradient(rgba(22,26,35,.86), rgba(22,26,35,.86)), var(--grain), rgba(22,26,35,.9); background-size: auto, 160px 160px, auto; }
+.dir-i .pnl { background: linear-gradient(rgba(16,16,17,.9), rgba(16,16,17,.9)), var(--grain), rgba(16,16,17,.92); background-size: auto, 160px 160px, auto; }
 :is(.dir-h,.dir-i) .hair { height: 1px; background: rgba(20,40,80,.1); } .dir-i .hair { background: rgba(255,255,255,.07); }
 :is(.dir-h,.dir-i) .mut { color: var(--ink2); } :is(.dir-h,.dir-i) .mut3 { color: var(--ink3); }
 :is(.dir-h,.dir-i) .cap { font-size: 12px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--ink3); }

@@ -50,6 +50,7 @@ Wixzel OS uses the **Frost** design system. The previews are the reference:
 ### Colour and type
 - **Accent:** black by default: ink `#111318` in light and near-white `#f2f3f5` in dark, with matching text on it. It drives primary buttons, toggles, sliders, the "on" quick-settings tiles, the text caret and selected-item tints. Blue (`#2f6bff` light, `#6b95ff` dark), orange, purple, green and pink are options.
 - **Defaults:** the `pink-dune` wallpaper (warm orange sky over a dark dune), dimmed in dark mode, with the black accent. People can pick another wallpaper and accent in Settings → Appearance. The frost always samples the current wallpaper, so the frames turn warm on this default. Previews: `design/directions/final/` (default), `final/themes/` and `final/black/` (other wallpapers and accents).
+- **Dark mode is neutral black,** not blue-grey: content pane `#0d0d0e`, cards `#1b1b1d`, text `#f2f2f3` / `#a2a2a8` / `#6f6f76`. The frost veil, bar, Ask and panels use a near-black veil (`rgba(8,8,9,.72)` on the frame, `rgba(16,16,17,.9)` on panels), so only a faint tint of the wallpaper shows through.
 - **Neutrals** turn slightly cool to sit on the frost (light `#f0f5fc`-based veils instead of warm off-white).
 - **Type:** Manrope stays. Headings get a bolder hierarchy (page titles 800, section labels 700).
 
