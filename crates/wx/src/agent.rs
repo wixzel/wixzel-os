@@ -772,17 +772,36 @@ fn set_default(id: &str, at: &Places) -> Result<()> {
     std::fs::write(&f, format!("{id}\n")).map_err(|e| format!("{}: {e}", f.display()))
 }
 
+/// Whether an agent may have `dir` as its project: never the home folder
+/// or a folder that holds it (the sandbox refuses those, crates/sandbox).
+fn usable_project(dir: &Path, at: &Places) -> bool {
+    dir.is_absolute() && !at.home.starts_with(dir)
+}
+
+/// Where an agent works when there's no project yet: `~/Projects`, made
+/// if it isn't there.
+fn default_project(at: &Places) -> PathBuf {
+    let p = at.home.join("Projects");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
 /// The folder `start` opens in: the one given, else the last project if
-/// it's still there, else the home.
+/// it's still there, else `~/Projects`. The home folder (or one holding it)
+/// is never a project, so it also becomes `~/Projects`.
 pub fn start_folder(given: Option<&Path>, at: &Places) -> PathBuf {
     if let Some(g) = given {
-        return g.to_path_buf();
+        return if usable_project(g, at) {
+            g.to_path_buf()
+        } else {
+            default_project(at)
+        };
     }
     std::fs::read_to_string(at.last_project())
         .ok()
         .map(|t| PathBuf::from(t.trim_end_matches('\n')))
-        .filter(|p| p.is_absolute() && p.is_dir())
-        .unwrap_or_else(|| at.home.clone())
+        .filter(|p| p.is_dir() && usable_project(p, at))
+        .unwrap_or_else(|| default_project(at))
 }
 
 fn note_project(dir: &Path, at: &Places) {
@@ -979,6 +998,17 @@ fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
     let dir = match dir {
         Some(d) => d,
         None => std::env::current_dir().map_err(|err| err.to_string())?,
+    };
+    let dir = if usable_project(&dir, at) {
+        dir
+    } else {
+        let p = default_project(at);
+        eprintln!(
+            "{} can't have your whole home folder, so it works in {}.",
+            e.title,
+            p.display()
+        );
+        p
     };
     note_project(&dir, at);
     let wx = wx_path()?;
@@ -1337,10 +1367,17 @@ mod tests {
     }
 
     #[test]
-    fn start_opens_in_the_last_project_that_still_exists() {
+    fn start_opens_in_the_last_project_that_still_exists_never_the_home() {
         let home = tmp("folder");
         let at = Places { home: home.clone() };
-        assert_eq!(start_folder(None, &at), home);
+        let projects = home.join("Projects");
+        assert_eq!(start_folder(None, &at), projects);
+        assert!(projects.is_dir());
+        // The home folder, or one holding it, is never a project.
+        assert_eq!(start_folder(Some(&home), &at), projects);
+        assert_eq!(start_folder(Some(Path::new("/")), &at), projects);
+        note_project(&home, &at);
+        assert_eq!(start_folder(None, &at), projects);
         let proj = home.join("work/app");
         std::fs::create_dir_all(&proj).unwrap();
         note_project(&proj, &at);
@@ -1350,7 +1387,7 @@ mod tests {
             PathBuf::from("/srv")
         );
         std::fs::remove_dir_all(&proj).unwrap();
-        assert_eq!(start_folder(None, &at), home);
+        assert_eq!(start_folder(None, &at), projects);
     }
 
     #[test]
