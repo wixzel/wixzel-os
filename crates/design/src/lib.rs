@@ -621,7 +621,7 @@ mod tests {
             .find(|o| o.path.ends_with("foot.ini"))
             .unwrap()
             .text;
-        assert!(foot.contains("\n[colors-light]\nbackground=fcfcfb\n"));
+        assert!(foot.contains("\n[colors-light]\nbackground=ffffff\n"));
         assert!(foot.contains("\n[colors-dark]\n"));
         assert!(!foot.contains("[colors]"));
         // Which palette starts is the user's choice, never this file's.
