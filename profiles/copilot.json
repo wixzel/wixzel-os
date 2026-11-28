@@ -24,6 +24,21 @@
     "api.github.com",
     "api.githubcopilot.com"
   ],
+  "mcp": {
+    "kind": "json",
+    "file": ".copilot/mcp-config.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "type": "local",
+      "command": "{os_mcp}",
+      "args": [],
+      "tools": [
+        "*"
+      ]
+    }
+  },
   "dev_container": true,
   "env": {
     "COPILOT_AUTO_UPDATE": "false"

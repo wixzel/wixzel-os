@@ -20,6 +20,17 @@
     "ampcode.com",
     "static.ampcode.com"
   ],
+  "mcp": {
+    "kind": "json",
+    "file": ".config/amp/settings.json",
+    "at": [
+      "amp.mcpServers"
+    ],
+    "server": {
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {
     "AMP_SKIP_UPDATE_CHECK": "1"

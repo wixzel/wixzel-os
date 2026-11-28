@@ -24,6 +24,17 @@
     "platform.kimi.com",
     "platform.kimi.ai"
   ],
+  "mcp": {
+    "kind": "json",
+    "file": ".kimi-code/mcp.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {},
   "limits": {

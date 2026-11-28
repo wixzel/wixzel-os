@@ -158,6 +158,25 @@ pub enum Mcp {
     /// A `[mcp_servers.wixzel]` table in a TOML file in the agent's home
     /// layer (Codex's `~/.codex/config.toml`).
     Toml(String),
+    /// A `wixzel` entry in a JSON settings file in the agent's home layer
+    /// (Gemini CLI's `~/.gemini/settings.json`). `at` is the key path to the
+    /// servers object (`["mcpServers"]`, OpenCode's `["mcp", "servers"]`,
+    /// Amp's one literal key `["amp.mcpServers"]`); `server` is the entry,
+    /// with the string `{os_mcp}` standing for where os-mcp is.
+    Json {
+        file: String,
+        at: Vec<String>,
+        server: Value,
+    },
+}
+
+/// A profile's path for a file in the home: relative, and never climbing out.
+fn home_path(key: &str, file: &str) -> Result<String> {
+    let p = Path::new(file);
+    if file.is_empty() || p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
+        return Err(format!("{key} must be a path inside the home"));
+    }
+    Ok(file.to_owned())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -258,13 +277,35 @@ impl Profile {
             ),
             Some("toml") => {
                 let file = v["mcp"]["file"].as_str().ok_or("mcp.file is missing")?;
-                let p = Path::new(file);
-                if p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
-                    return Err("mcp.file must be a path inside the home".into());
-                }
-                Mcp::Toml(file.to_owned())
+                Mcp::Toml(home_path("mcp.file", file)?)
             }
-            Some(k) => return Err(format!("mcp.kind {k:?} isn't flag or toml")),
+            Some("json") => {
+                let file = v["mcp"]["file"].as_str().ok_or("mcp.file is missing")?;
+                let at = v["mcp"]["at"]
+                    .as_array()
+                    .ok_or("mcp.at is missing")?
+                    .iter()
+                    .map(|k| {
+                        k.as_str()
+                            .filter(|k| !k.is_empty())
+                            .map(str::to_owned)
+                            .ok_or("mcp.at: not a key")
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                if at.is_empty() {
+                    return Err("mcp.at is empty".into());
+                }
+                let server = &v["mcp"]["server"];
+                if !server.is_object() {
+                    return Err("mcp.server: not an object".into());
+                }
+                Mcp::Json {
+                    file: home_path("mcp.file", file)?,
+                    at,
+                    server: server.clone(),
+                }
+            }
+            Some(k) => return Err(format!("mcp.kind {k:?} isn't flag, toml or json")),
         };
         let level = match v["level"].as_str() {
             None => Level::Balanced,
@@ -605,6 +646,15 @@ fn run(args: &[String]) -> Result<i32> {
                 Mcp::Toml(file) => {
                     let layer = config.home_layer.clone().ok_or("no home layer")?;
                     write_toml_entry(&config.home, &layer.join("home"), file)?;
+                    command
+                }
+                Mcp::Json { file, at, server } => {
+                    let layer = config.home_layer.clone().ok_or("no home layer")?;
+                    if let Err(why) =
+                        write_json_entry(&config.home, &layer.join("home"), file, at, server)
+                    {
+                        eprintln!("wx: {why}; {agent} runs without Wixzel's tools");
+                    }
                     command
                 }
             }
@@ -2122,6 +2172,7 @@ pub fn with_mcp_args(
 /// Adds `[mcp_servers.wixzel]` to `file` in the agent's home layer, starting
 /// from the real home's copy so the agent's own settings stay.
 fn write_toml_entry(home: &Path, upper: &Path, file: &str) -> Result<()> {
+    no_links_below(upper, file)?;
     let target = upper.join(file);
     let mut text = match std::fs::read_to_string(&target) {
         Ok(t) => t,
@@ -2140,6 +2191,79 @@ fn write_toml_entry(home: &Path, upper: &Path, file: &str) -> Result<()> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     std::fs::write(&target, text).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// Refuses when `file`, or a folder on the way to it, is a symbolic link in
+/// the agent's layer: the agent made it, and following it would let `wx`
+/// write outside the layer for it.
+fn no_links_below(upper: &Path, file: &str) -> Result<()> {
+    let mut at = upper.to_path_buf();
+    for part in Path::new(file).components() {
+        at.push(part);
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("{} is a link in the agent's home", at.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Puts the `wixzel` entry, `server` with `{os_mcp}` filled in, at the key
+/// path `at` in the JSON file `file` in the agent's home layer. It starts
+/// from the layer's copy, else the real home's, else `{}`, so the agent's
+/// own servers and settings stay. A file that isn't plain JSON (JSONC with
+/// comments, say) is left as it is: the error says so, and nothing is
+/// written. The real home is only read.
+fn write_json_entry(
+    home: &Path,
+    upper: &Path,
+    file: &str,
+    at: &[String],
+    server: &Value,
+) -> Result<()> {
+    no_links_below(upper, file)?;
+    let target = upper.join(file);
+    let text = match std::fs::read_to_string(&target) {
+        Ok(t) => Some(t),
+        Err(_) => std::fs::read_to_string(home.join(file)).ok(),
+    };
+    let mut doc = match text {
+        Some(t) if !t.trim().is_empty() => serde_json::from_str::<Value>(&t)
+            .map_err(|_| format!("~/{file} isn't plain JSON, so it was left alone"))?,
+        _ => json!({}),
+    };
+    let mut servers = &mut doc;
+    for key in at {
+        let Value::Object(map) = servers else {
+            return Err(format!("~/{file} has something else where its servers go"));
+        };
+        servers = map.entry(key.clone()).or_insert_with(|| json!({}));
+    }
+    let Value::Object(servers) = servers else {
+        return Err(format!("~/{file}: {} isn't an object", at.join(".")));
+    };
+    servers.insert("wixzel".into(), with_os_mcp(server));
+    let out = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n";
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    // A new file renamed over the old, so a link the agent leaves there
+    // between the check and the write is replaced, not followed.
+    let tmp = target.with_file_name(format!(".wixzel-{}.tmp", std::process::id()));
+    std::fs::write(&tmp, out).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// `server` with every `{os_mcp}` in its strings replaced by where os-mcp is
+/// inside the sandbox.
+fn with_os_mcp(v: &Value) -> Value {
+    match v {
+        Value::String(s) => Value::String(s.replace("{os_mcp}", INSIDE_OS_MCP)),
+        Value::Array(a) => Value::Array(a.iter().map(with_os_mcp).collect()),
+        Value::Object(m) => {
+            Value::Object(m.iter().map(|(k, v)| (k.clone(), with_os_mcp(v))).collect())
+        }
+        other => other.clone(),
+    }
 }
 
 /// What marks a wrapper, so `wx agent launch` never runs one as the agent.
@@ -2418,6 +2542,15 @@ mod tests {
         assert!(p.hosts.contains(&"api.anthropic.com".to_owned()));
         let codex = Profile::parse(include_str!("../../../profiles/codex.json")).unwrap();
         assert_eq!(codex.name, "codex");
+        let opencode = Profile::parse(include_str!("../../../profiles/opencode.json")).unwrap();
+        assert!(
+            matches!(&opencode.mcp, Mcp::Json { at, server, .. }
+                if *at == ["mcp", "servers"] && server["command"] == json!(["{os_mcp}"])),
+            "{:?}",
+            opencode.mcp
+        );
+        let amp = Profile::parse(include_str!("../../../profiles/amp.json")).unwrap();
+        assert!(matches!(&amp.mcp, Mcp::Json { at, .. } if *at == ["amp.mcpServers"]));
     }
 
     #[test]
@@ -2480,6 +2613,136 @@ mod tests {
         assert_eq!(p.mcp, Mcp::Flag(args));
         let bad = r#"{"name":"x","mcp":{"kind":"toml","file":"../../etc/x"},"limits":{"memory_mb":1,"cpu_percent":1,"tasks":1}}"#;
         assert!(Profile::parse(bad).is_err());
+    }
+
+    fn json_profile(mcp: &str) -> String {
+        format!(
+            r#"{{"name":"x","mcp":{mcp},"limits":{{"memory_mb":1,"cpu_percent":1,"tasks":1}}}}"#
+        )
+    }
+
+    #[test]
+    fn json_mcp_entries_parse() {
+        let p = Profile::parse(&json_profile(
+            r#"{"kind":"json","file":".config/opencode/opencode.json","at":["mcp","servers"],
+                "server":{"type":"local","command":["{os_mcp}"]}}"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            p.mcp,
+            Mcp::Json {
+                file: ".config/opencode/opencode.json".into(),
+                at: vec!["mcp".into(), "servers".into()],
+                server: json!({ "type": "local", "command": ["{os_mcp}"] }),
+            }
+        );
+        // Amp's key has a dot in it, and stays one key.
+        let amp = Profile::parse(&json_profile(
+            r#"{"kind":"json","file":".config/amp/settings.json","at":["amp.mcpServers"],"server":{}}"#,
+        ))
+        .unwrap();
+        assert!(matches!(amp.mcp, Mcp::Json { ref at, .. } if *at == ["amp.mcpServers"]));
+    }
+
+    #[test]
+    fn json_mcp_files_stay_inside_the_home() {
+        for bad in [
+            r#"{"kind":"json","file":"../.ssh/x.json","at":["mcpServers"],"server":{}}"#,
+            r#"{"kind":"json","file":".gemini/../../x.json","at":["mcpServers"],"server":{}}"#,
+            r#"{"kind":"json","file":"/etc/x.json","at":["mcpServers"],"server":{}}"#,
+            r#"{"kind":"json","file":"","at":["mcpServers"],"server":{}}"#,
+            r#"{"kind":"json","file":"x.json","at":[],"server":{}}"#,
+            r#"{"kind":"json","file":"x.json","at":[""],"server":{}}"#,
+            r#"{"kind":"json","file":"x.json","server":{}}"#,
+            r#"{"kind":"json","file":"x.json","at":["mcpServers"],"server":"os-mcp"}"#,
+        ] {
+            assert!(Profile::parse(&json_profile(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_json_entry_keeps_the_agents_own_servers_and_fills_in_os_mcp() {
+        let d = capd::dev::temp_dir("json-mcp");
+        let (home, upper) = (d.join("home"), d.join("layer"));
+        std::fs::create_dir_all(home.join(".config/opencode")).unwrap();
+        let real =
+            r#"{"theme":"dark","mcp":{"servers":{"mine":{"type":"local","command":["mine"]}}}}"#;
+        std::fs::write(home.join(".config/opencode/opencode.json"), real).unwrap();
+        let file = ".config/opencode/opencode.json";
+        let at = vec!["mcp".to_owned(), "servers".to_owned()];
+        let server = json!({ "type": "local", "command": ["{os_mcp}"], "note": "at {os_mcp}" });
+        write_json_entry(&home, &upper, file, &at, &server).unwrap();
+        let got: Value =
+            serde_json::from_str(&std::fs::read_to_string(upper.join(file)).unwrap()).unwrap();
+        assert_eq!(got["theme"], "dark");
+        assert_eq!(got["mcp"]["servers"]["mine"]["command"], json!(["mine"]));
+        assert_eq!(
+            got["mcp"]["servers"]["wixzel"],
+            json!({ "type": "local", "command": [INSIDE_OS_MCP], "note": format!("at {INSIDE_OS_MCP}") })
+        );
+        // The real home's file is only read.
+        assert_eq!(std::fs::read_to_string(home.join(file)).unwrap(), real);
+        // Next time it starts from the layer's copy, and adds nothing twice.
+        write_json_entry(&home, &upper, file, &at, &server).unwrap();
+        let again: Value =
+            serde_json::from_str(&std::fs::read_to_string(upper.join(file)).unwrap()).unwrap();
+        assert_eq!(again, got);
+        // No file anywhere: a new one with just the entry.
+        let at = vec!["amp.mcpServers".to_owned()];
+        write_json_entry(
+            &home,
+            &upper,
+            "a/settings.json",
+            &at,
+            &json!({"command": "{os_mcp}"}),
+        )
+        .unwrap();
+        let new: Value =
+            serde_json::from_str(&std::fs::read_to_string(upper.join("a/settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            new,
+            json!({ "amp.mcpServers": { "wixzel": { "command": INSIDE_OS_MCP } } })
+        );
+    }
+
+    #[test]
+    fn a_file_that_isnt_plain_json_is_left_alone() {
+        let d = capd::dev::temp_dir("json-mcp-bad");
+        let (home, upper) = (d.join("home"), d.join("layer"));
+        std::fs::create_dir_all(home.join(".gemini")).unwrap();
+        let jsonc = "{\n  // mine\n  \"mcpServers\": {}\n}\n";
+        std::fs::write(home.join(".gemini/settings.json"), jsonc).unwrap();
+        let at = vec!["mcpServers".to_owned()];
+        let e =
+            write_json_entry(&home, &upper, ".gemini/settings.json", &at, &json!({})).unwrap_err();
+        assert!(e.contains("isn't plain JSON"), "{e}");
+        assert!(!upper.join(".gemini/settings.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(home.join(".gemini/settings.json")).unwrap(),
+            jsonc
+        );
+        // Servers where something else is: left alone too.
+        std::fs::write(home.join(".gemini/settings.json"), r#"{"mcpServers":[1]}"#).unwrap();
+        assert!(write_json_entry(&home, &upper, ".gemini/settings.json", &at, &json!({})).is_err());
+        assert!(!upper.join(".gemini/settings.json").exists());
+    }
+
+    #[test]
+    fn links_the_agent_left_in_its_layer_arent_followed() {
+        let d = capd::dev::temp_dir("json-mcp-link");
+        let (home, upper) = (d.join("home"), d.join("layer"));
+        std::fs::create_dir_all(home.join(".config")).unwrap();
+        std::fs::create_dir_all(upper.join(".gemini")).unwrap();
+        let victim = home.join(".config/other.json");
+        std::fs::write(&victim, "{}").unwrap();
+        std::os::unix::fs::symlink(&victim, upper.join(".gemini/settings.json")).unwrap();
+        let at = vec!["mcpServers".to_owned()];
+        assert!(write_json_entry(&home, &upper, ".gemini/settings.json", &at, &json!({})).is_err());
+        std::os::unix::fs::symlink(home.join(".config"), upper.join(".kiro")).unwrap();
+        assert!(write_json_entry(&home, &upper, ".kiro/other.json", &at, &json!({})).is_err());
+        assert!(write_toml_entry(&home, &upper, ".kiro/other.json").is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "{}");
     }
 
     #[test]

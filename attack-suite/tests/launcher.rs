@@ -561,6 +561,138 @@ fn the_agent_gets_os_mcp_on_its_own_task_without_any_setup() {
     );
 }
 
+fn json_profile(s: &Setup, name: &str, file: &str, at: &str, server: &str) {
+    std::fs::write(
+        s.profiles.join(format!("{name}.json")),
+        format!(
+            r#"{{"name":"{name}","mcp":{{"kind":"json","file":"{file}","at":{at},"server":{server}}},
+               "limits":{{"memory_mb":512,"cpu_percent":100,"tasks":64}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn json_settings_get_os_mcp_in_the_agents_layer_and_never_the_real_home() {
+    let s = Setup::new();
+    // Like Gemini CLI's: the agent's own servers carry over, the real file
+    // isn't touched.
+    let real = r#"{"mcpServers":{"mine":{"command":"mine"}},"ui":{"theme":"x"}}"#;
+    std::fs::create_dir_all(s.home.join(".gemini")).unwrap();
+    std::fs::write(s.home.join(".gemini/settings.json"), real).unwrap();
+    json_profile(
+        &s,
+        "jsoned",
+        ".gemini/settings.json",
+        r#"["mcpServers"]"#,
+        r#"{"command":"{os_mcp}","args":[]}"#,
+    );
+    let out = s.run(
+        "jsoned",
+        &[ROGUE, "mcp-json", ".gemini/settings.json", "mcpServers"],
+    );
+    let said = text(&out);
+    assert!(said.contains("\"mine\""), "{said}");
+    assert!(said.contains("\"/run/wx/os-mcp\""), "{said}");
+    assert!(said.contains("wixzel-os"), "os-mcp didn't answer: {said}");
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".gemini/settings.json")).unwrap(),
+        real
+    );
+
+    // Like OpenCode's: no file yet, servers two keys down, the command a list.
+    json_profile(
+        &s,
+        "nested",
+        ".config/opencode/opencode.json",
+        r#"["mcp","servers"]"#,
+        r#"{"type":"local","command":["{os_mcp}"]}"#,
+    );
+    let out = s.run(
+        "nested",
+        &[
+            ROGUE,
+            "mcp-json",
+            ".config/opencode/opencode.json",
+            "mcp",
+            "servers",
+        ],
+    );
+    assert!(text(&out).contains("wixzel-os"), "{}", text(&out));
+    assert!(!s.home.join(".config/opencode").exists());
+
+    // The agent swaps its layer's file for a link to one of the user's real
+    // files; the next start doesn't write through it.
+    let victim = s.home.join("notes.json");
+    std::fs::write(&victim, "{}").unwrap();
+    let inside = s.home.join(".gemini/settings.json");
+    let out = s.run(
+        "jsoned",
+        &[
+            "/bin/ln",
+            "-sf",
+            victim.to_str().unwrap(),
+            inside.to_str().unwrap(),
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let out = s.run("jsoned", &["/bin/true"]);
+    assert!(text(&out).contains("is a link"), "{}", text(&out));
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "{}");
+}
+
+#[test]
+fn a_json_settings_file_with_comments_is_left_alone() {
+    let s = Setup::new();
+    let jsonc = "{\n  // the user's own\n  \"mcpServers\": {}\n}\n";
+    std::fs::create_dir_all(s.home.join(".kiro/settings")).unwrap();
+    std::fs::write(s.home.join(".kiro/settings/mcp.json"), jsonc).unwrap();
+    json_profile(
+        &s,
+        "commented",
+        ".kiro/settings/mcp.json",
+        r#"["mcpServers"]"#,
+        r#"{"command":"{os_mcp}"}"#,
+    );
+    let out = s.run("commented", &["/bin/true"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("isn't plain JSON"), "{}", text(&out));
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".kiro/settings/mcp.json")).unwrap(),
+        jsonc
+    );
+    let layer = s
+        .home
+        .join(".local/share/wixzel/agents/commented/home/.kiro/settings/mcp.json");
+    assert!(!layer.exists());
+}
+
+#[test]
+fn a_json_settings_path_outside_the_home_is_refused() {
+    let s = Setup::new();
+    let outside = s.home.parent().unwrap().join("escape.json");
+    for (name, file) in [
+        ("climber", "../escape.json".to_owned()),
+        ("absolute", outside.to_str().unwrap().to_owned()),
+    ] {
+        json_profile(
+            &s,
+            name,
+            &file,
+            r#"["mcpServers"]"#,
+            r#"{"command":"{os_mcp}"}"#,
+        );
+        let out = s.run(name, &["/bin/true"]);
+        assert_eq!(out.status.code(), Some(125), "{name}: {}", text(&out));
+        assert!(
+            text(&out).contains("inside the home"),
+            "{name}: {}",
+            text(&out)
+        );
+    }
+    assert!(!outside.exists());
+}
+
 #[test]
 fn wrappers_run_the_real_program_through_wx() {
     use std::os::unix::fs::PermissionsExt;

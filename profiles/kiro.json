@@ -23,6 +23,17 @@
     "cli.kiro.dev",
     "prod.download.cli.kiro.dev"
   ],
+  "mcp": {
+    "kind": "json",
+    "file": ".kiro/settings/mcp.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {},
   "limits": {

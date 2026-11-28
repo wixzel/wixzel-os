@@ -26,6 +26,17 @@
     "oauth2.googleapis.com",
     "accounts.google.com"
   ],
+  "mcp": {
+    "kind": "json",
+    "file": ".gemini/config/mcp_config.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {},
   "limits": {
