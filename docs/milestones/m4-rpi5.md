@@ -162,3 +162,15 @@ Then either:
 | `image/rpi5/rootfs/` | fstab, the first-boot grow, the first-user prompt, the desktop's Hyprland part (`usr/share/wixzel/hypr/desktop.lua`) |
 | `image/rpi5/build.sh` | RPM, firmware, mkosi |
 | `image/rpi5/check.sh`, `boot-check.sh` | The checks above |
+
+Fourth boot (2026-11-28). The image from CI run 46107568611 still had no
+title bars: ci.yml pinned wx-hyprland run 46028777150, from before hyprbars,
+and image/rpi5/check.sh only warned. ci.yml now pins 46106870103, whose RPM
+has `/usr/lib/wixzel/hyprland/lib/hyprbars.so` (checked by listing the RPM),
+and the check fails without it. The Wixzel OS logo was jagged: the software
+renderer shrank the 1355 × 234 PNG about 11 times without smoothing; Lockup
+now draws a copy pre-scaled to its height (design/logo/scale.sh). Password
+fields have an eye button that shows or hides the text. Still open: the
+2560 × 1440 MSI monitor gets a 4:3 picture, likely no EDID read (Linux then
+offers only modes up to 1024 × 768); waiting on `hyprctl monitors` and the
+connector's `modes` and `edid` from the Pi.

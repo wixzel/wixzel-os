@@ -9,6 +9,7 @@ export component TextField {
     in property <string> placeholder;
     in property <image> icon;
     in property <bool> password;
+    in-out property <bool> revealed;       // a password field showing its text
     in property <bool> invalid;
     in property <bool> enabled: true;
     in property <length> size: Control.md;
@@ -52,7 +53,7 @@ export component TextField {
                     width: parent.width;
                     text <=> root.text;
                     enabled: root.enabled;
-                    input-type: password ? InputType.password : InputType.text;
+                    input-type: password && !root.revealed ? InputType.password : InputType.text;
                     font-family: Type.sans;
                     font-size: Type.body-sm.size;
                     color: Theme.fg;
@@ -61,6 +62,25 @@ export component TextField {
                     vertical-alignment: center;
                     accepted => { root.accepted(self.text); }
                     edited => { root.edited(self.text); }
+                }
+            }
+            // Password fields: an eye at the end shows or hides what's typed.
+            if password: Rectangle {
+                width: 28px;
+                eye := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.revealed = !root.revealed; input.focus(); }
+                }
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 8px;
+                    background: eye.has-hover ? Theme.bg-muted.darker(Theme.dark ? -12% : 6%) : transparent;
+                    animate background { duration: Motion.fast; }
+                    Icon {
+                        source: root.revealed ? Icons.eye-slash : Icons.eye;
+                        tint: eye.has-hover ? Theme.fg : Theme.fg-subtle;
+                    }
                 }
             }
             if hint != "": Rectangle {

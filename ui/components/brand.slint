@@ -65,12 +65,28 @@ export component OsPanel inherits Rectangle {
 // The Wixzel OS text logo: the Wixzel text logo from wixzel/public-assets
 // with "OS" added (design/logo/textlogo-os.slint renders it; the PNGs are in
 // design/logo/out). Drawn from the image so it stays exactly the brand's.
+// The software renderer shrinks images without smoothing them, so it draws
+// the smallest copy at least as tall as the logo (design/logo/scale.sh).
 export component Lockup inherits Image {
     in property <length> cap: 16px;        // height of the "W"
     in property <bool> light-ink;          // white text, for dark grounds
     height: cap * 234 / 154;
     width: self.height * 1355 / 234;
     image-fit: contain;
-    source: light-ink ? @image-url("../../design/logo/out/full/wixzel-os-textlogo_w.png")
-        : @image-url("../../design/logo/out/full/wixzel-os-textlogo_b.png");
+    source: light-ink ? (
+            self.height <= 21px ? @image-url("../../design/logo/out/h21/wixzel-os-textlogo_w.png")
+            : self.height <= 24px ? @image-url("../../design/logo/out/h24/wixzel-os-textlogo_w.png")
+            : self.height <= 32px ? @image-url("../../design/logo/out/h32/wixzel-os-textlogo_w.png")
+            : self.height <= 42px ? @image-url("../../design/logo/out/h42/wixzel-os-textlogo_w.png")
+            : self.height <= 64px ? @image-url("../../design/logo/out/h64/wixzel-os-textlogo_w.png")
+            : self.height <= 128px ? @image-url("../../design/logo/out/h128/wixzel-os-textlogo_w.png")
+            : @image-url("../../design/logo/out/full/wixzel-os-textlogo_w.png"))
+        : (
+            self.height <= 21px ? @image-url("../../design/logo/out/h21/wixzel-os-textlogo_b.png")
+            : self.height <= 24px ? @image-url("../../design/logo/out/h24/wixzel-os-textlogo_b.png")
+            : self.height <= 32px ? @image-url("../../design/logo/out/h32/wixzel-os-textlogo_b.png")
+            : self.height <= 42px ? @image-url("../../design/logo/out/h42/wixzel-os-textlogo_b.png")
+            : self.height <= 64px ? @image-url("../../design/logo/out/h64/wixzel-os-textlogo_b.png")
+            : self.height <= 128px ? @image-url("../../design/logo/out/h128/wixzel-os-textlogo_b.png")
+            : @image-url("../../design/logo/out/full/wixzel-os-textlogo_b.png"));
 }

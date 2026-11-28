@@ -81,7 +81,7 @@ jobs:
         with:
           name: wx-hyprland-aarch64
           path: /tmp/extra-rpms
-          run-id: 46028777150
+          run-id: 46106870103
           github-token: ${{ github.token }}
       - name: Install tools
         run: |
