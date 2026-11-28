@@ -22,13 +22,43 @@ suspected.
 
 Not done yet:
 
-- §2c pointer lag. Try a higher refresh rate.
-- §2j Trash place: needs a design.
-- §4 logo check.
-- §5 "No sound device" and the tile colours.
-- The user journal.
-- A Wixzel login screen.
-- The Alt+Tab switcher design.
+**Needs output from the Pi before it can be fixed:**
+
+- **§2c pointer lag and refresh rate.** Hyprland's `highres` (our default)
+  already picks the highest refresh rate at the highest resolution
+  (`Monitor.cpp`, best 3 modes sorted by size then rate). Staying at 60 Hz
+  means one of two things:
+  - The monitor offers no faster 2560×1440 mode over this HDMI link.
+  - Settings saved a 60 Hz mode in `~/.config/wixzel/display`, which
+    overrides the default.
+
+  Needs `hyprctl monitors` (current mode and `availableModes`) and
+  `cat ~/.config/wixzel/display`.
+- **§5 "No sound device".** The panel shows this when
+  `wpctl get-volume @DEFAULT_AUDIO_SINK@` fails, that is, when PipeWire has no
+  default output.
+  - The Pi 5 has no analogue jack; its only sound is HDMI.
+  - If this monitor has no speakers, the message is right.
+
+  Needs `wpctl status`.
+
+**Not a bug:**
+
+- **The user journal.** Logs are kept in memory by design
+  (`Storage=volatile`, architecture §4.18). journald writes per-user journal
+  files only with persistent storage, so `journalctl --user` finds none.
+- A user service's lines are in the system journal:
+  `journalctl _SYSTEMD_USER_UNIT=wixzel-automount.service`. The first user is
+  in wheel, which can read it.
+
+**Needs Aqeel's look or design before building:**
+
+- §5 Dark and Do not disturb tiles: when off, they use `bg-muted`, as designed.
+  If they should stand out more from the panel, that's a design change.
+- §2j A Trash place (view, restore, empty).
+- A Wixzel login screen (after Log out, and on later boots).
+- An Alt+Tab switcher that shows the windows (Alt+Tab itself works).
+- §4 logo: check on the Pi with the next image.
 
 ## 1. Window buttons: the close tile's red fill spills out (critical)
 
