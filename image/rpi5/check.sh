@@ -129,6 +129,17 @@ grep -qx 'include=/usr/share/wixzel/theme/foot.ini' "$r/etc/skel/.config/foot/fo
   && grep -qx 'initial-color-theme=light' "$r/etc/skel/.config/wixzel/foot-theme.ini" \
   && ok "theme: foot follows the choice, light by default" || no "theme: foot doesn't follow the choice"
 [ -e "$r/etc/skel/.config/wixzel/theme" ] && no "theme: a choice is baked into skel" || ok "theme: light until the user picks"
+# Title bars on every window (hyprbars with Wixzel's tile buttons).
+# A warning, not a failure, until ci.yml's pinned wx-hyprland run has it; the
+# desktop config skips the plugin when it's missing (no title bars).
+[ -f "$r/usr/lib/wixzel/hyprland/lib/hyprbars.so" ] \
+  && ok "titlebar: hyprbars in wx-hyprland" || echo "WARN titlebar: no hyprbars.so (wx-hyprland built before it): no title bars"
+for i in minus-bold square-bold copy-bold x-bold; do
+  [ -f "$r/usr/share/wixzel/titlebar/$i-14.png" ] && ok "titlebar: icon $i" || no "titlebar: icon $i is missing"
+done
+grep -q 'hl.plugin.load(so)' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && grep -q 'tile_buttons = true' "$r/usr/share/wixzel/theme/hyprland-theme-light.lua" \
+  && ok "titlebar: loaded and themed" || no "titlebar: not loaded or not themed"
 # The first-boot welcome setup (m4-gui-checklist.md §5).
 for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/libexec/wixzel/agent-install/claude-code \
   usr/libexec/wixzel/agent-install/opencode usr/bin/curl usr/bin/bash; do

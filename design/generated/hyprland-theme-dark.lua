@@ -26,6 +26,40 @@ hl.config({
     misc = { background_color = "rgba(0f0e0cff)" },
     animations = { enabled = true },
 })
+-- Title bars: the window's name, then minimise, maximise and close as
+-- full-height tiles (hyprbars with Wixzel's tile patch).
+if hl.plugin and hl.plugin.hyprbars then
+    hl.config({ plugin = { hyprbars = {
+        bar_height = 40,
+        bar_padding = 14,
+        bar_text_size = 13,
+        bar_text_weight = 600,
+        bar_text_font = "Manrope",
+        bar_text_align = "left",
+        bar_buttons_alignment = "right",
+        bar_part_of_window = true,
+        bar_precedence_over_border = true,
+        bar_color = "rgba(0f0e0cff)",
+        on_double_click = [[hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized" })']],
+        tile_buttons = true,
+        tile_width = 46,
+        tile_icon_size = 14,
+        tile_icon_dir = "/usr/share/wixzel/titlebar",
+        tile_close_cmd = [[hyprctl dispatch 'hl.dsp.window.close()']],
+        tile_maximise_cmd = [[hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized" })']],
+        tile_minimise_cmd = [[hyprctl dispatch 'hl.dsp.window.move({ workspace = "special:minimized", follow = false })']],
+        col = {
+            text = "rgba(f4f3f2ff)",
+            text_inactive = "rgba(9c9b97ff)",
+            tile_icon = "rgba(bbbab7ff)",
+            tile_icon_hover = "rgba(f4f3f2ff)",
+            tile_icon_inactive = "rgba(9c9b97ff)",
+            tile_hover = "rgba(24231fff)",
+            tile_close_hover = "rgba(d92d20ff)",
+            tile_close_icon_hover = "rgba(ffffffff)",
+        },
+    } } })
+end
 hl.curve("wx-in-out", { type = "bezier", points = { {0.65, 0}, {0.35, 1} } })
 hl.curve("wx-move", { type = "bezier", points = { {0.2, 0.9}, {0.25, 1} } })
 hl.curve("wx-out", { type = "bezier", points = { {0.16, 1}, {0.3, 1} } })

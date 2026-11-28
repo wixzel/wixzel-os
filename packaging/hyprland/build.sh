@@ -112,5 +112,23 @@ if nm -D --defined-only "$PREFIX/bin/Hyprland" | grep -q ' lua_'; then
   exit 1
 fi
 
+# --- hyprbars: the title bar on every window ---------------------------------
+# From hyprland-plugins, with our tile-button patch (hyprbars-tiles.patch),
+# built against the headers just installed. It must call no Lua function
+# (ours is hidden), so the build refuses one that needs any lua_ symbol.
+rm -rf "$WORK/src/hyprland-plugins-$(version hyprland-plugins)"
+src="$(unpack hyprland-plugins "$(version hyprland-plugins)")"
+patch -d "$src" -p1 --quiet < "$HERE/hyprbars-tiles.patch"
+# shellcheck disable=SC2046
+g++ -O2 -shared -fPIC -std=c++2b -Wno-c++11-narrowing --no-gnu-unique \
+  $(pkg-config --cflags pixman-1 libdrm hyprland libinput libudev wayland-server xkbcommon cairo) \
+  "$src/hyprbars/main.cpp" "$src/hyprbars/barDeco.cpp" "$src/hyprbars/BarPassElement.cpp" \
+  -o "$WORK/hyprbars.so"
+if nm -u "$WORK/hyprbars.so" | grep -q ' lua'; then
+  echo "build: hyprbars needs Lua symbols, which Hyprland hides; refusing" >&2
+  exit 1
+fi
+as_root install -Dm755 "$WORK/hyprbars.so" "$PREFIX/lib/hyprbars.so"
+
 # --- Package ------------------------------------------------------------------
 "$HERE/package.sh" "$OUT"

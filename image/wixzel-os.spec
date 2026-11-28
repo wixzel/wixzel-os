@@ -57,6 +57,8 @@ cp -r %{wx_src}/design/icons/Wixzel-Dark %{buildroot}%{_datadir}/icons/Wixzel-Da
 cp %{wx_src}/design/wallpapers/*.jpg %{wx_src}/design/wallpapers/CREDITS.md %{buildroot}%{_datadir}/backgrounds/wixzel/
 cp -r %{wx_src}/design/wallpapers/thumbs %{buildroot}%{_datadir}/backgrounds/wixzel/thumbs
 cp %{wx_src}/design/generated/* %{buildroot}%{_datadir}/wixzel/theme/
+# The title bar's button icons, masks that wx-hyprland's hyprbars tints.
+install -Dm644 -t %{buildroot}%{_datadir}/wixzel/titlebar %{wx_src}/design/titlebar/*.png
 install -Dm644 %{wx_src}/design/fonts/JetBrainsMono-Regular.ttf %{buildroot}%{_datadir}/fonts/wixzel/JetBrainsMono-Regular.ttf
 install -Dm644 %{wx_src}/design/fonts/OFL-JetBrainsMono.txt %{buildroot}%{_datadir}/fonts/wixzel/OFL-JetBrainsMono.txt
 # The first-boot welcome setup (m4-gui-checklist.md §5): its root helper

@@ -14,6 +14,17 @@ hl.monitor({
     position = "auto",
     scale    = 1,
 })
+-- Title bars on every window: hyprbars from wx-hyprland, with Wixzel's tile
+-- buttons; its look is set in the theme (hyprland-theme-*.lua) once loaded.
+-- Skipped when the wx-hyprland installed doesn't have it yet.
+do
+    local so = "/usr/lib/wixzel/hyprland/lib/hyprbars.so"
+    local f = io.open(so, "r")
+    if f then
+        f:close()
+        hl.plugin.load(so)
+    end
+end
 hl.on("hyprland.start", function()
     -- Bring foot's and GTK's files in line with the stored light/dark
     -- choice before anything opens (the shell reads the choice itself).
@@ -28,6 +39,9 @@ end)
 hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd("wx-shell ask"))
 hl.bind(mainMod .. " + SUPER_L", hl.dsp.exec_cmd("wx-shell home"), { release = true })
+-- Super+H: show or hide minimised windows (the title bar's minimise moves a
+-- window to this hidden workspace). A stopgap until the ask bar lists them.
+hl.bind(mainMod .. " + H", hl.dsp.workspace.toggle_special("minimized"))
 -- Home and the ask bar animate themselves.
 hl.layer_rule({ name = "wixzel-home", match = { namespace = "^wx-home$" }, no_anim = true })
 hl.layer_rule({ name = "wixzel-ask", match = { namespace = "^wx-ask$" }, no_anim = true })

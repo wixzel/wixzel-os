@@ -117,7 +117,9 @@ Built and checked locally; **not yet built in CI or booted on the Pi.** New user
 
 Also installed: the Wixzel pointer and icon themes (`/usr/share/icons/Wixzel`, `Wixzel-Dark`, the default pointer theme through `/usr/share/icons/default/index.theme`, GTK's `settings.ini`), JetBrains Mono in `/usr/share/fonts/wixzel`, and the light `foot` theme in new users' `~/.config/foot/foot.ini`. Home and the ask bar have no Hyprland open animation (layer rules), since they draw their own. Hyprland 0.57's `--verify-config` accepts the whole config (in the VM). `check.sh` checks `wx-shell`, `swaybg`, the themes, the wallpaper, the font and that the shell starts.
 
-Not done yet: the dark theme at login, switching theme live, the boot screen, title bars (the hyprbars patch), and memory on the Pi with the shell running (budget ≤ 400 MB; on the VM's debug build the dock is 20 MB, the desktop 38 MB and Home 38 MB while open).
+**Title bars (2026-11-28):** `wx-hyprland` now also builds `hyprbars.so` (our tile-button patch) into `/usr/lib/wixzel/hyprland/lib`; the desktop config loads it when present, and the themes set its look. The image needs a wx-hyprland built with it: CI's image job takes wx-hyprland from a pinned run (`run-id` in `ci.yml`), which has to move to the first run that has the plugin. `check.sh` checks the plugin, its icons and that it's loaded and themed. Details in m4-gui-checklist.md, "Title bar on every window".
+
+Not done yet: the dark theme at login, switching theme live, the boot screen, and memory on the Pi with the shell running (budget ≤ 400 MB; on the VM's debug build the dock is 20 MB, the desktop 38 MB and Home 38 MB while open).
 
 ## Security note: the Pi's kernel has no SELinux or Landlock
 

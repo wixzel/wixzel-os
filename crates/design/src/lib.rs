@@ -320,6 +320,7 @@ fn hyprland(t: &Value, mode: &str) -> Result<String, String> {
     writeln!(s, "    misc = {{ background_color = \"{}\" }},", col("bg")?).unwrap();
     writeln!(s, "    animations = {{ enabled = true }},").unwrap();
     writeln!(s, "}})").unwrap();
+    titlebar(&mut s, t, &col, &d)?;
     for (k, v) in entries(obj(t, "motion.ease")?) {
         let p: Vec<f64> = v
             .as_array()
@@ -367,6 +368,82 @@ fn hyprland(t: &Value, mode: &str) -> Result<String, String> {
         .unwrap();
     }
     Ok(s)
+}
+
+/// The title bar on every window: wx-hyprland's hyprbars with Wixzel's tile
+/// buttons (packaging/hyprland/hyprbars-tiles.patch). Hyprland rejects plugin
+/// settings until the plugin is loaded, so they are set only once its
+/// `hl.plugin.hyprbars` marker exists; loading it reloads the config.
+fn titlebar(
+    s: &mut String,
+    t: &Value,
+    col: &dyn Fn(&str) -> Result<String, String>,
+    d: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<(), String> {
+    let sans = obj(t, "font")?
+        .get("sans")
+        .and_then(Value::as_str)
+        .ok_or("tokens: font.sans")?;
+    let caption = fmt_num(num(t, "type.caption.size")?);
+    let close = "hyprctl dispatch 'hl.dsp.window.close()'";
+    let maximise = "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"maximized\" })'";
+    let minimise = "hyprctl dispatch 'hl.dsp.window.move({ workspace = \"special:minimized\", follow = false })'";
+    writeln!(
+        s,
+        "-- Title bars: the window's name, then minimise, maximise and close as"
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "-- full-height tiles (hyprbars with Wixzel's tile patch)."
+    )
+    .unwrap();
+    writeln!(s, "if hl.plugin and hl.plugin.hyprbars then").unwrap();
+    writeln!(s, "    hl.config({{ plugin = {{ hyprbars = {{").unwrap();
+    let mut cols = Vec::new();
+    for (k, v) in [
+        ("bar_height", d("titlebar-height")?),
+        ("bar_padding", "14".into()),
+        ("bar_text_size", caption),
+        ("bar_text_weight", "600".into()),
+        ("bar_text_font", format!("\"{sans}\"")),
+        ("bar_text_align", "\"left\"".into()),
+        ("bar_buttons_alignment", "\"right\"".into()),
+        ("bar_part_of_window", "true".into()),
+        ("bar_precedence_over_border", "true".into()),
+        ("bar_color", format!("\"{}\"", col("bg")?)),
+        ("col:text", format!("\"{}\"", col("fg")?)),
+        ("col:text_inactive", format!("\"{}\"", col("fg-subtle")?)),
+        ("on_double_click", format!("[[{maximise}]]")),
+        ("tile_buttons", "true".into()),
+        ("tile_width", d("titlebar-button")?),
+        ("tile_icon_size", d("titlebar-icon")?),
+        ("tile_icon_dir", "\"/usr/share/wixzel/titlebar\"".into()),
+        ("tile_close_cmd", format!("[[{close}]]")),
+        ("tile_maximise_cmd", format!("[[{maximise}]]")),
+        ("tile_minimise_cmd", format!("[[{minimise}]]")),
+        ("col:tile_icon", format!("\"{}\"", col("fg-muted")?)),
+        ("col:tile_icon_hover", format!("\"{}\"", col("fg")?)),
+        (
+            "col:tile_icon_inactive",
+            format!("\"{}\"", col("fg-subtle")?),
+        ),
+        ("col:tile_hover", format!("\"{}\"", col("bg-muted")?)),
+        ("col:tile_close_hover", format!("\"{}\"", col("danger")?)),
+        (
+            "col:tile_close_icon_hover",
+            format!("\"{}\"", col("danger-fg")?),
+        ),
+    ] {
+        match k.strip_prefix("col:") {
+            Some(c) => cols.push(format!("            {c} = {v},")),
+            None => writeln!(s, "        {k} = {v},").unwrap(),
+        }
+    }
+    writeln!(s, "        col = {{\n{}\n        }},", cols.join("\n")).unwrap();
+    writeln!(s, "    }} }} }})").unwrap();
+    writeln!(s, "end").unwrap();
+    Ok(())
 }
 
 /// foot's config: the font and both palettes, as foot 1.27's `[colors-light]`

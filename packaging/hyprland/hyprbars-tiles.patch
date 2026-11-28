@@ -1,0 +1,453 @@
+Wixzel's patch to hyprbars (hyprland-plugins 0.57.0) for the title bar on
+every window (m4-gui-checklist.md, "Title bar on every window"; approved
+design: ui/shell/window-frame.slint, direction E).
+
+- tile_buttons: close, maximise and minimise as full-height tiles flush with
+  the bar's edge, from plain tile_* settings. Under the pointer a tile fills
+  (close in red); the edge tile follows the bar's rounded corner. Icons are
+  PNG masks (design/titlebar) tinted per state; maximise shows the restore
+  icon while the window is maximised.
+- col.text_inactive: the title's colour when the window isn't focused.
+- No lua_* calls: wx-hyprland's Lua is static with hidden symbols, so
+  hyprbars' own Lua functions (add_button, set_title) are compiled out
+  unless HYPRBARS_LUA is defined. A do-nothing hl.plugin.hyprbars.loaded
+  lets a config check the plugin is loaded before setting its options.
+
+diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
+--- a/hyprbars/barDeco.cpp	2026-11-28 09:36:18
++++ b/hyprbars/barDeco.cpp	2026-11-28 09:38:12
+@@ -24,7 +24,10 @@
+ #include <hyprland/src/layout/LayoutManager.hpp>
+ #include <hyprland/src/render/OpenGL.hpp>
+ #include <hyprland/src/state/MonitorState.hpp>
++#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+ 
++#include <cairo/cairo.h>
++
+ #include "globals.hpp"
+ #include "BarPassElement.hpp"
+ 
+@@ -36,6 +39,44 @@
+     return CHyprColor{sc<uint64_t>(color)};
+ }
+ 
++// Wixzel tile buttons: an icon from its PNG mask, <base>-<n>.png, drawn at px
++// pixels in one colour. Takes the smallest stored size that is at least px
++// (else the largest) and scales it down with cairo's good filter.
++static SP<Render::ITexture> tintedIcon(const std::string& base, int px, const CHyprColor& col) {
++    static constexpr int SIZES[] = {14, 21, 28, 42, 56};
++    if (base.empty() || px < 1)
++        return nullptr;
++    int pick = SIZES[std::size(SIZES) - 1];
++    for (int n : SIZES) {
++        if (n >= px) {
++            pick = n;
++            break;
++        }
++    }
++    const auto PATH = std::format("{}-{}.png", base, pick);
++    auto*      mask = cairo_image_surface_create_from_png(PATH.c_str());
++    if (cairo_surface_status(mask) != CAIRO_STATUS_SUCCESS) {
++        LOG(Log::ERR, "[hyprbars] can't read the icon {}", PATH);
++        cairo_surface_destroy(mask);
++        return nullptr;
++    }
++    const double MW  = cairo_image_surface_get_width(mask);
++    auto*        out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
++    auto*        cr  = cairo_create(out);
++    cairo_scale(cr, px / MW, px / MW);
++    auto* pat = cairo_pattern_create_for_surface(mask);
++    cairo_pattern_set_filter(pat, CAIRO_FILTER_GOOD);
++    cairo_set_source_rgba(cr, col.r, col.g, col.b, col.a);
++    cairo_mask(cr, pat);
++    cairo_pattern_destroy(pat);
++    cairo_destroy(cr);
++    cairo_surface_flush(out);
++    auto tex = g_pHyprRenderer->createTexture(out);
++    cairo_surface_destroy(out);
++    cairo_surface_destroy(mask);
++    return tex;
++}
++
+ CHyprBar::CHyprBar(PHLWINDOW pWindow) : IHyprWindowDecoration(pWindow) {
+     m_pWindow = pWindow;
+ 
+@@ -152,6 +193,15 @@
+ }
+ 
+ void CHyprBar::onMouseMove(Vector2D coords) {
++    // Wixzel tile buttons: redraw when the tile under the pointer changes.
++    if (g_pGlobalState->config.tileButtons->value()) {
++        const int HOVERED = tileAt(cursorRelativeToBar());
++        if (HOVERED != m_iHoveredTile) {
++            m_iHoveredTile = HOVERED;
++            damageEntire();
++        }
++    }
++
+     // ensure proper redraws of button icons on hover when using hardware cursors
+     if (g_pGlobalState->config.iconOnHover->value())
+         damageOnButtonHover();
+@@ -290,7 +340,37 @@
+     return;
+ }
+ 
++// Wixzel tile buttons: which tile is at coords (relative to the bar), or -1.
++// Tiles are the bar's full height and their size wide, flush with its edge.
++int CHyprBar::tileAt(const Vector2D& coords) {
++    if (!validMapped(m_pWindow) || m_hidden)
++        return -1;
++    const auto   BOX          = assignedBoxGlobal();
++    const auto   HEIGHT       = g_pGlobalState->config.barHeight->value();
++    const bool   BUTTONSRIGHT = g_pGlobalState->config.barButtonsAlignment->value() != "left";
++    const size_t VISIBLE      = getVisibleButtonCount(0, g_pGlobalState->config.barPadding->value(), Vector2D{BOX.w, sc<double>(HEIGHT)}, 1.F);
++    if (coords.y < 0 || coords.y >= HEIGHT)
++        return -1;
++    float offset = 0;
++    for (size_t i = 0; i < VISIBLE; ++i) {
++        const auto  SIZE = g_pGlobalState->buttons[i].size;
++        const float X    = BUTTONSRIGHT ? BOX.w - offset - SIZE : offset;
++        if (coords.x >= X && coords.x < X + SIZE)
++            return i;
++        offset += SIZE;
++    }
++    return -1;
++}
++
+ bool CHyprBar::doButtonPress(Config::INTEGER barPadding, Config::INTEGER barButtonPadding, Config::INTEGER barHeight, Vector2D COORDS, const bool BUTTONSRIGHT) {
++    if (g_pGlobalState->config.tileButtons->value()) {
++        const int I = tileAt(COORDS);
++        if (I < 0)
++            return false;
++        Config::Supplementary::executor()->spawn(g_pGlobalState->buttons[I].cmd);
++        return true;
++    }
++
+     //check if on a button
+     float offset = barPadding;
+ 
+@@ -334,7 +414,8 @@
+         return;
+     }
+ 
+-    const CHyprColor COLOR = m_bForcedTitleColor.value_or(configColor(COLORVAL));
++    const auto       INACTIVETEXT = g_pGlobalState->config.textColorInactive->value();
++    const CHyprColor COLOR        = m_bForcedTitleColor.value_or(configColor(!m_bWindowHasFocus && INACTIVETEXT > 0 ? INACTIVETEXT : COLORVAL));
+     m_pTextTex             = g_pHyprRenderer->renderText(m_szLastTitle, COLOR, scaledSize, false, FONT, maxWidth, WEIGHT.m_value);
+ }
+ 
+@@ -393,6 +474,77 @@
+     }
+ }
+ 
++// Wixzel tile buttons: the fills. A tile fills (hover_bg_color) only under the
++// pointer; the tile at the bar's edge follows the bar's rounded corner.
++void CHyprBar::renderTiles(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a) {
++    const bool BUTTONSRIGHT = g_pGlobalState->config.barButtonsAlignment->value() != "left";
++    const auto VISIBLE      = getVisibleButtonCount(0, g_pGlobalState->config.barPadding->value(), Vector2D{barBox->w, barBox->h}, scale);
++
++    float      offset = 0;
++    for (size_t i = 0; i < VISIBLE; ++i) {
++        auto&       button = g_pGlobalState->buttons[i];
++        const float W      = button.size * scale;
++        CHyprColor  color  = sc<int>(i) == m_iHoveredTile && button.hoverBg ? *button.hoverBg : button.bgcol;
++        color.a *= a;
++
++        CBox box = {BUTTONSRIGHT ? barBox->x + barBox->w - offset - W : barBox->x + offset, barBox->y, W, barBox->h};
++        box.round();
++        offset += W;
++
++        if (color.a <= 0)
++            continue;
++
++        const int R = std::round(m_fTileRounding);
++        if (i == 0 && R > 0) {
++            // A rect wider on the inner side and taller than the tile, clipped
++            // to it: only its outer top corner shows, rounded like the bar.
++            CBox big = {BUTTONSRIGHT ? box.x - 2 * R : box.x, box.y, box.w + 2 * R, box.h + 2 * R};
++            g_pHyprOpenGL->scissor(ctx, box);
++            g_pHyprOpenGL->renderRect(ctx, big, color, {.round = R, .roundingPower = m_fTileRoundingP});
++            g_pHyprOpenGL->scissor(ctx, nullptr);
++        } else
++            g_pHyprOpenGL->renderRect(ctx, box, color, {});
++    }
++}
++
++// Wixzel tile buttons: the icons, centred in their tiles, in the colour for
++// the tile's state; the alternative icon while the window is maximised.
++void CHyprBar::renderTileIcons(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a) {
++    const bool BUTTONSRIGHT = g_pGlobalState->config.barButtonsAlignment->value() != "left";
++    const auto VISIBLE      = getVisibleButtonCount(0, g_pGlobalState->config.barPadding->value(), Vector2D{barBox->w, barBox->h}, scale);
++    const auto PWINDOW      = m_pWindow.lock();
++    const bool MAXIMISED    = PWINDOW && Fullscreen::controller()->isFullscreen(PWINDOW, Fullscreen::FSMODE_MAXIMIZED);
++
++    float      offset = 0;
++    for (size_t i = 0; i < VISIBLE; ++i) {
++        auto&       button = g_pGlobalState->buttons[i];
++        const float W      = button.size * scale;
++        const float X      = BUTTONSRIGHT ? barBox->x + barBox->w - offset - W : barBox->x + offset;
++        offset += W;
++
++        if (button.tileTexScale != scale) {
++            for (auto& row : button.tileTex)
++                for (auto& t : row)
++                    t = nullptr;
++            button.tileTexScale = scale;
++        }
++
++        const int ALT   = MAXIMISED && !button.iconPathAlt.empty() ? 1 : 0;
++        const int STATE = sc<int>(i) == m_iHoveredTile ? 1 : !m_bWindowHasFocus ? 2 : 0;
++        auto&     tex   = button.tileTex[ALT][STATE];
++        if (!tex) {
++            const CHyprColor COL = STATE == 1 ? button.hoverFg.value_or(button.fgcol) : STATE == 2 ? button.inactiveFg.value_or(button.fgcol) : button.fgcol;
++            tex                  = tintedIcon(ALT ? button.iconPathAlt : button.iconPath, std::round(button.iconSize * scale), COL);
++        }
++        if (!tex || tex->m_texID == 0)
++            continue;
++
++        CBox pos = {X + (W - tex->m_size.x) / 2.0, barBox->y + (barBox->h - tex->m_size.y) / 2.0, tex->m_size.x, tex->m_size.y};
++        pos.round();
++        g_pHyprOpenGL->renderTexture(ctx, tex, pos, {.a = a});
++    }
++}
++
+ void CHyprBar::renderBarButtonsText(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a) {
+     if (g_pGlobalState->config.buttonsOnHover->value() && !m_bBarHovered)
+         return;
+@@ -485,11 +637,14 @@
+     const auto  ENABLEBLUR        = g_pGlobalState->config.barBlur->value();
+     const auto  INACTIVECOLOR     = g_pGlobalState->config.inactiveButtonColor->value();
+ 
+-    if (INACTIVECOLOR > 0) {
++    {
++        // Wixzel: tracked always, since tile icons and the title change with it
+         bool currentWindowFocus = PWINDOW == Desktop::focusState()->window();
+         if (currentWindowFocus != m_bWindowHasFocus) {
+             m_bWindowHasFocus = currentWindowFocus;
+             m_bButtonsDirty   = true;
++            if (g_pGlobalState->config.textColorInactive->value() > 0)
++                m_bTitleColorChanged = true;
+         }
+     }
+ 
+@@ -608,12 +763,21 @@
+         g_pHyprOpenGL->renderTexture(ctx, m_pTextTex, titleBox, {.a = a});
+     }
+ 
+-    renderBarButtons(ctx, &textBox, pMonitor->m_scale, a);
++    const bool TILES = g_pGlobalState->config.tileButtons->value();
++    if (TILES) {
++        m_fTileRounding  = scaledRounding;
++        m_fTileRoundingP = m_pWindow->presentation().roundingPower();
++        renderTiles(ctx, &textBox, pMonitor->m_scale, a);
++    } else
++        renderBarButtons(ctx, &textBox, pMonitor->m_scale, a);
+     m_bButtonsDirty = false;
+ 
+     g_pHyprOpenGL->scissor(ctx, nullptr);
+ 
+-    renderBarButtonsText(ctx, &textBox, pMonitor->m_scale, a);
++    if (TILES)
++        renderTileIcons(ctx, &textBox, pMonitor->m_scale, a);
++    else
++        renderBarButtonsText(ctx, &textBox, pMonitor->m_scale, a);
+ 
+     m_bWindowSizeChanged = false;
+     m_bTitleColorChanged = false;
+diff -ruN a/hyprbars/barDeco.hpp b/hyprbars/barDeco.hpp
+--- a/hyprbars/barDeco.hpp	2026-11-28 09:36:18
++++ b/hyprbars/barDeco.hpp	2026-11-28 09:37:15
+@@ -116,6 +116,15 @@
+     bool                m_bCancelledDown = false;
+     int                 m_touchId        = 0;
+ 
++    // tile buttons: the one under the pointer (-1: none), and the rounding of
++    // the bar's corners, which the edge tile follows
++    int   m_iHoveredTile   = -1;
++    float m_fTileRounding  = 0;
++    float m_fTileRoundingP = 2;
++    int   tileAt(const Vector2D& coords);
++    void  renderTiles(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a);
++    void  renderTileIcons(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a);
++
+     // store hover state for buttons as a bitfield
+     unsigned int m_iButtonHoverState = 0;
+ 
+diff -ruN a/hyprbars/globals.hpp b/hyprbars/globals.hpp
+--- a/hyprbars/globals.hpp	2026-11-28 09:36:18
++++ b/hyprbars/globals.hpp	2026-11-28 09:39:52
+@@ -21,6 +21,16 @@
+     std::string          icon    = "";
+     SP<Render::ITexture> iconTex;
+     std::optional<float> m_fIconScale;
++
++    // Wixzel tile buttons (plugin:hyprbars:tile_buttons): the icon is a PNG
++    // mask, <iconPath>-<px>.png, tinted per state; iconPathAlt replaces it
++    // while the window is maximised.
++    std::string               iconPath, iconPathAlt;
++    float                     iconSize = 14;
++    std::optional<CHyprColor> hoverBg, hoverFg, inactiveFg;
++    // [alt icon][0 normal, 1 under the pointer, 2 window not focused]
++    SP<Render::ITexture>      tileTex[2][3];
++    float                     tileTexScale = 0;
+ };
+ 
+ class CHyprBar;
+@@ -33,13 +43,17 @@
+     uint32_t                  titleColorRuleIdx = 0;
+ 
+     struct {
+-        SP<Config::Values::CColorValue>      barColor, textColor, inactiveButtonColor;
++        SP<Config::Values::CColorValue>      barColor, textColor, inactiveButtonColor, textColorInactive;
++        // Wixzel tile buttons
++        SP<Config::Values::CIntValue>        tileWidth, tileIconSize;
++        SP<Config::Values::CStringValue>     tileIconDir, tileCloseCmd, tileMaximiseCmd, tileMinimiseCmd;
++        SP<Config::Values::CColorValue>      tileIcon, tileIconHover, tileIconInactive, tileHover, tileCloseHover, tileCloseIconHover;
+         SP<Config::Values::CIntValue>        barHeight;
+         SP<Config::Values::CIntValue>        barTextSize;
+         SP<Config::Values::CFontWeightValue> barTextWeight;
+         SP<Config::Values::CIntValue>        barPadding;
+         SP<Config::Values::CIntValue>        barButtonPadding;
+-        SP<Config::Values::CBoolValue>       barBlur, barTitleEnabled, barPartOfWindow, barPrecedenceOverBorder, enabled, iconOnHover, buttonsOnHover;
++        SP<Config::Values::CBoolValue>       barBlur, barTitleEnabled, barPartOfWindow, barPrecedenceOverBorder, enabled, iconOnHover, buttonsOnHover, tileButtons;
+         SP<Config::Values::CStringValue>     barTextFont, barTextAlign, barButtonsAlignment, onDoubleClick;
+     } config;
+ };
+diff -ruN a/hyprbars/main.cpp b/hyprbars/main.cpp
+--- a/hyprbars/main.cpp	2026-11-28 09:36:18
++++ b/hyprbars/main.cpp	2026-11-28 09:40:33
+@@ -11,8 +11,10 @@
+ #include <hyprland/src/render/Renderer.hpp>
+ #include <hyprland/src/event/EventBus.hpp>
+ #include <hyprland/src/desktop/rule/windowRule/WindowRuleEffectContainer.hpp>
++#ifdef HYPRBARS_LUA
+ #include <hyprland/src/config/lua/bindings/LuaBindingsInternal.hpp>
+ #include <hyprland/src/config/lua/types/LuaConfigColor.hpp>
++#endif
+ #include <hyprland/src/state/MonitorState.hpp>
+ 
+ #include <algorithm>
+@@ -20,10 +22,16 @@
+ #include "barDeco.hpp"
+ #include "globals.hpp"
+ 
++// Wixzel: wx-hyprland's Lua is static with hidden symbols (Fedora's libinput
++// loads the system's Lua 5.4 into the same process), so a plugin can't call
++// lua_* functions. The Lua functions below are left out unless HYPRBARS_LUA
++// is defined; Wixzel's buttons come from plain plugin settings instead.
++#ifdef HYPRBARS_LUA
+ extern "C" {
+ #include <lua.h>
+ #include <lauxlib.h>
+ }
++#endif
+ 
+ // Do NOT change this function.
+ APICALL EXPORT std::string PLUGIN_API_VERSION() {
+@@ -46,7 +54,46 @@
+     g_pGlobalState->buttons.clear();
+ }
+ 
++// Wixzel: with tile_buttons on, the bar has close, maximise and minimise
++// (right to left), from the tile_* settings: icons are PNG masks in
++// tile_icon_dir, <name>-<px>.png; maximise shows copy-bold while maximised.
++static void addWixzelTiles() {
++    const auto& C = g_pGlobalState->config;
++    if (!C.tileButtons->value())
++        return;
++    auto color = [](const SP<Config::Values::CColorValue>& v) { return CHyprColor{sc<uint64_t>(v->value())}; };
++    const auto  DIR   = C.tileIconDir->value();
++    struct SDef {
++        const char* icon;
++        const char* alt;
++        std::string cmd;
++        bool        danger;
++    };
++    const SDef DEFS[] = {
++        {"x-bold", "", C.tileCloseCmd->value(), true},
++        {"square-bold", "copy-bold", C.tileMaximiseCmd->value(), false},
++        {"minus-bold", "", C.tileMinimiseCmd->value(), false},
++    };
++    for (const auto& d : DEFS) {
++        SHyprButton b;
++        b.cmd         = d.cmd;
++        b.size        = C.tileWidth->value();
++        b.iconSize    = C.tileIconSize->value();
++        b.iconPath    = DIR + "/" + d.icon;
++        b.iconPathAlt = *d.alt ? DIR + "/" + d.alt : std::string{};
++        b.userfg      = true;
++        b.fgcol       = color(C.tileIcon);
++        b.bgcol       = CHyprColor(0, 0, 0, 0);
++        b.hoverBg     = color(d.danger ? C.tileCloseHover : C.tileHover);
++        b.hoverFg     = color(d.danger ? C.tileCloseIconHover : C.tileIconHover);
++        b.inactiveFg  = color(C.tileIconInactive);
++        g_pGlobalState->buttons.push_back(std::move(b));
++    }
++}
++
+ static void onConfigReloaded() {
++    addWixzelTiles();
++
+     for (auto& b : g_pGlobalState->bars) {
+         if (!b)
+             continue;
+@@ -65,6 +112,7 @@
+     window->updateWindowData();
+ }
+ 
++#ifdef HYPRBARS_LUA
+ int newLuaButton(lua_State* L) {
+     if (!lua_istable(L, 1))
+         return Config::Lua::Bindings::Internal::configError(L, "add_button: expected a table { bg_color, fg_color, size, icon, action }");
+@@ -152,6 +200,7 @@
+     (*BARIT)->setTitle(lua_isnoneornil(L, 2) ? std::nullopt : std::optional<std::string>{luaL_checkstring(L, 2)});
+     return 0;
+ }
++#endif
+ 
+ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+     PHANDLE = handle;
+@@ -197,6 +246,23 @@
+         "plugin:hyprbars:buttons_on_hover", "Whether the buttons are only drawn while the cursor is over the bar", false);
+     g_pGlobalState->config.onDoubleClick       = makeShared<Config::Values::CStringValue>("plugin:hyprbars:on_double_click", "Action to execute on double click of the bar", "");
+ 
++    // Wixzel tile buttons
++    auto& C              = g_pGlobalState->config;
++    C.tileButtons        = makeShared<Config::Values::CBoolValue>("plugin:hyprbars:tile_buttons", "Wixzel: close, maximise and minimise as full-height tiles", false);
++    C.tileWidth          = makeShared<Config::Values::CIntValue>("plugin:hyprbars:tile_width", "Wixzel: a tile's width", 46);
++    C.tileIconSize       = makeShared<Config::Values::CIntValue>("plugin:hyprbars:tile_icon_size", "Wixzel: a tile's icon size", 14);
++    C.tileIconDir        = makeShared<Config::Values::CStringValue>("plugin:hyprbars:tile_icon_dir", "Wixzel: folder of the tiles' PNG icon masks", "");
++    C.tileCloseCmd       = makeShared<Config::Values::CStringValue>("plugin:hyprbars:tile_close_cmd", "Wixzel: the close tile's command", "");
++    C.tileMaximiseCmd    = makeShared<Config::Values::CStringValue>("plugin:hyprbars:tile_maximise_cmd", "Wixzel: the maximise tile's command", "");
++    C.tileMinimiseCmd    = makeShared<Config::Values::CStringValue>("plugin:hyprbars:tile_minimise_cmd", "Wixzel: the minimise tile's command", "");
++    C.tileIcon           = makeShared<Config::Values::CColorValue>("plugin:hyprbars:col.tile_icon", "Wixzel: tile icon", 0xff54524e);
++    C.tileIconHover      = makeShared<Config::Values::CColorValue>("plugin:hyprbars:col.tile_icon_hover", "Wixzel: tile icon under the pointer", 0xff191815);
++    C.tileIconInactive   = makeShared<Config::Values::CColorValue>("plugin:hyprbars:col.tile_icon_inactive", "Wixzel: tile icon, window not focused", 0xff676661);
++    C.tileHover          = makeShared<Config::Values::CColorValue>("plugin:hyprbars:col.tile_hover", "Wixzel: tile fill under the pointer", 0xffe7e6e3);
++    C.tileCloseHover     = makeShared<Config::Values::CColorValue>("plugin:hyprbars:col.tile_close_hover", "Wixzel: close tile fill under the pointer", 0xffd92d20);
++    C.tileCloseIconHover = makeShared<Config::Values::CColorValue>("plugin:hyprbars:col.tile_close_icon_hover", "Wixzel: close icon under the pointer", 0xffffffff);
++    C.textColorInactive  = makeShared<Config::Values::CColorValue>("plugin:hyprbars:col.text_inactive", "Wixzel: title, window not focused. 0 means unset", 0);
++
+     HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.barColor);
+     HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.textColor);
+     HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.inactiveButtonColor);
+@@ -216,9 +282,19 @@
+     HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.iconOnHover);
+     HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.buttonsOnHover);
+     HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.onDoubleClick);
++    for (const auto& v : std::initializer_list<SP<Config::Values::IValue>>{C.tileButtons, C.tileWidth, C.tileIconSize, C.tileIconDir, C.tileCloseCmd, C.tileMaximiseCmd,
++                                                                         C.tileMinimiseCmd, C.tileIcon, C.tileIconHover, C.tileIconInactive, C.tileHover, C.tileCloseHover,
++                                                                         C.tileCloseIconHover, C.textColorInactive})
++        HyprlandAPI::addConfigValueV2(PHANDLE, v);
+ 
++    // Wixzel: a marker, so a config can check hl.plugin.hyprbars before it
++    // sets plugin settings (Hyprland rejects them until the plugin is loaded).
++    // It calls no Lua function, so it needs none of Lua's symbols.
++    HyprlandAPI::addLuaFunction(PHANDLE, "hyprbars", "loaded", [](lua_State*) -> int { return 0; });
++#ifdef HYPRBARS_LUA
+     HyprlandAPI::addLuaFunction(PHANDLE, "hyprbars", "add_button", ::newLuaButton);
+     HyprlandAPI::addLuaFunction(PHANDLE, "hyprbars", "set_title", ::setLuaTitle);
++#endif
+ 
+     static auto P4 = Event::bus()->m_events.config.preReload.listen([&] { onPreConfigReload(); });
+     static auto P5 = Event::bus()->m_events.config.reloaded.listen([&] { onConfigReloaded(); });
