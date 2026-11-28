@@ -11,6 +11,8 @@ Aqeel: "many things improved". Issues seen so far, newest last:
 | # | Issue | Status |
 |---|---|---|
 | R2.1 | **Files draws a broken window.** At first only the title bar and a strip at the top show: two small squashed copies of the sidebar and grid side by side, a large "Devices" label, and the rest see-through. Hovering makes items appear one by one at the right size (photos 2026-11-28). Cause known: Files keeps its pixels between frames (`ReusedBuffer` in `crates/wx-files/src/window.rs`), and at the monitor's 1.25 scale Hyprland sends buffer scale 2 after the first frame was drawn at scale 1. Slint repainted only what changed, so the old frame stayed, read at the new row width. | Fixed in code (102099f): a new buffer size clears the kept pixels and repaints the whole window. Not pushed. |
+| R2.2 | **The desktop's right-click menu still sometimes stays open** after clicking elsewhere (photo 2026-11-28: the menu open with the pointer outside it). The round-1 fix (§2f) closes it when its window loses keyboard focus; a click on the dock or on the bare desktop doesn't move focus, so it stays. When exactly it stays is not yet known. | Open |
+| R2.3 | **"Ask Wixzel…" is cut to "Ask Wixz…"** in the same menu: the shortcut "Super+Space" takes the room. The menu should be wide enough for both. Also in the photo: the first two rows both look highlighted at once (the hover tint left on "Ask Wixzel…" while "Tidy up the desktop" is hovered, or a press state). | Open |
 
 ## Fixed in code (2026-11-28), not yet seen on the Pi
 
