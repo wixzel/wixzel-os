@@ -9,6 +9,11 @@ on:
     branches: [main, m4-desktop]
   pull_request:
   workflow_dispatch:
+    inputs:
+      pi_only:
+        description: "Only the Rust job and the Pi image (skips the two generic images, to save minutes)"
+        type: boolean
+        default: false
 
 jobs:
   rust:
@@ -53,7 +58,7 @@ jobs:
   # as the Pi's, built on each architecture's own runner and checked without
   # booting them. In parallel with the Pi image's job.
   image:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.pi_only
     strategy:
       fail-fast: false
       matrix:
