@@ -648,6 +648,11 @@ svg.i { width: 1em; height: 1em; display: inline-block; vertical-align: middle; 
 .dir-h .bar { box-shadow: inset 0 1px 0 rgba(255,255,255,.75), 0 0 0 1px var(--edge), 0 4px 14px -6px var(--shadow); }
 .dir-i .bar { box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 0 0 1px var(--edge), 0 4px 14px -6px var(--shadow); }
 :is(.dir-h,.dir-i) .ask { box-shadow: 0 0 0 1px var(--edge), 0 8px 24px -10px var(--shadow); }
+/* Black accent instead of blue: ink in light, near-white in dark */
+.dir-h { --accent: #111318; --dot: #111318; --accsoft: rgba(17,19,24,.07); --accink: #111318; --accfg: #ffffff; }
+.dir-i { --accent: #f2f3f5; --dot: #f2f3f5; --accsoft: rgba(255,255,255,.1); --accink: #ffffff; --accfg: #111318; }
+:is(.dir-h,.dir-i) .btn.p { color: var(--accfg); }
+.dir-i .toggle.on::after { background: #111318; }
 </style>
 </head>
 <body>
@@ -662,7 +667,7 @@ const DRAWN = ["h", "i"].includes(D);
 const NI = (glyph, mini) => DRAWN ? `<svg class="i mini" viewBox="0 0 100 100">${APP("m-" + mini).replace(/^<svg[^>]*>|<\/svg>$/g, "")}</svg>` : I(glyph);
 const names = { a: "A · Daylight", b: "B · Midnight", c: "C · Frame", d: "D · Mica", e: "E · Tiled", f: "F · Paper", g: "G · Islands", h: "Frost · light", i: "Frost · dark" };
 const WALL = { a: "blue-ridges", b: "dusk-shore", c: "lilac-peaks", d: "haze-valley", e: "pink-dune", f: "golden-fog", g: "pastel-sea", h: "blue-ridges", i: "blue-ridges" };
-const ACC = { a: "#2f6bff", b: "#ff6b4a", c: "#7b5cff", d: "#0e7c86", e: "#ffb547", f: "#ff5a1f", g: "#d9487d", h: "#2f6bff", i: "#6b95ff" };
+const ACC = { a: "#2f6bff", b: "#ff6b4a", c: "#7b5cff", d: "#0e7c86", e: "#ffb547", f: "#ff5a1f", g: "#d9487d", h: "#111318", i: "#f2f3f5" };
 const walls4 = [WALL[D], ...["blue-ridges", "dusk-shore", "lilac-peaks", "haze-valley", "golden-fog", "pastel-sea"].filter(w => w !== WALL[D])].slice(0, 4);
 const sw5 = [ACC[D], ...["#2f6bff", "#ff6b4a", "#7b5cff", "#0e9f8a", "#e83e6c"].filter(c => c !== ACC[D])].slice(0, 5);
 

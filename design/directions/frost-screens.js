@@ -2,7 +2,7 @@
 // Uses the helpers in directions.html (I, NI, APP, DK, titlebar, files, settings, bar), resolved at call time.
 document.head.insertAdjacentHTML("beforeend", `<style>
 :is(.dir-h,.dir-i) .fb { height: 40px; padding: 0 18px; border-radius: var(--r-ctl); display: inline-flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 700; background: var(--soft); color: var(--ink); }
-:is(.dir-h,.dir-i) .fb.p { background: var(--accent); color: #fff; }
+:is(.dir-h,.dir-i) .fb.p { background: var(--accent); color: var(--accfg, #fff); }
 :is(.dir-h,.dir-i) .fb.d { background: #d92d20; color: #fff; }
 :is(.dir-h,.dir-i) .fb .i { font-size: 17px; }
 :is(.dir-h,.dir-i) .pnl { position: absolute; color: var(--ink); border-radius: 10px; overflow: hidden;
@@ -34,7 +34,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .cc .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .cc .tl { display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 14px; border-radius: 6px; background: var(--pane); }
 .cc .tl .mi { font-size: 28px; } .cc .tl b { display: block; font-size: 14.5px; font-weight: 700; } .cc .tl span { font-size: 12.5px; }
-.cc .tl.on { background: var(--accsoft); } .cc .tl.on b { color: var(--accink); }
+.cc .tl.on { background: var(--accent); } .cc .tl.on b { color: var(--accfg); } .cc .tl.on span { color: var(--accfg); opacity: .7; }
 .cc .sl { display: flex; align-items: center; gap: 14px; height: 48px; margin-top: 6px; font-size: 20px; color: var(--ink2); }
 .cc .sl .tr { flex: 1; height: 6px; border-radius: 6px; background: rgba(20,40,80,.12); position: relative; }
 .dir-i .cc .sl .tr { background: rgba(255,255,255,.1); }
@@ -57,7 +57,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 .lock .av { width: 96px; height: 96px; border-radius: 99px; background: linear-gradient(150deg, #ffd8b0, #f08a5d); display: grid; place-items: center; font-size: 40px; font-weight: 800; color: #fff; box-shadow: 0 0 0 4px rgba(255,255,255,.4); }
 .lock .nm { font-size: 22px; font-weight: 800; }
 .lock .pw { position: relative; transform: none; left: auto; top: auto; width: 380px; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 18px; text-align: left; font-size: 15px; font-weight: 600; }
-.lock .pw .dots { flex: 1; letter-spacing: 4px; font-size: 18px; } .lock .pw .go { width: 38px; height: 38px; border-radius: 6px; display: grid; place-items: center; background: var(--accent); color: #fff; font-size: 18px; }
+.lock .pw .dots { flex: 1; letter-spacing: 4px; font-size: 18px; } .lock .pw .go { width: 38px; height: 38px; border-radius: 6px; display: grid; place-items: center; background: var(--accent); color: var(--accfg, #fff); font-size: 18px; }
 .lock .hint { font-size: 14px; font-weight: 600; opacity: .85; }
 .lock .st { position: absolute; right: 40px; bottom: 34px; display: flex; gap: 18px; font-size: 22px; }
 .lock .ac { position: absolute; left: 40px; bottom: 34px; display: flex; gap: 10px; }
