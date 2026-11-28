@@ -31,7 +31,8 @@ component SwitchTile inherits Rectangle {
     width: SwitchSize.tile;
     height: SwitchSize.tile;
     border-radius: Radius.lg;
-    background: current ? Theme.bg-muted : ta.has-hover ? Theme.bg-muted.with-alpha(0.5) : transparent;
+    // Frost (ADR-0016): the current window is a light tint, no ink.
+    background: current ? (Theme.dark ? #ffffff17 : #ffffffcc) : ta.has-hover ? Theme.frame-hover : transparent;
     animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
     accessible-role: list-item;
     accessible-label: item.name + ", " + item.title;
@@ -40,10 +41,10 @@ component SwitchTile inherits Rectangle {
     if !root.item.own: Rectangle {
         width: 64px;
         height: 64px;
-        border-radius: 18px;
-        background: root.item.ink ? Theme.bg-inverse : Theme.card;
+        border-radius: Radius.lg;
+        background: root.item.ink ? Theme.bg-inverse : Theme.bg;
         border-width: root.item.ink ? 0 : 1px;
-        border-color: Theme.border;
+        border-color: Theme.rim;
         Icon { source: root.item.icon; size: 36px; tint: root.item.ink ? Theme.fg-inverse : Theme.fg; }
     }
     if root.item.own: Image {
@@ -97,12 +98,13 @@ export component SwitcherWindow inherits Window {
         y: SwitchSize.margin;
         width: root.panel-w;
         height: root.panel-h;
-        border-radius: 26px;
-        background: Theme.card;
-        border-width: 0.5px;
-        border-color: Theme.border;
-        drop-shadow-blur: 18px;
-        drop-shadow-offset-y: 6px;
+        // Frost (ADR-0016): one frosted panel with the rim edge.
+        border-radius: Radius.xl;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.rim;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
         drop-shadow-color: Theme.shadow;
 
         HorizontalLayout {

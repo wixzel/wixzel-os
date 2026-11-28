@@ -23,11 +23,9 @@ component Scene inherits Rectangle {
     height: 900px;
     clip: true;
 
-    // The dock (style 2) is centred; the mark is its first item. Measured
-    // from the shared Taskbar at 4 apps, one agent and no battery.
-    property <length> dock-w: 580px - (root.dir == 2 && root.state == 1 ? 84px : 0px) + (root.dir == 2 && root.state == 3 ? 36px : 0px);
-    property <length> mark-x: (root.width - dock-w) / 2 + 24px;
-    property <length> dock-top: root.height - 72px;
+    // Frost's combined bar (style 4) says where its mark is.
+    property <length> mark-x: tb.mark-x;
+    property <length> dock-top: root.height - tb.reserve;
 
     // The default wallpaper (ADR-0016), dimmed in dark mode.
     Image { width: parent.width; height: parent.height; source: @image-url("../../design/wallpapers/pink-dune.jpg"); image-fit: cover; }
@@ -37,6 +35,8 @@ component Scene inherits Rectangle {
         y: root.height - self.height;
         width: root.width;
         style: 4;
+        // The Wixzel button shows pressed while Home is open.
+        home-open: root.dir == 2 && root.c-open;
         state: {
             clock: "11:42", date: "Sat 28 Nov", workspaces: [1, 2, 3], active: 1,
             wifi: 3, wifi-name: "Home-5G", volume: 0.6, muted: false,
@@ -51,7 +51,7 @@ component Scene inherits Rectangle {
     }
     // The Wixzel button, pressed: a ring around the mark while Home is open.
     property <bool> c-open: root.dir == 2 && root.state != 5 && root.demo-open;
-    if root.dir != 3: Rectangle {
+    if root.dir != 3 && root.dir != 2: Rectangle {
         x: root.mark-x - 17px;
         y: root.dock-top + 28px - 17px;
         width: 34px;

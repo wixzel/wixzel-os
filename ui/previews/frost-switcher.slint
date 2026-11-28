@@ -1,0 +1,30 @@
+// Frost preview (ADR-0016): the window switcher (Alt+Tab) over the default
+// wallpaper, with the apps' drawn icons.
+//   slint-viewer -p ui/slint-project.json --load-data '{"dark":false}' ui/previews/frost-switcher.slint
+import { Theme, Icons } from "../components/wx.slint";
+import { SwitcherWindow } from "../shell/switcher.slint";
+
+export component FrostSwitcher inherits Window {
+    in property <bool> dark;
+    width: 1000px;
+    height: 420px;
+    init => { Theme.dark = root.dark; }
+    changed dark => { Theme.dark = self.dark; }
+    Image { source: @image-url("../../design/wallpapers/pink-dune.jpg"); width: parent.width; height: parent.height; image-fit: cover; }
+    if dark: Rectangle { background: #00000066; }
+    sw := SwitcherWindow {
+        x: (root.width - self.surface-w) / 2;
+        y: (root.height - self.surface-h) / 2;
+        width: self.surface-w;
+        height: self.surface-h;
+        background: transparent;
+        dark: root.dark;
+        selected: 1;
+        items: [
+            { icon: Icons.app-terminal, own: true, name: "Terminal", title: "~/code/ai-native-os" },
+            { icon: Icons.app-files, own: true, name: "Files", title: "Downloads" },
+            { icon: Icons.app-web, own: true, name: "Web", title: "Slint docs" },
+            { icon: Icons.app-settings, own: true, name: "Settings", title: "Appearance" },
+        ];
+    }
+}

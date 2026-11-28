@@ -22,15 +22,15 @@ export struct Agent { id: string, name: string, vendor: string, about: string, s
 // The shipped wallpapers, in Settings' order (ui/settings/app.slint's
 // Thumbs; wx-welcome's WALLPAPERS has the same files).
 global Walls {
-    out property <[{ name: string, file: string, thumb: image }]> list: [
-        { name: "Pastel sea", file: "pastel-sea", thumb: @image-url("../../design/wallpapers/thumbs/pastel-sea.jpg") },
-        { name: "Lilac peaks", file: "lilac-peaks", thumb: @image-url("../../design/wallpapers/thumbs/lilac-peaks.jpg") },
-        { name: "Blue ridges", file: "blue-ridges", thumb: @image-url("../../design/wallpapers/thumbs/blue-ridges.jpg") },
-        { name: "Golden fog", file: "golden-fog", thumb: @image-url("../../design/wallpapers/thumbs/golden-fog.jpg") },
-        { name: "Haze valley", file: "haze-valley", thumb: @image-url("../../design/wallpapers/thumbs/haze-valley.jpg") },
-        { name: "White sands", file: "white-sands", thumb: @image-url("../../design/wallpapers/thumbs/white-sands.jpg") },
-        { name: "Dusk shore", file: "dusk-shore", thumb: @image-url("../../design/wallpapers/thumbs/dusk-shore.jpg") },
-        { name: "Pink dune", file: "pink-dune", thumb: @image-url("../../design/wallpapers/thumbs/pink-dune.jpg") },
+    out property <[{ name: string, file: string, thumb: image, full: image }]> list: [
+        { name: "Pastel sea", file: "pastel-sea", thumb: @image-url("../../design/wallpapers/thumbs/pastel-sea.jpg"), full: @image-url("../../design/wallpapers/pastel-sea.jpg") },
+        { name: "Lilac peaks", file: "lilac-peaks", thumb: @image-url("../../design/wallpapers/thumbs/lilac-peaks.jpg"), full: @image-url("../../design/wallpapers/lilac-peaks.jpg") },
+        { name: "Blue ridges", file: "blue-ridges", thumb: @image-url("../../design/wallpapers/thumbs/blue-ridges.jpg"), full: @image-url("../../design/wallpapers/blue-ridges.jpg") },
+        { name: "Golden fog", file: "golden-fog", thumb: @image-url("../../design/wallpapers/thumbs/golden-fog.jpg"), full: @image-url("../../design/wallpapers/golden-fog.jpg") },
+        { name: "Haze valley", file: "haze-valley", thumb: @image-url("../../design/wallpapers/thumbs/haze-valley.jpg"), full: @image-url("../../design/wallpapers/haze-valley.jpg") },
+        { name: "White sands", file: "white-sands", thumb: @image-url("../../design/wallpapers/thumbs/white-sands.jpg"), full: @image-url("../../design/wallpapers/white-sands.jpg") },
+        { name: "Dusk shore", file: "dusk-shore", thumb: @image-url("../../design/wallpapers/thumbs/dusk-shore.jpg"), full: @image-url("../../design/wallpapers/dusk-shore.jpg") },
+        { name: "Pink dune", file: "pink-dune", thumb: @image-url("../../design/wallpapers/thumbs/pink-dune.jpg"), full: @image-url("../../design/wallpapers/pink-dune.jpg") },
     ];
 }
 
@@ -44,7 +44,8 @@ component LanguageRow inherits Rectangle {
     callback clicked();
     min-height: 56px;
     border-radius: Radius.md;
-    background: selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : transparent;
+    // Frost (ADR-0016): selection is a light tint.
+    background: selected ? (Theme.dark ? #ffffff17 : #ffffffcc) : touch.has-hover ? Theme.frame-hover : transparent;
     animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
     accessible-role: list-item;
     accessible-label: language.name;
@@ -111,9 +112,10 @@ component AgentCard inherits Rectangle {
     callback toggle();
     height: 76px;
     border-radius: Radius.lg;
-    background: agent.selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : Theme.card;
-    border-width: agent.selected ? 2px : 0px;
-    border-color: Theme.accent-edge;
+    // Frost (ADR-0016): a tint when chosen, the rim edge always.
+    background: agent.selected ? (Theme.dark ? #ffffff17 : #ffffffcc) : touch.has-hover ? Theme.frame-hover : transparent;
+    border-width: 1px;
+    border-color: Theme.rim;
     animate background { duration: Motion.fast; }
     accessible-role: checkbox;
     accessible-label: agent.name;
@@ -130,8 +132,10 @@ component AgentCard inherits Rectangle {
                 width: 40px;
                 height: 40px;
                 border-radius: Radius.md;
-                background: agent.selected ? Theme.accent : Theme.bg-muted;
-                Icon { source: Icons.robot; size: 22px; tint: agent.selected ? Theme.accent-fg : Theme.fg; }
+                background: Theme.bg;
+                border-width: 1px;
+                border-color: Theme.rim;
+                Image { source: Icons.mini-agent; width: 24px; height: 24px; image-fit: contain; }
             }
         }
         VerticalLayout {
@@ -175,6 +179,8 @@ export component Welcome inherits Window {
     // that scroll when they don't fit. Widths never pass the window's.
     property <bool> compact: self.width < 900px || self.height < 640px;
     property <length> side: compact ? 16px : 32px;
+    property <length> panel-w: compact ? self.width : min(1040px, self.width - 96px);
+    property <length> panel-h: compact ? self.height : min(740px, self.height - 64px);
     property <int> came-from: 0;
     property <int> pages: 7;
 
@@ -293,13 +299,31 @@ export component Welcome inherits Window {
             reject
         }
 
+        // Frost (ADR-0016): the wallpaper picked on "Make it yours" fills
+        // the screen, and the flow sits in one frosted panel over it. On a
+        // small screen the panel is the whole screen.
+        Image { width: root.width; height: root.height; source: Walls.list[root.wallpaper].full; image-fit: cover; }
+        if Theme.dark: Rectangle { background: #00000066; }
+        Rectangle {
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: root.panel-w;
+            height: root.panel-h;
+            border-radius: root.compact ? 0 : Radius.xl;
+            background: Theme.panel;
+            border-width: root.compact ? 0 : 1px;
+            border-color: Theme.rim;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.shadow;
+        }
         // Placed, not sized from: the window's size comes from the screen,
         // and `compact` reads it.
         VerticalLayout {
-            x: 0;
-            y: 0;
-            width: root.width;
-            height: root.height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: root.panel-w;
+            height: root.panel-h;
             // Top: wordmark and progress
             HorizontalLayout {
                 height: compact ? 52px : 72px;
@@ -363,13 +387,17 @@ export component Welcome inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         VerticalLayout {
-                            width: min(760px, root.width - 2 * root.side);
+                            width: min(760px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             Title { compact: root.compact; title: "Language and keyboard"; subtitle: "Pick what Wixzel speaks and how you type."; }
                             HorizontalLayout {
                                 spacing: 16px;
                                 vertical-stretch: 1;
                                 Card {
+                                    // Frost: see-through on the panel, with the rim edge.
+                                    background: Theme.dark ? #ffffff0d : #ffffff80;
+                                    border-width: 1px;
+                                    border-color: Theme.rim;
                                     pad: 8px;
                                     SectionHeader { title: "  LANGUAGE"; }
                                     ScrollArea {
@@ -383,6 +411,10 @@ export component Welcome inherits Window {
                                     }
                                 }
                                 Card {
+                                    // Frost: see-through on the panel, with the rim edge.
+                                    background: Theme.dark ? #ffffff0d : #ffffff80;
+                                    border-width: 1px;
+                                    border-color: Theme.rim;
                                     pad: 8px;
                                     SectionHeader { title: "  KEYBOARD"; }
                                     ScrollArea {
@@ -412,7 +444,7 @@ export component Welcome inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         VerticalLayout {
-                            width: min(560px, root.width - 2 * root.side);
+                            width: min(560px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             padding-bottom: 8px;
                             alignment: start;
@@ -422,6 +454,10 @@ export component Welcome inherits Window {
                                 subtitle: wired ? "You're connected by cable. You can add Wi-Fi now or later." : "Pick your Wi-Fi network. You can also do this later.";
                             }
                             Card {
+                                // Frost: see-through on the panel, with the rim edge.
+                                background: Theme.dark ? #ffffff0d : #ffffff80;
+                                border-width: 1px;
+                                border-color: Theme.rim;
                                 pad: 8px;
                                 if root.wifi-state == 0: HorizontalLayout {
                                     padding: 12px;
@@ -487,7 +523,7 @@ export component Welcome inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         VerticalLayout {
-                            width: min(480px, root.width - 2 * root.side);
+                            width: min(480px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             padding-bottom: 8px;
                             alignment: start;
@@ -544,7 +580,7 @@ export component Welcome inherits Window {
                             property <length> gap: 12px;
                             // Four thumbs a row; narrower on small screens.
                             property <length> thumb: (self.width - 3 * gap) / 4;
-                            width: min(700px, root.width - 2 * root.side);
+                            width: min(700px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             padding-bottom: 8px;
                             alignment: start;
@@ -612,7 +648,7 @@ export component Welcome inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         VerticalLayout {
-                            width: min(620px, root.width - 2 * root.side);
+                            width: min(620px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             padding-bottom: 8px;
                             alignment: start;
