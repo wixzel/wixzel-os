@@ -44,10 +44,6 @@ for m in %{wx_src}/providers/manifests/*.json; do
 done
 for m in %{wx_src}/crates/wx-sys/manifests/*.json; do pin "$m" %{_bindir}; done
 install -Dm644 %{wx_src}/image/wixzel-capd.service %{buildroot}%{_userunitdir}/wixzel-capd.service
-%{_datadir}/icons/Wixzel
-%{_datadir}/icons/Wixzel-Dark
-%{_datadir}/backgrounds/wixzel
-%{_datadir}/fonts/wixzel
 install -Dm644 %{wx_src}/image/policy.json %{buildroot}%{_datadir}/wixzel/policy.json
 install -Dm644 %{wx_src}/LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 # The desktop's look (m4-gui-checklist.md): the pointer theme with the icon
