@@ -2,7 +2,7 @@
 // of rows, selects, segmented choices, the sidebar. Used by the app
 // (app.slint) and the design previews (settings.slint).
 import {
-    Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Button, ButtonKind, Badge, Tone,
+    Theme, Type, Radius, Control, Motion, Desktop, Icons, Label, Icon, Button, ButtonKind, Badge, Tone,
 } from "../components/wx.slint";
 
 // ---------- Parts ----------
@@ -229,7 +229,8 @@ export component Nav inherits Rectangle {
     Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
     VerticalLayout {
         padding: 12px;
-        padding-top: 6px;
+        // The top 40 px is the frame's row: dragging it moves the window.
+        padding-top: Desktop.titlebar-height + 4px;
         spacing: 2px;
         alignment: start;
         // Search

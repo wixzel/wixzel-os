@@ -6,7 +6,7 @@
 import {
     Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Button, ButtonKind,
     Switch, Slider, ProgressBar, Lockup, TextField, Spinner, ScrollArea,
-    ContextMenu, MenuItem, MenuKind, Badge, Tone,
+    ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, DragArea, Desktop,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
 // For the host, which swaps each icon for its SVG (ui/icons/icons.rs).
@@ -671,6 +671,14 @@ export component SettingsApp inherits Window {
     in property <[AgentLine]> agents;
 
     callback page-opened(int);
+
+    // The frame (Frost): no title bar; the window buttons in the corner.
+    in property <bool> maximized;
+    in property <bool> focused: true;
+    callback window-drag();
+    callback window-minimise();
+    callback window-maximise();
+    callback window-close();
     property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device
 
     // Placed, not sized from: the page column's width follows the window's,
@@ -765,6 +773,26 @@ export component SettingsApp inherits Window {
                 }
             }
         }
+    }
+
+    // The frame's row: drag its empty space to move the window, double-click
+    // to maximise; the window buttons in the corner.
+    DragArea {
+        x: 0;
+        y: 0;
+        width: root.width - Desktop.titlebar-button * 3;
+        height: Desktop.titlebar-height;
+        drag => { root.window-drag(); }
+        maximise => { root.window-maximise(); }
+    }
+    WindowButtons {
+        x: root.width - self.width;
+        y: 0;
+        maximized: root.maximized;
+        focused: root.focused;
+        minimise => { root.window-minimise(); }
+        maximise => { root.window-maximise(); }
+        close => { root.window-close(); }
     }
 
     // The drop-downs' lists: the context menu, opened under the field.

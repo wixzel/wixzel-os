@@ -15,7 +15,7 @@
 //
 // The host (crates/wx-files) fills the models and does everything; this
 // file only draws and reports clicks and keys.
-import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast } from "../components/wx.slint";
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, DragArea, Desktop } from "../components/wx.slint";
 
 export { Icons, IconsLarge, MenuItem, MenuLeaf, MenuKind }
 
@@ -330,6 +330,14 @@ component ViewSwitch inherits Rectangle {
 
 export component FilesWindow inherits Window {
     in property <bool> dark;
+    // The frame (Frost): no title bar; the window buttons in the toolbar's
+    // corner, and dragging the toolbar or the sidebar's top moves it.
+    in property <bool> maximized;
+    in property <bool> focused: true;
+    callback window-drag();
+    callback window-minimise();
+    callback window-maximise();
+    callback window-close();
     in property <[PlaceRow]> places;
     in property <[PlaceRow]> devices;
     // Which sidebar row is current: places first, then devices; -1 for none.
@@ -437,9 +445,15 @@ export component FilesWindow inherits Window {
         // the frost texture until the compositor provides it.
         background: Theme.frame;
         Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
+        DragArea {
+            y: 0;
+            height: Desktop.titlebar-height;
+            drag => { root.window-drag(); }
+            maximise => { root.window-maximise(); }
+        }
         VerticalLayout {
             padding: 10px;
-            padding-top: 12px;
+            padding-top: Desktop.titlebar-height;
             spacing: 2px;
             alignment: start;
             SectionTitle { text: "Places"; }
@@ -465,9 +479,22 @@ export component FilesWindow inherits Window {
         y: 0;
         width: root.width - Grid.sidebar;
         height: 56px;
+        DragArea {
+            drag => { root.window-drag(); }
+            maximise => { root.window-maximise(); }
+        }
+        WindowButtons {
+            x: parent.width - self.width;
+            y: 0;
+            maximized: root.maximized;
+            focused: root.focused;
+            minimise => { root.window-minimise(); }
+            maximise => { root.window-maximise(); }
+            close => { root.window-close(); }
+        }
         HorizontalLayout {
             padding-left: Grid.pad + 4px;
-            padding-right: Grid.pad;
+            padding-right: Desktop.titlebar-button * 3 + 8px;
             spacing: 12px;
             HorizontalLayout {
                 horizontal-stretch: 1;

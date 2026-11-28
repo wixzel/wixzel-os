@@ -127,6 +127,22 @@ fn main() -> Result<()> {
         tick(&s)
     });
 
+    // Its own frame (Frost, ADR-0016): the corner buttons and moving by the
+    // toolbar go to the compositor through the window.
+    ui.on_window_drag(window::begin_move);
+    ui.on_window_maximise(window::toggle_maximise);
+    ui.on_window_minimise(window::minimise);
+    ui.on_window_close(window::quit);
+    {
+        let weak = ui.as_weak();
+        window::on_frame(move |(maximized, focused)| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_maximized(maximized);
+                ui.set_focused(focused);
+            }
+        });
+    }
+
     ui.show()?;
     window::run(
         platform,
@@ -137,6 +153,7 @@ fn main() -> Result<()> {
             height: 640,
             min_width: 560,
             min_height: 360,
+            own_frame: true,
         },
     )?;
     Ok(())

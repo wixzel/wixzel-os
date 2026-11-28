@@ -1,0 +1,83 @@
+// Frost's window frame for our own apps (ADR-0016): no title bar. The
+// window buttons sit in the top-right corner as 46 × 40 tiles, clear at rest,
+// a light fill under the pointer and red for close; the close tile follows
+// the window's corner. The app's own header shares their row; dragging its
+// empty space moves the window (DragArea). The app asks for client-side
+// decorations so hyprbars draws no bar (WindowSpec.own_frame).
+import { Theme, Desktop, Motion } from "../tokens.slint";
+import { Icons } from "../icons.slint";
+import { Icon } from "base.slint";
+
+component FrameButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> danger;
+    in property <bool> focused: true;
+    in property <length> corner;
+    callback clicked();
+    property <bool> lit: touch.has-hover;
+    width: Desktop.titlebar-button;
+    height: Desktop.titlebar-height;
+    border-top-right-radius: corner;
+    background: lit ? (danger ? Theme.danger : (Theme.dark ? #ffffff17 : #1428500f)) : transparent;
+    animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+    accessible-role: button;
+    Icon {
+        source: root.icon;
+        size: Desktop.titlebar-icon;
+        tint: lit && danger ? Theme.danger-fg : lit ? Theme.fg : focused ? Theme.fg-muted : Theme.fg-subtle;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Minimise, maximise (restore while maximised) and close, in that order.
+export component WindowButtons inherits HorizontalLayout {
+    in property <bool> maximized;
+    in property <bool> focused: true;
+    callback minimise();
+    callback maximise();
+    callback close();
+    width: Desktop.titlebar-button * 3;
+    height: Desktop.titlebar-height;
+    FrameButton {
+        icon: Icons.minus-bold;
+        focused: root.focused;
+        accessible-label: "Minimise";
+        clicked => { root.minimise(); }
+    }
+    FrameButton {
+        icon: root.maximized ? Icons.copy-bold : Icons.square-bold;
+        focused: root.focused;
+        accessible-label: root.maximized ? "Restore" : "Maximise";
+        clicked => { root.maximise(); }
+    }
+    FrameButton {
+        icon: Icons.x-bold;
+        danger: true;
+        focused: root.focused;
+        corner: root.maximized ? 0 : Desktop.window-radius;
+        accessible-label: "Close";
+        clicked => { root.close(); }
+    }
+}
+
+// Empty header space that moves the window: press and drag to move it,
+// double-click to maximise or restore. Put it under the header's controls,
+// so they still get their own clicks.
+export component DragArea inherits TouchArea {
+    callback drag();
+    callback maximise();
+    // Moving starts once the pointer has gone 4 px with the button held, so
+    // a click or a double-click is still a click.
+    property <bool> asked;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down { self.asked = false; }
+    }
+    moved => {
+        if self.pressed && !self.asked
+            && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px) {
+            self.asked = true;
+            root.drag();
+        }
+    }
+    double-clicked => { root.maximise(); }
+}
