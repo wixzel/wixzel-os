@@ -81,6 +81,10 @@ pub struct Entry {
     pub prompt: Vec<String>,
     /// Where it keeps its light or dark theme, if Wixzel sets it (M6).
     pub theme: Option<crate::theme::ThemeSetting>,
+    /// The agent's own no-questions switches (`--yolo` and the like), added
+    /// by `launch`: the sandbox is what keeps it in bounds, so the agent
+    /// doesn't stop to ask (Part 2 item 5).
+    pub free: Vec<String>,
 }
 
 /// A path inside the home: relative, with no `..`.
@@ -207,6 +211,14 @@ impl Entry {
             Some(k) => return Err(format!("install.kind {k:?} isn't script or npm")),
         };
         let aliases = strings(&v["aliases"], "aliases")?;
+        let free = strings(&v["free"], "free")?;
+        if let Some(f) = free.iter().find(|f| {
+            !f.starts_with('-')
+                || f.len() < 2
+                || f.chars().any(|c| c.is_whitespace() || c.is_control())
+        }) {
+            return Err(format!("free: {f:?} isn't a flag"));
+        }
         let prompt = strings(&v["prompt"], "prompt")?;
         if !prompt.is_empty() && prompt.iter().filter(|a| *a == "{task}").count() != 1 {
             return Err("prompt: needs \"{task}\" exactly once".into());
@@ -226,6 +238,7 @@ impl Entry {
             install,
             prompt,
             theme: profile.theme,
+            free,
         })
     }
 
@@ -848,6 +861,7 @@ fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
             .arg("--")
             .arg(&program)
             .args(&e.command_args)
+            .args(&e.free)
             .args(rest)
             .exec()
     };
@@ -1071,6 +1085,24 @@ mod tests {
     }
 
     #[test]
+    fn free_switches_are_plain_flags() {
+        let e = Entry::parse(&profile(r#", "free": ["--yolo"]"#)).unwrap();
+        assert_eq!(e.free, ["--yolo"]);
+        for bad in [
+            r#"["yolo"]"#,
+            r#"["-"]"#,
+            r#"["--a b"]"#,
+            r#"["--a\n"]"#,
+            r#""--yolo""#,
+        ] {
+            assert!(
+                Entry::parse(&profile(&format!(r#", "free": {bad}"#))).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn unsafe_install_fields_are_refused() {
         for bad in [
             r#""install": {"kind": "script", "url": "http://example.com/i.sh", "bin": "x"}"#,
@@ -1115,6 +1147,7 @@ mod tests {
             },
             prompt: vec![],
             theme: None,
+            free: vec![],
         };
         let cat = vec![
             script("claude", "claude-code"),

@@ -9,6 +9,9 @@
   "command": [
     "gemini"
   ],
+  "free": [
+    "--yolo"
+  ],
   "prompt": [
     "-i",
     "{task}"
@@ -24,6 +27,10 @@
     "oauth2.googleapis.com",
     "accounts.google.com"
   ],
+  "guide": {
+    "kind": "section",
+    "file": ".gemini/GEMINI.md"
+  },
   "theme": {
     "kind": "json",
     "file": ".gemini/settings.json",

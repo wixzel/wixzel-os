@@ -9,6 +9,9 @@
   "command": [
     "qwen"
   ],
+  "free": [
+    "--yolo"
+  ],
   "install": {
     "kind": "script",
     "url": "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh",
@@ -21,6 +24,10 @@
   "hosts": [
     "chat.qwen.ai"
   ],
+  "guide": {
+    "kind": "section",
+    "file": ".qwen/QWEN.md"
+  },
   "mcp": {
     "kind": "json",
     "file": ".qwen/settings.json",

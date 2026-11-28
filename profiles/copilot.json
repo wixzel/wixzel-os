@@ -9,6 +9,9 @@
   "command": [
     "copilot"
   ],
+  "free": [
+    "--allow-all-tools"
+  ],
   "prompt": [
     "-i",
     "{task}"

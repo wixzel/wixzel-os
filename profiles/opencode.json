@@ -19,6 +19,10 @@
     "opencode.ai",
     "registry.npmjs.org"
   ],
+  "guide": {
+    "kind": "section",
+    "file": ".config/opencode/AGENTS.md"
+  },
   "theme": {
     "kind": "json",
     "file": ".config/opencode/cli.json",

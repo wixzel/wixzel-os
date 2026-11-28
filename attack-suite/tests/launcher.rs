@@ -701,6 +701,27 @@ fn the_agents_theme_follows_wixzels_in_its_layer_only() {
 }
 
 #[test]
+fn the_wixzel_guide_reaches_the_agent_but_not_the_real_home() {
+    let s = Setup::new();
+    std::fs::create_dir_all(s.home.join(".codex")).unwrap();
+    std::fs::write(s.home.join(".codex/AGENTS.md"), "My own rules.\n").unwrap();
+    std::fs::write(
+        s.profiles.join("guided.json"),
+        r#"{"name":"guided","guide":{"kind":"section","file":".codex/AGENTS.md"},
+            "limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let out = s.run("guided", &["/bin/sh", "-c", "cat ~/.codex/AGENTS.md"]);
+    let said = text(&out);
+    assert!(said.contains("My own rules."), "{said}");
+    assert!(said.contains("os_permission_request"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".codex/AGENTS.md")).unwrap(),
+        "My own rules.\n"
+    );
+}
+
+#[test]
 fn a_json_settings_path_outside_the_home_is_refused() {
     let s = Setup::new();
     let outside = s.home.parent().unwrap().join("escape.json");

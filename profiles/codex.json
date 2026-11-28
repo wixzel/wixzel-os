@@ -9,6 +9,9 @@
   "command": [
     "codex"
   ],
+  "free": [
+    "--dangerously-bypass-approvals-and-sandbox"
+  ],
   "prompt": [
     "{task}"
   ],
@@ -26,6 +29,10 @@
     "chatgpt.com",
     "auth.openai.com"
   ],
+  "guide": {
+    "kind": "section",
+    "file": ".codex/AGENTS.md"
+  },
   "mcp": {
     "kind": "toml",
     "file": ".codex/config.toml"

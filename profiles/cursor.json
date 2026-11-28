@@ -10,6 +10,9 @@
   "command": [
     "agent"
   ],
+  "free": [
+    "--force"
+  ],
   "prompt": [
     "{task}"
   ],

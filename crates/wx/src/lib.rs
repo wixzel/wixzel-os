@@ -9,6 +9,7 @@
 
 mod agent;
 mod crash;
+mod guide;
 mod theme;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -227,6 +228,8 @@ pub struct Profile {
     pub task_limits: serde_json::Map<String, Value>,
     /// Where the agent keeps its light or dark theme (M6).
     pub theme: Option<theme::ThemeSetting>,
+    /// Where the agent reads the Wixzel guide (Part 2 item 4).
+    pub guide: Option<guide::Guide>,
 }
 
 impl Profile {
@@ -329,6 +332,7 @@ impl Profile {
         Ok(Profile {
             task_limits,
             theme: theme::ThemeSetting::parse(&v["theme"])?,
+            guide: guide::Guide::parse(&v["guide"])?,
             name: v["name"].as_str().ok_or("name is missing")?.to_owned(),
             dev_container: v["dev_container"].as_bool().unwrap_or(false),
             level,
@@ -356,6 +360,7 @@ impl Profile {
             limits: STRICT_LIMITS,
             task_limits: serde_json::Map::new(),
             theme: None,
+            guide: None,
         }
     }
 }
@@ -674,6 +679,12 @@ fn run(args: &[String]) -> Result<i32> {
             command
         }
     };
+    // The Wixzel guide, where the agent reads its instructions (item 4).
+    if let (Some(g), Some(layer)) = (&profile.guide, &config.home_layer)
+        && let Err(e) = guide::apply(&config.home, &layer.join("home"), g)
+    {
+        eprintln!("wx: {agent}'s Wixzel guide: {e}");
+    }
     // The agent in Wixzel's light or dark (M6).
     if let (Some(t), Some(layer)) = (&profile.theme, &config.home_layer) {
         let dark = theme::dark_now(&config.home);

@@ -6,6 +6,9 @@
   "command": [
     "amp"
   ],
+  "free": [
+    "--dangerously-allow-all"
+  ],
   "install": {
     "kind": "script",
     "url": "https://ampcode.com/install.sh",

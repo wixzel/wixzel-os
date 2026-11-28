@@ -10,6 +10,9 @@
     "kiro-cli",
     "chat"
   ],
+  "free": [
+    "--trust-all-tools"
+  ],
   "prompt": [
     "{task}"
   ],
