@@ -477,3 +477,158 @@ fn the_users_own_bridge_lists_no_resources() {
     let list = mcp(&mut bridge, "resources/list", json!({}));
     assert_eq!(list["result"]["resources"], json!([]));
 }
+
+/// An agent's task in a project.
+fn agent_in(b: &TestBroker, name: &str, project: &str) -> (Client, Client) {
+    let mut launcher = b.client();
+    let r = launcher
+        .request(
+            "agent.start",
+            json!({ "agent": name, "project": project }),
+            &[],
+        )
+        .unwrap_or_else(|e| panic!("agent.start: {e:?}"));
+    let socket = Client::connect(Path::new(r["socket"].as_str().unwrap())).unwrap();
+    (launcher, socket)
+}
+
+fn propose(c: &mut Client, category: &str, value: Value) -> String {
+    c.request(
+        "context.propose",
+        json!({ "category": category, "value": value }),
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("context.propose: {e:?}"))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn sees(c: &mut Client, id: &str) -> bool {
+    let listed = ids(&c.request("context.list", json!({}), &[]).unwrap());
+    let read = c.request("context.read", json!({ "id": id }), &[]).is_ok();
+    assert_eq!(
+        listed.iter().any(|i| i == id),
+        read,
+        "list and read disagree"
+    );
+    read
+}
+
+/// ADR-0015: what one agent learns about a project, the others working in
+/// that project know; nobody else, and never facts about the user.
+#[test]
+fn project_facts_reach_other_agents_in_that_project_only() {
+    let policy = json!({ "version": 0, "grants": [
+        { "subject": "agent/claude", "capability": "context:projects" },
+        { "subject": "agent/claude", "capability": "context:people" },
+        { "subject": "agent/codex", "capability": "context:projects" },
+        { "subject": "agent/codex", "capability": "context:people" }
+    ] });
+    let b = TestBroker::start_with(&[], &policy, Options::default());
+    let (_l1, mut claude) = agent_in(&b, "claude", "/home/u/code/app");
+    let fact = propose(
+        &mut claude,
+        "projects",
+        json!({ "tests": "cargo test --workspace" }),
+    );
+    let person = propose(&mut claude, "people", json!({ "name": "Sam" }));
+    drop(claude);
+
+    // Codex, in the same project: it knows, and knows who said it.
+    let (_l2, mut codex) = agent_in(&b, "codex", "/home/u/code/app");
+    assert!(sees(&mut codex, &fact));
+    let item = codex
+        .request("context.read", json!({ "id": fact }), &[])
+        .unwrap()["item"]
+        .clone();
+    assert_eq!(item["source"]["agent"], "claude");
+    assert_eq!(item["trust"], "agent_inferred");
+    assert_eq!(item["project"], "/home/u/code/app");
+    // A fact about a person stays with the agents the user picks.
+    assert!(!sees(&mut codex, &person));
+
+    // Another project, a project that only starts the same, or no project:
+    // nothing.
+    for p in [
+        "/home/u/code/other",
+        "/home/u/code/app2",
+        "/home/u/code",
+        "",
+    ] {
+        let (_l, mut c) = agent_in(&b, "codex", p);
+        assert!(!sees(&mut c, &fact), "{p}");
+    }
+    // An agent without the Projects grant, in the same project: nothing.
+    let (_l3, mut gemini) = agent_in(&b, "gemini", "/home/u/code/app");
+    assert!(!sees(&mut gemini, &fact));
+
+    // The user walls Codex off from Claude's facts, and takes it down.
+    let mut me = b.client();
+    me.request(
+        "context.wall",
+        json!({ "reader": "codex", "source": "claude", "walled": true }),
+        &[],
+    )
+    .unwrap();
+    assert!(!sees(&mut codex, &fact));
+    let walls = me.request("context.walls", json!({}), &[]).unwrap();
+    assert_eq!(
+        walls["walls"],
+        json!([{ "reader": "codex", "source": "claude" }])
+    );
+    // Agents can't take a wall down, or see the walls.
+    for (m, p) in [
+        (
+            "context.wall",
+            json!({ "reader": "codex", "source": "claude", "walled": false }),
+        ),
+        ("context.walls", json!({})),
+    ] {
+        refused(codex.request(m, p, &[]));
+    }
+    assert!(!sees(&mut codex, &fact));
+    me.request(
+        "context.wall",
+        json!({ "reader": "codex", "source": "claude", "walled": false }),
+        &[],
+    )
+    .unwrap();
+    assert!(sees(&mut codex, &fact));
+
+    // The user marks it sensitive: it stops travelling.
+    me.request(
+        "context.update",
+        json!({ "id": fact, "sensitivity": "sensitive" }),
+        &[],
+    )
+    .unwrap();
+    assert!(!sees(&mut codex, &fact));
+}
+
+#[test]
+fn walls_survive_a_restart() {
+    let tmp = temp_dir("context-walls");
+    let root = tmp.to_path_buf();
+    {
+        let b = broker_at(Some(root.clone()));
+        b.client()
+            .request(
+                "context.wall",
+                json!({ "reader": "codex", "source": "claude" }),
+                &[],
+            )
+            .unwrap();
+        refused(b.client().request(
+            "context.wall",
+            json!({ "reader": "Not A Name", "source": "claude" }),
+            &[],
+        ));
+    }
+    let b = broker_at(Some(root));
+    let walls = b.client().request("context.walls", json!({}), &[]).unwrap();
+    assert_eq!(
+        walls["walls"],
+        json!([{ "reader": "codex", "source": "claude" }])
+    );
+}

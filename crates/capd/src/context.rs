@@ -2,7 +2,8 @@
 //! OS knows about the user, each item with its source, trust, sensitivity,
 //! readers and expiry, sealed with XChaCha20-Poly1305 on disk. This module
 //! keeps the items and decides what a given agent may see; the broker checks
-//! grants, logs, and maps errors to replies.
+//! grants, logs, and maps errors to replies. Project facts an agent offers
+//! are shared with the other agents working in that project (ADR-0015).
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -54,6 +55,33 @@ pub struct Item {
     pub created: u64,
     #[serde(default)]
     pub read_by: BTreeMap<String, u64>,
+    /// The project of the task that offered it, set by `capd` (ADR-0015).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+/// Who is reading: the agent, and the project its task works on.
+#[derive(Debug, Clone, Copy)]
+pub struct Reader<'a> {
+    pub agent: &'a str,
+    pub project: Option<&'a str>,
+}
+
+impl<'a> From<&'a str> for Reader<'a> {
+    /// An agent with no project: only the items naming it.
+    fn from(agent: &'a str) -> Reader<'a> {
+        Reader {
+            agent,
+            project: None,
+        }
+    }
+}
+
+/// The user's wall: `reader` doesn't get `source`'s shared project facts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Wall {
+    pub reader: String,
+    pub source: String,
 }
 
 impl Item {
@@ -67,11 +95,34 @@ impl Item {
             || (self.sensitivity != "sensitive" && self.readers.iter().any(|r| r == "*"))
     }
 
+    /// Whether `r` may read it (its category grant is checked apart): it
+    /// names the agent, or it's a project fact shared in `r`'s project
+    /// (ADR-0015): `projects`, offered by another agent from a task that
+    /// wasn't tainted (or vouched for by the user since), normal
+    /// sensitivity, the same project, and no wall between the two.
+    fn visible(&self, r: Reader, walls: &[Wall]) -> bool {
+        if self.names(r.agent) {
+            return true;
+        }
+        let Some(source) = self.source.agent.as_deref() else {
+            return false;
+        };
+        self.category == "projects"
+            && self.trust != "untrusted_content"
+            && self.sensitivity == "normal"
+            && self.project.is_some()
+            && self.project.as_deref() == r.project
+            && source != r.agent
+            && !walls
+                .iter()
+                .any(|w| w.reader == r.agent && w.source == source)
+    }
+
     /// What an agent is given: no readers list, no reading history.
     fn for_agent(&self) -> Value {
         json!({ "id": self.id, "category": self.category, "value": self.value,
                 "source": self.source, "trust": self.trust,
-                "sensitivity": self.sensitivity })
+                "sensitivity": self.sensitivity, "project": self.project })
     }
 
     fn for_user(&self) -> Value {
@@ -96,6 +147,8 @@ pub struct Store {
     cipher: XChaCha20Poly1305,
     key_id: [u8; 8],
     items: Mutex<Vec<Item>>,
+    /// Locked only briefly, never while waiting for `items`.
+    walls: Mutex<Vec<Wall>>,
 }
 
 fn random<const N: usize>() -> std::io::Result<[u8; N]> {
@@ -154,6 +207,7 @@ impl Store {
             key_id,
             file,
             items: Mutex::new(Vec::new()),
+            walls: Mutex::new(Vec::new()),
         };
         if let Some(dir) = store.file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -163,9 +217,10 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", store.file.display())),
             Ok(bytes) => match store.unseal(&bytes) {
-                Ok(mut items) => {
+                Ok((mut items, walls)) => {
                     items.retain(|i| i.live(now));
                     *store.items.lock().unwrap_or_else(|p| p.into_inner()) = items;
+                    *store.walls.lock().unwrap_or_else(|p| p.into_inner()) = walls;
                 }
                 Err(why) => {
                     let aside = store.file.with_file_name(format!("context.bad-{now}"));
@@ -187,7 +242,7 @@ impl Store {
         h
     }
 
-    fn unseal(&self, bytes: &[u8]) -> std::result::Result<Vec<Item>, String> {
+    fn unseal(&self, bytes: &[u8]) -> std::result::Result<(Vec<Item>, Vec<Wall>), String> {
         if bytes.len() < HEADER + NONCE || &bytes[..6] != MAGIC {
             return Err("not a context store".into());
         }
@@ -209,12 +264,21 @@ impl Store {
         if v["version"] != 0 {
             return Err("unsupported version".into());
         }
-        serde_json::from_value(v["items"].clone()).map_err(|e| e.to_string())
+        let items = serde_json::from_value(v["items"].clone()).map_err(|e| e.to_string())?;
+        let walls = match &v["walls"] {
+            Value::Null => Vec::new(),
+            w => serde_json::from_value(w.clone()).map_err(|e| e.to_string())?,
+        };
+        Ok((items, walls))
+    }
+
+    fn walls(&self) -> Vec<Wall> {
+        self.walls.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     fn save(&self, items: &[Item]) -> Result<()> {
         let fail = |e: std::io::Error| Error::Internal(format!("{}: {e}", self.file.display()));
-        let plain = json!({ "version": 0, "items": items }).to_string();
+        let plain = json!({ "version": 0, "items": items, "walls": self.walls() }).to_string();
         let nonce: [u8; NONCE] = random().map_err(fail)?;
         let header = self.header();
         let sealed = self
@@ -291,9 +355,42 @@ impl Store {
             expires_unix,
             created: now,
             read_by: BTreeMap::new(),
+            project: None,
         };
         self.insert(item, now)?;
         Ok((id, category))
+    }
+
+    /// The user's walls.
+    pub fn wall_list(&self) -> Vec<Wall> {
+        self.walls()
+    }
+
+    /// Puts up (`walled`) or takes down the wall between `reader` and
+    /// `source`'s shared project facts.
+    pub fn wall(&self, params: &Value, now: u64) -> Result<()> {
+        let p = fields(params, &["reader", "source", "walled"])?;
+        let name = |k: &str| -> Result<String> {
+            p.get(k)
+                .and_then(Value::as_str)
+                .filter(|n| valid_agent_name(n))
+                .map(str::to_owned)
+                .ok_or_else(|| Error::Invalid(format!("{k} must be an agent name")))
+        };
+        let w = Wall {
+            reader: name("reader")?,
+            source: name("source")?,
+        };
+        let walled = p.get("walled").and_then(Value::as_bool).unwrap_or(true);
+        {
+            let mut walls = self.walls.lock().unwrap_or_else(|p| p.into_inner());
+            walls.retain(|x| *x != w);
+            if walled {
+                walls.push(w);
+            }
+        }
+        // Saved with the items (and never while holding `walls`).
+        self.with(now, |_| Ok(((), true)))
     }
 
     fn insert(&self, item: Item, now: u64) -> Result<()> {
@@ -368,21 +465,23 @@ impl Store {
     // Agents' methods. `granted` says whether the agent's grants cover a
     // category.
 
-    pub fn list(
+    pub fn list<'a>(
         &self,
-        agent: &str,
+        reader: impl Into<Reader<'a>>,
         category: Option<&str>,
         granted: &dyn Fn(&str) -> bool,
         now: u64,
     ) -> Result<Vec<Value>> {
+        let r = reader.into();
+        let walls = self.walls();
         self.with(now, |items| {
             let mut out = Vec::new();
             for i in items.iter_mut() {
                 if category.is_none_or(|c| i.category == c)
                     && granted(&i.category)
-                    && i.names(agent)
+                    && i.visible(r, &walls)
                 {
-                    i.read_by.insert(agent.to_owned(), now);
+                    i.read_by.insert(r.agent.to_owned(), now);
                     out.push(i.for_agent());
                 }
             }
@@ -391,36 +490,40 @@ impl Store {
         })
     }
 
-    pub fn read(
+    pub fn read<'a>(
         &self,
-        agent: &str,
+        reader: impl Into<Reader<'a>>,
         id: &str,
         granted: &dyn Fn(&str) -> bool,
         now: u64,
     ) -> Result<Value> {
+        let r = reader.into();
+        let walls = self.walls();
         self.with(now, |items| {
             let item = items
                 .iter_mut()
-                .find(|i| i.id == id && granted(&i.category) && i.names(agent))
+                .find(|i| i.id == id && granted(&i.category) && i.visible(r, &walls))
                 .ok_or(Error::NotFound)?;
-            item.read_by.insert(agent.to_owned(), now);
+            item.read_by.insert(r.agent.to_owned(), now);
             Ok((item.for_agent(), true))
         })
     }
 
     /// The item, if `agent` may read it, without recording a read: for
     /// checking a plan's references before it runs.
-    pub fn peek(
+    pub fn peek<'a>(
         &self,
-        agent: &str,
+        reader: impl Into<Reader<'a>>,
         id: &str,
         granted: &dyn Fn(&str) -> bool,
         now: u64,
     ) -> Result<Item> {
+        let r = reader.into();
+        let walls = self.walls();
         let items = self.items.lock().unwrap_or_else(|p| p.into_inner());
         items
             .iter()
-            .find(|i| i.id == id && i.live(now) && granted(&i.category) && i.names(agent))
+            .find(|i| i.id == id && i.live(now) && granted(&i.category) && i.visible(r, &walls))
             .cloned()
             .ok_or(Error::NotFound)
     }
@@ -433,9 +536,9 @@ impl Store {
 
     /// A fact an agent offers. `tainted`: its task has seen untrusted
     /// content, so the fact may have come from it. Returns `(id, category)`.
-    pub fn propose(
+    pub fn propose<'a>(
         &self,
-        agent: &str,
+        reader: impl Into<Reader<'a>>,
         params: &Value,
         granted: &dyn Fn(&str) -> bool,
         tainted: bool,
@@ -449,6 +552,7 @@ impl Store {
             )));
         }
         let value = value(p.get("value"))?;
+        let Reader { agent, project } = reader.into();
         let id = new_id()?;
         let mut readers = vec![agent.to_owned()];
         if agent != "orchestrator" {
@@ -474,6 +578,7 @@ impl Store {
             expires_unix: None,
             created: now,
             read_by: BTreeMap::new(),
+            project: project.map(str::to_owned),
         };
         self.insert(item, now)?;
         Ok((id, category))
@@ -639,6 +744,69 @@ mod tests {
             s.read("claude", "nope", &projects, 100),
             Err(Error::NotFound)
         );
+    }
+
+    #[test]
+    fn project_facts_are_shared_in_their_project_only() {
+        let d = dir("ctx-unit-share");
+        let s = store(&d);
+        let all = |_: &str| true;
+        let at = |agent: &'static str, project: &'static str| Reader {
+            agent,
+            project: Some(project),
+        };
+        let fact = s
+            .propose(
+                at("claude", "/p/app"),
+                &json!({ "category": "projects", "value": { "t": 1 } }),
+                &all,
+                false,
+                100,
+            )
+            .unwrap()
+            .0;
+        let note = s
+            .propose(
+                at("claude", "/p/app"),
+                &json!({ "category": "notes", "value": {} }),
+                &all,
+                false,
+                100,
+            )
+            .unwrap()
+            .0;
+        let guess = s
+            .propose(
+                at("claude", "/p/app"),
+                &json!({ "category": "projects", "value": {} }),
+                &all,
+                true,
+                100,
+            )
+            .unwrap()
+            .0;
+        let seen = |r: Reader| -> Vec<String> {
+            s.list(r, None, &all, 100)
+                .unwrap()
+                .iter()
+                .map(|i| i["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(seen(at("codex", "/p/app")), [fact.clone()]);
+        assert!(seen(at("codex", "/p/other")).is_empty());
+        assert!(seen("codex".into()).is_empty());
+        assert_eq!(seen("claude".into()).len(), 3, "its own, all of them");
+        let only = |_: &str| false;
+        assert!(
+            s.list(at("codex", "/p/app"), None, &only, 100)
+                .unwrap()
+                .is_empty()
+        );
+        s.wall(&json!({ "reader": "codex", "source": "claude" }), 100)
+            .unwrap();
+        assert!(seen(at("codex", "/p/app")).is_empty());
+        assert!(s.read(at("codex", "/p/app"), &fact, &all, 100).is_err());
+        let _ = (note, guess);
     }
 
     #[test]

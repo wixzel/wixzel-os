@@ -1870,7 +1870,9 @@ const CONTEXT_USAGE: &str = "usage: wx context [CATEGORY]
        wx context add CATEGORY JSON [--readers A,B|*] [--sensitivity normal|personal|sensitive]
                                     [--expires-days N]
        wx context show ID | rm ID | edit ID JSON | readers ID A,B|*|none
-       wx context export FILE";
+       wx context export FILE
+       wx context walls | wall READER SOURCE | unwall READER SOURCE
+           (READER doesn't get SOURCE's shared project facts; ADR-0015)";
 
 /// What the OS knows about you (docs/milestones/m3-context.md).
 fn context(args: &[String]) -> Result<i32> {
@@ -1892,7 +1894,8 @@ fn context(args: &[String]) -> Result<i32> {
     match args {
         [] => context_print(&call("context.all", json!({}))?),
         [c] if !c.starts_with('-')
-            && !["add", "show", "rm", "edit", "readers", "export"].contains(&c.as_str()) =>
+            && !["add", "show", "rm", "edit", "readers", "export", "walls"]
+                .contains(&c.as_str()) =>
         {
             context_print(&call("context.all", json!({ "category": c }))?)
         }
@@ -1946,6 +1949,34 @@ fn context(args: &[String]) -> Result<i32> {
                 json!({ "id": id, "readers": readers(list) }),
             )?;
             println!("updated {id}");
+        }
+        [cmd] if cmd == "walls" => {
+            let w = call("context.walls", json!({}))?;
+            let walls = w["walls"].as_array().cloned().unwrap_or_default();
+            if walls.is_empty() {
+                println!("no walls: agents in the same project share project facts");
+            }
+            for x in walls {
+                println!(
+                    "{} doesn't get {}'s project facts",
+                    x["reader"].as_str().unwrap_or("?"),
+                    x["source"].as_str().unwrap_or("?")
+                );
+            }
+        }
+        [cmd, reader, source] if cmd == "wall" || cmd == "unwall" => {
+            call(
+                "context.wall",
+                json!({ "reader": reader, "source": source, "walled": cmd == "wall" }),
+            )?;
+            println!(
+                "{reader} {} {source}'s project facts",
+                if cmd == "wall" {
+                    "no longer gets"
+                } else {
+                    "gets"
+                }
+            );
         }
         [cmd, file] if cmd == "export" => {
             use std::io::Write;

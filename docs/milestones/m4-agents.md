@@ -151,7 +151,9 @@ After Part 1. Each is something Omarchy doesn't do at all.
    - Each agent's day in Settings > Activity shows what it shared and what it read, and the user can delete or correct any fact, or stop one agent seeing another's. Settings > Context (designed, not built) lists them all.
    - Agents get the project's facts when they start (os-mcp resources, plus a short summary in the Wixzel skill from item 4), so nothing has to be pasted.
    - Neither Omarchy nor T3 Code has this (checked 2026-11-28): Omarchy shares one skill between agents, and T3 Code moves a conversation from one agent to another within a thread; neither keeps facts that every agent reads.
-   - Needs a design change first: the readers rule for agent-offered facts in ADR-0013 (proposed), then a preview of the Activity and Context screens.
+   - Needs a design change first: the readers rule for agent-offered facts, then a preview of the Activity and Context screens.
+   - **Built (2026-11-28; CI builds it, not tried on the Pi):** ADR-0013 turned out to be accepted, so the rule is a new decision, [ADR-0015](../decisions/0015-shared-project-facts.md) (proposed), rather than a change to it. `capd` stores the proposing task's project with each fact; another agent reads a `projects` fact when its task is in the same project, it holds the Projects grant, the fact isn't from a tainted task or sensitive, and the user hasn't walled it off from the author (`wx context wall READER SOURCE`). Agents get it through `context.list`/`read` and os-mcp's resources with its `source`, `trust` and `project`. Unit tests in `capd`, attack-suite tests in `context.rs` (same project only, no user facts, no grant no read, walls, sensitive) and `provenance.rs` (a tainted task's fact stays put).
+   - **Waiting on a preview:** Settings > Activity (what each agent shared and read) and Settings > Context (sources, corrections, walls). The Projects grant is still the user's to give per agent; whether letting an agent into a project should give it is a question for Aqeel.
 
 ## Our own, not someone else's
 
