@@ -902,6 +902,30 @@ fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
     Err(format!("wx run: {err}"))
 }
 
+/// `wx agent list --json`: what the screens show (the picker, Settings,
+/// the popover).
+pub fn list_json(cat: &[Entry], at: &Places) -> Value {
+    let default = default_agent(cat, at);
+    Value::Array(
+        cat.iter()
+            .map(|e| {
+                serde_json::json!({
+                    "id": e.id,
+                    "title": e.title,
+                    "maker": e.maker,
+                    "about": e.about,
+                    "installed": installed(e, at).is_some(),
+                    "installs_on_first_use": e.install != Install::None,
+                    "default": default.as_deref() == Some(e.id.as_str()),
+                    "accounts_supported": e.accounts,
+                    "accounts": crate::accounts::list(&at.home, &e.id),
+                    "account": crate::accounts::active(&at.home, &e.id),
+                })
+            })
+            .collect(),
+    )
+}
+
 fn list(cat: &[Entry], at: &Places) -> i32 {
     let default = default_agent(cat, at);
     for e in cat {
@@ -968,6 +992,10 @@ pub fn cli(args: &[String]) -> Result<i32> {
     let cat = catalogue(&profile_dirs());
     match args {
         [c] if c == "list" => Ok(list(&cat, &at)),
+        [c, j] if c == "list" && j == "--json" => {
+            println!("{}", list_json(&cat, &at));
+            Ok(0)
+        }
         [c, id, rest @ ..] if c == "account" => {
             let e = find(&cat, id)?;
             crate::accounts::cli(&at.home, &e.id, e.accounts, rest)

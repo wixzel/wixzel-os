@@ -169,6 +169,23 @@ After Part 1. Each is something Omarchy doesn't do at all.
    - **Built (2026-11-28; CI builds it, not tried on the Pi):** ADR-0013 turned out to be accepted, so the rule is a new decision, [ADR-0015](../decisions/0015-shared-project-facts.md) (proposed), rather than a change to it. `capd` stores the proposing task's project with each fact; another agent reads a `projects` fact when its task is in the same project, it holds the Projects grant, the fact isn't from a tainted task or sensitive, and the user hasn't walled it off from the author (`wx context wall READER SOURCE`). Agents get it through `context.list`/`read` and os-mcp's resources with its `source`, `trust` and `project`. Unit tests in `capd`, attack-suite tests in `context.rs` (same project only, no user facts, no grant no read, walls, sensitive) and `provenance.rs` (a tainted task's fact stays put).
    - **Waiting on a preview:** Settings > Activity (what each agent shared and read) and Settings > Context (sources, corrections, walls). The Projects grant is still the user's to give per agent; whether letting an agent into a project should give it is a question for Aqeel.
 
+## Screens (approved 2026-11-28)
+
+Aqeel approved all eight previews in `docs/previews/agents/` as drawn (2026-11-28), with their proposals:
+- "Get more" (Assistant apps, Models for this device) in place of an "AI" section, and "Where should Wixzel think?" as setup's step.
+- One "Switch automatically near the limit" per agent, and bare icons for Rename and Remove.
+- The robot tile for every agent until logos are sorted out.
+- Hold-to-talk on Super+V.
+
+A crash names the app as its desktop entry does (foot is "Terminal"). ADR-0015 stays proposed: approving the Context screen isn't accepting the decision.
+
+What the screens read, all from `wx`, so the screens never reach a network or another agent's files themselves:
+- `wx agent list --json`: each agent with installed, default, its accounts and the one in use.
+- `wx session list --json` and `wx session show NAME`: what's running and its state (item 8).
+- `wx agent usage --json [--refresh]`: per agent and account, the plan, a meter per limit (`label`, `percent`, `resets_at`), or a balance, with `fetched_at`, `stale` and whether the source is documented. Records are kept in `~/.local/state/wixzel/usage/`. `wx agent usage auto ID on|off` is the per-agent switch.
+- `wx crash status --json`, `wx crash on|off`, and the notification's hints `x-wixzel-crash-pid` and `x-wixzel-crash-name` for Ask (`wx crash help PID`) and Mute (`wx crash mute NAME`).
+- `wx timeline --json` for Activity, and `wx context` for Context.
+
 ## Our own, not someone else's
 
 Aqeel, 2026-11-28: **Wixzel builds its own agent system.** Third-party agent managers (T3 Code, Herdr and the like) aren't preinstalled or offered; what's good in them is built into Wixzel instead (item 8's live status and sessions that outlast their window; item 9's shared knowledge).

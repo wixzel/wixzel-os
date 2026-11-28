@@ -160,16 +160,78 @@ pub fn folder(home: &Path, c: &Crash) -> PathBuf {
     ))
 }
 
+/// The name people know an app by: `Name=` from the desktop entry whose
+/// `Exec` runs `exe` (foot is "Terminal"). None when no entry matches.
+pub fn name_from_desktop(entry: &str, exe: &str) -> Option<String> {
+    let base = Path::new(exe).file_name()?.to_str()?;
+    let mut name = None;
+    let mut runs = false;
+    let mut in_main = false;
+    for l in entry.lines() {
+        let l = l.trim();
+        if l.starts_with('[') {
+            in_main = l == "[Desktop Entry]";
+            continue;
+        }
+        if !in_main {
+            continue;
+        }
+        if let Some(n) = l.strip_prefix("Name=") {
+            name = Some(n.trim().to_owned());
+        } else if let Some(cmd) = l.strip_prefix("Exec=") {
+            let first = cmd
+                .split_whitespace()
+                .find(|w| !w.contains('=') && *w != "env")
+                .unwrap_or("");
+            runs = Path::new(first).file_name().and_then(|f| f.to_str()) == Some(base);
+        }
+    }
+    name.filter(|n| runs && !n.is_empty() && !n.chars().any(char::is_control))
+}
+
+/// The crash's app as people know it, else its program name.
+fn shown_name(c: &Crash) -> String {
+    let exe = if c.exe.is_empty() { &c.name } else { &c.exe };
+    let mut dirs = vec![PathBuf::from("/usr/share/applications")];
+    if let Ok(h) = home() {
+        dirs.insert(0, h.join(".local/share/applications"));
+    }
+    for d in dirs {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            if e.path().extension().and_then(|x| x.to_str()) != Some("desktop") {
+                continue;
+            }
+            if let Some(n) = std::fs::read_to_string(e.path())
+                .ok()
+                .and_then(|t| name_from_desktop(&t, exe))
+            {
+                return n;
+            }
+        }
+    }
+    c.name.clone()
+}
+
 fn post(c: &Crash, agent_title: &str) {
     // Actions as the spec pairs them: key, label. The shell keeps them with
     // the notification; its buttons are waiting on a preview (M5 in the
     // plan), and until then `wx crash help PID` is the way in.
+    let shown = shown_name(c);
     let actions = format!(
         "['ask', 'Ask {}', 'mute', 'Mute {}']",
         gvariant_text(agent_title),
+        gvariant_text(&shown)
+    );
+    // The shell's buttons run `wx crash help PID` and `wx crash mute NAME`
+    // from these.
+    let hints = format!(
+        "{{'x-wixzel-crash-pid': <uint32 {}>, 'x-wixzel-crash-name': <'{}'>}}",
+        c.pid,
         gvariant_text(&c.name)
     );
-    let hints = format!("{{'x-wixzel-crash-pid': <uint32 {}>}}", c.pid);
     let _ = Command::new("gdbus")
         .args([
             "call",
@@ -183,7 +245,7 @@ fn post(c: &Crash, agent_title: &str) {
             "Wixzel",
             "0",
             "",
-            &format!("{} quit unexpectedly", c.name),
+            &format!("{shown} quit unexpectedly"),
             &format!("{agent_title} can look at what happened."),
             &actions,
             &hints,
@@ -332,6 +394,10 @@ pub fn cli(args: &[String]) -> Result<i32> {
             save(&home, &s)?;
             Ok(0)
         }
+        [c, j] if c == "status" && j == "--json" => {
+            println!("{}", json!({"enabled": s.enabled, "muted": s.muted}));
+            Ok(0)
+        }
         [c] if c == "status" => {
             println!(
                 "crash notifications are {}",
@@ -349,6 +415,21 @@ pub fn cli(args: &[String]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_is_named_as_people_know_it() {
+        let foot = "[Desktop Entry]\nName=Terminal\nExec=foot --server\n\n[Desktop Action New]\nName=New window\nExec=foot\n";
+        assert_eq!(
+            name_from_desktop(foot, "/usr/bin/foot").as_deref(),
+            Some("Terminal")
+        );
+        assert_eq!(name_from_desktop(foot, "/usr/bin/footy"), None);
+        let env = "[Desktop Entry]\nName=Files\nExec=env GTK=1 /usr/bin/wx-files %U\n";
+        assert_eq!(
+            name_from_desktop(env, "/usr/bin/wx-files").as_deref(),
+            Some("Files")
+        );
+    }
 
     fn entry(uid: u32, comm: &str) -> String {
         json!({
