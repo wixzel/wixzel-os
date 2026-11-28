@@ -76,7 +76,7 @@ jobs:
         with:
           name: wx-hyprland-${{ matrix.hyprland }}
           path: image/extra-rpms
-          run-id: 46139144648
+          run-id: 46150803170
           github-token: ${{ github.token }}
       - name: Build the image
         run: podman build -f image/Containerfile -t localhost/wixzel-os:ci .
@@ -106,7 +106,7 @@ jobs:
         with:
           name: wx-hyprland-aarch64
           path: /tmp/extra-rpms
-          run-id: 46139144648
+          run-id: 46150803170
           github-token: ${{ github.token }}
       - name: Install tools
         run: |
