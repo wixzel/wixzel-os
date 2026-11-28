@@ -1,6 +1,6 @@
 # M4 · images: bootc for x86-64 and arm64-generic, and the voice test fix
 
-> **Status:** in progress, 2026-11-27 (branch `m4-images`). Scope is [m4.md §K](m4.md#k-images-updates-and-ci). Built so far: the `bootc` image definition for `x86-64` and `arm64-generic`, built and checked in CI on both architectures and booted (arm64) in QEMU on the dev Mac; the Raspberry Pi 5 image is in [m4-rpi5.md](m4-rpi5.md). Not yet: signing, background updates and rollback, Plymouth and greetd, the `linux-surface` kernel, CI booting the x86-64 image. No compositor or shell is in the image (M4 §B).
+> **Status:** in progress, 2026-11-27 (branch `m4-images`). Scope is [m4.md §K](m4.md#k-images-updates-and-ci). Built so far: the `bootc` image definition for `x86-64` and `arm64-generic`, built and checked in CI on both architectures and booted (arm64) in QEMU on the dev Mac; the Raspberry Pi 5 image is in [m4-rpi5.md](m4-rpi5.md). Not yet: signing, background updates and rollback, Plymouth and greetd, the `linux-surface` kernel, CI booting the x86-64 image. Since round 2 (m4-pi-issues R2.18) the desktop (Hyprland, wx-shell, the apps and first-boot setup) is in these images too, from the same package list and files as the Pi (image/desktop-packages.txt, image/desktop-setup.sh, image/rootfs); not yet booted on x86-64 or arm64-generic hardware.
 
 ## Part 1: the voice tests in CI
 
@@ -55,7 +55,7 @@ Checks that caught real bugs while building this: rpm's post-install step rewrot
 - Wixzel OS 0.1 (developer preview), Fedora kernel 7.3.6-200.fc44.aarch64.
 - nftables table loaded, input policy drop; zram 1.9 GB zstd; journal in `/run/log/journal`; `quiet` on the kernel command line; no firewalld, tuned, abrt or PackageKit; `bootc status` sees the booted image.
 - `capd` runs in a user session (a test user with lingering), and `wxctl list` answers.
-- **341 MiB** memory used after boot (2 GB VM, no compositor or shell); `systemd-analyze`: 1.2 s kernel + 3.4 s initrd + 9.5 s userspace = 14.1 s.
+- **341 MiB** memory used after boot (2 GB VM, before the desktop was added); `systemd-analyze`: 1.2 s kernel + 3.4 s initrd + 9.5 s userspace = 14.1 s.
 
 ### Open: a failed boot after a power cut
 
