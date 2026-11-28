@@ -139,6 +139,48 @@ thread_local! {
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
 }
 
+/// What a window that draws its own frame (Frost, ADR-0016) asked of the
+/// compositor from a click: done right after Slint has handled the event,
+/// where the press's serial is at hand.
+#[derive(Clone, Copy, PartialEq)]
+enum FrameAsk {
+    None,
+    Move,
+    Maximise,
+    Minimise,
+}
+
+thread_local! {
+    static FRAME_ASK: Cell<FrameAsk> = const { Cell::new(FrameAsk::None) };
+    /// Called with the window's state when it changes: maximised, focused.
+    static ON_FRAME: std::cell::RefCell<Listener<(bool, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Start moving the window with the pointer (call from a press on the
+/// app's header; a window with its own frame only).
+#[allow(dead_code)]
+pub fn begin_move() {
+    FRAME_ASK.with(|a| a.set(FrameAsk::Move));
+}
+
+/// Maximise the window, or restore it if it is maximised.
+#[allow(dead_code)]
+pub fn toggle_maximise() {
+    FRAME_ASK.with(|a| a.set(FrameAsk::Maximise));
+}
+
+/// Minimise the window (Hyprland moves it to special:minimized).
+#[allow(dead_code)]
+pub fn minimise() {
+    FRAME_ASK.with(|a| a.set(FrameAsk::Minimise));
+}
+
+/// Hear the window's (maximised, focused) state as it changes.
+#[allow(dead_code)]
+pub fn on_frame(f: impl Fn((bool, bool)) + 'static) {
+    ON_FRAME.with(|l| *l.borrow_mut() = Some(Box::new(f)));
+}
+
 /// A listener for the session being locked.
 type LockedListener = Option<Box<dyn Fn()>>;
 
@@ -191,6 +233,15 @@ pub fn quit() {
     QUIT.store(true, Ordering::Relaxed);
 }
 
+/// Whether the compositor draws the Frost texture behind see-through windows
+/// (ADR-0017): only our Hyprland does. `WX_FROST=0` turns it off, and the
+/// frame keeps its flat tint.
+#[allow(dead_code)]
+pub fn frost_drawn() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+        && std::env::var("WX_FROST").as_deref() != Ok("0")
+}
+
 struct Surface {
     registry_state: RegistryState,
     seat_state: SeatState,
@@ -207,6 +258,13 @@ struct Surface {
     stale_keyboards: Vec<wl_keyboard::WlKeyboard>,
     loop_handle: LoopHandle<'static, Surface>,
     pointer: Option<wl_pointer::WlPointer>,
+    /// The serial of the button press still held, if any: a move started
+    /// while dragging uses it.
+    last_press: Option<u32>,
+    /// The seat the pointer belongs to: a window's move needs it.
+    seat: Option<wl_seat::WlSeat>,
+    /// The window's last (maximised, focused) state, to report changes only.
+    frame_state: (bool, bool),
     // The compositor draws the pointer from its cursor theme (Wixzel); we
     // only name the shape. None when the compositor lacks cursor-shape-v1.
     cursor_shapes: Option<CursorShapeManager>,
@@ -251,6 +309,11 @@ pub struct WindowSpec {
     pub height: u32,
     pub min_width: u32,
     pub min_height: u32,
+    /// The app draws its own frame (Frost, ADR-0016): the window buttons in
+    /// its header's corner and no title bar. It asks for client-side
+    /// decorations, so hyprbars leaves it alone; its header calls
+    /// [`begin_move`], [`toggle_maximise`] and [`minimise`].
+    pub own_frame: bool,
 }
 
 /// What the surface is to the compositor.
@@ -353,8 +416,14 @@ pub fn run_window(
     let compositor = CompositorState::bind(&globals, &qh)?;
     let xdg = XdgShell::bind(&globals, &qh)?;
     let wl_surface = compositor.create_surface(&qh);
-    // The compositor draws the title bar (hyprbars in Hyprland).
-    let w = xdg.create_window(wl_surface, WindowDecorations::RequestServer, &qh);
+    // The compositor draws the title bar (hyprbars in Hyprland), unless the
+    // app draws its own frame.
+    let deco = if spec.own_frame {
+        WindowDecorations::RequestClient
+    } else {
+        WindowDecorations::RequestServer
+    };
+    let w = xdg.create_window(wl_surface, deco, &qh);
     w.set_title(spec.title);
     w.set_app_id(spec.app_id);
     w.set_min_size(Some((spec.min_width, spec.min_height)));
@@ -425,6 +494,9 @@ fn serve(
         stale_keyboards: Vec::new(),
         loop_handle: event_loop.handle(),
         pointer: None,
+        seat: None,
+        last_press: None,
+        frame_state: (false, false),
         cursor_shapes: CursorShapeManager::bind(&globals, &qh).ok(),
         shape_device: None,
         window: window.clone(),
@@ -815,6 +887,15 @@ impl WindowHandler for Surface {
             self.height = h;
             self.resized();
         }
+        let state = (configure.is_maximized(), configure.is_activated());
+        if state != self.frame_state {
+            self.frame_state = state;
+            ON_FRAME.with(|l| {
+                if let Some(f) = l.borrow().as_ref() {
+                    f(state);
+                }
+            });
+        }
         // A configure must be answered by a commit; the next draw makes one
         // (redraw it even if nothing in it changed).
         self.configured = true;
@@ -846,6 +927,7 @@ impl SeatHandler for Surface {
         }
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
+            self.seat = Some(seat.clone());
             if let (Some(p), Some(m)) = (&self.pointer, &self.cursor_shapes) {
                 self.shape_device = Some(m.get_shape_device(p, qh));
             }
@@ -921,14 +1003,22 @@ impl PointerHandler for Surface {
                     pointer_hook(false);
                     WindowEvent::PointerExited
                 }
-                PointerEventKind::Press { button: b, .. } => WindowEvent::PointerPressed {
-                    position,
-                    button: button(b),
-                },
-                PointerEventKind::Release { button: b, .. } => WindowEvent::PointerReleased {
-                    position,
-                    button: button(b),
-                },
+                PointerEventKind::Press {
+                    button: b, serial, ..
+                } => {
+                    self.last_press = Some(serial);
+                    WindowEvent::PointerPressed {
+                        position,
+                        button: button(b),
+                    }
+                }
+                PointerEventKind::Release { button: b, .. } => {
+                    self.last_press = None;
+                    WindowEvent::PointerReleased {
+                        position,
+                        button: button(b),
+                    }
+                }
                 PointerEventKind::Axis {
                     horizontal,
                     vertical,
@@ -940,6 +1030,41 @@ impl PointerHandler for Surface {
                 },
             };
             self.window.dispatch_event(e);
+            self.frame_ask(position);
+        }
+    }
+}
+
+impl Surface {
+    /// Do what the app's own frame asked for while handling the last
+    /// pointer event, at `position`.
+    fn frame_ask(&mut self, position: LogicalPosition) {
+        let ask = FRAME_ASK.with(|a| a.replace(FrameAsk::None));
+        let Role::Window(w, _) = &self.role else {
+            return;
+        };
+        match ask {
+            FrameAsk::None => {}
+            FrameAsk::Move => {
+                if let (Some(seat), Some(serial)) = (&self.seat, self.last_press) {
+                    w.move_(seat, serial);
+                    // The compositor keeps the button's release: tell Slint
+                    // the press is over, or it stays pressed.
+                    self.last_press = None;
+                    self.window.dispatch_event(WindowEvent::PointerReleased {
+                        position,
+                        button: PointerEventButton::Left,
+                    });
+                }
+            }
+            FrameAsk::Maximise => {
+                if self.frame_state.0 {
+                    w.unset_maximized();
+                } else {
+                    w.set_maximized();
+                }
+            }
+            FrameAsk::Minimise => w.set_minimized(),
         }
     }
 }

@@ -49,12 +49,14 @@ export component AppTileLabeled inherits Rectangle {
         width: root.size;
         height: root.size;
         border-radius: root.size * 0.26;
-        background: root.app.own ? transparent : root.app.ink ? Theme.bg-inverse : Theme.surface;
+        // Frost (ADR-0016): apps without a drawn icon get a light tile with
+        // the rim edge; an ink app takes the accent.
+        background: root.app.own ? transparent : root.app.ink ? Theme.accent : Theme.bg;
         border-width: root.app.ink || root.app.own ? 0 : 1px;
-        border-color: Theme.border;
+        border-color: Theme.rim;
         transform-scale: ta.pressed ? Motion.press-scale : ta.has-hover ? 1.05 : 1;
         animate transform-scale { duration: Motion.fast; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
-        if !root.app.own: Icon { source: root.app.icon; size: root.size * 0.5; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+        if !root.app.own: Icon { source: root.app.icon; size: root.size * 0.5; tint: root.app.ink ? Theme.accent-fg : Theme.fg; }
         if root.app.own: Image { source: root.app.icon; width: root.size; height: root.size; image-fit: contain; }
     }
     if show-name: Label {
@@ -78,12 +80,14 @@ export component Avatar inherits Rectangle {
     width: size;
     height: size;
     border-radius: size / 2;
-    background: ink ? Theme.bg-inverse : Theme.bg-muted;
+    background: ink ? Theme.accent : Theme.bg;
+    border-width: ink ? 0 : 1px;
+    border-color: Theme.rim;
     Label {
         text: root.initial;
         font-size: root.size * 0.42;
         font-weight: 700;
-        color: root.ink ? Theme.fg-inverse : Theme.fg;
+        color: root.ink ? Theme.accent-fg : Theme.fg;
         horizontal-alignment: center;
     }
 }
@@ -164,7 +168,7 @@ export component AgentRow inherits Rectangle {
     callback open();
     height: 64px;
     border-radius: Radius.md;
-    background: ta.has-hover ? Theme.bg-muted : transparent;
+    background: ta.has-hover ? Theme.frame-hover : transparent;
     animate background { duration: Motion.fast; }
     ta := TouchArea { clicked => { root.open(); } }
     HorizontalLayout {
@@ -235,7 +239,7 @@ export component SuggestionRow inherits Rectangle {
     callback clicked();
     height: 52px;
     border-radius: Radius.md;
-    background: ta.has-hover ? Theme.bg-muted : transparent;
+    background: ta.has-hover ? Theme.frame-hover : transparent;
     animate background { duration: Motion.fast; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     HorizontalLayout {
@@ -248,11 +252,13 @@ export component SuggestionRow inherits Rectangle {
                 width: 32px;
                 height: 32px;
                 border-radius: Radius.sm;
-                background: root.item.kind == "continue" ? Theme.bg-inverse : root.item.kind == "done" ? Theme.success-subtle : Theme.bg-muted;
+                background: root.item.kind == "done" ? Theme.success-subtle : Theme.bg;
+                border-width: root.item.kind == "done" ? 0 : 1px;
+                border-color: Theme.rim;
                 Icon {
                     source: root.item.icon;
                     size: 17px;
-                    tint: root.item.kind == "continue" ? Theme.fg-inverse : root.item.kind == "done" ? Theme.success-ink : Theme.fg;
+                    tint: root.item.kind == "done" ? Theme.success-ink : Theme.fg;
                 }
             }
         }

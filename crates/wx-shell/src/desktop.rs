@@ -819,8 +819,10 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
         save_layout(&s.layout, &saved);
     }
 
-    // Tiles draw their icon at 30 px: the 64 px set (ui/icons/size.sh).
+    // Frost's drawn icons (ADR-0016) for our apps and files, in colour; the
+    // 64 px line set (ui/icons/size.sh) for anything without one.
     let icons = ui.global::<IconsLarge>();
+    let drawn = ui.global::<Icons>();
     let mut tiles = Vec::new();
     let mut opens = Vec::new();
     let mut ids = Vec::new();
@@ -845,8 +847,16 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
             "app" => {
                 t.kind = "app".into();
                 t.name = rest.into();
-                t.ink = true;
-                t.icon = icons.get_terminal_window();
+                match rest {
+                    "Terminal" => {
+                        t.own = true;
+                        t.icon = drawn.get_app_terminal();
+                    }
+                    _ => {
+                        t.ink = true;
+                        t.icon = icons.get_terminal_window();
+                    }
+                }
                 APPS.iter()
                     .find(|(n, _)| *n == rest)
                     .map_or(Open::Nothing, |(_, cmd)| Open::App(cmd))
@@ -856,14 +866,15 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
                 let fk = file_kind(rest, dir);
                 t.kind = if dir { "folder".into() } else { "file".into() };
                 t.name = rest.into();
+                t.own = true;
                 t.icon = match fk {
-                    "folder" => icons.get_folder_simple(),
-                    "image" => icons.get_file_image(),
-                    "pdf" => icons.get_file_pdf(),
-                    "text" => icons.get_file_text(),
-                    "zip" => icons.get_file_zip(),
-                    "music" => icons.get_music_notes(),
-                    _ => icons.get_file(),
+                    "folder" => drawn.get_doc_folder(),
+                    "image" => drawn.get_doc_image(),
+                    "pdf" => drawn.get_doc_pdf(),
+                    "text" => drawn.get_doc_text(),
+                    "zip" => drawn.get_doc_zip(),
+                    "music" => drawn.get_doc_music(),
+                    _ => drawn.get_doc_file(),
                 };
                 let p = s.desk.join(rest);
                 if !dir && crate::thumbs::readable(rest) {
@@ -908,10 +919,11 @@ fn picker_items(ui: &DesktopWindow, ids: &[String]) -> ModelRc<PickerItem> {
                 w,
                 h,
                 icon: match *kind {
-                    "clock" => icons.get_clock(),
-                    "agents" => icons.get_robot(),
-                    "device" => icons.get_hard_drives(),
-                    _ => icons.get_note_pencil(),
+                    // Frost's drawn icons (ADR-0016), shown in colour.
+                    "clock" => icons.get_mini_activity(),
+                    "agents" => icons.get_mini_agent(),
+                    "device" => icons.get_mini_drive(),
+                    _ => icons.get_mini_text(),
                 },
                 on_desk: ids.iter().any(|i| i == &format!("widget:{kind}")),
             }

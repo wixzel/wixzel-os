@@ -1,6 +1,7 @@
 // The basic voice overlay: a pill at the bottom of the screen that shows
-// you're being heard, the words so far, then "doing it".
-import { Elevation, Theme, Type, Radius, Motion, Icons, Label, Icon, Spinner } from "../components/wx.slint";
+// you're being heard, the words so far, then "doing it". Frost (ADR-0016):
+// a frosted panel with the rim edge, not the old ink pill.
+import { Theme, Type, Radius, Motion, Icons, Label, Icon, Spinner } from "../components/wx.slint";
 import { AskStep } from "ask-bar.slint";
 
 // failed: the reason shows in the pill, then it closes (added 2026-11-28).
@@ -35,9 +36,11 @@ export component VoiceOverlay inherits Rectangle {
     width: min(640px, max(320px, row.preferred-width));
     height: 60px;
     border-radius: 30px;
-    background: Theme.bg-inverse;
-    drop-shadow-blur: Elevation.md-blur;
-    drop-shadow-offset-y: Elevation.md-y;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.rim;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
     drop-shadow-color: Theme.shadow;
     opacity: open ? 1 : 0;
     transform-scale: open ? 1 : 0.96;
@@ -54,23 +57,23 @@ export component VoiceOverlay inherits Rectangle {
                 width: 40px;
                 height: 40px;
                 border-radius: 20px;
-                background: phase == VoicePhase.listening ? Theme.danger : phase == VoicePhase.failed ? Theme.danger-ink.with-alpha(0.3) : Theme.fg-inverse.with-alpha(0.12);
+                background: phase == VoicePhase.listening ? Theme.danger : phase == VoicePhase.failed ? Theme.danger-ink.with-alpha(0.2) : Theme.bg-muted;
                 animate background { duration: Motion.fast; }
                 if phase == VoicePhase.listening: Icon { source: Icons.microphone; size: 20px; tint: Theme.danger-fg; }
-                if phase == VoicePhase.thinking || phase == VoicePhase.doing: Spinner { size: 20px; tint: Theme.fg-inverse; }
-                if phase == VoicePhase.done: Icon { source: Icons.check-bold; size: 20px; tint: Theme.fg-inverse; }
-                if phase == VoicePhase.failed: Icon { source: Icons.warning; size: 20px; tint: Theme.fg-inverse; }
+                if phase == VoicePhase.thinking || phase == VoicePhase.doing: Spinner { size: 20px; tint: Theme.fg; }
+                if phase == VoicePhase.done: Icon { source: Icons.check-bold; size: 20px; tint: Theme.fg; }
+                if phase == VoicePhase.failed: Icon { source: Icons.warning; size: 20px; tint: Theme.danger-ink; }
                 TouchArea { clicked => { root.stop(); } }
             }
         }
-        if phase == VoicePhase.listening: Waveform { level: root.level; tint: Theme.fg-inverse; horizontal-stretch: 0; }
+        if phase == VoicePhase.listening: Waveform { level: root.level; tint: Theme.fg; horizontal-stretch: 0; }
         Label {
             text: transcript != "" ? transcript
                 : phase == VoicePhase.listening ? "Listening…"
                 : status-text;
             spec: Type.body-md;
             font-weight: 500;
-            color: Theme.fg-inverse;
+            color: Theme.fg;
             overflow: elide;
             max-width: 480px;
             horizontal-stretch: 1;
@@ -78,25 +81,25 @@ export component VoiceOverlay inherits Rectangle {
         if phase != VoicePhase.listening && status-text != "" && transcript != "": Label {
             text: status-text;
             spec: Type.caption;
-            color: Theme.fg-inverse.with-alpha(0.6);
+            color: Theme.fg-muted;
         }
     }
 }
 
-// A button on the ink: Run is the light one, Cancel is quiet.
-component InkButton inherits Rectangle {
+// Run is the accent one, Cancel is quiet.
+component PlanButton inherits Rectangle {
     in property <string> text;
     in property <bool> strong;
     callback clicked();
     height: 32px;
     width: t.preferred-width + 28px;
     border-radius: 16px;
-    background: strong ? Theme.fg-inverse : ta.has-hover ? Theme.fg-inverse.with-alpha(0.12) : transparent;
+    background: strong ? Theme.accent : ta.has-hover ? Theme.frame-hover : transparent;
     t := Label {
         text: root.text;
         spec: Type.body-sm;
         font-weight: 600;
-        color: root.strong ? Theme.bg-inverse : Theme.fg-inverse;
+        color: root.strong ? Theme.accent-fg : Theme.fg;
     }
     ta := TouchArea { clicked => { root.clicked(); } }
 }
@@ -116,9 +119,11 @@ export component VoicePlan inherits Rectangle {
     width: 560px;
     height: col.preferred-height;
     border-radius: Radius.xl;
-    background: Theme.bg-inverse;
-    drop-shadow-blur: Elevation.md-blur;
-    drop-shadow-offset-y: Elevation.md-y;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.rim;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
     drop-shadow-color: Theme.shadow;
     opacity: open ? 1 : 0;
     transform-scale: open ? 1 : 0.97;
@@ -132,22 +137,22 @@ export component VoicePlan inherits Rectangle {
             text: root.confirm ? "Here's the plan" : root.finished ? "Done" : "Doing";
             spec: Type.caption;
             font-weight: 600;
-            color: Theme.fg-inverse.with-alpha(0.6);
+            color: Theme.fg-muted;
         }
         for st in root.steps: HorizontalLayout {
             spacing: 10px;
             height: 28px;
             Rectangle {
                 width: 18px;
-                if st.status == 1: Spinner { size: 14px; tint: Theme.fg-inverse; }
-                if st.status == 2: Icon { source: Icons.check-circle; size: 17px; tint: Theme.fg-inverse; }
+                if st.status == 1: Spinner { size: 14px; tint: Theme.fg; }
+                if st.status == 2: Icon { source: Icons.check-circle; size: 17px; tint: Theme.fg; }
                 if st.status == 3: Icon { source: Icons.warning; size: 17px; tint: Theme.danger-ink; }
-                if st.status == 0: Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.fg-inverse.with-alpha(0.5); }
+                if st.status == 0: Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.fg-subtle; }
             }
             Label {
                 text: st.text;
                 spec: Type.body-sm;
-                color: st.status == 0 && !root.confirm ? Theme.fg-inverse.with-alpha(0.6) : Theme.fg-inverse;
+                color: st.status == 0 && !root.confirm ? Theme.fg-muted : Theme.fg;
                 overflow: elide;
                 horizontal-stretch: 1;
             }
@@ -157,8 +162,8 @@ export component VoicePlan inherits Rectangle {
                     height: 22px;
                     width: fl.preferred-width + 16px;
                     border-radius: 11px;
-                    background: Theme.warning-ink.with-alpha(0.25);
-                    fl := Label { text: st.flag; spec: Type.caption; font-weight: 600; color: Theme.fg-inverse; }
+                    background: Theme.warning-ink.with-alpha(0.18);
+                    fl := Label { text: st.flag; spec: Type.caption; font-weight: 600; color: Theme.fg; }
                 }
             }
         }
@@ -168,10 +173,10 @@ export component VoicePlan inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
-                Label { text: root.effect; spec: Type.caption; color: Theme.fg-inverse.with-alpha(0.7); wrap: word-wrap; }
+                Label { text: root.effect; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; }
             }
-            InkButton { text: "Cancel"; clicked => { root.cancel(); } }
-            InkButton { text: "Run  ↵"; strong: true; clicked => { root.run(); } }
+            PlanButton { text: "Cancel"; clicked => { root.cancel(); } }
+            PlanButton { text: "Run  ↵"; strong: true; clicked => { root.run(); } }
         }
     }
 }
@@ -181,6 +186,7 @@ export component VoiceOverlayPreview inherits Window {
     preferred-width: 760px;
     preferred-height: 300px;
     background: Theme.bg-subtle;
+    Image { width: parent.width; height: parent.height; source: @image-url("../../design/wallpapers/pink-dune.jpg"); image-fit: cover; opacity: Theme.dark ? 0.55 : 1; }
     VerticalLayout {
         padding: 30px;
         spacing: 24px;
@@ -198,6 +204,7 @@ export component VoicePlanPreview inherits Window {
     preferred-width: 760px;
     preferred-height: 380px;
     background: Theme.bg-subtle;
+    Image { width: parent.width; height: parent.height; source: @image-url("../../design/wallpapers/pink-dune.jpg"); image-fit: cover; opacity: Theme.dark ? 0.55 : 1; }
     VerticalLayout {
         padding: 30px;
         spacing: 10px;

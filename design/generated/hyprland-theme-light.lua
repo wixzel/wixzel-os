@@ -4,26 +4,34 @@ hl.config({
     general = {
         gaps_in     = 6,
         gaps_out    = 10,
-        border_size = 2,
+        border_size = 1,
         col = {
-            active_border   = "rgba(c2c1bcff)",
-            inactive_border = "rgba(dddcd9ff)",
+            active_border   = "rgba(1e325a3d)",
+            inactive_border = "rgba(1e325a3d)",
         },
     },
     decoration = {
-        rounding       = 10,
+        rounding       = 8,
         rounding_power = 4,
         shadow = {
             enabled      = true,
             range        = 12,
             render_power = 3,
             offset       = "0 2",
-            color        = "rgba(18160a17)",
+            color        = "rgba(0a1e4629)",
         },
-        -- No glass in Wixzel UI, and blur costs the Pi's GPU.
-        blur = { enabled = false },
+        -- The Frost texture (ADR-0017): the wallpaper blurred once and cached;
+        -- see-through windows show it where they are (xray), never a live blur.
+        blur = {
+            enabled           = true,
+            size              = 10,
+            passes            = 3,
+            noise             = 0.03,
+            new_optimizations = true,
+            xray              = true,
+        },
     },
-    misc = { background_color = "rgba(fcfcfbff)" },
+    misc = { background_color = "rgba(ffffffff)" },
     animations = { enabled = true },
 })
 -- Title bars: the window's name, then minimise, maximise and close as
@@ -39,7 +47,7 @@ if hl.plugin and hl.plugin.hyprbars then
         bar_buttons_alignment = "right",
         bar_part_of_window = true,
         bar_precedence_over_border = true,
-        bar_color = "rgba(fcfcfbff)",
+        bar_color = "rgba(e4ebf6ff)",
         on_double_click = [[hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized" })']],
         tile_buttons = true,
         tile_width = 46,
@@ -49,12 +57,12 @@ if hl.plugin and hl.plugin.hyprbars then
         tile_maximise_cmd = [[hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized" })']],
         tile_minimise_cmd = [[hyprctl dispatch 'hl.dsp.window.move({ workspace = "special:minimized", follow = false })']],
         col = {
-            text = "rgba(191815ff)",
-            text_inactive = "rgba(676661ff)",
-            tile_icon = "rgba(54524eff)",
-            tile_icon_hover = "rgba(191815ff)",
-            tile_icon_inactive = "rgba(676661ff)",
-            tile_hover = "rgba(e7e6e3ff)",
+            text = "rgba(121826ff)",
+            text_inactive = "rgba(6b758cff)",
+            tile_icon = "rgba(5d6880ff)",
+            tile_icon_hover = "rgba(121826ff)",
+            tile_icon_inactive = "rgba(6b758cff)",
+            tile_hover = "rgba(1428500f)",
             tile_close_hover = "rgba(d92d20ff)",
             tile_close_icon_hover = "rgba(ffffffff)",
         },

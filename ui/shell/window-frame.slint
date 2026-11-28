@@ -15,7 +15,7 @@ component WinButton inherits Rectangle {
     property <bool> lit: hot || touch.has-hover;
     width: Desktop.titlebar-button;
     border-top-right-radius: corner;
-    background: lit ? (danger ? Theme.danger : Theme.bg-muted) : transparent;
+    background: lit ? (danger ? Theme.danger : Theme.frame-hover) : transparent;
     animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
     Icon {
         source: root.icon;
@@ -34,6 +34,8 @@ export component TitleBar inherits Rectangle {
     callback maximise();
     callback close();
     height: Desktop.titlebar-height;
+    // Frost (ADR-0016): the frame-tinted bar hyprbars draws for other apps.
+    background: Theme.frame;
     HorizontalLayout {
         padding-left: 14px;
         Label {
@@ -59,10 +61,10 @@ export component WindowFrame inherits Rectangle {
     in property <int> hover: -1;
     border-radius: root.maximized ? 0 : Desktop.window-radius;
     border-width: root.maximized ? 0 : Desktop.window-border;
-    border-color: root.focused ? Theme.border-strong : Theme.border;
+    border-color: Theme.rim;
     background: Theme.bg;
-    drop-shadow-blur: root.maximized ? 0 : Elevation.md-blur;
-    drop-shadow-offset-y: root.maximized ? 0 : Elevation.md-y;
+    drop-shadow-blur: root.maximized ? 0 : 20px;
+    drop-shadow-offset-y: root.maximized ? 0 : 6px;
     drop-shadow-color: root.maximized ? transparent : Theme.shadow;
     clip: true;
     VerticalLayout {

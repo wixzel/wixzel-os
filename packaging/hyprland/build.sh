@@ -104,11 +104,13 @@ for lib in hyprutils hyprlang hyprcursor hyprgraphics hyprwire aquamarine; do
 done
 
 # --- Hyprland -------------------------------------------------------------------
-# Unpacked afresh with our patch (hyprland-xdg-states.patch): apps' own
-# maximise and minimise buttons.
+# Unpacked afresh with our patches: apps' own maximise and minimise buttons
+# (hyprland-xdg-states.patch), and the Frost texture taken from the
+# wallpaper alone (hyprland-frost-wallpaper.patch, ADR-0017).
 rm -rf "$WORK/src/Hyprland-$(version Hyprland)"
 src="$(unpack Hyprland "$(version Hyprland)")"
 patch -d "$src" -p1 --quiet < "$HERE/hyprland-xdg-states.patch"
+patch -d "$src" -p1 --quiet < "$HERE/hyprland-frost-wallpaper.patch"
 cmake_build Hyprland "$PREFIX" -DNO_HYPRPM=ON -DBUILD_HYPRTESTER=OFF
 
 # Our Lua must not be visible to the libraries Hyprland loads (see above).

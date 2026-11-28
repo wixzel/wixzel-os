@@ -18,6 +18,7 @@ export struct Tile {
     icon: image,
     thumb: image,      // photos
     ink: bool,         // apps: the solid tile, as in the dock
+    own: bool,         // a drawn Frost icon (ADR-0016): shown in colour, no tile
     col: int,
     row: int,
     w: int,            // cells wide and high (icons 1 × 1)
@@ -50,20 +51,22 @@ export global Grid {
     out property <length> margin: 24px;
 }
 
-// The plate everything sits on: the dock's surface.
+// The plate everything sits on: a frosted panel with the rim edge, like the
+// bar (Frost, ADR-0016).
 component Plate inherits Rectangle {
     border-radius: Radius.xl;
-    background: Theme.surface-overlay;
+    background: Theme.panel;
     border-width: 1px;
-    border-color: Theme.border;
-    drop-shadow-blur: Elevation.md-blur;
-    drop-shadow-offset-y: Elevation.md-y;
+    border-color: Theme.rim;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.shadow;
 }
 
-// One icon. Apps use the dock's tile, folders and files a light tile, photos
-// the picture. The name sits on a small plate so it reads on any photo.
-// Selected: an ink block, the name reversed out.
+// One icon. Frost (ADR-0016): apps, folders and files are their drawn icons
+// in colour with no tile; photos the picture, rounded, with the rim edge. The
+// name sits on a small frosted plate so it reads on any wallpaper. Selected:
+// a light tint behind the icon, the name plate brighter.
 export component DeskIcon inherits Rectangle {
     in property <Tile> item;
     in property <bool> selected;
@@ -71,23 +74,32 @@ export component DeskIcon inherits Rectangle {
     width: 92px;
     height: 116px;
     Rectangle {
-        y: 2px;
-        width: root.tile + 12px;
-        height: root.tile + 12px;
-        border-radius: Radius.lg + 2px;
-        background: root.selected ? Theme.fg.with-alpha(0.14) : transparent;
+        y: 0;
+        width: root.tile + 20px;
+        height: root.tile + 16px;
+        border-radius: Radius.lg;
+        background: root.selected ? (Theme.dark ? #ffffff26 : #ffffff59) : transparent;
+        border-width: root.selected ? 1px : 0;
+        border-color: #ffffff40;
     }
-    Rectangle {
+    if root.item.own && root.item.kind != "photo": Image {
         y: 8px;
         width: root.tile;
         height: root.tile;
-        border-radius: root.tile * 0.26;
+        source: root.item.icon;
+        image-fit: contain;
+    }
+    if !root.item.own || root.item.kind == "photo": Rectangle {
+        y: 8px;
+        width: root.tile;
+        height: root.tile;
+        border-radius: root.item.kind == "photo" ? Radius.md : root.tile * 0.26;
         clip: root.item.kind == "photo";
-        background: root.item.ink ? Theme.bg-inverse : Theme.surface-overlay;
+        background: root.item.ink ? Theme.bg-inverse : Theme.panel;
         border-width: root.item.ink ? 0 : 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: Elevation.sm-blur * 2;
-        drop-shadow-offset-y: Elevation.sm-y;
+        border-color: Theme.rim;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 2px;
         drop-shadow-color: Theme.shadow;
         if root.item.kind != "photo": Icon {
             source: root.item.icon;
@@ -105,15 +117,15 @@ export component DeskIcon inherits Rectangle {
         y: root.tile + 20px;
         width: min(root.width - 4px, name.preferred-width + 14px);
         height: name.height + 4px;
-        border-radius: 8px;
-        background: root.selected ? Theme.bg-inverse : Theme.surface-overlay.with-alpha(0.86);
+        border-radius: Radius.sm;
+        background: root.selected ? Theme.bg : Theme.panel;
         name := Label {
             width: min(root.width - 18px, self.preferred-width);
             height: min(self.preferred-height, 36px);
             text: root.item.name;
             spec: Type.caption;
             font-weight: 600;
-            color: root.selected ? Theme.fg-inverse : Theme.fg;
+            color: Theme.fg;
             horizontal-alignment: center;
             vertical-alignment: top;
             wrap: word-wrap;
@@ -128,8 +140,8 @@ component WidgetHead inherits HorizontalLayout {
     in property <string> aside;
     spacing: 8px;
     height: 22px;
-    Icon { source: root.icon; size: 16px; tint: Theme.fg-muted; y: (parent.height - self.height) / 2; }
-    Label { text: root.title; spec: Type.caption; font-weight: 700; color: Theme.fg-muted; horizontal-stretch: 1; }
+    Image { source: root.icon; width: 18px; height: 18px; image-fit: contain; y: (parent.height - self.height) / 2; }
+    Label { text: root.title; spec: Type.caption; font-weight: 700; color: Theme.fg; horizontal-stretch: 1; }
     if root.aside != "": Label { text: root.aside; spec: Type.caption; color: Theme.fg-subtle; }
 }
 
@@ -189,7 +201,7 @@ export component Widget inherits Plate {
         padding: 18px;
         spacing: 12px;
         alignment: start;
-        WidgetHead { icon: Icons.robot; title: "Agents"; aside: root.data.working != "" ? "1 working" : "All quiet"; }
+        WidgetHead { icon: Icons.mini-agent; title: "Agents"; aside: root.data.working != "" ? "1 working" : "All quiet"; }
         if root.data.working != "": HorizontalLayout {
             spacing: 10px;
             VerticalLayout { alignment: center; StatusDot { tone: Tone.success; pulse: true; } }
@@ -210,7 +222,7 @@ export component Widget inherits Plate {
         padding: 18px;
         spacing: 12px;
         alignment: start;
-        WidgetHead { icon: Icons.hard-drives; title: "This device"; aside: root.data.device; }
+        WidgetHead { icon: Icons.mini-drive; title: "This device"; aside: root.data.device; }
         Meter { label: "Storage"; value: root.data.storage; fill: root.data.storage-fill; }
         Meter { label: "Memory"; value: root.data.memory; fill: root.data.memory-fill; }
         if root.data.model != "": HorizontalLayout {
@@ -223,7 +235,7 @@ export component Widget inherits Plate {
         padding: 18px;
         spacing: 8px;
         alignment: start;
-        WidgetHead { icon: Icons.note-pencil; title: "Note"; aside: ""; }
+        WidgetHead { icon: Icons.mini-text; title: "Note"; aside: ""; }
         if !root.editing: VerticalLayout {
             spacing: 8px;
             for line in root.data.note: Label { text: "·  " + line; spec: Type.body-sm; overflow: elide; }
@@ -313,15 +325,8 @@ export component WidgetPicker inherits Plate {
                     padding: 16px;
                     spacing: 6px;
                     alignment: start;
-                    Rectangle {
-                        width: 44px;
-                        height: 44px;
-                        border-radius: 12px;
-                        background: Theme.surface-overlay;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        Icon { source: w.icon; size: 24px; }
-                    }
+                    // The widget's drawn icon, in colour, no tile (Frost).
+                    HorizontalLayout { alignment: start; Image { source: w.icon; width: 36px; height: 36px; image-fit: contain; } }
                     Rectangle { height: 4px; }
                     Label { text: w.title; spec: Type.body-md; font-weight: 700; }
                     Label { text: w.about; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; height: 54px; vertical-alignment: top; }

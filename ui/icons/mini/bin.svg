@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><defs><linearGradient id="mb1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d5dae2"/><stop offset="1" stop-color="#9aa2b0"/></linearGradient></defs>
+<path d="M18 26 H82 L76 90 Q75 94 71 94 H29 Q25 94 24 90Z" fill="url(#mb1)"/><rect x="10" y="16" width="80" height="12" rx="4" fill="#6b7383"/><rect x="38" y="6" width="24" height="12" rx="3" fill="#6b7383"/>
+<g fill="#7d8594"><rect x="34" y="40" width="6" height="40" rx="3"/><rect x="47" y="40" width="6" height="40" rx="3"/><rect x="60" y="40" width="6" height="40" rx="3"/></g></svg>

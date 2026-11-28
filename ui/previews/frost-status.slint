@@ -1,0 +1,44 @@
+// Frost previews (ADR-0016): quick settings and the clock's panel over the
+// default wallpaper.
+//   slint-viewer -p ui/slint-project.json --component FrostStatus --load-data '{"dark":false,"panel":1}' ui/previews/frost-status.slint
+import { Theme } from "../components/wx.slint";
+import { StatusWindow } from "../shell/status-panel.slint";
+
+export component FrostStatus inherits Window {
+    in property <bool> dark;
+    in property <int> panel: 1;
+    in property <string> view: "main";
+    width: 1200px;
+    height: 760px;
+    init => { Theme.dark = root.dark; }
+    changed dark => { Theme.dark = self.dark; }
+    Image { source: @image-url("../../design/wallpapers/pink-dune.jpg"); width: parent.width; height: parent.height; image-fit: cover; }
+    if dark: Rectangle { background: #00000066; }
+    StatusWindow {
+        width: 100%;
+        height: 100%;
+        dark: root.dark;
+        open: true;
+        panel: root.panel;
+        view: root.view;
+        quick: { wifi-on: true, wifi-name: "Home", wifi-level: 3, bt-ready: true, bt-on: true, bt-name: "Buds",
+                 dark: root.dark, theme-choice: 2, dnd: false, dnd-label: "", dnd-choice: -1, volume: 0.62, muted: false, sound-ready: true };
+        networks: [
+            { text: "Home", detail: "", locked: true, selected: true },
+            { text: "Cafe Guest", detail: "", locked: false, selected: false },
+            { text: "Neighbour 5G", detail: "", locked: true, selected: false },
+        ];
+        month: "November 2026";
+        days: [
+            { day: "26", other: true }, { day: "27", other: true }, { day: "28", other: true }, { day: "29", other: true }, { day: "30", other: true }, { day: "31", other: true }, { day: "1" },
+            { day: "2" }, { day: "3" }, { day: "4" }, { day: "5" }, { day: "6" }, { day: "7" }, { day: "8" },
+            { day: "9" }, { day: "10" }, { day: "11" }, { day: "12" }, { day: "13" }, { day: "14" }, { day: "15" },
+            { day: "16" }, { day: "17" }, { day: "18" }, { day: "19" }, { day: "20" }, { day: "21" }, { day: "22" },
+            { day: "23" }, { day: "24" }, { day: "25" }, { day: "26" }, { day: "27" }, { day: "28", today: true }, { day: "29" },
+        ];
+        notes: [
+            { title: "Tidy Downloads", detail: "Moved 12 photos to Pictures/Beach. Nothing was deleted." },
+            { title: "Calendar", detail: "Call with Sam in 15 minutes" },
+        ];
+    }
+}

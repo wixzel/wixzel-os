@@ -13,11 +13,12 @@ import { Button, ButtonKind } from "button.slint";
 // The floating surface, animated in and out by `shown`.
 component Card inherits Rectangle {
     in property <bool> shown;
-    in property <length> radius: Radius.lg;
+    in property <length> radius: Radius.xl;
     in property <length> origin-x: self.width / 2;
     in property <length> origin-y: self.height / 2;
+    // Frost (ADR-0016): a frosted panel; the rim sets it off.
     border-radius: radius;
-    background: Theme.surface-overlay;
+    background: Theme.panel;
     border-width: 1px;
     border-color: Theme.rim;
     drop-shadow-blur: Elevation.xl-blur * 2;
@@ -174,10 +175,13 @@ export component Toast inherits Rectangle {
 
     public function show() { root.open = true; timer.running = false; timer.running = true; }
 
-    height: 44px;
+    height: 48px;
     width: row.preferred-width;
-    border-radius: Radius.full;
-    background: Theme.bg-inverse;
+    // Frost (ADR-0016): a frosted panel, not an ink pill.
+    border-radius: Radius.lg;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.rim;
     drop-shadow-blur: Elevation.lg-blur;
     drop-shadow-offset-y: Elevation.lg-y;
     drop-shadow-color: Theme.shadow;
@@ -206,21 +210,23 @@ export component Toast inherits Rectangle {
         padding-left: 18px;
         padding-right: root.action-text != "" ? 6px : 18px;
         spacing: 14px;
-        Label { text: root.text; spec: Type.body-sm; font-weight: 500; color: Theme.fg-inverse; }
+        Label { text: root.text; spec: Type.body-sm; font-weight: 600; color: Theme.fg; }
         if root.action-text != "": VerticalLayout {
             alignment: center;
             Rectangle {
                 height: 32px;
                 width: act.preferred-width + 24px;
-                border-radius: Radius.full;
-                background: Theme.fg-inverse.with-alpha(ta.pressed ? 0.24 : ta.has-hover ? 0.18 : 0.12);
+                border-radius: Radius.md;
+                background: ta.has-hover ? Theme.bg-subtle : Theme.bg;
+                border-width: 1px;
+                border-color: Theme.rim;
                 animate background { duration: Motion.instant; }
                 transform-scale: ta.pressed ? Motion.press-scale : 1;
                 animate transform-scale { duration: Motion.instant; }
                 accessible-role: button;
                 accessible-label: root.action-text;
                 accessible-action-default => { root.open = false; root.acted(); }
-                act := Label { text: root.action-text; spec: Type.body-sm; font-weight: 700; color: Theme.fg-inverse; }
+                act := Label { text: root.action-text; spec: Type.body-sm; font-weight: 700; color: Theme.fg; }
                 ta := TouchArea { clicked => { root.open = false; root.acted(); } }
             }
         }

@@ -2,7 +2,7 @@
 // of rows, selects, segmented choices, the sidebar. Used by the app
 // (app.slint) and the design previews (settings.slint).
 import {
-    Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Button, ButtonKind, Badge, Tone,
+    Theme, Type, Radius, Control, Motion, Desktop, Icons, Label, Icon, Button, ButtonKind, Badge, Tone, Frost,
 } from "../components/wx.slint";
 
 // ---------- Parts ----------
@@ -38,6 +38,9 @@ export component Group inherits VerticalLayout {
 // One row: optional icon, title and subtitle, then the control (children).
 export component Row inherits Rectangle {
     in property <image> icon;
+    // A drawn Frost icon (Icons.mini-*, app-*, doc-*): shown in colour with
+    // no tile, in place of `icon`.
+    in property <image> art;
     in property <string> title;
     in property <string> subtitle;
     in property <bool> last;
@@ -62,7 +65,11 @@ export component Row inherits Rectangle {
         padding-left: 16px;
         padding-right: 14px;
         spacing: 12px;
-        if root.icon.width > 0: VerticalLayout {
+        if root.art.width > 0: VerticalLayout {
+            alignment: center;
+            Rectangle { width: 32px; height: 32px; Image { source: root.art; width: 26px; height: 26px; image-fit: contain; } }
+        }
+        if root.icon.width > 0 && root.art.width == 0: VerticalLayout {
             alignment: center;
             Rectangle {
                 width: 32px;
@@ -89,7 +96,7 @@ export component Row inherits Rectangle {
         }
     }
     if !root.last: Rectangle {
-        x: root.icon.width > 0 ? 60px : 16px;
+        x: root.icon.width > 0 || root.art.width > 0 ? 60px : 16px;
         y: root.height - 1px;
         width: root.width - self.x - 14px;
         height: 1px;
@@ -199,32 +206,37 @@ export component Nav inherits Rectangle {
     in property <string> user-initial: "A";
     callback picked(int);
     property <[NavItem]> items: [
-        { icon: Icons.wifi-high, label: "Wi-Fi & network", gap: false },
-        { icon: Icons.bluetooth, label: "Bluetooth", gap: false },
-        { icon: Icons.monitor, label: "Display", gap: false },
-        { icon: Icons.speaker-high, label: "Sound", gap: false },
-        { icon: Icons.palette, label: "Appearance", gap: true },
-        { icon: Icons.microphone, label: "Voice", gap: false },
-        { icon: Icons.robot, label: "Agents", gap: true },
-        { icon: Icons.shield-check, label: "Permissions", gap: false },
-        { icon: Icons.clock-counter-clockwise, label: "Activity", gap: false },
-        { icon: Icons.brain, label: "Context", gap: false },
-        { icon: Icons.app-window, label: "Default apps", gap: true },
-        { icon: Icons.arrows-clockwise, label: "Updates", gap: false },
-        { icon: Icons.info, label: "About", gap: false },
+        { icon: Icons.mini-wifi, label: "Wi-Fi & network", gap: false },
+        { icon: Icons.mini-bt, label: "Bluetooth", gap: false },
+        { icon: Icons.mini-display, label: "Display", gap: false },
+        { icon: Icons.mini-sound, label: "Sound", gap: false },
+        { icon: Icons.mini-palette, label: "Appearance", gap: true },
+        { icon: Icons.mini-mic, label: "Voice", gap: false },
+        { icon: Icons.mini-agent, label: "Agents", gap: true },
+        { icon: Icons.mini-shield, label: "Permissions", gap: false },
+        { icon: Icons.mini-activity, label: "Activity", gap: false },
+        { icon: Icons.mini-context, label: "Context", gap: false },
+        { icon: Icons.mini-apps, label: "Default apps", gap: true },
+        { icon: Icons.mini-updates, label: "Updates", gap: false },
+        { icon: Icons.mini-info, label: "About", gap: false },
     ];
     width: 248px;
-    background: Theme.bg-subtle;
+    // Frost (ADR-0016): the sidebar is part of the window's frosted frame,
+    // a veil over the compositor's frost texture (or the flat tint without it).
+    background: Frost.on ? Theme.frost-veil : Theme.frame;
+    // The pane's left edge: a hairline, as in the mockup.
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
     VerticalLayout {
         padding: 12px;
-        padding-top: 6px;
+        // The top 40 px is the frame's row: dragging it moves the window.
+        padding-top: Desktop.titlebar-height + 4px;
         spacing: 2px;
         alignment: start;
         // Search
         Rectangle {
             height: Control.sm;
-            border-radius: Radius.md;
-            background: Theme.bg-muted;
+            border-radius: Radius.sm;
+            background: Theme.dark ? #ffffff12 : #ffffff8c;
             HorizontalLayout {
                 padding-left: 10px;
                 spacing: 8px;
@@ -263,14 +275,15 @@ export component Nav inherits Rectangle {
             Rectangle {
                 height: 34px;
                 border-radius: Radius.md;
-                background: i == root.page ? Theme.bg-inverse : nav-touch.has-hover ? Theme.bg-muted : transparent;
+                // Selected: a tint only, no rail (ADR-0016).
+                background: i == root.page ? (Theme.dark ? #ffffff17 : #ffffffcc) : nav-touch.has-hover ? (Theme.dark ? #ffffff0d : #ffffff73) : transparent;
                 animate background { duration: Motion.fast; }
                 nav-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); } }
                 HorizontalLayout {
                     padding-left: 10px;
                     spacing: 10px;
-                    Rectangle { width: 18px; Icon { source: it.icon; size: 18px; tint: i == root.page ? Theme.fg-inverse : Theme.fg-muted; } }
-                    Label { text: it.label; spec: Type.body-sm; font-weight: i == root.page ? 600 : 500; color: i == root.page ? Theme.fg-inverse : Theme.fg; vertical-alignment: center; }
+                    Rectangle { width: 20px; Image { source: it.icon; width: 20px; height: 20px; image-fit: contain; } }
+                    Label { text: it.label; spec: Type.body-sm; font-weight: i == root.page ? 700 : 500; color: Theme.fg; vertical-alignment: center; }
                 }
             }
         }

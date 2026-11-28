@@ -13,7 +13,7 @@
 //! exactly that scale (wp_fractional_scale_v1 and wp_viewporter), as
 //! layer.rs does, instead of a scale-2 buffer the compositor shrinks
 //! (m4-pi-issues R2.10).
-use std::{error::Error, rc::Rc, time::Duration};
+use std::{cell::Cell, error::Error, rc::Rc, time::Duration};
 
 use slint::{
     LogicalPosition, PhysicalSize, PlatformError, SharedString,
@@ -72,6 +72,64 @@ pub struct WindowSpec {
     pub height: u32,
     pub min_width: u32,
     pub min_height: u32,
+    /// The app draws its own frame (Frost, ADR-0016): the window buttons in
+    /// its header's corner and no title bar. It asks for client-side
+    /// decorations, so hyprbars leaves it alone; its header calls
+    /// [`begin_move`], [`toggle_maximise`] and [`minimise`].
+    pub own_frame: bool,
+}
+
+/// What the app's own frame asked of the compositor from a click: done right
+/// after Slint has handled the event, where the press's serial is at hand.
+#[derive(Clone, Copy, PartialEq)]
+enum FrameAsk {
+    None,
+    Move,
+    Maximise,
+    Minimise,
+}
+
+/// Called with the window's (maximised, focused) state.
+type FrameListener = Option<Box<dyn Fn((bool, bool))>>;
+
+thread_local! {
+    static FRAME_ASK: Cell<FrameAsk> = const { Cell::new(FrameAsk::None) };
+    /// The app's own close button was pressed.
+    static QUIT: Cell<bool> = const { Cell::new(false) };
+    static ON_FRAME: std::cell::RefCell<FrameListener> = const { std::cell::RefCell::new(None) };
+}
+
+/// Close the window: [`run`] returns.
+pub fn quit() {
+    QUIT.with(|q| q.set(true));
+}
+
+/// Whether the compositor draws the Frost texture behind see-through windows
+/// (ADR-0017): only our Hyprland does. `WX_FROST=0` turns it off, and the
+/// frame keeps its flat tint.
+pub fn frost_drawn() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+        && std::env::var("WX_FROST").as_deref() != Ok("0")
+}
+
+/// Start moving the window with the pointer (from a drag on the header).
+pub fn begin_move() {
+    FRAME_ASK.with(|a| a.set(FrameAsk::Move));
+}
+
+/// Maximise the window, or restore it if it is maximised.
+pub fn toggle_maximise() {
+    FRAME_ASK.with(|a| a.set(FrameAsk::Maximise));
+}
+
+/// Minimise the window (Hyprland moves it to special:minimized).
+pub fn minimise() {
+    FRAME_ASK.with(|a| a.set(FrameAsk::Minimise));
+}
+
+/// Hear the window's (maximised, focused) state as it changes.
+pub fn on_frame(f: impl Fn((bool, bool)) + 'static) {
+    ON_FRAME.with(|l| *l.borrow_mut() = Some(Box::new(f)));
 }
 
 /// The Slint platform: every component gets the one software window.
@@ -115,6 +173,13 @@ struct Surface {
     stale_keyboards: Vec<wl_keyboard::WlKeyboard>,
     loop_handle: LoopHandle<'static, Surface>,
     pointer: Option<wl_pointer::WlPointer>,
+    /// The serial of the button press still held, if any: a move started
+    /// while dragging uses it.
+    last_press: Option<u32>,
+    /// The seat the pointer belongs to: a move needs it.
+    seat: Option<wl_seat::WlSeat>,
+    /// The last (maximised, focused) state, to report changes only.
+    frame_state: (bool, bool),
     // The compositor draws the pointer from its cursor theme (Wixzel); we
     // only name the shape. None when the compositor lacks cursor-shape-v1.
     cursor_shapes: Option<CursorShapeManager>,
@@ -157,7 +222,14 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, spec: WindowSpec) -> Result<(), Bo
 
     let wl_surface = compositor.create_surface(&qh);
     // The compositor draws the title bar (hyprbars in Hyprland).
-    let xdg = xdg_shell.create_window(wl_surface, WindowDecorations::RequestServer, &qh);
+    // The compositor draws the title bar (hyprbars), unless the app draws
+    // its own frame.
+    let deco = if spec.own_frame {
+        WindowDecorations::RequestClient
+    } else {
+        WindowDecorations::RequestServer
+    };
+    let xdg = xdg_shell.create_window(wl_surface, deco, &qh);
     xdg.set_title(spec.title);
     xdg.set_app_id(spec.app_id);
     xdg.set_min_size(Some((spec.min_width, spec.min_height)));
@@ -178,6 +250,9 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, spec: WindowSpec) -> Result<(), Bo
         stale_keyboards: Vec::new(),
         loop_handle: event_loop.handle(),
         pointer: None,
+        seat: None,
+        last_press: None,
+        frame_state: (false, false),
         cursor_shapes: CursorShapeManager::bind(&globals, &qh).ok(),
         shape_device: None,
         window: window.clone(),
@@ -210,7 +285,7 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, spec: WindowSpec) -> Result<(), Bo
         .insert(event_loop.handle())
         .map_err(|e| e.error)?;
 
-    while !surface.closed {
+    while !surface.closed && !QUIT.with(Cell::get) {
         slint::platform::update_timers_and_animations();
         surface.draw(&qh)?;
         // Sleep until Wayland has something for us or a Slint timer is due;
@@ -418,6 +493,15 @@ impl WindowHandler for Surface {
             self.height = h;
             self.resized();
         }
+        let state = (configure.is_maximized(), configure.is_activated());
+        if state != self.frame_state {
+            self.frame_state = state;
+            ON_FRAME.with(|l| {
+                if let Some(f) = l.borrow().as_ref() {
+                    f(state);
+                }
+            });
+        }
         // A configure is answered by a commit; the next draw makes one.
         self.configured = true;
         self.window.request_redraw();
@@ -448,6 +532,7 @@ impl SeatHandler for Surface {
         }
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
+            self.seat = Some(seat.clone());
             if let (Some(p), Some(m)) = (&self.pointer, &self.cursor_shapes) {
                 self.shape_device = Some(m.get_shape_device(p, qh));
             }
@@ -510,14 +595,22 @@ impl PointerHandler for Surface {
                 }
                 PointerEventKind::Motion { .. } => WindowEvent::PointerMoved { position },
                 PointerEventKind::Leave { .. } => WindowEvent::PointerExited,
-                PointerEventKind::Press { button: b, .. } => WindowEvent::PointerPressed {
-                    position,
-                    button: button(b),
-                },
-                PointerEventKind::Release { button: b, .. } => WindowEvent::PointerReleased {
-                    position,
-                    button: button(b),
-                },
+                PointerEventKind::Press {
+                    button: b, serial, ..
+                } => {
+                    self.last_press = Some(serial);
+                    WindowEvent::PointerPressed {
+                        position,
+                        button: button(b),
+                    }
+                }
+                PointerEventKind::Release { button: b, .. } => {
+                    self.last_press = None;
+                    WindowEvent::PointerReleased {
+                        position,
+                        button: button(b),
+                    }
+                }
                 PointerEventKind::Axis {
                     horizontal,
                     vertical,
@@ -529,6 +622,37 @@ impl PointerHandler for Surface {
                 },
             };
             self.window.dispatch_event(e);
+            self.frame_ask(position);
+        }
+    }
+}
+
+impl Surface {
+    /// Do what the app's own frame asked for while handling the last
+    /// pointer event, at `position`.
+    fn frame_ask(&mut self, position: LogicalPosition) {
+        match FRAME_ASK.with(|a| a.replace(FrameAsk::None)) {
+            FrameAsk::None => {}
+            FrameAsk::Move => {
+                if let (Some(seat), Some(serial)) = (&self.seat, self.last_press) {
+                    self.xdg.move_(seat, serial);
+                    // The compositor keeps the button's release: tell Slint
+                    // the press is over, or it stays pressed.
+                    self.last_press = None;
+                    self.window.dispatch_event(WindowEvent::PointerReleased {
+                        position,
+                        button: PointerEventButton::Left,
+                    });
+                }
+            }
+            FrameAsk::Maximise => {
+                if self.frame_state.0 {
+                    self.xdg.unset_maximized();
+                } else {
+                    self.xdg.set_maximized();
+                }
+            }
+            FrameAsk::Minimise => self.xdg.set_minimized(),
         }
     }
 }

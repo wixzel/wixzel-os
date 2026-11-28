@@ -22,16 +22,16 @@ export component DesktopHome inherits Window {
         note: ["Call Sam about the March invoices", "Milk, eggs, coffee", "Pi image: test the new dock", "Book the van for Sunday"],
     };
     property <[Tile]> tiles: [
-        { kind: "app", name: "Terminal", icon: Icons.terminal-window, ink: true, col: 0, row: 0, w: 1, h: 1 },
-        { kind: "app", name: "Files", icon: Icons.folder, col: 0, row: 1, w: 1, h: 1 },
-        { kind: "app", name: "Web", icon: Icons.globe, col: 0, row: 2, w: 1, h: 1 },
-        { kind: "app", name: "Settings", icon: Icons.gear, col: 0, row: 3, w: 1, h: 1 },
-        { kind: "folder", name: "invoices", icon: Icons.folder-simple, col: 1, row: 0, w: 1, h: 1 },
-        { kind: "file", name: "notes.txt", icon: Icons.file-text, col: 1, row: 1, w: 1, h: 1 },
-        { kind: "file", name: "march.pdf", icon: Icons.file-pdf, col: 1, row: 2, w: 1, h: 1 },
+        { kind: "app", name: "Terminal", icon: Icons.app-terminal, own: true, col: 0, row: 0, w: 1, h: 1 },
+        { kind: "app", name: "Files", icon: Icons.app-files, own: true, col: 0, row: 1, w: 1, h: 1 },
+        { kind: "app", name: "Web", icon: Icons.app-web, own: true, col: 0, row: 2, w: 1, h: 1 },
+        { kind: "app", name: "Settings", icon: Icons.app-settings, own: true, col: 0, row: 3, w: 1, h: 1 },
+        { kind: "folder", name: "invoices", icon: Icons.doc-folder, own: true, col: 1, row: 0, w: 1, h: 1 },
+        { kind: "file", name: "notes.txt", icon: Icons.doc-text, own: true, col: 1, row: 1, w: 1, h: 1 },
+        { kind: "file", name: "march.pdf", icon: Icons.doc-pdf, own: true, col: 1, row: 2, w: 1, h: 1 },
         { kind: "photo", name: "beach.jpg", thumb: Wallpapers.photos[5].thumb, col: 1, row: 3, w: 1, h: 1 },
         { kind: "photo", name: "Screenshot 27 Nov at 11.40.png", thumb: Wallpapers.photos[2].thumb, col: 2, row: 0, w: 1, h: 1 },
-        { kind: "folder", name: "test", icon: Icons.folder-simple, col: 2, row: 1, w: 1, h: 1 },
+        { kind: "folder", name: "test", icon: Icons.doc-folder, own: true, col: 2, row: 1, w: 1, h: 1 },
         { kind: "widget", widget: "clock", name: "Clock", col: 12, row: 0, w: 3, h: 1 },
         { kind: "widget", widget: "agents", name: "Agents", col: 12, row: 1, w: 3, h: 2 },
         { kind: "widget", widget: "device", name: "This device", col: 12, row: 3, w: 3, h: 2 },
@@ -63,27 +63,27 @@ export component DesktopHome inherits Window {
         x: (root.width - self.width) / 2;
         y: (root.height - tb.reserve - self.height) / 2;
         items: [
-            { kind: "clock", title: "Clock", about: "The time and the date, large.", w: 3, h: 1, icon: Icons.clock, on-desk: true },
-            { kind: "agents", title: "Agents", about: "What agents are doing now and what they just did.", w: 3, h: 2, icon: Icons.robot, on-desk: true },
-            { kind: "device", title: "This device", about: "Storage, memory and the local model.", w: 3, h: 2, icon: Icons.hard-drives, on-desk: true },
-            { kind: "note", title: "Note", about: "A few lines to remember. Click to type.", w: 3, h: 2, icon: Icons.note-pencil, on-desk: false },
+            { kind: "clock", title: "Clock", about: "The time and the date, large.", w: 3, h: 1, icon: Icons.mini-activity, on-desk: true },
+            { kind: "agents", title: "Agents", about: "What agents are doing now and what they just did.", w: 3, h: 2, icon: Icons.mini-agent, on-desk: true },
+            { kind: "device", title: "This device", about: "Storage, memory and the local model.", w: 3, h: 2, icon: Icons.mini-drive, on-desk: true },
+            { kind: "note", title: "Note", about: "A few lines to remember. Click to type.", w: 3, h: 2, icon: Icons.mini-text, on-desk: false },
         ];
     }
     tb := Taskbar {
         x: 0;
         y: root.height - self.height;
         width: root.width;
-        style: 2;
+        style: 4;
         state: {
             clock: "11:42", date: "Fri 27 Nov", workspaces: [1, 2, 3], active: 1,
             wifi: 3, wifi-name: "Home-5G", volume: 0.6, muted: false,
             battery: -1, charging: false, mic-live: false, agents-busy: 1,
         };
         apps: [
-            { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
-            { icon: Icons.folder, name: "Files", running: false, focused: false, ink: false },
-            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
-            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+            { icon: Icons.app-terminal, own: true, name: "Terminal", running: false, focused: false, ink: true },
+            { icon: Icons.app-files, own: true, name: "Files", running: false, focused: false, ink: false },
+            { icon: Icons.app-web, own: true, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.app-settings, own: true, name: "Settings", running: false, focused: false, ink: false },
         ];
     }
 }

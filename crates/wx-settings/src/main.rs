@@ -305,6 +305,23 @@ fn run() -> Result<()> {
         });
     }
 
+    // Its own frame (Frost, ADR-0016): the corner buttons and moving by the
+    // header go to the compositor through the window.
+    ui.global::<Frost>().set_on(layer::frost_drawn());
+    ui.on_window_drag(layer::begin_move);
+    ui.on_window_maximise(layer::toggle_maximise);
+    ui.on_window_minimise(layer::minimise);
+    ui.on_window_close(layer::quit);
+    {
+        let weak = ui.as_weak();
+        layer::on_frame(move |(maximized, focused)| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_maximized(maximized);
+                ui.set_focused(focused);
+            }
+        });
+    }
+
     // Opened smaller than it wants on a small (or scaled-up) screen, so it
     // never runs off the edge (R2.5).
     let screens = monitors();
@@ -319,6 +336,7 @@ fn run() -> Result<()> {
             height,
             min_width,
             min_height,
+            own_frame: true,
         },
     );
     // Stop searching and being visible before going.

@@ -3,9 +3,9 @@
 // the Wixzel title bar (hyprbars), so this draws only what's inside it.
 //
 // Sidebar: Places (Home, Recent, Downloads, Documents, Pictures, Trash) and Devices
-// (This Pi, removable drives with Eject); the current place is a solid ink
-// pill. Toolbar: the path, "Search <folder>" and the grid/list switch.
-// Grid: folders as their icon on the plain ground, files on a card tile,
+// (This Pi, removable drives with Eject); the current place is a tinted row
+// (Frost). Toolbar: the path, "Search <folder>" and the grid/list switch.
+// Grid: Frost's drawn folder and document icons on the plain ground,
 // the selected tile on a soft tint. List: Name, Modified, Size. A drive
 // shows a bar with its space and Eject. An empty folder says what goes in
 // it. Right-click: Open, Open with…, Rename, Copy, Cut, Move to Trash, and
@@ -15,9 +15,9 @@
 //
 // The host (crates/wx-files) fills the models and does everything; this
 // file only draws and reports clicks and keys.
-import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast } from "../components/wx.slint";
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, DragArea, Desktop, Frost } from "../components/wx.slint";
 
-export { Icons, IconsLarge, MenuItem, MenuLeaf, MenuKind }
+export { Icons, IconsLarge, MenuItem, MenuLeaf, MenuKind, Frost }
 
 export struct FileItem {
     name: string,
@@ -69,8 +69,9 @@ component SidebarRow inherits Rectangle {
     callback clicked();
     callback eject();
     height: 32px;
-    border-radius: Radius.full;
-    background: current ? Theme.accent : touch.has-hover ? Theme.bg-muted : transparent;
+    border-radius: Radius.sm;
+    // Selected: a tint only, no ink pill or rail (Frost, ADR-0016).
+    background: current ? (Theme.dark ? #ffffff17 : #ffffffcc) : touch.has-hover ? (Theme.dark ? #ffffff0d : #ffffff73) : transparent;
     animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
     accessible-role: list-item;
     accessible-label: place.label;
@@ -83,13 +84,13 @@ component SidebarRow inherits Rectangle {
         spacing: 9px;
         VerticalLayout {
             alignment: center;
-            Icon { source: place.icon; size: 16px; tint: root.current ? Theme.accent-fg : Theme.fg-muted; }
+            Image { source: place.icon; width: 18px; height: 18px; image-fit: contain; }
         }
         Label {
             text: place.label;
             spec: Type.body-sm;
-            font-weight: root.current ? 600 : 500;
-            color: root.current ? Theme.accent-fg : Theme.fg;
+            font-weight: root.current ? 700 : 500;
+            color: Theme.fg;
             overflow: elide;
             horizontal-stretch: 1;
         }
@@ -99,11 +100,11 @@ component SidebarRow inherits Rectangle {
                 width: 24px;
                 height: 24px;
                 border-radius: Radius.full;
-                background: et.has-hover ? (root.current ? Theme.accent-fg.with-alpha(0.18) : Theme.border) : transparent;
+                background: et.has-hover ? Theme.border : transparent;
                 accessible-role: button;
                 accessible-label: "Eject " + root.place.label;
                 accessible-action-default => { root.eject(); }
-                Icon { source: Icons.eject; size: 14px; tint: root.current ? Theme.accent-fg : Theme.fg-subtle; }
+                Icon { source: Icons.eject; size: 14px; tint: Theme.fg-subtle; }
                 et := TouchArea { clicked => { root.eject(); } }
             }
         }
@@ -152,15 +153,8 @@ component Tile inherits Rectangle {
         y: 8px;
         width: 84px;
         height: 84px;
-        border-radius: Radius.md;
-        background: root.item.folder ? transparent : Theme.card;
-        border-width: root.item.folder ? 0 : 1px;
-        border-color: Theme.border;
-        Icon {
-            source: root.item.icon-large;
-            size: root.item.folder ? 64px : 38px;
-            tint: root.item.folder ? Theme.fg : Theme.fg-muted;
-        }
+        // The drawn folder or document (Frost): in colour, no card behind it.
+        Image { source: root.item.icon-large; width: 72px; height: 72px; image-fit: contain; }
     }
 
     if !root.renaming: Label {
@@ -247,7 +241,7 @@ component Row inherits Rectangle {
         spacing: 12px;
         VerticalLayout {
             alignment: center;
-            Icon { source: root.item.icon; size: 20px; tint: root.item.folder ? Theme.fg : Theme.fg-muted; }
+            Image { source: root.item.icon; width: 22px; height: 22px; image-fit: contain; }
         }
         if !root.renaming: Label {
             text: root.item.name;
@@ -336,6 +330,14 @@ component ViewSwitch inherits Rectangle {
 
 export component FilesWindow inherits Window {
     in property <bool> dark;
+    // The frame (Frost): no title bar; the window buttons in the toolbar's
+    // corner, and dragging the toolbar or the sidebar's top moves it.
+    in property <bool> maximized;
+    in property <bool> focused: true;
+    callback window-drag();
+    callback window-minimise();
+    callback window-maximise();
+    callback window-close();
     in property <[PlaceRow]> places;
     in property <[PlaceRow]> devices;
     // Which sidebar row is current: places first, then devices; -1 for none.
@@ -385,7 +387,9 @@ export component FilesWindow inherits Window {
     preferred-height: 640px;
     min-width: 560px;
     min-height: 360px;
-    background: Theme.bg;
+    // See-through with Frost on: the sidebar is a veil over the compositor's
+    // frost, and the content pane below is opaque.
+    background: Frost.on ? transparent : Theme.bg;
     default-font-family: Type.sans;
     changed dark => { Theme.dark = root.dark; }
     init => { Theme.dark = root.dark; keys.focus(); }
@@ -435,15 +439,26 @@ export component FilesWindow inherits Window {
         }
     }
 
+    // The content pane.
+    Rectangle { x: Grid.sidebar; width: root.width - Grid.sidebar; background: Theme.bg; }
+
     // Sidebar.
     Rectangle {
         x: 0;
         width: Grid.sidebar;
-        background: Theme.bg-subtle;
-        Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+        // Part of the frosted frame (ADR-0016): a veil over the compositor's
+        // frost texture, or the flat tint without it.
+        background: Frost.on ? Theme.frost-veil : Theme.frame;
+        Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
+        DragArea {
+            y: 0;
+            height: Desktop.titlebar-height;
+            drag => { root.window-drag(); }
+            maximise => { root.window-maximise(); }
+        }
         VerticalLayout {
             padding: 10px;
-            padding-top: 12px;
+            padding-top: Desktop.titlebar-height;
             spacing: 2px;
             alignment: start;
             SectionTitle { text: "Places"; }
@@ -469,9 +484,22 @@ export component FilesWindow inherits Window {
         y: 0;
         width: root.width - Grid.sidebar;
         height: 56px;
+        DragArea {
+            drag => { root.window-drag(); }
+            maximise => { root.window-maximise(); }
+        }
+        WindowButtons {
+            x: parent.width - self.width;
+            y: 0;
+            maximized: root.maximized;
+            focused: root.focused;
+            minimise => { root.window-minimise(); }
+            maximise => { root.window-maximise(); }
+            close => { root.window-close(); }
+        }
         HorizontalLayout {
             padding-left: Grid.pad + 4px;
-            padding-right: Grid.pad;
+            padding-right: Desktop.titlebar-button * 3 + 8px;
             spacing: 12px;
             HorizontalLayout {
                 horizontal-stretch: 1;
@@ -531,7 +559,7 @@ export component FilesWindow inherits Window {
             padding-left: 16px;
             padding-right: 10px;
             spacing: 12px;
-            VerticalLayout { alignment: center; Icon { source: root.drive.icon; size: 20px; tint: Theme.fg; } }
+            VerticalLayout { alignment: center; Image { source: root.drive.icon; width: 24px; height: 24px; image-fit: contain; } }
             Label { text: root.drive.name; spec: Type.body-sm; font-weight: 700; overflow: elide; }
             VerticalLayout {
                 alignment: center;
@@ -576,7 +604,7 @@ export component FilesWindow inherits Window {
             padding-left: 16px;
             padding-right: 10px;
             spacing: 12px;
-            VerticalLayout { alignment: center; Icon { source: Icons.trash; size: 20px; tint: Theme.fg; } }
+            VerticalLayout { alignment: center; Image { source: Icons.mini-bin; width: 24px; height: 24px; image-fit: contain; } }
             Label { text: root.trash-text; spec: Type.body-sm; color: Theme.fg-muted; horizontal-stretch: 1; overflow: elide; }
             VerticalLayout {
                 alignment: center;

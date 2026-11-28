@@ -5,41 +5,46 @@
 export global Theme {
     // Switch live: every colour below follows it.
     in-out property <bool> dark: false;
-    out property <color> accent: dark ? #F4F4F2 : #0A0A0A;
-    out property <color> accent-edge: dark ? #F4F4F2 : #0A0A0A;
-    out property <color> accent-fg: dark ? #0E0E0D : #FAFAF8;
-    out property <color> accent-hover: dark ? #FFFFFF : #2B2B28;
-    out property <color> accent-ink: dark ? #F4F4F2 : #0A0A0A;
-    out property <color> accent-subtle: dark ? #232321 : #EDEDE8;
-    out property <color> bg: dark ? #0F0E0C : #FCFCFB;
-    out property <color> bg-inverse: dark ? #F4F3F2 : #191815;
-    out property <color> bg-muted: dark ? #24231F : #E7E6E3;
-    out property <color> bg-subtle: dark ? #151411 : #F1F0ED;
-    out property <color> border: dark ? #2C2B27 : #DDDCD9;
-    out property <color> border-strong: dark ? #45443F : #C2C1BC;
-    out property <color> card: dark ? #181714 : #F2F1EE;
+    out property <color> accent: dark ? #F2F3F5 : #111318;
+    out property <color> accent-edge: dark ? #F2F3F5 : #111318;
+    out property <color> accent-fg: dark ? #0D0D0E : #FFFFFF;
+    out property <color> accent-hover: dark ? #FFFFFF : #2A2D35;
+    out property <color> accent-ink: dark ? #FFFFFF : #111318;
+    out property <color> accent-subtle: dark ? #252526 : #EDEEF1;
+    out property <color> bar-veil: dark ? #0E0E0FA8 : #F0F5FC80;
+    out property <color> bg: dark ? #0D0D0E : #FFFFFF;
+    out property <color> bg-inverse: dark ? #F2F2F3 : #121826;
+    out property <color> bg-muted: dark ? #222224 : #E6ECF5;
+    out property <color> bg-subtle: dark ? #161617 : #F3F6FB;
+    out property <color> border: dark ? #262628 : #E3E9F2;
+    out property <color> border-strong: dark ? #3A3A3D : #C3CCDA;
+    out property <color> card: dark ? #1B1B1D : #F3F6FB;
     out property <color> danger: dark ? #D92D20 : #D92D20;
     out property <color> danger-fg: dark ? #FFFFFF : #FFFFFF;
     out property <color> danger-ink: dark ? #F97066 : #B42318;
     out property <color> danger-subtle: dark ? #2D1412 : #FDECEA;
-    out property <color> fg: dark ? #F4F3F2 : #191815;
-    out property <color> fg-disabled: dark ? #595855 : #ACABA7;
-    out property <color> fg-inverse: dark ? #0F0E0C : #FCFCFB;
-    out property <color> fg-muted: dark ? #BBBAB7 : #54524E;
-    out property <color> fg-subtle: dark ? #9C9B97 : #676661;
+    out property <color> fg: dark ? #F2F2F3 : #121826;
+    out property <color> fg-disabled: dark ? #4E4E54 : #B4BCCB;
+    out property <color> fg-inverse: dark ? #0D0D0E : #FFFFFF;
+    out property <color> fg-muted: dark ? #A2A2A8 : #5D6880;
+    out property <color> fg-subtle: dark ? #85858C : #6B758C;
+    out property <color> frame: dark ? #161617 : #E4EBF6;
+    out property <color> frame-hover: dark ? #FFFFFF17 : #1428500F;
+    out property <color> frost-veil: dark ? #080809C7 : #F0F5FCC7;
     out property <color> info: dark ? #2563EB : #2563EB;
     out property <color> info-fg: dark ? #FFFFFF : #FFFFFF;
     out property <color> info-ink: dark ? #93B4FB : #1D4ED8;
     out property <color> info-subtle: dark ? #14203A : #E9EFFD;
-    out property <color> overlay: dark ? #010101A0 : #12120F6B;
-    out property <color> rim: dark ? #FFFFFF21 : #18160A2B;
-    out property <color> shadow: dark ? #00000066 : #18160A17;
+    out property <color> overlay: dark ? #000000A0 : #0A1A3A40;
+    out property <color> panel: dark ? #101011E6 : #F0F4FBDB;
+    out property <color> rim: dark ? #FFFFFF26 : #1E325A3D;
+    out property <color> shadow: dark ? #00000061 : #0A1E4629;
     out property <color> success: dark ? #22C55E : #15803D;
     out property <color> success-fg: dark ? #0E0E0D : #FFFFFF;
     out property <color> success-ink: dark ? #4ADE80 : #166534;
     out property <color> success-subtle: dark ? #0F2418 : #E7F4EB;
-    out property <color> surface: dark ? #21201D : #FEFEFE;
-    out property <color> surface-overlay: dark ? #23221E : #FEFEFE;
+    out property <color> surface: dark ? #1B1B1D : #FFFFFF;
+    out property <color> surface-overlay: dark ? #1E1E20 : #FFFFFF;
     out property <color> warning: dark ? #F2AE16 : #F2AE16;
     out property <color> warning-fg: dark ? #1A1200 : #1A1200;
     out property <color> warning-ink: dark ? #F5C451 : #8A5300;
@@ -48,11 +53,11 @@ export global Theme {
 
 export global Radius {
     in-out property <length> full: 9999px;
-    in-out property <length> lg: 16px;
-    in-out property <length> md: 10px;
-    in-out property <length> sm: 6px;
-    in-out property <length> xl: 20px;
-    in-out property <length> xs: 5px;
+    in-out property <length> lg: 8px;
+    in-out property <length> md: 6px;
+    in-out property <length> sm: 5px;
+    in-out property <length> xl: 10px;
+    in-out property <length> xs: 4px;
 }
 
 export global Control {
@@ -122,12 +127,14 @@ export global Motion {
 }
 
 export global Desktop {
-    in-out property <length> bar-height: 36px;
+    in-out property <length> bar-height: 64px;
+    in-out property <length> bar-icon: 48px;
+    in-out property <length> bar-margin: 12px;
     in-out property <length> titlebar-button: 46px;
     in-out property <length> titlebar-height: 40px;
     in-out property <length> titlebar-icon: 14px;
-    in-out property <length> window-border: 2px;
+    in-out property <length> window-border: 1px;
     in-out property <length> window-gap-inner: 6px;
     in-out property <length> window-gap-outer: 10px;
-    in-out property <length> window-radius: 10px;
+    in-out property <length> window-radius: 8px;
 }

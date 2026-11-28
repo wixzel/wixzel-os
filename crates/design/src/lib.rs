@@ -289,13 +289,8 @@ fn hyprland(t: &Value, mode: &str) -> Result<String, String> {
     writeln!(s, "        gaps_out    = {},", d("window-gap-outer")?).unwrap();
     writeln!(s, "        border_size = {},", d("window-border")?).unwrap();
     writeln!(s, "        col = {{").unwrap();
-    writeln!(
-        s,
-        "            active_border   = \"{}\",",
-        col("border-strong")?
-    )
-    .unwrap();
-    writeln!(s, "            inactive_border = \"{}\",", col("border")?).unwrap();
+    writeln!(s, "            active_border   = \"{}\",", col("rim")?).unwrap();
+    writeln!(s, "            inactive_border = \"{}\",", col("rim")?).unwrap();
     writeln!(s, "        }},").unwrap();
     writeln!(s, "    }},").unwrap();
     writeln!(s, "    decoration = {{").unwrap();
@@ -318,12 +313,40 @@ fn hyprland(t: &Value, mode: &str) -> Result<String, String> {
     .unwrap();
     writeln!(s, "            color        = \"{}\",", col("shadow")?).unwrap();
     writeln!(s, "        }},").unwrap();
+    // The Frost texture (ADR-0017): blurred once and cached, never live.
     writeln!(
         s,
-        "        -- No glass in Wixzel UI, and blur costs the Pi's GPU."
+        "        -- The Frost texture (ADR-0017): the wallpaper blurred once and cached;"
     )
     .unwrap();
-    writeln!(s, "        blur = {{ enabled = false }},").unwrap();
+    writeln!(
+        s,
+        "        -- see-through windows show it where they are (xray), never a live blur."
+    )
+    .unwrap();
+    writeln!(s, "        blur = {{").unwrap();
+    writeln!(s, "            enabled           = true,").unwrap();
+    writeln!(
+        s,
+        "            size              = {},",
+        fmt_num(num(t, "frost.blur-size")?)
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "            passes            = {},",
+        fmt_num(num(t, "frost.blur-passes")?)
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "            noise             = {},",
+        fmt_num(num(t, "frost.grain")?)
+    )
+    .unwrap();
+    writeln!(s, "            new_optimizations = true,").unwrap();
+    writeln!(s, "            xray              = true,").unwrap();
+    writeln!(s, "        }},").unwrap();
     writeln!(s, "    }},").unwrap();
     writeln!(s, "    misc = {{ background_color = \"{}\" }},", col("bg")?).unwrap();
     writeln!(s, "    animations = {{ enabled = true }},").unwrap();
@@ -419,7 +442,7 @@ fn titlebar(
         ("bar_buttons_alignment", "\"right\"".into()),
         ("bar_part_of_window", "true".into()),
         ("bar_precedence_over_border", "true".into()),
-        ("bar_color", format!("\"{}\"", col("bg")?)),
+        ("bar_color", format!("\"{}\"", col("frame")?)),
         ("col:text", format!("\"{}\"", col("fg")?)),
         ("col:text_inactive", format!("\"{}\"", col("fg-subtle")?)),
         ("on_double_click", format!("[[{maximise}]]")),
@@ -436,7 +459,7 @@ fn titlebar(
             "col:tile_icon_inactive",
             format!("\"{}\"", col("fg-subtle")?),
         ),
-        ("col:tile_hover", format!("\"{}\"", col("bg-muted")?)),
+        ("col:tile_hover", format!("\"{}\"", col("frame-hover")?)),
         ("col:tile_close_hover", format!("\"{}\"", col("danger")?)),
         (
             "col:tile_close_icon_hover",
@@ -621,7 +644,7 @@ mod tests {
             .find(|o| o.path.ends_with("foot.ini"))
             .unwrap()
             .text;
-        assert!(foot.contains("\n[colors-light]\nbackground=fcfcfb\n"));
+        assert!(foot.contains("\n[colors-light]\nbackground=ffffff\n"));
         assert!(foot.contains("\n[colors-dark]\n"));
         assert!(!foot.contains("[colors]"));
         // Which palette starts is the user's choice, never this file's.
@@ -646,6 +669,31 @@ mod tests {
             css_color(&Value::from("#00000080"), "x").unwrap(),
             "rgba(0, 0, 0, 0.502)"
         );
+    }
+
+    #[test]
+    fn hyprland_frames_use_the_frost_edge_and_tint() {
+        // ADR-0016: every window gets the 1 px rim edge, and the title bar
+        // other apps keep is frame-tinted, with a see-through hover fill.
+        let t = load(&repo_root()).unwrap();
+        let lua = hyprland(&t, "light").unwrap();
+        assert!(lua.contains("active_border   = \"rgba(1e325a3d)\""));
+        assert!(lua.contains("inactive_border = \"rgba(1e325a3d)\""));
+        assert!(lua.contains("bar_color = \"rgba(e4ebf6ff)\""));
+        assert!(lua.contains("tile_hover = \"rgba(1428500f)\""));
+    }
+
+    #[test]
+    fn hyprland_frost_is_the_cached_wallpaper_blur() {
+        // ADR-0017: blur on, but only the cached kind: new_optimizations and
+        // xray, so no window ever pays for a live blur.
+        let t = load(&repo_root()).unwrap();
+        let lua = hyprland(&t, "dark").unwrap();
+        assert!(lua.contains("enabled           = true,"));
+        assert!(lua.contains("new_optimizations = true,"));
+        assert!(lua.contains("xray              = true,"));
+        assert!(lua.contains("passes            = 3,"));
+        assert!(lua.contains("noise             = 0.03,"));
     }
 
     #[test]
