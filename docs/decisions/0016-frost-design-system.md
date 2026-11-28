@@ -28,6 +28,7 @@ Wixzel OS uses the **Frost** design system. The previews are the reference:
 - **No title bar.** The window controls sit in the top-right corner of the frame. The app's own header (title, search, actions) shares that row.
 - **Window buttons stay as today:** 46×40 tiles flush in the corner, clear at rest, a light grey fill on hover, red (`danger`) on close. The close tile follows the window's corner radius.
 - **Selected item:** a tinted row only. No accent rail, left border or other active-state bar anywhere (sidebars, Ask results, lists).
+- **Shadows are light and tight:** a small lift, not a drop. Windows use a 1 px edge plus about `0 6px 20px -8px` at 16% (light) or 38% (dark). The bar, Ask and panels are about as soft.
 
 ### Bar and Ask
 - **One combined glass bar** at the bottom, 64 px tall, floating with a margin. It replaces the separate dock and top bar. In order: app icons (48 px), the Ask field, an agents pill, a status pill, and the clock.

@@ -7,7 +7,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 :is(.dir-h,.dir-i) .fb .i { font-size: 17px; }
 :is(.dir-h,.dir-i) .pnl { position: absolute; color: var(--ink); border-radius: 10px; overflow: hidden;
   background: var(--grain), rgba(240,244,251,.86); background-size: 160px 160px, auto; backdrop-filter: blur(40px) saturate(1.6);
-  box-shadow: inset 0 0 0 1px var(--island-edge), 0 30px 70px -20px var(--shadow); }
+  box-shadow: inset 0 0 0 1px var(--island-edge), 0 8px 24px -10px var(--shadow); }
 .dir-i .pnl { background: linear-gradient(rgba(22,26,35,.86), rgba(22,26,35,.86)), var(--grain), rgba(22,26,35,.9); background-size: auto, 160px 160px, auto; }
 :is(.dir-h,.dir-i) .hair { height: 1px; background: rgba(20,40,80,.1); } .dir-i .hair { background: rgba(255,255,255,.07); }
 :is(.dir-h,.dir-i) .mut { color: var(--ink2); } :is(.dir-h,.dir-i) .mut3 { color: var(--ink3); }
@@ -51,7 +51,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 
 /* lock */
 .lock { position: absolute; inset: 0; color: #fff; text-align: center; }
-.lock .tm { position: absolute; top: 210px; left: 0; right: 0; font-size: 168px; font-weight: 800; letter-spacing: -.04em; line-height: 1; text-shadow: 0 4px 30px rgba(0,20,60,.25); }
+.lock .tm { position: absolute; top: 210px; left: 0; right: 0; font-size: 168px; font-weight: 800; letter-spacing: -.04em; line-height: 1; text-shadow: 0 2px 16px rgba(0,20,60,.12); }
 .lock .dt { position: absolute; top: 400px; left: 0; right: 0; font-size: 24px; font-weight: 700; opacity: .92; }
 .lock .who { position: absolute; left: 50%; top: 640px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .lock .av { width: 96px; height: 96px; border-radius: 99px; background: linear-gradient(150deg, #ffd8b0, #f08a5d); display: grid; place-items: center; font-size: 40px; font-weight: 800; color: #fff; box-shadow: 0 0 0 4px rgba(255,255,255,.4); }
