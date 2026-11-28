@@ -33,7 +33,23 @@ hl.on("hyprland.start", function()
     -- tarball's .desktop in ~/.local/share/applications), so xdg-open finds
     -- e.g. claude:// for a sign-in callback.
     hl.exec_cmd([[sh -c 'd="$HOME/.local/share/applications"; [ -d "$d" ] && update-desktop-database -q "$d"']])
-    hl.exec_cmd("swaybg -m fill -i /usr/share/backgrounds/wixzel/pastel-sea.jpg")
+    -- The wallpaper chosen in Settings (~/.config/wixzel/wallpaper, one
+    -- name), or pastel sea.
+    local wall = "pastel-sea"
+    do
+        local dir = os.getenv("XDG_CONFIG_HOME")
+        if not dir or dir == "" then
+            dir = (os.getenv("HOME") or "") .. "/.config"
+        end
+        local f = io.open(dir .. "/wixzel/wallpaper", "r")
+        local word = f and f:read("l") or ""
+        if f then f:close() end
+        word = word:match("^%s*([%w%-]+)%s*$")
+        local path = word and ("/usr/share/backgrounds/wixzel/" .. word .. ".jpg")
+        local img = path and io.open(path, "r")
+        if img then img:close(); wall = word end
+    end
+    hl.exec_cmd("swaybg -m fill -i /usr/share/backgrounds/wixzel/" .. wall .. ".jpg")
     hl.exec_cmd("wx-shell desktop")
     hl.exec_cmd("wx-shell")
 end)

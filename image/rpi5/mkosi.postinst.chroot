@@ -72,13 +72,15 @@ hl.config({
     },
 })
 LUA
-  # The Wixzel desktop (wx-shell, no terminal at start) and its frames and
-  # motion, generated from the tokens, in the stored light/dark choice.
-  cat /usr/share/wixzel/hypr/desktop.lua /usr/share/wixzel/hypr/theme.lua \
+  # The Wixzel desktop (wx-shell, no terminal at start), each monitor as
+  # Settings saved it, and its frames and motion, generated from the tokens,
+  # in the stored light/dark choice.
+  cat /usr/share/wixzel/hypr/desktop.lua /usr/share/wixzel/hypr/display.lua /usr/share/wixzel/hypr/theme.lua \
     >> /etc/skel/.config/hypr/hyprland.lua
   grep -q '^local terminal    = "foot"' /etc/skel/.config/hypr/hyprland.lua
   grep -q 'wx-shell desktop' /etc/skel/.config/hypr/hyprland.lua
   grep -q 'hyprland-theme-' /etc/skel/.config/hypr/hyprland.lua
+  grep -q 'wixzel/display' /etc/skel/.config/hypr/hyprland.lua
 fi
 # The Wixzel look everywhere else: the pointer and icon themes by default
 # (never Adwaita, which isn't installed), and foot themed from the tokens.

@@ -1,0 +1,303 @@
+// The parts Settings is built from (the approved design, 2026-11-28): groups
+// of rows, selects, segmented choices, the sidebar. Used by the app
+// (app.slint) and the design previews (settings.slint).
+import {
+    Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Button, ButtonKind, Badge, Tone,
+} from "../components/wx.slint";
+
+// ---------- Parts ----------
+
+// A group of rows on a tinted panel, with an optional heading above it.
+export component Group inherits VerticalLayout {
+    in property <string> title;
+    in property <string> note;
+    // Drawn, but nothing in it works yet: faded, and clicks go nowhere.
+    in property <bool> soon;
+    spacing: 8px;
+    if title != "" || soon: HorizontalLayout {
+        padding-left: 4px;
+        Label { text: root.title; spec: Type.body-sm; font-weight: 700; horizontal-stretch: 1; }
+        if root.note != "" || root.soon: Label { text: root.soon ? "Not available yet" : root.note; spec: Type.caption; color: Theme.fg-subtle; }
+    }
+    Rectangle {
+        border-radius: Radius.lg;
+        background: Theme.card;
+        VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 4px;
+            opacity: root.soon ? 0.45 : 1;
+            @children
+        }
+        if root.soon: TouchArea { mouse-cursor: MouseCursor.not-allowed; }
+    }
+}
+
+// One row: optional icon, title and subtitle, then the control (children).
+export component Row inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> last;
+    in property <bool> muted;          // a quieter title (expired, off)
+    in property <color> icon-bg: Theme.bg-muted;
+    in property <color> icon-tint: Theme.fg;
+    in property <bool> clickable;      // the whole row is a button
+    callback clicked();
+    min-height: subtitle != "" ? 58px : 48px;
+    if root.clickable: Rectangle {
+        x: 4px;
+        width: root.width - 8px;
+        border-radius: Radius.md;
+        background: row-touch.has-hover ? Theme.bg-muted : transparent;
+        animate background { duration: Motion.fast; }
+        row-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 12px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: Radius.sm;
+                background: root.icon-bg;
+                Icon { source: root.icon; size: 18px; tint: root.icon-tint; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.title; spec: Type.body-sm; font-weight: 600; color: root.muted ? Theme.fg-subtle : Theme.fg; overflow: elide; }
+            if root.subtitle != "": Label { text: root.subtitle; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout { alignment: end; spacing: 8px; @children }
+        }
+    }
+    if !root.last: Rectangle {
+        x: root.icon.width > 0 ? 60px : 16px;
+        y: root.height - 1px;
+        width: root.width - self.x - 14px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+// Looks like a drop-down: the current value and a caret.
+export component Select inherits Rectangle {
+    in property <string> value;
+    in property <length> w: 200px;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: w;
+    height: Control.sm;
+    border-radius: Radius.md;
+    background: sel-touch.has-hover && enabled ? Theme.bg-muted.darker(Theme.dark ? -8% : 3%) : Theme.bg-muted;
+    opacity: enabled ? 1 : 0.5;
+    animate background { duration: Motion.fast; }
+    sel-touch := TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        Label { text: root.value; spec: Type.body-sm; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        Rectangle { width: 14px; Icon { source: Icons.caret-down; size: 14px; tint: Theme.fg-muted; } }
+    }
+}
+
+// A choice between a few options; the chosen one is ink.
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> selected;
+    in property <bool> enabled: true;
+    callback picked(int);
+    height: Control.sm;
+    opacity: enabled ? 1 : 0.5;
+    width: seg.preferred-width;
+    border-radius: Radius.md;
+    background: Theme.bg-muted;
+    seg := HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for o[i] in root.options: Rectangle {
+            width: t.preferred-width + 24px;
+            border-radius: Radius.sm + 1px;
+            background: i == root.selected ? Theme.bg-inverse : transparent;
+            t := Label { text: o; spec: Type.caption; font-weight: 600; color: i == root.selected ? Theme.fg-inverse : Theme.fg-muted; }
+            TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { if (i != root.selected) { root.selected = i; root.picked(i); } }
+            }
+        }
+    }
+}
+
+export component Keycap inherits Rectangle {
+    in property <string> text;
+    height: 24px;
+    width: k.preferred-width + 14px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    background: Theme.bg;
+    k := Label { text: root.text; spec: Type.caption; font-weight: 600; color: Theme.fg-muted; }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    height: 28px;
+    width: c.preferred-width + 20px;
+    border-radius: 14px;
+    background: Theme.bg-muted;
+    c := Label { text: root.text; spec: Type.caption; font-weight: 600; }
+}
+
+export component Signal inherits Rectangle {
+    in property <int> bars: 3;
+    in property <bool> locked: true;
+    width: 40px;
+    HorizontalLayout {
+        alignment: end;
+        spacing: 6px;
+        if root.locked: Rectangle { width: 14px; Icon { source: Icons.lock-key; size: 14px; tint: Theme.fg-subtle; } }
+        Rectangle { width: 16px; Icon { source: root.bars >= 3 ? Icons.wifi-high : root.bars == 2 ? Icons.wifi-medium : Icons.wifi-low; size: 16px; } }
+    }
+}
+
+// The page heading.
+export component Heading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 4px;
+    padding-bottom: 6px;
+    Label { text: root.title; spec: Type.heading-lg; }
+    if root.subtitle != "": Label { text: root.subtitle; spec: Type.body-md; color: Theme.fg-muted; wrap: word-wrap; }
+}
+
+// ---------- Sidebar ----------
+
+export struct NavItem { icon: image, label: string, gap: bool }
+
+export component Nav inherits Rectangle {
+    in property <int> page;
+    in property <string> user-name: "Aqeel";
+    in property <string> user-initial: "A";
+    callback picked(int);
+    property <[NavItem]> items: [
+        { icon: Icons.wifi-high, label: "Wi-Fi & network", gap: false },
+        { icon: Icons.bluetooth, label: "Bluetooth", gap: false },
+        { icon: Icons.monitor, label: "Display", gap: false },
+        { icon: Icons.speaker-high, label: "Sound", gap: false },
+        { icon: Icons.palette, label: "Appearance", gap: true },
+        { icon: Icons.microphone, label: "Voice", gap: false },
+        { icon: Icons.robot, label: "Agents", gap: true },
+        { icon: Icons.shield-check, label: "Permissions", gap: false },
+        { icon: Icons.clock-counter-clockwise, label: "Activity", gap: false },
+        { icon: Icons.brain, label: "Context", gap: false },
+        { icon: Icons.app-window, label: "Default apps", gap: true },
+        { icon: Icons.arrows-clockwise, label: "Updates", gap: false },
+        { icon: Icons.info, label: "About", gap: false },
+    ];
+    width: 248px;
+    background: Theme.bg-subtle;
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 6px;
+        spacing: 2px;
+        alignment: start;
+        // Search
+        Rectangle {
+            height: Control.sm;
+            border-radius: Radius.md;
+            background: Theme.bg-muted;
+            HorizontalLayout {
+                padding-left: 10px;
+                spacing: 8px;
+                Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: Theme.fg-subtle; } }
+                Label { text: "Search settings"; spec: Type.body-sm; color: Theme.fg-subtle; vertical-alignment: center; }
+            }
+        }
+        Rectangle { height: 10px; }
+        // Account
+        Rectangle {
+            height: 54px;
+            border-radius: Radius.md;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: Theme.bg-inverse;
+                        Label { text: root.user-initial; spec: Type.body-sm; font-weight: 700; color: Theme.fg-inverse; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Label { text: root.user-name; spec: Type.body-sm; font-weight: 700; overflow: elide; }
+                    Label { text: "Account and password"; spec: Type.caption; color: Theme.fg-subtle; }
+                }
+            }
+        }
+        Rectangle { height: 6px; }
+        for it[i] in root.items: VerticalLayout {
+            if it.gap: Rectangle { height: 10px; }
+            Rectangle {
+                height: 34px;
+                border-radius: Radius.md;
+                background: i == root.page ? Theme.bg-inverse : nav-touch.has-hover ? Theme.bg-muted : transparent;
+                animate background { duration: Motion.fast; }
+                nav-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); } }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    spacing: 10px;
+                    Rectangle { width: 18px; Icon { source: it.icon; size: 18px; tint: i == root.page ? Theme.fg-inverse : Theme.fg-muted; } }
+                    Label { text: it.label; spec: Type.body-sm; font-weight: i == root.page ? 600 : 500; color: i == root.page ? Theme.fg-inverse : Theme.fg; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+export component ThemeCard inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> dark;
+    in property <bool> half;
+    in property <bool> chosen;
+    spacing: 8px;
+    Rectangle {
+        width: 150px;
+        height: 96px;
+        border-radius: Radius.md;
+        border-width: root.chosen ? 2px : 1px;
+        border-color: root.chosen ? Theme.accent-edge : Theme.border;
+        background: root.dark ? #0F0E0C : #F1F0ED;
+        clip: true;
+        if root.half: Rectangle { x: parent.width / 2; width: parent.width / 2; background: #0F0E0C; }
+        // a tiny window and dock
+        Rectangle { x: 16px; y: 14px; width: 118px; height: 54px; border-radius: 4px; background: root.dark ? #21201D : #FEFEFE; border-width: 1px; border-color: root.dark ? #2C2B27 : #DDDCD9; }
+        Rectangle { x: 50px; y: 76px; width: 50px; height: 10px; border-radius: 4px; background: root.dark ? #21201D : #FEFEFE; border-width: 1px; border-color: root.dark ? #2C2B27 : #DDDCD9; }
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.chosen: Rectangle { width: 14px; Icon { source: Icons.check-bold; size: 12px; } }
+        Label { text: root.label; spec: Type.caption; font-weight: root.chosen ? 700 : 500; }
+    }
+}
+
+export component AgentRow inherits Row {
+    in property <string> state;     // "running", "ready", "signin", "install"
+    if root.state == "running": Badge { text: "Running"; tone: Tone.success; }
+    if root.state == "ready": Badge { text: "Signed in"; tone: Tone.neutral; }
+    if root.state == "signin": Button { text: "Sign in"; kind: ButtonKind.secondary; size: Control.sm; }
+    if root.state == "install": Button { text: "Install"; kind: ButtonKind.secondary; size: Control.sm; icon: Icons.download-simple; }
+    if root.state != "install": Rectangle { width: 16px; Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; } }
+}

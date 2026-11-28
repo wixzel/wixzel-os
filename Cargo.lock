@@ -5563,6 +5563,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wx-settings"
+version = "0.0.1"
+dependencies = [
+ "rustix 1.1.6",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "smithay-client-toolkit",
+ "wx-welcome",
+]
+
+[[package]]
 name = "wx-shell"
 version = "0.0.1"
 dependencies = [
