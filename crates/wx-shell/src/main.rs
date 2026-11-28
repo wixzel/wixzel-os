@@ -20,6 +20,7 @@
 //!                     following it
 //!   WX=path           the wx to run requests with (tests use a stand-in)
 
+mod apps;
 mod desktop;
 mod desktop_menu;
 mod home;
@@ -28,6 +29,7 @@ mod request;
 mod theme;
 mod thumbs;
 mod voice;
+mod windows;
 
 use std::{
     io::Write,
@@ -78,10 +80,49 @@ fn dock() -> Result<()> {
     let _theme = theme::follow(dock.as_weak(), |d, dark| d.set_dark(dark));
     dock.set_state(bar_state());
 
-    // Terminal is the only app in v0.
-    dock.on_app_clicked(|i| {
-        if i == 0 {
-            spawn("foot");
+    // The apps: the pinned ones, then whatever else is open, from the
+    // compositor's window list. A click brings an open app forward, or
+    // starts it.
+    let installed = Rc::new(apps::installed());
+    let pinned = Rc::new(apps::pinned(&installed));
+    let entries: Rc<std::cell::RefCell<Vec<apps::DockEntry>>> = Rc::new(std::cell::RefCell::new(
+        apps::dock_entries(&pinned, &installed, &[]),
+    ));
+    show_apps(&dock, &entries.borrow());
+    let watcher = windows::Watcher::start().map(Rc::new);
+    if watcher.is_none() {
+        eprintln!("wx-shell: the compositor doesn't list windows; the dock shows pinned apps only");
+    }
+    let windows_timer = Timer::default();
+    if let Some(wt) = watcher.clone() {
+        let (w, e, i, p) = (
+            dock.as_weak(),
+            entries.clone(),
+            installed.clone(),
+            pinned.clone(),
+        );
+        windows_timer.start(TimerMode::Repeated, Duration::from_millis(120), move || {
+            let Some(wins) = wt.latest() else { return };
+            let next = apps::dock_entries(&p, &i, &wins);
+            if *e.borrow() != next {
+                if let Some(d) = w.upgrade() {
+                    show_apps(&d, &next);
+                }
+                *e.borrow_mut() = next;
+            }
+        });
+    }
+    let e = entries.clone();
+    dock.on_app_clicked(move |i| {
+        let Some(entry) = e.borrow().get(i as usize).cloned() else {
+            return;
+        };
+        match (&watcher, entry.running) {
+            (Some(wt), true) => wt.activate(|w| match &entry.window_id {
+                Some(id) => *id == w.app_id,
+                None => entry.app.owns(&w.app_id),
+            }),
+            _ => entry.app.launch(),
         }
     });
     dock.on_ask_clicked(|| me(&["ask"]));
@@ -148,6 +189,21 @@ fn dock() -> Result<()> {
         },
     )?;
     Ok(())
+}
+
+fn show_apps(dock: &Dock, entries: &[apps::DockEntry]) {
+    let icons = dock.global::<Icons>();
+    let items: Vec<AppItem> = entries
+        .iter()
+        .map(|e| AppItem {
+            icon: apps::glyph(&icons, e.app.glyph),
+            name: e.app.name.as_str().into(),
+            running: e.running,
+            focused: e.focused,
+            ink: e.app.ink(),
+        })
+        .collect();
+    dock.set_apps(ModelRc::new(VecModel::from(items)));
 }
 
 /// `wx-shell voice --home`, with a pipe to say "send" down when the mark is
@@ -226,9 +282,6 @@ fn now() -> (String, String) {
     }
 }
 
-/// The apps the ask bar can open, by name and command. v0 has one.
-pub(crate) const APPS: &[(&str, &str)] = &[("Terminal", "foot")];
-
 /// Run this program again with `args`.
 pub(crate) fn me(args: &[&str]) {
     match std::env::current_exe() {
@@ -241,22 +294,23 @@ fn ask(args: &[String]) -> Result<()> {
     let window = layer::install()?;
     let ui = AskOverlay::new()?;
     ui.set_dark(dark());
+    let installed = std::rc::Rc::new(apps::installed());
 
-    let w = ui.as_weak();
+    let (w, all) = (ui.as_weak(), installed.clone());
     ui.on_edited(move |q| {
         if let Some(ui) = w.upgrade() {
             ui.set_phase(AskPhase::Suggest);
-            ui.set_suggestions(ModelRc::new(VecModel::from(suggestions(&ui, &q))));
+            ui.set_suggestions(ModelRc::new(VecModel::from(suggestions(&ui, &all, &q))));
         }
     });
     let job = request::Job::new(ui.as_weak());
-    let (w, j) = (ui.as_weak(), job.clone());
+    let (w, j, all) = (ui.as_weak(), job.clone(), installed.clone());
     ui.on_pick(move |i| {
         let Some(ui) = w.upgrade() else { return };
         let q = ui.get_query();
-        match matching_apps(&q).get(i as usize) {
-            Some((_, cmd)) => {
-                spawn(cmd);
+        match apps::matching(&all, &q).into_iter().take(5).nth(i as usize) {
+            Some(app) => {
+                app.launch();
                 layer::quit();
             }
             None => j.start(&q),
@@ -312,28 +366,18 @@ fn ask(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn matching_apps(q: &str) -> Vec<(&'static str, &'static str)> {
-    let q = q.trim().to_lowercase();
-    if q.is_empty() {
-        return Vec::new();
-    }
-    APPS.iter()
-        .copied()
-        .filter(|(name, _)| name.to_lowercase().contains(&q))
-        .collect()
-}
-
 /// Apps whose name matches, then a last row that asks Wixzel.
-fn suggestions(ui: &AskOverlay, q: &str) -> Vec<Suggestion> {
+fn suggestions(ui: &AskOverlay, all: &[apps::App], q: &str) -> Vec<Suggestion> {
     if q.trim().is_empty() {
         return Vec::new();
     }
     let icons = ui.global::<Icons>();
-    let mut out: Vec<Suggestion> = matching_apps(q)
+    let mut out: Vec<Suggestion> = apps::matching(all, q)
         .into_iter()
-        .map(|(name, _)| Suggestion {
-            icon: icons.get_terminal_window(),
-            title: name.into(),
+        .take(5)
+        .map(|a| Suggestion {
+            icon: apps::glyph(&icons, a.glyph),
+            title: a.name.as_str().into(),
             subtitle: "App".into(),
             kind: "app".into(),
         })

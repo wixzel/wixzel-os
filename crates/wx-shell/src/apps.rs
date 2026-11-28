@@ -1,0 +1,697 @@
+//! The installed apps, read from their freedesktop `.desktop` entries
+//! (Desktop Entry Specification 1.5), for Home's All apps, Home's search and
+//! the ask bar. Terminal (foot) comes first under our own name; every other
+//! app is listed by its name, A to Z, and drawn with a Wixzel glyph picked
+//! from its categories (the shell has no SVG or PNG icon loading, and the
+//! glyphs keep every app in the Wixzel look).
+//!
+//! Launching never goes through a shell: `Exec` is split into arguments by
+//! the spec's quoting rules, field codes are dropped, and the program runs
+//! directly (in foot for `Terminal=true` apps).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// One app the user can open.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct App {
+    /// The desktop file ID, e.g. `chromium-browser.desktop`.
+    pub id: String,
+    pub name: String,
+    /// The program and its arguments.
+    pub argv: Vec<String>,
+    /// Which Wixzel glyph to draw (see `glyph_for`).
+    pub glyph: &'static str,
+    pub terminal: bool,
+    /// `StartupWMClass`: the window app ID it opens with, when that isn't
+    /// its desktop file ID.
+    pub wm_class: Option<String>,
+}
+
+impl App {
+    /// Terminal: foot, under the name people know.
+    fn terminal() -> App {
+        App {
+            id: "foot.desktop".into(),
+            name: "Terminal".into(),
+            argv: vec!["foot".into()],
+            glyph: "terminal",
+            terminal: false,
+            wm_class: None,
+        }
+    }
+
+    /// Whether a window with this Wayland app ID is this app's: its
+    /// desktop file ID, its StartupWMClass or its program's name, ignoring
+    /// case.
+    pub(crate) fn owns(&self, app_id: &str) -> bool {
+        let a = app_id.trim().to_lowercase();
+        if a.is_empty() {
+            return false;
+        }
+        let stem = self.id.trim_end_matches(".desktop").to_lowercase();
+        let prog = self
+            .argv
+            .first()
+            .and_then(|p| Path::new(p).file_name())
+            .map(|p| p.to_string_lossy().to_lowercase());
+        stem == a
+            || self
+                .wm_class
+                .as_ref()
+                .is_some_and(|c| c.to_lowercase() == a)
+            || prog.is_some_and(|p| p == a)
+    }
+
+    /// Draw it as an ink tile, like Terminal (the Icons set's rule).
+    pub(crate) fn ink(&self) -> bool {
+        self.glyph == "terminal"
+    }
+
+    /// Start it, detached.
+    pub(crate) fn launch(&self) {
+        let Some((prog, rest)) = self.argv.split_first() else {
+            return;
+        };
+        let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+        if self.terminal {
+            let mut args = vec!["-e", prog.as_str()];
+            args.extend(rest);
+            crate::spawn_args("foot", &args);
+        } else {
+            crate::spawn_args(prog, &rest);
+        }
+    }
+}
+
+/// Pinned in Home and the dock, by name, when installed (Aqeel,
+/// 2026-11-28).
+pub(crate) const PINNED: &[&str] = &["Terminal", "Files", "Settings"];
+
+/// The installed apps named in PINNED, in that order.
+pub(crate) fn pinned(installed: &[App]) -> Vec<App> {
+    PINNED
+        .iter()
+        .filter_map(|n| installed.iter().find(|a| a.name == *n).cloned())
+        .collect()
+}
+
+/// One app in the dock.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DockEntry {
+    pub app: App,
+    /// The window app ID it stands for when it isn't an installed app.
+    pub window_id: Option<String>,
+    pub running: bool,
+    pub focused: bool,
+}
+
+/// The dock's apps: the pinned ones, then every other open app once, in
+/// the order its first window opened. A window no installed app owns still
+/// shows, under its title.
+pub(crate) fn dock_entries(
+    pinned: &[App],
+    installed: &[App],
+    wins: &[crate::windows::Win],
+) -> Vec<DockEntry> {
+    let mut out: Vec<DockEntry> = pinned
+        .iter()
+        .map(|a| DockEntry {
+            app: a.clone(),
+            window_id: None,
+            running: wins.iter().any(|w| a.owns(&w.app_id)),
+            focused: wins.iter().any(|w| w.activated && a.owns(&w.app_id)),
+        })
+        .collect();
+    for w in wins {
+        let has = |e: &DockEntry| match &e.window_id {
+            Some(id) => *id == w.app_id,
+            None => e.app.owns(&w.app_id),
+        };
+        if let Some(e) = out.iter_mut().find(|e| has(e)) {
+            e.running = true;
+            e.focused |= w.activated;
+            continue;
+        }
+        let entry = match installed.iter().find(|a| a.owns(&w.app_id)) {
+            Some(a) => DockEntry {
+                app: a.clone(),
+                window_id: None,
+                running: true,
+                focused: w.activated,
+            },
+            None => DockEntry {
+                app: App {
+                    id: w.app_id.clone(),
+                    name: if w.title.is_empty() {
+                        w.app_id.clone()
+                    } else {
+                        w.title.clone()
+                    },
+                    argv: Vec::new(),
+                    glyph: "app",
+                    terminal: false,
+                    wm_class: None,
+                },
+                window_id: Some(w.app_id.clone()),
+                running: true,
+                focused: w.activated,
+            },
+        };
+        out.push(entry);
+    }
+    out
+}
+
+/// Open a folder in the file manager (the first installed app in the
+/// FileManager category, Files in the image), or in Terminal when there's
+/// none.
+pub(crate) fn open_folder(p: &Path) {
+    let dir = p.display().to_string();
+    match installed()
+        .into_iter()
+        .find(|a| a.glyph == "folder" && !a.argv.is_empty())
+    {
+        Some(fm) => {
+            let (prog, rest) = fm.argv.split_first().expect("argv isn't empty");
+            let mut args: Vec<&str> = rest.iter().map(String::as_str).collect();
+            args.push(&dir);
+            crate::spawn_args(prog, &args);
+        }
+        None => crate::spawn_args("foot", &["--working-directory", &dir]),
+    }
+}
+
+/// Every installed app: Terminal, then the rest by name.
+pub(crate) fn installed() -> Vec<App> {
+    let lang = std::env::var("LC_ALL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("LANG").ok())
+        .unwrap_or_default();
+    let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .split(':')
+        .map(|s| s.to_lowercase())
+        .collect();
+    collect(&data_dirs(), &lang, &desktops)
+}
+
+/// Apps whose name contains `q` (case-insensitive), in list order.
+pub(crate) fn matching(apps: &[App], q: &str) -> Vec<App> {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    apps.iter()
+        .filter(|a| a.name.to_lowercase().contains(&q))
+        .cloned()
+        .collect()
+}
+
+/// `$XDG_DATA_HOME/applications` first (the user's own entries win), then
+/// each of `$XDG_DATA_DIRS`.
+fn data_dirs() -> Vec<PathBuf> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let user = std::env::var("XDG_DATA_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("{home}/.local/share"));
+    let sys = std::env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    std::iter::once(user.as_str())
+        .chain(sys.split(':'))
+        .filter(|d| !d.is_empty())
+        .map(|d| Path::new(d).join("applications"))
+        .collect()
+}
+
+fn collect(dirs: &[PathBuf], lang: &str, desktops: &[String]) -> Vec<App> {
+    // The first entry for an ID wins, even a hidden one (that's how a user
+    // hides a system app).
+    let mut seen: HashMap<String, Option<App>> = HashMap::new();
+    for dir in dirs {
+        let mut files = Vec::new();
+        walk(dir, dir, &mut files, 0);
+        for (id, path) in files {
+            if seen.contains_key(&id) {
+                continue;
+            }
+            // Entries are small; skip anything that isn't.
+            let ok = std::fs::metadata(&path).is_ok_and(|m| m.len() < 256 * 1024);
+            let text = if ok {
+                std::fs::read_to_string(&path).ok()
+            } else {
+                None
+            };
+            let app = text.and_then(|t| parse(&t, &id, lang, desktops));
+            seen.insert(id, app);
+        }
+    }
+    let mut apps: Vec<App> = seen
+        .into_values()
+        .flatten()
+        // foot's own entries (foot, footclient, foot-server): it's Terminal.
+        .filter(|a| !a.id.starts_with("foot"))
+        .collect();
+    apps.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then(a.id.cmp(&b.id))
+    });
+    apps.insert(0, App::terminal());
+    apps
+}
+
+/// The `.desktop` files under `dir`, with their desktop file IDs
+/// (subfolders join with '-', as the spec says).
+fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>, depth: u32) {
+    if depth > 3 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            walk(root, &p, out, depth + 1);
+        } else if p.extension().is_some_and(|e| e == "desktop") {
+            if let Ok(rel) = p.strip_prefix(root) {
+                let id = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("-");
+                out.push((id, p));
+            }
+        }
+    }
+}
+
+/// One entry, or None when it isn't an app to list.
+pub(crate) fn parse(text: &str, id: &str, lang: &str, desktops: &[String]) -> Option<App> {
+    let mut keys: HashMap<&str, &str> = HashMap::new();
+    let mut in_entry = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_entry {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            keys.entry(k.trim()).or_insert(v.trim());
+        }
+    }
+    let yes = |k: &str| keys.get(k).is_some_and(|v| *v == "true");
+    if keys.get("Type") != Some(&"Application") || yes("NoDisplay") || yes("Hidden") {
+        return None;
+    }
+    let list = |k: &str| -> Option<Vec<String>> {
+        keys.get(k).map(|v| {
+            v.split(';')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_lowercase())
+                .collect()
+        })
+    };
+    if let Some(only) = list("OnlyShowIn") {
+        if !only.iter().any(|d| desktops.contains(d)) {
+            return None;
+        }
+    }
+    if let Some(not) = list("NotShowIn") {
+        if not.iter().any(|d| desktops.contains(d)) {
+            return None;
+        }
+    }
+    let name = localized(&keys, "Name", lang).map(unescape)?;
+    if name.trim().is_empty() {
+        return None;
+    }
+    let argv = split_exec(&unescape(keys.get("Exec")?));
+    if argv.is_empty() {
+        return None;
+    }
+    // TryExec: hide an app whose program is gone.
+    if let Some(t) = keys.get("TryExec") {
+        let t = unescape(t);
+        if !runnable(&t) {
+            return None;
+        }
+    }
+    let cats = list("Categories").unwrap_or_default();
+    Some(App {
+        id: id.into(),
+        name: name.trim().into(),
+        argv,
+        glyph: glyph_for(&cats),
+        terminal: yes("Terminal"),
+        wm_class: keys.get("StartupWMClass").map(|v| unescape(v)),
+    })
+}
+
+/// `Name[ll_CC]`, then `Name[ll]`, then `Name` (encoding and modifiers in
+/// the locale are ignored).
+fn localized<'a>(keys: &HashMap<&str, &'a str>, key: &str, lang: &str) -> Option<&'a str> {
+    let base = lang.split(['.', '@']).next().unwrap_or("");
+    let short = base.split('_').next().unwrap_or("");
+    [base, short]
+        .iter()
+        .filter(|l| !l.is_empty() && **l != "C" && **l != "POSIX")
+        .find_map(|l| keys.get(format!("{key}[{l}]").as_str()).copied())
+        .or_else(|| keys.get(key).copied())
+}
+
+/// A string value's escapes: \s \n \t \r \\.
+fn unescape(v: &str) -> String {
+    let mut out = String::new();
+    let mut it = v.chars();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('s') => out.push(' '),
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some(o) => out.push(o),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// `Exec` into arguments: spaces separate, double quotes group (inside
+/// them a backslash escapes " ` $ \), and field codes (%f %U …) are
+/// dropped since nothing is being opened with the app; %% is a '%'.
+pub(crate) fn split_exec(exec: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut has = false;
+    let mut quoted = false;
+    let mut it = exec.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                has = true;
+            }
+            '\\' if quoted => {
+                if let Some(n) = it.next() {
+                    cur.push(n);
+                }
+            }
+            ' ' | '\t' if !quoted => {
+                if has {
+                    args.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            '%' => match it.next() {
+                Some('%') => {
+                    cur.push('%');
+                    has = true;
+                }
+                // A field code: drop it.
+                Some(_) | None => {}
+            },
+            _ => {
+                cur.push(c);
+                has = true;
+            }
+        }
+    }
+    if has {
+        args.push(cur);
+    }
+    args
+}
+
+/// An absolute program that exists, or a name found on $PATH.
+fn runnable(prog: &str) -> bool {
+    if prog.contains('/') {
+        return Path::new(prog).is_file();
+    }
+    std::env::var("PATH")
+        .unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into())
+        .split(':')
+        .any(|d| Path::new(d).join(prog).is_file())
+}
+
+/// The Wixzel glyph for an app's freedesktop categories, most specific
+/// first.
+pub(crate) fn glyph_for(cats: &[String]) -> &'static str {
+    const ORDER: &[(&str, &str)] = &[
+        ("terminalemulator", "terminal"),
+        ("filemanager", "folder"),
+        ("webbrowser", "globe"),
+        ("settings", "gear"),
+        ("desktopsettings", "gear"),
+        ("texteditor", "note"),
+        ("calculator", "calculator"),
+        ("calendar", "calendar"),
+        ("email", "chat"),
+        ("chat", "chat"),
+        ("instantmessaging", "chat"),
+        ("photography", "image"),
+        ("viewer", "image"),
+        ("graphics", "image"),
+        ("music", "music"),
+        ("audio", "music"),
+        ("video", "play"),
+        ("audiovideo", "play"),
+        ("monitor", "pulse"),
+        ("development", "command"),
+        ("office", "document"),
+        ("system", "cpu"),
+    ];
+    ORDER
+        .iter()
+        .find(|(c, _)| cats.iter().any(|x| x == c))
+        .map_or("app", |(_, g)| g)
+}
+
+/// The image for a glyph name from `glyph_for`.
+pub(crate) fn glyph(icons: &crate::Icons<'_>, g: &str) -> slint::Image {
+    match g {
+        "terminal" => icons.get_terminal_window(),
+        "folder" => icons.get_folder(),
+        "globe" => icons.get_globe(),
+        "gear" => icons.get_gear(),
+        "note" => icons.get_note_pencil(),
+        "calculator" => icons.get_calculator(),
+        "calendar" => icons.get_calendar_blank(),
+        "chat" => icons.get_chat_circle(),
+        "image" => icons.get_image(),
+        "music" => icons.get_music_notes(),
+        "play" => icons.get_play(),
+        "pulse" => icons.get_pulse(),
+        "command" => icons.get_command(),
+        "document" => icons.get_file_text(),
+        "cpu" => icons.get_cpu(),
+        _ => icons.get_app_window(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HYPR: &[&str] = &["hyprland"];
+
+    fn desk() -> Vec<String> {
+        HYPR.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn reads_a_browser() {
+        let t = "[Desktop Entry]\nType=Application\nName=Chromium\nName[de]=Chromium-Browser\n\
+                 Exec=/usr/bin/chromium-browser %U\nCategories=Network;WebBrowser;\n\
+                 [Desktop Action new-window]\nName=New Window\nExec=chromium-browser --new\n";
+        let a = parse(t, "chromium-browser.desktop", "en_IN.UTF-8", &desk()).unwrap();
+        assert_eq!(a.name, "Chromium");
+        assert_eq!(a.argv, vec!["/usr/bin/chromium-browser"]);
+        assert_eq!(a.glyph, "globe");
+        assert!(!a.terminal);
+        let de = parse(t, "c.desktop", "de_DE.UTF-8", &desk()).unwrap();
+        assert_eq!(de.name, "Chromium-Browser");
+    }
+
+    #[test]
+    fn skips_what_isnt_listed() {
+        let base = "[Desktop Entry]\nType=Application\nName=X\nExec=x\n";
+        assert!(parse(base, "x.desktop", "", &desk()).is_some());
+        for extra in [
+            "NoDisplay=true\n",
+            "Hidden=true\n",
+            "OnlyShowIn=GNOME;KDE;\n",
+            "NotShowIn=Hyprland;\n",
+            "TryExec=/nonexistent/x\n",
+        ] {
+            assert!(
+                parse(&format!("{base}{extra}"), "x.desktop", "", &desk()).is_none(),
+                "{extra}"
+            );
+        }
+        assert!(
+            parse(
+                "[Desktop Entry]\nType=Link\nName=X\nURL=x\n",
+                "x",
+                "",
+                &desk()
+            )
+            .is_none()
+        );
+        assert!(
+            parse(
+                "[Desktop Entry]\nType=Application\nName=X\n",
+                "x",
+                "",
+                &desk()
+            )
+            .is_none()
+        );
+        assert!(
+            parse(
+                "[Desktop Entry]\nType=Application\nName=X\nExec=x\nOnlyShowIn=Hyprland;\n",
+                "x",
+                "",
+                &desk()
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn splits_exec_without_a_shell() {
+        assert_eq!(split_exec("foo %f --bar"), vec!["foo", "--bar"]);
+        assert_eq!(
+            split_exec(r#""/opt/My App/run" --name "a \"b\"" 100%%"#),
+            vec!["/opt/My App/run", "--name", "a \"b\"", "100%"]
+        );
+        // Shell syntax is just text: nothing is run through sh.
+        assert_eq!(split_exec("x; rm -rf ~"), vec!["x;", "rm", "-rf", "~"]);
+        assert_eq!(split_exec(r#"env A=1 "" x"#), vec!["env", "A=1", "", "x"]);
+        assert!(split_exec("  %U ").is_empty());
+    }
+
+    #[test]
+    fn the_dock_shows_pinned_then_open_apps() {
+        use crate::windows::Win;
+        let app = |id: &str, name: &str, exec: &str| App {
+            id: id.into(),
+            name: name.into(),
+            argv: vec![exec.into()],
+            glyph: "app",
+            terminal: false,
+            wm_class: None,
+        };
+        let installed = vec![
+            App::terminal(),
+            app(
+                "chromium-browser.desktop",
+                "Chromium",
+                "/usr/bin/chromium-browser",
+            ),
+            app("org.wixzel.Files.desktop", "Files", "wx-files"),
+            App {
+                wm_class: Some("Code".into()),
+                ..app("code.desktop", "Editor", "/usr/share/code/code")
+            },
+        ];
+        let pinned = pinned(&installed);
+        assert_eq!(
+            pinned.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["Terminal", "Files"]
+        );
+        let win = |id: &str, title: &str, on: bool| Win {
+            app_id: id.into(),
+            title: title.into(),
+            activated: on,
+        };
+        let wins = vec![
+            win("foot", "~", false),
+            win("Chromium-browser", "Wixzel", true),
+            win("foot", "htop", false),
+            win("code", "main.rs", false),
+            win("mystery", "", false),
+            win("mystery", "", false),
+        ];
+        let e = dock_entries(&pinned, &installed, &wins);
+        let row: Vec<(&str, bool, bool)> = e
+            .iter()
+            .map(|e| (e.app.name.as_str(), e.running, e.focused))
+            .collect();
+        assert_eq!(
+            row,
+            [
+                ("Terminal", true, false),
+                ("Files", false, false),
+                ("Chromium", true, true),
+                ("Editor", true, false),
+                ("mystery", true, false),
+            ]
+        );
+        assert_eq!(e[4].window_id.as_deref(), Some("mystery"));
+        assert_eq!(dock_entries(&pinned, &installed, &[]).len(), 2);
+    }
+
+    #[test]
+    fn glyphs_follow_categories() {
+        let g = |c: &str| glyph_for(&c.split(';').map(String::from).collect::<Vec<_>>());
+        assert_eq!(g("system;filemanager"), "folder");
+        assert_eq!(g("graphics;viewer"), "image");
+        assert_eq!(g("game"), "app");
+    }
+
+    #[test]
+    fn lists_terminal_first_then_by_name_and_user_entries_win() {
+        let tmp = std::env::temp_dir().join(format!("wx-apps-{}", std::process::id()));
+        let (user, sys) = (tmp.join("user"), tmp.join("sys"));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(sys.join("kde")).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        let w = |d: &Path, f: &str, body: &str| {
+            std::fs::write(
+                d.join(f),
+                format!("[Desktop Entry]\nType=Application\n{body}"),
+            )
+            .unwrap()
+        };
+        w(&sys, "zed.desktop", "Name=zed\nExec=zed\n");
+        w(&sys, "app.desktop", "Name=Alpha\nExec=alpha\n");
+        w(&sys, "hidden.desktop", "Name=Gone\nExec=gone\n");
+        w(&sys.join("kde"), "k.desktop", "Name=Kay\nExec=k\n");
+        w(&sys, "foot.desktop", "Name=Foot\nExec=foot\n");
+        w(
+            &user,
+            "hidden.desktop",
+            "Name=Gone\nExec=gone\nHidden=true\n",
+        );
+        w(
+            &user,
+            "app.desktop",
+            "Name=Alpha (mine)\nExec=alpha --mine\n",
+        );
+        let apps = collect(&[user, sys], "", &desk());
+        let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, vec!["Terminal", "Alpha (mine)", "Kay", "zed"]);
+        assert_eq!(apps[2].id, "kde-k.desktop");
+        assert_eq!(matching(&apps, "ALP").len(), 1);
+        assert!(matching(&apps, " ").is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

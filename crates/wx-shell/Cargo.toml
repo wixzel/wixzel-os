@@ -20,12 +20,10 @@ rustix.workspace = true
 # Photo thumbnails on the desktop (thumbs.rs): decoders only, no encoders
 # beyond what the formats bring, held to size and memory limits.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Running apps in the dock (windows.rs), and examples/virtual-pointer.rs:
+# wlr protocols, already in the tree through smithay-client-toolkit.
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [build-dependencies]
 slint-build = "1.19"
-
-[dev-dependencies]
-# For examples/virtual-pointer.rs, a test tool (already in the tree through
-# smithay-client-toolkit).
-wayland-client = "0.31"
-wayland-protocols-wlr = { version = "0.3", features = ["client"] }

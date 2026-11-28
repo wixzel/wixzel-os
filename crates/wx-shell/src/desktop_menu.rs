@@ -150,9 +150,7 @@ pub fn act(id: &str, target: &Target, desk: &Path) -> Option<Trashed> {
         ("summarise", Some(p)) => crate::me(&["ask", "--run", &format!("Summarise {}", shown(p))]),
         ("open", _) => match target {
             Target::App(cmd) => crate::spawn(cmd),
-            Target::Path(p) if p.is_dir() => {
-                crate::spawn_args("foot", &["--working-directory", &shown(p)])
-            }
+            Target::Path(p) if p.is_dir() => crate::apps::open_folder(p),
             Target::Path(p) if Path::new("/usr/bin/xdg-open").is_file() => {
                 crate::spawn_args("xdg-open", &[&shown(p)])
             }

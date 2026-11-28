@@ -675,10 +675,7 @@ fn arrange(ui: &DesktopWindow, st: &Shared) {
 fn open_it(open: &Open) {
     match open {
         Open::App(cmd) => crate::spawn(cmd),
-        // Until there's a Files app, a folder opens Terminal in it.
-        Open::Folder(p) => {
-            crate::spawn_args("foot", &["--working-directory", &p.display().to_string()])
-        }
+        Open::Folder(p) => crate::apps::open_folder(p),
         Open::File(p) => {
             if Path::new("/usr/bin/xdg-open").is_file() {
                 crate::spawn_args("xdg-open", &[&p.display().to_string()]);

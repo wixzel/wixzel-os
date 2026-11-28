@@ -9,7 +9,8 @@ export { BarState, AppItem }
 export component Dock inherits Window {
     in-out property <bool> dark <=> Theme.dark;
     in property <BarState> state;
-    // v0 ships one app; the dock lists only apps that exist.
+    // wx-shell sets these: the pinned apps, then the open ones. This is the
+    // preview value.
     in property <[AppItem]> apps: [
         { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
     ];

@@ -109,3 +109,17 @@ XDG_PICTURES_DIR="$HOME/Pictures"
 XDG_VIDEOS_DIR="$HOME/Videos"
 DIRS
 fc-cache -s >/dev/null 2>&1 || true
+# Default apps for xdg-open: web links and HTML in Chromium (once it's
+# installed; until then xdg-open finds no handler and says so). Other
+# defaults (folders in Files) go in this same file.
+mkdir -p /etc/xdg
+cat > /etc/xdg/mimeapps.list <<'MIME'
+[Default Applications]
+x-scheme-handler/http=chromium-browser.desktop
+x-scheme-handler/https=chromium-browser.desktop
+text/html=chromium-browser.desktop
+application/xhtml+xml=chromium-browser.desktop
+MIME
+# The URL handlers (x-scheme-handler/...) of what's installed now; dnf
+# refreshes this when packages change.
+update-desktop-database -q /usr/share/applications || true

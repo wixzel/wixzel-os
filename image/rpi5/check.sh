@@ -110,6 +110,12 @@ for d in Desktop Documents Downloads Music Pictures Videos; do
 done
 grep -q XDG_DESKTOP_DIR "$r/etc/skel/.config/user-dirs.dirs" 2>/dev/null \
   && ok "home: new homes get Desktop, Documents, Downloads, Music, Pictures, Videos" || no "home: no user-dirs.dirs in new homes"
+[ -x "$r/usr/bin/xdg-open" ] && ok "links: xdg-open" || no "links: no xdg-open (apps can't open links or sign-in callbacks)"
+[ -x "$r/usr/bin/update-desktop-database" ] && ok "links: update-desktop-database" || no "links: no update-desktop-database"
+grep -q '^x-scheme-handler/https=chromium-browser.desktop' "$r/etc/xdg/mimeapps.list" 2>/dev/null \
+  && ok "links: web links default to Chromium" || no "links: no default browser in /etc/xdg/mimeapps.list"
+grep -q update-desktop-database "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
+  && ok "links: the user's own apps' URL handlers are registered at login" || no "links: user URL handlers aren't registered"
 for f in icons/Wixzel/index.theme icons/Wixzel/cursors/default icons/Wixzel-Dark/index.theme \
   backgrounds/wixzel/pastel-sea.jpg fonts/wixzel/JetBrainsMono-Regular.ttf wixzel/hypr/desktop.lua; do
   [ -e "$r/usr/share/$f" ] && ok "desktop: /usr/share/$f" || no "desktop: /usr/share/$f is missing"

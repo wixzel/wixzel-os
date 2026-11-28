@@ -29,6 +29,10 @@ hl.on("hyprland.start", function()
     -- Bring foot's and GTK's files in line with the stored light/dark
     -- choice before anything opens (the shell reads the choice itself).
     hl.exec_cmd("wx-shell theme --apply")
+    -- URL handlers of apps installed for this user only (an AppImage or a
+    -- tarball's .desktop in ~/.local/share/applications), so xdg-open finds
+    -- e.g. claude:// for a sign-in callback.
+    hl.exec_cmd([[sh -c 'd="$HOME/.local/share/applications"; [ -d "$d" ] && update-desktop-database -q "$d"']])
     hl.exec_cmd("swaybg -m fill -i /usr/share/backgrounds/wixzel/pastel-sea.jpg")
     hl.exec_cmd("wx-shell desktop")
     hl.exec_cmd("wx-shell")

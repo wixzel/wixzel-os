@@ -22,12 +22,13 @@ use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, Timer, VecModel};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 
+use crate::apps::App;
 use crate::{HomeAgent, HomeApp, HomeMode, HomeResult, HomeSuggestion, HomeWindow, Icons};
 
 /// What a row in Home opens.
 #[derive(Clone)]
 enum Pick {
-    App(&'static str),
+    App(App),
     Path(PathBuf),
     Ask(String),
     Make(String),
@@ -114,16 +115,20 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     ui.set_user_name(name.into());
 
     let icons = ui.global::<Icons>();
-    let apps: Vec<HomeApp> = crate::APPS
-        .iter()
-        .map(|(name, _)| HomeApp {
-            icon: icons.get_terminal_window(),
-            name: (*name).into(),
-            ink: true,
-        })
-        .collect();
-    ui.set_pinned(ModelRc::new(VecModel::from(apps.clone())));
-    ui.set_apps(ModelRc::new(VecModel::from(apps)));
+    // Every installed app for All apps; the pinned row is apps::PINNED.
+    let installed = Rc::new(crate::apps::installed());
+    let pinned: Rc<Vec<App>> = Rc::new(crate::apps::pinned(&installed));
+    let tile = |a: &App| HomeApp {
+        icon: crate::apps::glyph(&icons, a.glyph),
+        name: a.name.as_str().into(),
+        ink: a.ink(),
+    };
+    ui.set_pinned(ModelRc::new(VecModel::from(
+        pinned.iter().map(tile).collect::<Vec<_>>(),
+    )));
+    ui.set_apps(ModelRc::new(VecModel::from(
+        installed.iter().map(tile).collect::<Vec<_>>(),
+    )));
 
     let desk = crate::desktop::desktop_dir();
     let recent = recent_files(&desk, 3);
@@ -204,10 +209,10 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     }
 
     let picks: Rc<RefCell<Vec<Pick>>> = Rc::default();
-    let (w, p, d) = (ui.as_weak(), picks.clone(), desk.clone());
+    let (w, p, d, all) = (ui.as_weak(), picks.clone(), desk.clone(), installed.clone());
     ui.on_edited(move |q| {
         let Some(ui) = w.upgrade() else { return };
-        let (rows, list) = results(&ui, &d, &q);
+        let (rows, list) = results(&ui, &all, &d, &q);
         *p.borrow_mut() = list;
         ui.set_mode(if q.trim().is_empty() {
             HomeMode::Home
@@ -227,8 +232,9 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
             open(&Pick::Ask(q.to_string()));
         }
     });
-    ui.on_launch(|i| launch(i as usize));
-    ui.on_launch_app(|i| launch(i as usize));
+    ui.on_launch(move |i| launch(pinned.get(i as usize)));
+    let all = installed.clone();
+    ui.on_launch_app(move |i| launch(all.get(i as usize)));
     ui.on_open_suggestion(move |i| {
         if let Some(p) = suggested.get(i as usize) {
             open(&Pick::Path(p.clone()));
@@ -288,9 +294,9 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     Ok(())
 }
 
-fn launch(i: usize) {
-    if let Some((_, cmd)) = crate::APPS.get(i) {
-        open(&Pick::App(cmd));
+fn launch(app: Option<&App>) {
+    if let Some(a) = app {
+        open(&Pick::App(a.clone()));
     }
 }
 
@@ -299,10 +305,8 @@ fn open(pick: &Pick) {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "wx-shell".into());
     match pick {
-        Pick::App(cmd) => crate::spawn(cmd),
-        Pick::Path(p) if p.is_dir() => {
-            crate::spawn_args("foot", &["--working-directory", &p.display().to_string()])
-        }
+        Pick::App(app) => app.launch(),
+        Pick::Path(p) if p.is_dir() => crate::apps::open_folder(p),
         Pick::Path(p) => {
             if Path::new("/usr/bin/xdg-open").is_file() {
                 crate::spawn_args("xdg-open", &[&p.display().to_string()]);
@@ -323,7 +327,7 @@ fn system(what: &str) {
 
 /// Results while typing: matching apps, then Desktop files, then Ask and
 /// Make, always last, so typing an app's name and Enter opens it.
-fn results(ui: &HomeWindow, desk: &Path, q: &str) -> (Vec<HomeResult>, Vec<Pick>) {
+fn results(ui: &HomeWindow, apps: &[App], desk: &Path, q: &str) -> (Vec<HomeResult>, Vec<Pick>) {
     let q = q.trim();
     if q.is_empty() {
         return (Vec::new(), Vec::new());
@@ -332,17 +336,14 @@ fn results(ui: &HomeWindow, desk: &Path, q: &str) -> (Vec<HomeResult>, Vec<Pick>
     let icons = ui.global::<Icons>();
     let mut rows = Vec::new();
     let mut picks = Vec::new();
-    for (name, cmd) in crate::APPS
-        .iter()
-        .filter(|(n, _)| n.to_lowercase().contains(&low))
-    {
+    for app in crate::apps::matching(apps, &low).into_iter().take(5) {
         rows.push(HomeResult {
-            icon: icons.get_terminal_window(),
-            title: (*name).into(),
+            icon: crate::apps::glyph(&icons, app.glyph),
+            title: app.name.as_str().into(),
             detail: "App".into(),
             kind: "app".into(),
         });
-        picks.push(Pick::App(cmd));
+        picks.push(Pick::App(app));
     }
     for (name, _) in crate::desktop::desktop_files(desk)
         .into_iter()
