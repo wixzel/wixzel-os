@@ -1,4 +1,4 @@
-// What wx-shell runs: the one dock (direction C, approved 2026-11-28) on a
+// What wx-shell runs: Frost's combined bar (ADR-0016) on a
 // layer surface across the bottom of the screen. The surface is the dock's
 // reserve plus headroom for app names; everything outside the floating pill
 // is transparent, and only the reserve takes clicks.
@@ -37,12 +37,12 @@ export component Dock inherits Window {
     changed mark-x => { root.mark-moved(self.mark-x); }
     init => { root.mark-moved(self.mark-x); root.right-moved(self.right-x); }
     preferred-width: 1280px;
-    preferred-height: 112px;
+    preferred-height: 128px;
     background: transparent;
     tb := Taskbar {
         width: root.width;
         height: root.height;
-        style: 2;
+        style: 4;
         state: root.state;
         apps: root.apps;
         app-clicked(i) => { root.app-clicked(i); }

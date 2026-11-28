@@ -1,5 +1,42 @@
 // Wixzel icons: Phosphor duotone (MIT, see icons/LICENSE.phosphor), tinted with `colorize`.
+// The app-*, mini-* and doc-* images are Frost's drawn icons (ADR-0016), in colour
+// with no tile: apps, small icons for sidebars, rows and the bar, and files.
+import { Theme } from "tokens.slint";
+
 export global Icons {
+    out property <image> app-terminal: Theme.dark ? @image-url("icons/apps/terminal-dark.svg") : @image-url("icons/apps/terminal.svg");
+    out property <image> app-files: @image-url("icons/apps/files.svg");
+    out property <image> app-web: @image-url("icons/apps/web.svg");
+    out property <image> app-notes: @image-url("icons/apps/notes.svg");
+    out property <image> app-music: Theme.dark ? @image-url("icons/apps/music-dark.svg") : @image-url("icons/apps/music.svg");
+    out property <image> app-photos: @image-url("icons/apps/photos.svg");
+    out property <image> app-settings: @image-url("icons/apps/settings.svg");
+    out property <image> app-wixzel: Theme.dark ? @image-url("icons/apps/wixzel-dark.svg") : @image-url("icons/apps/wixzel.svg");
+    out property <image> mini-agent: @image-url("icons/mini/agent.svg");
+    out property <image> mini-bell: @image-url("icons/mini/bell.svg");
+    out property <image> mini-bin: @image-url("icons/mini/bin.svg");
+    out property <image> mini-bt: @image-url("icons/mini/bt.svg");
+    out property <image> mini-desktop: @image-url("icons/mini/desktop.svg");
+    out property <image> mini-display: @image-url("icons/mini/display.svg");
+    out property <image> mini-docs: @image-url("icons/mini/docs.svg");
+    out property <image> mini-down: @image-url("icons/mini/down.svg");
+    out property <image> mini-drive: @image-url("icons/mini/drive.svg");
+    out property <image> mini-home: @image-url("icons/mini/home.svg");
+    out property <image> mini-lock: @image-url("icons/mini/lock.svg");
+    out property <image> mini-moon: @image-url("icons/mini/moon.svg");
+    out property <image> mini-music: @image-url("icons/mini/music.svg");
+    out property <image> mini-palette: @image-url("icons/mini/palette.svg");
+    out property <image> mini-pics: @image-url("icons/mini/pics.svg");
+    out property <image> mini-shield: @image-url("icons/mini/shield.svg");
+    out property <image> mini-sound: @image-url("icons/mini/sound.svg");
+    out property <image> mini-text: @image-url("icons/mini/text.svg");
+    out property <image> mini-usb: @image-url("icons/mini/usb.svg");
+    out property <image> mini-wifi: @image-url("icons/mini/wifi.svg");
+    out property <image> doc-folder: @image-url("icons/files/folder.svg");
+    out property <image> doc-pdf: @image-url("icons/files/pdf.svg");
+    out property <image> doc-text: @image-url("icons/files/text.svg");
+    out property <image> doc-video: @image-url("icons/files/video.svg");
+    out property <image> doc-zip: @image-url("icons/files/zip.svg");
     in-out property <image> app-window: @image-url("icons/app-window.svg");
     in-out property <image> arrow-clockwise: @image-url("icons/arrow-clockwise.svg");
     in-out property <image> arrow-counter-clockwise: @image-url("icons/arrow-counter-clockwise.svg");

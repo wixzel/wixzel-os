@@ -70,12 +70,14 @@ export component AskBar inherits Rectangle {
 
     width: 680px;
     height: col.preferred-height;
+    // Frost (ADR-0016): one frosted panel, the field on top, a hairline,
+    // then the results. Its edge separates it; the shadow only lifts it.
     border-radius: Radius.xl;
-    background: Theme.surface-overlay;
+    background: Theme.panel;
     border-width: 1px;
-    border-color: Theme.border;
-    drop-shadow-blur: Elevation.lg-blur;
-    drop-shadow-offset-y: Elevation.lg-y;
+    border-color: Theme.rim;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
     drop-shadow-color: Theme.shadow;
     clip: true;
     // Arrives like a Wixzel overlay: settles in from 98% as it fades up.
@@ -99,13 +101,13 @@ export component AskBar inherits Rectangle {
 
         col := VerticalLayout {
             padding: 10px;
+            padding-top: 0px;
             spacing: 6px;
 
-            // The field
+            // The field, with a hairline under it across the panel
             Rectangle {
-                height: 56px;
-                border-radius: max(Radius.sm, Radius.xl - 10px);
-                background: Theme.bg-muted;
+                height: 64px;
+                Rectangle { x: -10px; y: parent.height - 1px; width: parent.width + 20px; height: 1px; background: Theme.dark ? #ffffff14 : #14285019; }
                 HorizontalLayout {
                     padding-left: 16px;
                     padding-right: 12px;

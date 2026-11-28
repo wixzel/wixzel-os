@@ -559,7 +559,23 @@ pub(crate) fn image(icons: &crate::Icons<'_>, a: &App, size: u32) -> (slint::Ima
         .as_deref()
         .filter(|n| !crate::app_icons::is_wixzel(n))
         .and_then(|n| crate::app_icons::named(n, size))
+        .or_else(|| drawn(icons, a.glyph))
         .map_or_else(|| (glyph(icons, a.glyph), false), |img| (img, true))
+}
+
+/// Frost's drawn icon for our own apps (ADR-0016): shown in colour, no tile.
+/// None for a glyph that has no drawn icon yet.
+pub(crate) fn drawn(icons: &crate::Icons<'_>, g: &str) -> Option<slint::Image> {
+    Some(match g {
+        "terminal" => icons.get_app_terminal(),
+        "folder" => icons.get_app_files(),
+        "globe" => icons.get_app_web(),
+        "gear" => icons.get_app_settings(),
+        "note" => icons.get_app_notes(),
+        "image" => icons.get_app_photos(),
+        "music" => icons.get_app_music(),
+        _ => return None,
+    })
 }
 
 /// The image for a glyph name from `glyph_for`.
