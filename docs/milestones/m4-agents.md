@@ -26,7 +26,7 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
   - `wx agent list | install <id> | update [<id>] | remove <id>`. Installs go to the user's home (`~/.local/share/wixzel/agents/<id>`), never system-wide, so no password is asked.
   - First launch installs: typing `claude` in the terminal, picking it in Home, or the hotkey (M2) installs it if needed, with progress, then starts it. The same `wx install-wrappers` shims make each command go through `wx run`.
   - Updates run in the background once a day; a failed update keeps the version that works. Agents' own self-updaters are turned off or pointed at our copy (Omarchy notes `claude update` installs a second, untracked copy).
-  - **First catalogue (16):** Claude Code, Codex, Gemini CLI, OpenCode, GitHub Copilot CLI, Cursor CLI, Amp, Qwen Code, Kimi Code, Crush, Grok, Kiro, Devin, Antigravity, Pi, Ori (OpenRouter). Each needs an arm64 Linux build; any without one is left out and listed here as such after checking.
+  - **First catalogue (16, kept by Aqeel 2026-11-28):** Claude Code, Codex, Gemini CLI, OpenCode, GitHub Copilot CLI, Cursor CLI, Amp, Qwen Code, Kimi Code, Crush, Grok, Kiro, Devin, Antigravity, Pi, Ori (OpenRouter). Each needs an arm64 Linux build; any without one is left out and listed here as such after checking.
   - **Node:** several agents ship as npm packages. Node is allowed for agents (they're apps, not system services; vision principle 13 covers the system layer). It's fetched into the user's home on the first npm agent, pinned and hash-checked, and never on the image.
   - Each agent gets a profile in `profiles/` (hosts, MCP flag style, limits), with the sandbox's existing tests extended to every profile.
 - **Done when:** every catalogue agent installs on the Pi by a first launch, starts sandboxed with os-mcp attached, and updates.
@@ -101,5 +101,4 @@ Part 1 needs the round-2 fixes (m4-pi-issues.md) in the image first, so each ste
 
 ## Open questions for Aqeel
 
-- The first catalogue (16 above): add or drop any?
 - The local model: Gemma 4 E2B as proposed, once measured on the Pi?
