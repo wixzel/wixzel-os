@@ -157,7 +157,7 @@ Each app is its own project, reusing the same components.
 
 | ✓ | App | Stage |
 |---|---|---|
-| ☐ | Settings: network, display, sound, AI and agents, voice, privacy, appearance, about/legal. Designed and approved by Aqeel (2026-11-28): one window, sidebar of 13 pages (Wi-Fi, Bluetooth, Display, Sound, Appearance, Voice, AI & agents, Permissions, Activity, Context, Default apps, Updates, About), all from shared parts. Previews in ui/settings/settings.slint. | v1 (core pages) |
+| ☐ | Settings: network, display, sound, AI and agents, voice, privacy, appearance, about/legal. Designed and approved by Aqeel (2026-11-28): one window, sidebar of 13 pages (Wi-Fi, Bluetooth, Display, Sound, Appearance, Voice, AI & agents, Permissions, Activity, Context, Default apps, Updates, About), all from shared parts. Previews in ui/settings/settings.slint. **Built 2026-11-28 as `wx-settings` (branch `settings-app`), moved up to v0 by Aqeel after the third Pi boot:** Display (resolution, refresh rate, size of everything, with a 15-second "Keep" for sizes a monitor didn't offer), Wi-Fi (on/off, join with the password eye, join a hidden network, forget), Appearance (light/dark, the eight wallpapers) and About (real device facts) work; the other pages show their layout turned off, with no example data. Opened from Home's Settings button, and listed as an app through its .desktop entry. Plan and limits: m4-settings.md. Seen on headless Sway only; Hyprland (title bar, reload, custom modes) needs the Pi. | v0 (Display, Wi-Fi, Appearance, About), v1 (the rest) |
 | ☐ | Terminal theme: foot styled from the tokens now, our own terminal later | v0 (theme) |
 | ☐ | Files | Later |
 | ☐ | System monitor | Later |

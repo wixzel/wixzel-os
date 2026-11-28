@@ -140,6 +140,16 @@ done
 grep -q 'hl.plugin.load(so)' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && grep -q 'tile_buttons = true' "$r/usr/share/wixzel/theme/hyprland-theme-light.lua" \
   && ok "titlebar: loaded and themed" || no "titlebar: not loaded or not themed"
+# Settings (m4-settings.md): the app, the saved display read at login and
+# on reload, the chosen wallpaper, and the network rule for wheel.
+[ -x "$r/usr/bin/wx-settings" ] && ok "settings: /usr/bin/wx-settings" || no "settings: /usr/bin/wx-settings is missing"
+grep -qx 'Exec=wx-settings' "$r/usr/share/applications/wixzel-settings.desktop" 2>/dev/null \
+  && ok "settings: listed as an app" || no "settings: no .desktop entry"
+grep -q 'wixzel/display' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && grep -q 'wixzel/wallpaper' "$r/etc/skel/.config/hypr/hyprland.lua" \
+  && ok "settings: display and wallpaper read at login" || no "settings: display or wallpaper not read at login"
+grep -q 'isInGroup("wheel")' "$r/usr/share/polkit-1/rules.d/50-wixzel-settings-network.rules" 2>/dev/null \
+  && ok "settings: network rule for wheel" || no "settings: no network rule"
 # The first-boot welcome setup (m4-gui-checklist.md §5).
 for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/libexec/wixzel/agent-install/claude-code \
   usr/libexec/wixzel/agent-install/opencode usr/bin/curl usr/bin/bash; do

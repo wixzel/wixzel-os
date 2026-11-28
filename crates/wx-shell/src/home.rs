@@ -248,8 +248,10 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     ui.on_new_app(|| open(&Pick::Make("Make an app that ".into())));
     ui.on_new_widget(|| open(&Pick::Make("Make a widget that ".into())));
     ui.on_dismiss(crate::layer::quit);
-    // There's no Settings app or screen locker in v0 yet; these only close.
-    ui.on_settings(crate::layer::quit);
+    ui.on_settings(|| {
+        crate::spawn("wx-settings");
+        crate::layer::quit();
+    });
     ui.on_lock(|| {
         crate::spawn_args("loginctl", &["lock-session"]);
         crate::layer::quit();

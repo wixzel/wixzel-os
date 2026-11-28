@@ -4,8 +4,9 @@
 //! (m4-toolkit.md, decided 2026-11-28): smithay-client-toolkit opens a
 //! wlr-layer-shell surface and a shared-memory buffer, Slint's
 //! `MinimalSoftwareWindow` renders into it, and pointer events are passed
-//! through to Slint. One surface per process for now; the ask bar and voice
-//! pill will each get their own.
+//! through to Slint. One surface per process. The same backend opens a
+//! normal window (an xdg toplevel) for apps such as Settings, which
+//! Hyprland frames with the Wixzel title bar.
 
 use std::{
     error::Error,
@@ -51,6 +52,10 @@ use smithay_client_toolkit::{
         wlr_layer::{
             Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
             LayerSurfaceConfigure,
+        },
+        xdg::{
+            XdgShell,
+            window::{Window as XdgWindow, WindowConfigure, WindowDecorations, WindowHandler},
         },
     },
     shm::{Shm, ShmHandler, slot::SlotPool},
@@ -105,7 +110,7 @@ struct Surface {
     output_state: OutputState,
     shm: Shm,
     pool: SlotPool,
-    layer: LayerSurface,
+    role: Role,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     /// Keyboards whose seat capability went away (a USB keyboard unplugged,
     /// or each `wtype` run in tests). Kept, never released: the compositor
@@ -137,6 +142,39 @@ struct Surface {
     closed: bool,
 }
 
+/// A normal app window: its title, app id and starting size in logical
+/// pixels. The compositor may give it another size (Hyprland tiles it).
+pub struct WindowSpec {
+    pub title: &'static str,
+    pub app_id: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub min_width: u32,
+    pub min_height: u32,
+}
+
+/// What the surface is to the compositor.
+enum Role {
+    Layer(LayerSurface),
+    /// The window, and the size to use when the compositor leaves it to us.
+    Window(XdgWindow, (u32, u32)),
+}
+
+impl Role {
+    fn wl_surface(&self) -> &wl_surface::WlSurface {
+        match self {
+            Role::Layer(l) => l.wl_surface(),
+            Role::Window(w, _) => w.wl_surface(),
+        }
+    }
+    fn commit(&self) {
+        match self {
+            Role::Layer(l) => l.commit(),
+            Role::Window(w, _) => w.commit(),
+        }
+    }
+}
+
 /// Open the surface and run until the compositor closes it.
 pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Box<dyn Error>> {
     let conn = Connection::connect_to_env()?;
@@ -145,7 +183,6 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
 
     let compositor = CompositorState::bind(&globals, &qh)?;
     let layer_shell = LayerShell::bind(&globals, &qh)?;
-    let shm = Shm::bind(&globals, &qh)?;
 
     let wl_surface = compositor.create_surface(&qh);
     let layer =
@@ -156,11 +193,56 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
     layer.set_keyboard_interactivity(place.keyboard);
     // The first commit has no buffer; the compositor answers with a configure.
     layer.commit();
+    serve(
+        window,
+        conn,
+        globals,
+        event_queue,
+        Role::Layer(layer),
+        (place.width, place.height),
+    )
+}
 
-    let pool = SlotPool::new(
-        (place.width.max(1) * place.height.max(1) * 4) as usize,
-        &shm,
-    )?;
+/// Open a normal window and run until it's closed (its close button, or
+/// [`quit`]).
+pub fn run_window(
+    window: Rc<MinimalSoftwareWindow>,
+    spec: WindowSpec,
+) -> Result<(), Box<dyn Error>> {
+    let conn = Connection::connect_to_env()?;
+    let (globals, event_queue) = registry_queue_init(&conn)?;
+    let qh: QueueHandle<Surface> = event_queue.handle();
+
+    let compositor = CompositorState::bind(&globals, &qh)?;
+    let xdg = XdgShell::bind(&globals, &qh)?;
+    let wl_surface = compositor.create_surface(&qh);
+    // The compositor draws the title bar (hyprbars in Hyprland).
+    let w = xdg.create_window(wl_surface, WindowDecorations::RequestServer, &qh);
+    w.set_title(spec.title);
+    w.set_app_id(spec.app_id);
+    w.set_min_size(Some((spec.min_width, spec.min_height)));
+    w.commit();
+    serve(
+        window,
+        conn,
+        globals,
+        event_queue,
+        Role::Window(w, (spec.width, spec.height)),
+        (spec.width, spec.height),
+    )
+}
+
+fn serve(
+    window: Rc<MinimalSoftwareWindow>,
+    conn: Connection,
+    globals: smithay_client_toolkit::reexports::client::globals::GlobalList,
+    event_queue: smithay_client_toolkit::reexports::client::EventQueue<Surface>,
+    role: Role,
+    size: (u32, u32),
+) -> Result<(), Box<dyn Error>> {
+    let qh: QueueHandle<Surface> = event_queue.handle();
+    let shm = Shm::bind(&globals, &qh)?;
+    let pool = SlotPool::new((size.0.max(1) * size.1.max(1) * 4) as usize, &shm)?;
     let mut event_loop: EventLoop<'static, Surface> = EventLoop::try_new()?;
     let mut surface = Surface {
         registry_state: RegistryState::new(&globals),
@@ -168,7 +250,7 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
         output_state: OutputState::new(&globals, &qh),
         shm,
         pool,
-        layer,
+        role,
         keyboard: None,
         stale_keyboards: Vec::new(),
         loop_handle: event_loop.handle(),
@@ -234,12 +316,12 @@ impl Surface {
         {
             out.copy_from_slice(&[p.blue, p.green, p.red, p.alpha]);
         }
-        let s = self.layer.wl_surface();
+        let s = self.role.wl_surface();
         s.set_buffer_scale(self.scale as i32);
         s.damage_buffer(0, 0, bw as i32, bh as i32);
         s.frame(qh, FrameCallbackData(s.clone()));
         buffer.attach_to(s)?;
-        self.layer.commit();
+        self.role.commit();
         self.waiting_for_frame = true;
         Ok(())
     }
@@ -337,6 +419,45 @@ impl LayerShellHandler for Surface {
     }
 }
 
+impl WindowHandler for Surface {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &XdgWindow) {
+        self.closed = true;
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &XdgWindow,
+        configure: WindowConfigure,
+        _: u32,
+    ) {
+        let Role::Window(_, (dw, dh)) = &self.role else {
+            return;
+        };
+        // No size from the compositor: ours to pick (the last one, or the
+        // window's starting size).
+        let keep = |cur: u32, d: u32| if cur > 0 { cur } else { d };
+        let w = configure
+            .new_size
+            .0
+            .map_or(keep(self.width, *dw), |v| v.get());
+        let h = configure
+            .new_size
+            .1
+            .map_or(keep(self.height, *dh), |v| v.get());
+        if (w, h) != (self.width, self.height) {
+            self.width = w;
+            self.height = h;
+            self.resized();
+        }
+        // A configure must be answered by a commit; the next draw makes one
+        // (redraw it even if nothing in it changed).
+        self.configured = true;
+        self.window.request_redraw();
+    }
+}
+
 impl SeatHandler for Surface {
     fn seat_state(&mut self) -> &mut SeatState {
         &mut self.seat_state
@@ -409,7 +530,7 @@ impl PointerHandler for Surface {
         events: &[PointerEvent],
     ) {
         for event in events {
-            if &event.surface != self.layer.wl_surface() {
+            if &event.surface != self.role.wl_surface() {
                 continue;
             }
             let position = LogicalPosition::new(event.position.0 as f32, event.position.1 as f32);

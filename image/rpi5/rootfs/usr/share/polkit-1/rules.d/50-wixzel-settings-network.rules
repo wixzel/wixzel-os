@@ -1,0 +1,19 @@
+// Settings (wx-settings) joins and forgets Wi-Fi networks for the person
+// at the computer (docs/milestones/m4-settings.md). The desktop has no
+// password prompt for polkit, so local, active members of wheel (the
+// account the welcome makes) may scan, turn Wi-Fi on and off, and add or
+// remove network connections. Nothing else.
+polkit.addRule(function(action, subject) {
+    if (!subject.local || !subject.active || !subject.isInGroup("wheel")) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    switch (action.id) {
+    case "org.freedesktop.NetworkManager.wifi.scan":
+    case "org.freedesktop.NetworkManager.enable-disable-wifi":
+    case "org.freedesktop.NetworkManager.network-control":
+    case "org.freedesktop.NetworkManager.settings.modify.system":
+    case "org.freedesktop.NetworkManager.settings.modify.own":
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
