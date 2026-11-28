@@ -1,0 +1,33 @@
+{
+  "name": "kiro",
+  "title": "Kiro",
+  "maker": "AWS",
+  "about": "AWS's coding agent for the terminal",
+  "aliases": [
+    "kiro-cli"
+  ],
+  "command": [
+    "kiro-cli",
+    "chat"
+  ],
+  "prompt": [
+    "{task}"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://cli.kiro.dev/install",
+    "shell": "bash",
+    "bin": ".local/bin/kiro-cli"
+  },
+  "hosts": [
+    "cli.kiro.dev",
+    "prod.download.cli.kiro.dev"
+  ],
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

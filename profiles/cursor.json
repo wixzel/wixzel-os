@@ -1,0 +1,37 @@
+{
+  "name": "cursor",
+  "title": "Cursor CLI",
+  "maker": "Cursor",
+  "about": "Cursor's agent in the terminal",
+  "aliases": [
+    "cursor-cli",
+    "cursor-agent"
+  ],
+  "command": [
+    "agent"
+  ],
+  "prompt": [
+    "{task}"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://cursor.com/install",
+    "shell": "bash",
+    "bin": ".local/bin/agent",
+    "paths": [
+      ".local/bin/cursor-agent",
+      ".local/share/cursor-agent"
+    ]
+  },
+  "hosts": [
+    "cursor.com",
+    "api2.cursor.sh"
+  ],
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

@@ -7,6 +7,8 @@
 //! `capd`, inside a systemd user scope that caps its memory, CPU and
 //! processes.
 
+mod agent;
+
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -41,6 +43,9 @@ commands:
   voice [--mode dictation|command|intent] (--file WAV | --text TEXT)
         one spoken utterance: text, a command, or a request for wx do
         (wx voice --help for its options)
+  agent list|install|update|remove|default|start|launch
+        the agent catalogue: install into your home on first use, the
+        default agent (Super+A), and opening one in a Terminal (wx agent)
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
@@ -96,6 +101,7 @@ pub fn cli_main() -> ExitCode {
         Some("voice") => voice(&args[1..]),
         Some("ps") => ps(),
         Some("install-wrappers") => install_wrappers(&args[1..]),
+        Some("agent") => agent::cli(&args[1..]),
         Some("stop") => stop(&args[1..]),
         Some("requests") => requests(&args[1..]),
         Some("allow") => answer(&args[1..], true),
@@ -2136,11 +2142,15 @@ fn write_toml_entry(home: &Path, upper: &Path, file: &str) -> Result<()> {
     std::fs::write(&target, text).map_err(|e| format!("{}: {e}", target.display()))
 }
 
-/// A POSIX sh wrapper that runs the next `program` on PATH through `wx run`.
+/// What marks a wrapper, so `wx agent launch` never runs one as the agent.
+pub(crate) const WRAPPER_MARK: &str = "Made by `wx install-wrappers`.";
+
+/// A POSIX sh wrapper that runs the next `program` on PATH through `wx run`,
+/// or, when it isn't installed, `wx agent launch` (which installs it first).
 pub fn wrapper_script(wx: &Path, agent: &str, program: &str, dir: &Path) -> String {
     format!(
         "#!/bin/sh\n\
-         # Wixzel OS: runs {program} in {agent}'s sandbox. Made by `wx install-wrappers`.\n\
+         # Wixzel OS: runs {program} in {agent}'s sandbox. {WRAPPER_MARK}\n\
          self='{dir}'\n\
          real=\n\
          IFS=:\n\
@@ -2149,7 +2159,7 @@ pub fn wrapper_script(wx: &Path, agent: &str, program: &str, dir: &Path) -> Stri
          \x20 if [ -x \"$d/{program}\" ]; then real=\"$d/{program}\"; break; fi\n\
          done\n\
          unset IFS\n\
-         [ -n \"$real\" ] || {{ echo \"{program}: not installed\" >&2; exit 127; }}\n\
+         [ -n \"$real\" ] || exec '{wx}' agent launch {agent} -- \"$@\"\n\
          exec '{wx}' run {agent} -- \"$real\" \"$@\"\n",
         dir = dir.display(),
         wx = wx.display(),

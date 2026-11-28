@@ -65,6 +65,9 @@ end)
 -- second press closes.
 hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + SPACE", hl.dsp.exec_cmd("wx-shell ask"))
+-- Super+A: the default agent in a new Terminal, in the last project
+-- (wx agent start; m4-agents.md M2).
+hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("wx agent start"))
 hl.bind(mainMod .. " + SUPER_L", hl.dsp.exec_cmd("wx-shell home"), { release = true })
 -- Super+H: show or hide minimised windows (the title bar's minimise moves a
 -- window to this hidden workspace). A stopgap until the ask bar lists them.

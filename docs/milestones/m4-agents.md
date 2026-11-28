@@ -43,8 +43,8 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 
 ### How M1 and M2 are built (2026-11-28)
 
-- **The catalogue is the profiles.** Each `profiles/<id>.json` gains `maker`, `about`, `aliases` (setup's ids, such as `claude-code` for `claude`), `prompt` (`arg` when the agent takes a starting task as its first argument, else `none`) and `install`:
-  - `{"kind": "script", "url": "https://…", "shell": "sh"|"bash", "bin": ".local/bin/claude", "paths": [...]}`: the vendor's own installer, downloaded over HTTPS to a temporary file and run as the user. `bin` is where it puts the program (in the home); `paths` is what `remove` deletes.
+- **The catalogue is the profiles.** Each `profiles/<id>.json` gains `maker`, `about`, `aliases` (setup's ids, such as `claude-code` for `claude`), `prompt` (how a starting task is passed, with `{task}` for it: `["{task}"]`, `["-i", "{task}"]`; left out when the agent can't take one) and `install`. Words after the program in `command` (Kiro's `chat`, Ori's `code`) come before any others.
+  - `{"kind": "script", "url": "https://…", "shell": "sh"|"bash", "bin": ".local/bin/claude", "paths": [...], "env": {...}}`: the vendor's own installer, downloaded over HTTPS to a temporary file and run as the user. `bin` is where it puts the program (in the home); `paths` is what `remove` deletes; `env` holds the installer's own documented switches (Ori's `ORI_TELEMETRY=0`).
   - `{"kind": "npm", "package": "@google/gemini-cli", "bin": "gemini"}`: installed with a Node that `wx` fetches once into `~/.local/share/wixzel/node/<version>` (a pinned version, its SHA-256 checked before it's unpacked), into `~/.local/share/wixzel/agents/<id>/<stamp>`. A small launcher puts that Node first on PATH. `current` points at the working copy and moves only after an install succeeds, so a failed update keeps the old one.
 - **Commands:** `wx agent list | install ID | update [ID] | remove ID | default [ID] | start [ID] [--in DIR] [--prompt TEXT] | launch ID [-- ARGS]`.
   - `launch` is what the terminal runs: it finds the program (PATH, then where it was installed), installs it first if it's missing (the progress shows in that terminal), notes the folder as the last project, then runs `wx run ID DIR -- PROGRAM ARGS`.
@@ -53,6 +53,28 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 - **The default agent** is `~/.config/wixzel/default-agent` (one id). Without it, the first agent picked in setup (`~/.config/wixzel/agents.json`); without that, the only installed one. With none of those, `start` opens the Terminal on a numbered pick list (`wx agent pick`) until the picker screen is designed.
 - **Updates:** a user timer, `wixzel-agent-update.timer`, runs `wx agent update` once a day (and 10 minutes after boot if a day was missed). Agents' own updaters are turned off through each profile's `env` where the agent has a switch.
 - **Super+A** runs `wx agent start`.
+- **The first catalogue (built 2026-11-28, from vendor docs and install scripts read that day; agents-catalogue research notes):**
+
+  | id | Agent | Install | Task at start | os-mcp |
+  |---|---|---|---|---|
+  | claude | Claude Code (Anthropic) | script | `claude "task"` | yes (`--mcp-config`) |
+  | codex | Codex (OpenAI) | script (sh) | `codex "task"` | yes (TOML) |
+  | gemini | Gemini CLI (Google) | npm | `-i` | not yet |
+  | opencode | OpenCode (Anomaly) | script | none (v2 unverified) | not yet |
+  | copilot | GitHub Copilot CLI | script | `-i` | not yet |
+  | cursor | Cursor CLI (`agent`) | script | positional | not yet |
+  | amp | Amp | script | none (unverified) | not yet |
+  | qwen | Qwen Code (Alibaba) | script | none (unverified) | not yet |
+  | kimi | Kimi Code (Moonshot AI) | script | none (unverified) | not yet |
+  | crush | Crush (Charm) | npm | none (unverified) | not yet |
+  | grok | Grok Build (xAI) | script | none (unverified) | yes (TOML) |
+  | kiro | Kiro (AWS, `kiro-cli chat`) | script | positional | not yet |
+  | devin | Devin (Cognition) | script | positional | not yet |
+  | antigravity | Antigravity (Google, `agy`) | script | `-i` | not yet |
+  | pi | Pi (Earendil) | npm | positional | not yet |
+  | ori | Ori Code (OpenRouter, `ori code`) | script | none (unverified) | not yet |
+
+  All 16 have Linux arm64 builds, so none is left out. Node for the npm three is v26.13.1 (LTS), hash-checked. **Gaps:** os-mcp reaches only Claude Code, Codex and Grok Build, since `wx run` knows a flag and a TOML table; the others keep MCP servers in JSON settings files (`~/.gemini/settings.json` and the like), which needs a third kind in `wx run` (next). Most agents' network hosts aren't published, so their profiles list only the known ones, and the sandbox asks for the rest. Agents' own updaters are off where a switch exists (Claude Code, Copilot, Amp); Cursor, Devin and Antigravity document none.
 - **Not in this step:** the picker screen, Settings > AI & agents choosing the default, Files' "Open in …" item and Home's pin (each needs a preview or the Settings page turned on); setup still uses its own two installers.
 
 ### M3. Usage and limits

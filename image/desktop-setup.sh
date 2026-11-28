@@ -15,7 +15,7 @@ systemctl enable wixzel-welcome.service wixzel-firstboot-user.service iwd.servic
 # no systemd-firstboot questions on the console before it.
 systemctl mask systemd-firstboot.service
 visudo -cf /etc/sudoers.d/wixzel-welcome
-systemctl --global enable wixzel-capd.service wixzel-automount.service
+systemctl --global enable wixzel-capd.service wixzel-automount.service wixzel-agent-update.timer
 
 # Logins: Fedora's default PAM setup (authselect's "local" profile, with
 # pam_systemd, which gives user sessions their runtime folder and capd).

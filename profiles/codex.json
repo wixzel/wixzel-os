@@ -1,9 +1,26 @@
 {
   "name": "codex",
-  "title": "Codex CLI",
+  "title": "Codex",
+  "maker": "OpenAI",
+  "about": "OpenAI's coding agent for the terminal",
+  "aliases": [
+    "codex-cli"
+  ],
   "command": [
     "codex"
   ],
+  "prompt": [
+    "{task}"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://releases.openai.com/codex/install.sh",
+    "shell": "sh",
+    "bin": ".local/bin/codex",
+    "env": {
+      "CODEX_NON_INTERACTIVE": "1"
+    }
+  },
   "hosts": [
     "api.openai.com",
     "chatgpt.com",

@@ -123,6 +123,13 @@ grep -qx 'inode/directory=org.wixzel.Files.desktop;' "$r/etc/xdg/mimeapps.list" 
 [ -f "$r/usr/lib/systemd/user/wixzel-automount.service" ] \
   && [ -L "$r/etc/systemd/user/default.target.wants/wixzel-automount.service" ] \
   && ok "files: drives mount when plugged in" || no "files: wixzel-automount.service missing or not enabled"
+# Agents (m4-agents.md M1, M2): the catalogue, daily updates, Super+A.
+[ "$(ls "$r"/usr/share/wixzel/profiles/*.json 2>/dev/null | wc -l)" -ge 2 ] \
+  && ok "agents: the catalogue's profiles" || no "agents: no profiles in /usr/share/wixzel/profiles"
+[ -L "$r/etc/systemd/user/timers.target.wants/wixzel-agent-update.timer" ] \
+  && ok "agents: updated daily" || no "agents: wixzel-agent-update.timer isn't enabled"
+grep -q 'wx agent start' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
+  && ok "agents: Super+A opens the default agent" || no "agents: no Super+A in desktop.lua"
 # Light and dark (m4-toolkit.md): both themes installed, and new users'
 # Hyprland and foot configs read the stored choice.
 for f in hyprland-theme-light.lua hyprland-theme-dark.lua foot.ini; do

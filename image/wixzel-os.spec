@@ -84,6 +84,8 @@ install -Dm644 %{wx_src}/crates/wx-files/dist/org.wixzel.Files.desktop %{buildro
 install -Dm644 %{wx_src}/crates/wx-files/dist/mimeapps.list %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
 # Mounts drives when they're plugged in (udisks2), for every user session.
 install -Dm644 %{wx_src}/crates/wx-files/dist/wixzel-automount.service %{buildroot}%{_userunitdir}/wixzel-automount.service
+install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-update.service %{buildroot}%{_userunitdir}/wixzel-agent-update.service
+install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-update.timer %{buildroot}%{_userunitdir}/wixzel-agent-update.timer
 mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
 cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 
@@ -94,6 +96,8 @@ cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 %{_datadir}/wixzel
 %{_userunitdir}/wixzel-capd.service
 %{_userunitdir}/wixzel-automount.service
+%{_userunitdir}/wixzel-agent-update.service
+%{_userunitdir}/wixzel-agent-update.timer
 %{_unitdir}/wixzel-welcome.service
 %attr(0440,root,root) %config(noreplace) %{_sysconfdir}/sudoers.d/wixzel-welcome
 %{_sysusersdir}/wixzel-welcome.conf
