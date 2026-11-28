@@ -9,6 +9,7 @@ export enum AskPhase { suggest, confirm, running, done, failed }
 
 export struct Suggestion {
     icon: image,
+    own: bool,          // an app's own icon, in colour, no tile
     title: string,
     subtitle: string,
     kind: string,       // "app", "ask", "file", "setting"
@@ -161,6 +162,7 @@ export component AskBar inherits Rectangle {
                 spacing: 2px;
                 for s[i] in suggestions: ListRow {
                     icon: s.icon;
+                    icon-own: s.own;
                     title: s.title;
                     subtitle: s.subtitle;
                     selected: i == root.selected;

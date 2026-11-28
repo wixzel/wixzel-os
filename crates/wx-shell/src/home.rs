@@ -119,10 +119,14 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     // Every installed app for All apps; the pinned row is apps::PINNED.
     let installed = Rc::new(crate::apps::installed());
     let pinned: Rc<Vec<App>> = Rc::new(crate::apps::pinned(&installed));
-    let tile = |a: &App| HomeApp {
-        icon: crate::apps::glyph(&icons, a.glyph),
-        name: a.name.as_str().into(),
-        ink: a.ink(),
+    let tile = |a: &App| {
+        let (icon, own) = crate::apps::image(&icons, a);
+        HomeApp {
+            icon,
+            own,
+            name: a.name.as_str().into(),
+            ink: a.ink(),
+        }
     };
     ui.set_pinned(ModelRc::new(VecModel::from(
         pinned.iter().map(tile).collect::<Vec<_>>(),
@@ -352,8 +356,10 @@ fn results(ui: &HomeWindow, apps: &[App], desk: &Path, q: &str) -> (Vec<HomeResu
     let mut rows = Vec::new();
     let mut picks = Vec::new();
     for app in crate::apps::matching(apps, &low).into_iter().take(5) {
+        let (icon, own) = crate::apps::image(&icons, &app);
         rows.push(HomeResult {
-            icon: crate::apps::glyph(&icons, app.glyph),
+            icon,
+            own,
             title: app.name.as_str().into(),
             detail: "App".into(),
             kind: "app".into(),
@@ -368,6 +374,7 @@ fn results(ui: &HomeWindow, apps: &[App], desk: &Path, q: &str) -> (Vec<HomeResu
         let path = desk.join(&name);
         rows.push(HomeResult {
             icon: file_icon(ui, &path),
+            own: false,
             title: name.into(),
             detail: "Desktop".into(),
             kind: "file".into(),
@@ -376,6 +383,7 @@ fn results(ui: &HomeWindow, apps: &[App], desk: &Path, q: &str) -> (Vec<HomeResu
     }
     rows.push(HomeResult {
         icon: icons.get_chat_circle(),
+        own: false,
         title: format!("Ask: \"{q}\"").into(),
         detail: "Answer it, or do it for me".into(),
         kind: "ask".into(),
@@ -383,6 +391,7 @@ fn results(ui: &HomeWindow, apps: &[App], desk: &Path, q: &str) -> (Vec<HomeResu
     picks.push(Pick::Ask(q.to_string()));
     rows.push(HomeResult {
         icon: icons.get_squares_four(),
+        own: false,
         title: format!("Make a {q} widget").into(),
         detail: "New widget on your desktop".into(),
         kind: "make".into(),

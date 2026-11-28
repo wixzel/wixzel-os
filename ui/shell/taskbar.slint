@@ -13,6 +13,7 @@ export struct AppItem {
     running: bool,
     focused: bool,
     ink: bool,          // the app's tile is drawn in ink (Terminal)
+    own: bool,          // icon is the app's own, in colour, no tile (third-party apps)
     badge: int,         // notifications from this app, waiting
 }
 
@@ -28,11 +29,12 @@ component AppTile inherits Rectangle {
         width: root.size;
         height: root.size;
         border-radius: root.size * 0.26;
-        background: root.app.ink ? Theme.bg-inverse : Theme.bg-muted;
-        border-width: root.app.ink ? 0 : 1px;
+        background: root.app.own ? transparent : root.app.ink ? Theme.bg-inverse : Theme.bg-muted;
+        border-width: root.app.ink || root.app.own ? 0 : 1px;
         border-color: Theme.border;
         transform-scale: root.hover ? 1.06 : 1;
-        Icon { source: root.app.icon; size: root.size * 0.56; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+        if !root.app.own: Icon { source: root.app.icon; size: root.size * 0.56; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+        if root.app.own: Image { source: root.app.icon; width: root.size; height: root.size; image-fit: contain; }
     }
     // Running: a dot. Focused: a short bar.
     if root.app.running: Rectangle {
@@ -255,8 +257,10 @@ component DockTile inherits Rectangle {
         animate y { duration: 170ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
         down: ta.pressed;
         border-radius: 11px;
-        background: root.app.ink ? Theme.bg-inverse : Theme.bg-muted;
-        Icon { source: root.app.icon; size: 20px; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+        background: root.app.own ? transparent : root.app.ink ? Theme.bg-inverse : Theme.bg-muted;
+        if !root.app.own: Icon { source: root.app.icon; size: 20px; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+        // The app's own icon fills the tile, as on any dock.
+        if root.app.own: Image { source: root.app.icon; width: 34px; height: 34px; image-fit: contain; }
         if root.app.badge > 0: Rectangle {
             x: parent.width - self.width / 2 - 4px;
             y: -5px;

@@ -95,6 +95,8 @@ export component SectionHeader inherits HorizontalLayout {
 // A row: icon tile, title, subtitle, and a control on the end (children).
 export component ListRow inherits Rectangle {
     in property <image> icon;
+    // The icon is an app's own, in colour: drawn as it is, with no tile.
+    in property <bool> icon-own;
     in property <string> title;
     in property <string> subtitle;
     in property <bool> interactive: true;
@@ -117,8 +119,9 @@ export component ListRow inherits Rectangle {
                 width: 32px;
                 height: 32px;
                 border-radius: Radius.sm;
-                background: selected ? Theme.accent : Theme.bg-muted;
-                Icon { source: icon; tint: selected ? Theme.accent-fg : Theme.fg; }
+                background: icon-own ? transparent : selected ? Theme.accent : Theme.bg-muted;
+                if !icon-own: Icon { source: icon; tint: selected ? Theme.accent-fg : Theme.fg; }
+                if icon-own: Image { source: icon; width: 32px; height: 32px; image-fit: contain; }
             }
         }
         VerticalLayout {

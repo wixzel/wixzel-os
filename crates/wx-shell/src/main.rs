@@ -26,6 +26,7 @@
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
+mod app_icons;
 mod apps;
 mod desktop;
 mod desktop_menu;
@@ -287,13 +288,17 @@ fn show_apps(
     let icons = dock.global::<Icons>();
     let items: Vec<AppItem> = entries
         .iter()
-        .map(|e| AppItem {
-            icon: apps::glyph(&icons, e.app.glyph),
-            name: e.app.name.as_str().into(),
-            running: e.running,
-            focused: e.focused,
-            ink: e.app.ink(),
-            badge: counts.get(&e.app.name.to_lowercase()).copied().unwrap_or(0),
+        .map(|e| {
+            let (icon, own) = apps::image(&icons, &e.app);
+            AppItem {
+                icon,
+                own,
+                name: e.app.name.as_str().into(),
+                running: e.running,
+                focused: e.focused,
+                ink: e.app.ink(),
+                badge: counts.get(&e.app.name.to_lowercase()).copied().unwrap_or(0),
+            }
         })
         .collect();
     dock.set_apps(ModelRc::new(VecModel::from(items)));
@@ -475,15 +480,20 @@ fn suggestions(ui: &AskOverlay, all: &[apps::App], q: &str) -> Vec<Suggestion> {
     let mut out: Vec<Suggestion> = apps::matching(all, q)
         .into_iter()
         .take(5)
-        .map(|a| Suggestion {
-            icon: apps::glyph(&icons, a.glyph),
-            title: a.name.as_str().into(),
-            subtitle: "App".into(),
-            kind: "app".into(),
+        .map(|a| {
+            let (icon, own) = apps::image(&icons, &a);
+            Suggestion {
+                icon,
+                own,
+                title: a.name.as_str().into(),
+                subtitle: "App".into(),
+                kind: "app".into(),
+            }
         })
         .collect();
     out.push(Suggestion {
         icon: icons.get_chat_circle(),
+        own: false,
         title: format!("Ask Wixzel: \"{}\"", q.trim()).into(),
         subtitle: "Answer it, or do it for me".into(),
         kind: "ask".into(),

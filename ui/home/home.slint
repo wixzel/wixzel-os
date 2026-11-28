@@ -110,10 +110,11 @@ component ResultRow inherits Rectangle {
                 width: 30px;
                 height: 30px;
                 border-radius: Radius.sm;
-                background: root.ai ? Theme.bg-inverse : Theme.surface;
-                border-width: root.ai ? 0 : 1px;
+                background: root.r.own ? transparent : root.ai ? Theme.bg-inverse : Theme.surface;
+                border-width: root.ai || root.r.own ? 0 : 1px;
                 border-color: Theme.border;
-                Icon { source: root.r.icon; size: 16px; tint: root.ai ? Theme.fg-inverse : Theme.fg; }
+                if !root.r.own: Icon { source: root.r.icon; size: 16px; tint: root.ai ? Theme.fg-inverse : Theme.fg; }
+                if root.r.own: Image { source: root.r.icon; width: 30px; height: 30px; image-fit: contain; }
             }
         }
         VerticalLayout {

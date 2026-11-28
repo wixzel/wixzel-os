@@ -408,10 +408,19 @@ Not done yet:
   "Default" keyring. Aqeel saw the prompt. It will ask again at each login.
   The fix belongs with the Wixzel login screen (its password unlocks the
   keyring): needs a design.
-- **The dock shows Claude with the generic app glyph.** By design the dock
-  draws a glyph for the app's category, not the app's own icon, and Claude's
-  entry has none that maps. Whether third-party apps should show their own
-  icons is a design question.
+- **Third-party apps showed Wixzel glyphs, not their own icons.** The dock
+  and All apps drew a glyph for the app's category (Claude got the generic
+  window or the command key, Chromium the globe). **Aqeel's decision
+  (2026-11-28): third-party apps show their proper icons, in the dock, All
+  apps and everywhere else.** Fixed in code: `wx-shell` reads each app's
+  `Icon=` and finds it in the `hicolor` theme (scalable SVG first, then its
+  biggest PNG, kept at most 128 px) or `pixmaps` (`app_icons.rs`), and the
+  dock, Home's pinned row and All apps, Home's results and the ask bar draw it
+  in colour, filling the tile, with no tinted tile behind it. Wixzel's own
+  apps (Terminal, Files, Settings) keep their glyph tiles; an app with no
+  icon found keeps its glyph. A window no installed app owns tries its app
+  ID as the icon name. To check: PNG icons are scaled by Slint's software
+  renderer and may look soft; SVG ones are drawn at size.
 - **Chromium opened from Claude takes Claude's identity.** Claude sets
   `CHROME_DESKTOP=com.anthropic.Claude.desktop`, which its children inherit;
   a Chromium started from it (a link it opens) reports app ID

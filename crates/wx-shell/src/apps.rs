@@ -20,8 +20,12 @@ pub(crate) struct App {
     pub name: String,
     /// The program and its arguments.
     pub argv: Vec<String>,
-    /// Which Wixzel glyph to draw (see `glyph_for`).
+    /// Which Wixzel glyph to draw (see `glyph_for`) when the app has no
+    /// icon of its own to show.
     pub glyph: &'static str,
+    /// Its `Icon=`: a third-party app shows this, its own icon (see
+    /// `app_icons`); Wixzel's apps keep the glyph.
+    pub icon: Option<String>,
     pub terminal: bool,
     /// `StartupWMClass`: the window app ID it opens with, when that isn't
     /// its desktop file ID.
@@ -41,6 +45,7 @@ impl App {
             name: "Terminal".into(),
             argv: vec!["foot".into()],
             glyph: "terminal",
+            icon: None,
             terminal: false,
             wm_class: None,
             single_window: false,
@@ -188,6 +193,8 @@ pub(crate) fn dock_entries(
                     },
                     argv: Vec::new(),
                     glyph: "app",
+                    // A window's app ID is often its icon's name too.
+                    icon: Some(w.app_id.clone()),
                     terminal: false,
                     wm_class: None,
                     single_window: false,
@@ -395,6 +402,10 @@ pub(crate) fn parse(text: &str, id: &str, lang: &str, desktops: &[String]) -> Op
         name: name.trim().into(),
         argv,
         glyph: glyph_for(&cats),
+        icon: keys
+            .get("Icon")
+            .map(|v| unescape(v))
+            .filter(|v| !v.is_empty()),
         terminal: yes("Terminal"),
         wm_class: keys.get("StartupWMClass").map(|v| unescape(v)),
         single_window: yes("SingleMainWindow") || yes("X-GNOME-SingleWindow"),
@@ -523,6 +534,16 @@ pub(crate) fn glyph_for(cats: &[String]) -> &'static str {
         .map_or("app", |(_, g)| g)
 }
 
+/// What to draw for an app: its own icon (`true`) when it's a third-party
+/// app with one, else its Wixzel glyph (`false`, drawn tinted on a tile).
+pub(crate) fn image(icons: &crate::Icons<'_>, a: &App) -> (slint::Image, bool) {
+    a.icon
+        .as_deref()
+        .filter(|n| !crate::app_icons::is_wixzel(n))
+        .and_then(crate::app_icons::named)
+        .map_or_else(|| (glyph(icons, a.glyph), false), |img| (img, true))
+}
+
 /// The image for a glyph name from `glyph_for`.
 pub(crate) fn glyph(icons: &crate::Icons<'_>, g: &str) -> slint::Image {
     match g {
@@ -647,6 +668,27 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_apps_icon_name() {
+        let a = parse(
+            "[Desktop Entry]\nType=Application\nName=Claude\nExec=claude-desktop %U\nIcon=claude-desktop\nStartupWMClass=com.anthropic.Claude\n",
+            "com.anthropic.Claude.desktop",
+            "en",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(a.icon.as_deref(), Some("claude-desktop"));
+        assert!(a.owns("com.anthropic.Claude"));
+        let b = parse(
+            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nIcon=\n",
+            "x.desktop",
+            "en",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(b.icon, None);
+    }
+
+    #[test]
     fn splits_exec_without_a_shell() {
         assert_eq!(split_exec("foo %f --bar"), vec!["foo", "--bar"]);
         assert_eq!(
@@ -667,6 +709,7 @@ mod tests {
             name: name.into(),
             argv: vec![exec.into()],
             glyph: "app",
+            icon: None,
             terminal: false,
             wm_class: None,
             single_window: false,
