@@ -41,7 +41,10 @@ pub fn level(samples: &[f32]) -> f32 {
 /// dropped.
 pub fn s16le(bytes: &[u8]) -> Vec<f32> {
     let (pairs, _) = bytes.as_chunks::<2>();
-    pairs.iter().map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0).collect()
+    pairs
+        .iter()
+        .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
+        .collect()
 }
 
 /// Feeds a recording in chunks at the pace of speech, then ends: what a

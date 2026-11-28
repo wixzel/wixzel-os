@@ -2,7 +2,8 @@
 # Build our services (release) and package them as one RPM
 # (image/wixzel-os.spec). Used by image/Containerfile and the Pi image
 # (image/rpi5/build.sh). Needs: rustup's cargo, gcc, gcc-c++, bzip2, curl,
-# rpm-build, systemd-rpm-macros.
+# rpm-build, systemd-rpm-macros, and for the GUI crates fontconfig-devel and
+# wayland-devel.
 # Usage: image/build-rpm.sh OUT   (the RPM lands in OUT/rpms, binaries in OUT/bin)
 # $JOBS limits parallel compile jobs (empty: cargo decides).
 set -eu

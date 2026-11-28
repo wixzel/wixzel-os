@@ -247,7 +247,10 @@ fn events(a: &Args, mode: Mode, vocabulary: &Vocabulary) -> Result<ExitCode, Str
 
     let u = utterance::process(mode, &raw, vocabulary, cleanup_options(a).as_ref());
     if let Some(why) = u.cleanup.reason() {
-        eprintln!("wx voice: cleanup {}: {why}; using what was heard", u.cleanup.kind());
+        eprintln!(
+            "wx voice: cleanup {}: {why}; using what was heard",
+            u.cleanup.kind()
+        );
     }
     let mut heard = u.to_json();
     heard["event"] = json!("heard");
@@ -310,7 +313,11 @@ fn load_engine(a: &Args, vocabulary: &Vocabulary) -> Result<Engine, String> {
         let _ = std::fs::remove_file(p);
     }
     let vad = dir.join(models::VAD);
-    Ok(Engine::new(recognizer?, &vad.to_string_lossy(), &VadSettings::default()))
+    Ok(Engine::new(
+        recognizer?,
+        &vad.to_string_lossy(),
+        &VadSettings::default(),
+    ))
 }
 
 /// `wx` beside this program, else the one on PATH.
