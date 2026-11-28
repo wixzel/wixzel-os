@@ -104,6 +104,11 @@ for lib in hyprutils hyprlang hyprcursor hyprgraphics hyprwire aquamarine; do
 done
 
 # --- Hyprland -------------------------------------------------------------------
+# Unpacked afresh with our patch (hyprland-xdg-states.patch): apps' own
+# maximise and minimise buttons.
+rm -rf "$WORK/src/Hyprland-$(version Hyprland)"
+src="$(unpack Hyprland "$(version Hyprland)")"
+patch -d "$src" -p1 --quiet < "$HERE/hyprland-xdg-states.patch"
 cmake_build Hyprland "$PREFIX" -DNO_HYPRPM=ON -DBUILD_HYPRTESTER=OFF
 
 # Our Lua must not be visible to the libraries Hyprland loads (see above).

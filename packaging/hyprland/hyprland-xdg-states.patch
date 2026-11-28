@@ -1,0 +1,97 @@
+Wixzel's patch to Hyprland 0.57.2: windows' own maximise and minimise
+buttons (m4-pi-issues.md R2.9, R2.11). Every Wixzel window floats; an app
+that draws its own title bar (Chromium, Electron apps) shows its own
+buttons, and Hyprland ignored them:
+
+- Hyprland told every app it was maximised (to stop GTK drawing shadows),
+  so Chromium showed "restore" and its maximise did nothing. Apps now get
+  their real maximised state, and a maximise request is taken as asked.
+- xdg_toplevel.set_minimized was dropped. It now fires the window.minimize
+  hook, as a foreign-toplevel minimise does; desktop.lua moves the window
+  to special:minimized, like the title bar's own minimise. The minimise
+  capability is advertised.
+
+diff -ru a/src/desktop/view/window/WaylandBackend.cpp b/src/desktop/view/window/WaylandBackend.cpp
+--- a/src/desktop/view/window/WaylandBackend.cpp	2026-11-28 19:07:01
++++ b/src/desktop/view/window/WaylandBackend.cpp	2026-11-28 19:07:26
+@@ -175,10 +175,9 @@
+             // This is tricky, but we essentially check if the app requested any type of maximize.
+             // If it did, we send the inverse of our internal state.
+             // This is because apps are always "maximized" under Hyprland + Wayland, check setMaximized().
+-            const auto REQUESTED_MAXIMIZE = TOPLEVEL->m_state.requestsMaximize.has_value();
+-            auto       requestsMaximize   = std::optional<bool>{std::nullopt};
+-            if (REQUESTED_MAXIMIZE)
+-                requestsMaximize = !Fullscreen::controller()->isFullscreen(m_window.lock(), Fullscreen::FSMODE_MAXIMIZED);
++            // Wixzel: apps are told their real state (setMaximized), so take the
++            // request as asked; a set_maximized echo of a maximised window then changes nothing.
++            const auto requestsMaximize = TOPLEVEL->m_state.requestsMaximize;
+ 
+             m_events.stateRequest.emit({
+                 .fullscreen        = TOPLEVEL->m_state.requestsFullscreen,
+@@ -343,9 +342,11 @@
+     // and our MR to w-p to fix this problem has gotten the classic gnome "usecase????"
+     // so we can't fucking do shit with this idiotic, braindead bs
+ 
+-    // const auto RESOURCE = m_resource.lock();
+-    // if (RESOURCE && RESOURCE->m_toplevel)
+-    //     RESOURCE->m_toplevel->setMaximized(maximized);
++    // Wixzel: windows float, and an app that draws its own title bar
++    // (Chromium) needs its real state for its maximise button to work.
++    const auto RESOURCE = m_resource.lock();
++    if (RESOURCE && RESOURCE->m_toplevel)
++        RESOURCE->m_toplevel->setMaximized(maximized);
+ }
+ 
+ void CWaylandBackend::setResizing(bool resizing) {
+diff -ru a/src/desktop/view/window/Window.cpp b/src/desktop/view/window/Window.cpp
+--- a/src/desktop/view/window/Window.cpp	2026-11-28 19:07:02
++++ b/src/desktop/view/window/Window.cpp	2026-11-28 19:07:16
+@@ -846,6 +846,11 @@
+ }
+ 
+ void CWindow::onUpdateState(const SBackendStateRequest& request) {
++    // Wixzel: an app's own minimise button (xdg_toplevel.set_minimized) reaches
++    // the config's window.minimize hook, as a foreign-toplevel request does.
++    if (request.minimized.value_or(false) && m_isMapped)
++        Event::bus()->m_events.window.minimize.emit(m_self.lock(), true);
++
+     requestClientFullscreen({
+         .fullscreen        = request.fullscreen,
+         .maximized         = request.maximized,
+diff -ru a/src/managers/fullscreen/FullscreenController.cpp b/src/managers/fullscreen/FullscreenController.cpp
+--- a/src/managers/fullscreen/FullscreenController.cpp	2026-11-28 19:07:03
++++ b/src/managers/fullscreen/FullscreenController.cpp	2026-11-28 19:07:16
+@@ -518,6 +518,8 @@
+     FS_HANDLER->setTargetFullscreenModeClient(window->windowTarget(), mode);
+ 
+     window->backend().setFullscreen(mode == FSMODE_FULLSCREEN);
++    // Wixzel: tell the app it's maximised (or not), see CWaylandBackend::setMaximized.
++    window->backend().setMaximized(mode == FSMODE_MAXIMIZED);
+ }
+ 
+ WP<IFullscreenHandler> CFullscreenController::getFsHandler(const PHLWINDOW window, std::optional<bool> layoutHandled) {
+diff -ru a/src/protocols/XDGShell.cpp b/src/protocols/XDGShell.cpp
+--- a/src/protocols/XDGShell.cpp	2026-11-28 19:07:01
++++ b/src/protocols/XDGShell.cpp	2026-11-28 19:07:16
+@@ -173,6 +173,8 @@
+         *p     = XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN;
+         p      = sc<uint32_t*>(wl_array_add(&arr, sizeof(uint32_t)));
+         *p     = XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE;
++        p      = sc<uint32_t*>(wl_array_add(&arr, sizeof(uint32_t)));
++        *p     = XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE;
+         m_resource->sendWmCapabilities(&arr);
+         wl_array_release(&arr);
+     }
+@@ -562,10 +564,8 @@
+         }
+ 
+         if (m_surface->m_current.texture && !m_mapped) {
+-            // this forces apps to not draw CSD.
+-            if (m_toplevel)
+-                m_toplevel->setMaximized(true);
+-
++            // Wixzel: apps learn their real maximised state (CWaylandBackend::setMaximized),
++            // so a window's own maximise button works; it isn't forced on at map.
+             m_mapped = true;
+             m_surface->map();
+             m_events.map.emit();
