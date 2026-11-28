@@ -39,15 +39,29 @@ Not done yet:
   - Settings saved a 60 Hz mode in `~/.config/wixzel/display`, which
     overrides the default.
 
-  Needs `hyprctl monitors` (current mode and `availableModes`) and
-  `cat ~/.config/wixzel/display`.
+  **Pi output (2026-11-28):** both this and §5 have one cause. The Pi reads
+  **no EDID at all** from the monitor: `/sys/class/drm/card1-HDMI-A-1/edid` is
+  0 bytes while the port is connected, `hyprctl monitors` shows no make or
+  model, a 0 × 0 mm size and only the fallback modes (1024×768 and below).
+  2560×1440@60 runs only because it was saved in `~/.config/wixzel/display`
+  (with scale 1.25). Without an EDID the system doesn't know the monitor's
+  rates and can't tell that it takes sound.
 - **§5 "No sound device".** The panel shows this when
   `wpctl get-volume @DEFAULT_AUDIO_SINK@` fails, that is, when PipeWire has no
   default output.
   - The Pi 5 has no analogue jack; its only sound is HDMI.
-  - If this monitor has no speakers, the message is right.
-
-  Needs `wpctl status`.
+  - **Pi output (2026-11-28):** the kernel has both HDMI sound cards
+    (`vc4hdmi0`, `vc4hdmi1`) and WirePlumber sees them as two "Built-in Audio"
+    devices, but there's no sink, only "Dummy Output". The Pi's HDMI driver
+    sends sound only to a monitor whose EDID says it takes sound, and this one
+    gave no EDID. PipeWire, WirePlumber and pipewire-pulse are all running.
+  - **Next:** an EDID is a cable, adapter or port matter first. Try another
+    micro-HDMI cable (a direct one, no adapter or switch), the other HDMI port,
+    and the monitor's other input, and check the EDID size again. If the EDID
+    comes through, the monitor's real modes (and 120 Hz, if it has it) and
+    HDMI sound should both appear without any change in Wixzel. If no cable
+    gives one, the fallback is an EDID file loaded at boot
+    (`drm.edid_firmware`), which needs a design decision.
 
 **Not a bug:**
 
