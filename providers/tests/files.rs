@@ -71,6 +71,7 @@ fn lists_a_location_and_a_folder_in_it() {
     assert_eq!(out["entries"][0]["kind"], "directory");
     assert_eq!(out["entries"][1]["size"], 4);
     assert_eq!(out["truncated"], false);
+    assert_eq!(out["summary"], "Projects/\ntodo.txt (4 bytes)\n");
 
     let out = ok(
         &mut c,
@@ -158,6 +159,12 @@ fn finds_files_by_name_at_any_depth_within_limits() {
         .collect();
     paths.sort_unstable();
     assert_eq!(paths, ["Work/2026/Invoice-Acme.pdf", "invoice-notes.txt"]);
+    let summary = out["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("Work/2026/Invoice-Acme.pdf\n"),
+        "{summary}"
+    );
+    assert!(summary.contains("invoice-notes.txt\n"), "{summary}");
 }
 
 #[test]
