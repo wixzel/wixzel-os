@@ -292,7 +292,7 @@ Push-to-talk key (seen only by the compositor)
 
 ### 4.10 Shell, UI and visual identity
 
-**Requirement:** nobody should be able to tell the OS is built on Linux from the UI alone. The whole interface is our own design, inspired by **Wixzel UI**. Theming an existing Linux desktop doesn't meet this, so we own every screen the system itself draws.
+**Requirement:** nobody should be able to tell the OS is built on Linux from the UI alone. The whole interface is our own design, inspired by **Wixzel UI**. Theming an existing Linux desktop doesn't meet this, so we own every screen the system itself draws. The look is **Frost** ([ADR-0016](decisions/0016-frost-design-system.md)): frosted window frames made from a blurred wallpaper texture, one glass bar with Ask, and drawn colour icons.
 
 **One source of truth for the design.** The Wixzel design tokens (colour, type, radius, spacing, elevation, motion) live in a single file, `design/tokens.json`. Every surface is generated from it: our own UI, the compositor's window frames, and themes for third-party GTK and Qt apps where those apps allow theming.
 
