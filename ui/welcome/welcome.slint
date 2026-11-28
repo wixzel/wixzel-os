@@ -1,6 +1,7 @@
 // Welcome setup: the full-screen flow that runs once on first boot, after
 // the boot animation. Hello → language and keyboard → Wi-Fi → account →
-// AI agents → ready. Every screen but the account can be skipped.
+// make it yours (theme and wallpaper) → AI agents → ready. Every screen but
+// the account can be skipped.
 // wx-welcome feeds it real data and does the work; the defaults here are
 // fake data for the preview:
 //   slint-viewer --auto-reload ui/welcome/welcome.slint
@@ -8,12 +9,63 @@ import {
     Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Lockup, Spinner,
     Button, ButtonKind, TextField, ListRow, Card, Badge, Tone, ScrollArea, SectionHeader,
 } from "../components/wx.slint";
+import { ThemeCard } from "../settings/parts.slint";
 // The host loads each icon from its SVG at the size shown (ui/icons/icons.rs).
 export { Icons }
 
-export struct Language { name: string, native: string }
+// `font`: the family the native name is drawn in, "" for Manrope (see
+// wx-welcome's LANGUAGES).
+export struct Language { name: string, native: string, font: string }
 export struct Network { name: string, strength: int, secure: bool, connected: bool }
 export struct Agent { id: string, name: string, vendor: string, about: string, selected: bool }
+
+// The shipped wallpapers, in Settings' order (ui/settings/app.slint's
+// Thumbs; wx-welcome's WALLPAPERS has the same files).
+global Walls {
+    out property <[{ name: string, file: string, thumb: image }]> list: [
+        { name: "Pastel sea", file: "pastel-sea", thumb: @image-url("../../design/wallpapers/thumbs/pastel-sea.jpg") },
+        { name: "Lilac peaks", file: "lilac-peaks", thumb: @image-url("../../design/wallpapers/thumbs/lilac-peaks.jpg") },
+        { name: "Blue ridges", file: "blue-ridges", thumb: @image-url("../../design/wallpapers/thumbs/blue-ridges.jpg") },
+        { name: "Golden fog", file: "golden-fog", thumb: @image-url("../../design/wallpapers/thumbs/golden-fog.jpg") },
+        { name: "Haze valley", file: "haze-valley", thumb: @image-url("../../design/wallpapers/thumbs/haze-valley.jpg") },
+        { name: "White sands", file: "white-sands", thumb: @image-url("../../design/wallpapers/thumbs/white-sands.jpg") },
+        { name: "Dusk shore", file: "dusk-shore", thumb: @image-url("../../design/wallpapers/thumbs/dusk-shore.jpg") },
+        { name: "Pink dune", file: "pink-dune", thumb: @image-url("../../design/wallpapers/thumbs/pink-dune.jpg") },
+    ];
+}
+
+// A language in the list: ListRow's look, with the native name in its own
+// font. Names in scripts that need shaping (Indic, Arabic, right to left)
+// or that Manrope lacks (CJK, Hangul) come from the system's Noto fonts,
+// which the software renderer lays out with full shaping and bidi.
+component LanguageRow inherits Rectangle {
+    in property <Language> language;
+    in property <bool> selected;
+    callback clicked();
+    min-height: 56px;
+    border-radius: Radius.md;
+    background: selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : transparent;
+    animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+    accessible-role: list-item;
+    accessible-label: language.name;
+    touch := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: language.name; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+            if language.font == "": Label { text: language.native; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+            if language.font != "": Label { text: language.native; spec: Type.caption; font-family: language.font; color: Theme.fg-subtle; overflow: elide; }
+        }
+        if selected: VerticalLayout {
+            alignment: center;
+            Icon { source: Icons.check-bold; size: 16px; tint: Theme.fg; }
+        }
+    }
+}
 
 // One screen: slides in from the side and fades up when it becomes current.
 component Page inherits Rectangle {
@@ -124,17 +176,38 @@ export component Welcome inherits Window {
     property <bool> compact: self.width < 900px || self.height < 640px;
     property <length> side: compact ? 16px : 32px;
     property <int> came-from: 0;
-    property <int> pages: 6;
+    property <int> pages: 7;
 
     // Language and keyboard
     in property <[Language]> languages: [
-        { name: "English (US)", native: "English" }, { name: "English (UK)", native: "English" },
-        { name: "Spanish", native: "Español" }, { name: "French", native: "Français" },
-        { name: "German", native: "Deutsch" }, { name: "Portuguese", native: "Português" },
-        { name: "Italian", native: "Italiano" }, { name: "Turkish", native: "Türkçe" },
+        { name: "English (US)", native: "English", font: "" },
+        { name: "English (UK)", native: "English", font: "" },
+        { name: "Spanish", native: "Español", font: "" },
+        { name: "French", native: "Français", font: "" },
+        { name: "German", native: "Deutsch", font: "" },
+        { name: "Portuguese", native: "Português", font: "" },
+        { name: "Italian", native: "Italiano", font: "" },
+        { name: "Turkish", native: "Türkçe", font: "" },
+        { name: "Dutch", native: "Nederlands", font: "" },
+        { name: "Polish", native: "Polski", font: "" },
+        { name: "Indonesian", native: "Bahasa Indonesia", font: "" },
+        { name: "Vietnamese", native: "Tiếng Việt", font: "" },
+        { name: "Russian", native: "Русский", font: "" },
+        { name: "Arabic", native: "العربية", font: "Noto Sans Arabic" },
+        { name: "Hindi", native: "हिन्दी", font: "Noto Sans Devanagari" },
+        { name: "Bengali", native: "বাংলা", font: "Noto Sans Bengali" },
+        { name: "Malayalam", native: "മലയാളം", font: "Noto Sans Malayalam" },
+        { name: "Tamil", native: "தமிழ்", font: "Noto Sans Tamil" },
+        { name: "Telugu", native: "తెలుగు", font: "Noto Sans Telugu" },
+        { name: "Kannada", native: "ಕನ್ನಡ", font: "Noto Sans Kannada" },
+        { name: "Chinese (Simplified)", native: "简体中文", font: "Noto Sans CJK SC" },
+        { name: "Japanese", native: "日本語", font: "Noto Sans CJK JP" },
+        { name: "Korean", native: "한국어", font: "Noto Sans CJK KR" },
     ];
     in-out property <int> language: 0;
-    in property <[string]> layouts: ["US", "UK", "Spanish", "French (AZERTY)", "German (QWERTZ)", "Portuguese"];
+    in property <[string]> layouts: [
+        "US", "UK", "Spanish", "French (AZERTY)", "German (QWERTZ)", "Portuguese", "Italian", "Turkish", "Dutch", "Polish", "Vietnamese", "Russian", "Arabic", "Hindi", "Bengali", "Malayalam", "Tamil", "Telugu", "Kannada", "Japanese", "Korean",
+    ];
     in-out property <int> layout: 0;
 
     // Wi-Fi
@@ -162,6 +235,10 @@ export component Welcome inherits Window {
     in property <string> account-error;
     in property <bool> creating;
     property <bool> username-touched;
+
+    // Make it yours: the theme is `dark` (it switches setup at once), the
+    // wallpaper an index into Walls.
+    in-out property <int> wallpaper: 0;
 
     // Agents
     in-out property <[Agent]> agents: [
@@ -199,12 +276,13 @@ export component Welcome inherits Window {
     // Called by wx-welcome after a join: the password field that had focus
     // is gone, so Enter goes back to Continue.
     public function focus-keys() { keys.focus(); }
-    function back() { if (page > 0 && page != 4 && page != 5) { go(page == 3 && wired ? 1 : page - 1); } }
+    // No Back once the account is made (4 on).
+    function back() { if (page > 0 && page < 4) { go(page == 3 && wired ? 1 : page - 1); } }
     property <bool> can-next: page != 3 || (full-name != "" && username != "" && password != "" && !creating);
     property <string> next-label: page == 0 ? "Get started"
         : page == 2 && !online ? "Skip for now"
         : page == 3 ? "Create account"
-        : page == 5 ? "Start using Wixzel"
+        : page == 6 ? "Start using Wixzel"
         : "Continue";
 
     keys := FocusScope {
@@ -297,12 +375,10 @@ export component Welcome inherits Window {
                                     ScrollArea {
                                         vertical-stretch: 1;
                                         min-height: 64px;
-                                        for l[i] in languages: ListRow {
-                                            title: l.name;
-                                            subtitle: l.native;
+                                        for l[i] in languages: LanguageRow {
+                                            language: l;
                                             selected: i == root.language;
                                             clicked => { root.language = i; root.language-chosen(i); }
-                                            if i == root.language: Icon { source: Icons.check-bold; size: 16px; tint: Theme.fg; }
                                         }
                                     }
                                 }
@@ -456,9 +532,80 @@ export component Welcome inherits Window {
                     }
                 }
 
-                // 4 · AI agents
+                // 4 · Make it yours
                 Page {
                     index: 4; current: page; came-from: came-from;
+                    ScrollArea {
+                    width: parent.width;
+                    height: parent.height;
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            property <length> gap: 12px;
+                            // Four thumbs a row; narrower on small screens.
+                            property <length> thumb: (self.width - 3 * gap) / 4;
+                            width: min(700px, root.width - 2 * root.side);
+                            padding-top: root.compact ? 8px : 24px;
+                            padding-bottom: 8px;
+                            alignment: start;
+                            Title { compact: root.compact; title: "Make it yours"; subtitle: "Pick a look. You can change it any time in Settings."; }
+                            VerticalLayout {
+                                padding-top: 14px;
+                                spacing: 26px;
+                                VerticalLayout {
+                                    spacing: 12px;
+                                    Label { text: "Theme"; spec: Type.body-sm; font-weight: 600; }
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        alignment: start;
+                                        ThemeCard { label: "Light"; chosen: !Theme.dark; clicked => { Theme.dark = false; } }
+                                        ThemeCard { label: "Dark"; dark: true; chosen: Theme.dark; clicked => { Theme.dark = true; } }
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: 12px;
+                                    HorizontalLayout {
+                                        Label { text: "Wallpaper"; spec: Type.body-sm; font-weight: 600; horizontal-stretch: 1; }
+                                        Label { text: Walls.list[root.wallpaper].name; spec: Type.body-sm; color: Theme.fg-muted; }
+                                    }
+                                    for r in [0, 1]: HorizontalLayout {
+                                        spacing: gap;
+                                        alignment: start;
+                                        for k in [0, 1, 2, 3]: Rectangle {
+                                            width: thumb;
+                                            height: thumb * 100 / 166;
+                                            border-radius: Radius.md;
+                                            clip: true;
+                                            accessible-role: button;
+                                            accessible-label: Walls.list[r * 4 + k].name;
+                                            Image { width: 100%; height: 100%; source: Walls.list[r * 4 + k].thumb; image-fit: cover; }
+                                            Rectangle {
+                                                border-radius: Radius.md;
+                                                border-width: r * 4 + k == root.wallpaper ? 3px : 0px;
+                                                border-color: Theme.accent-edge;
+                                            }
+                                            if r * 4 + k == root.wallpaper: Rectangle {
+                                                x: parent.width - 30px;
+                                                y: 8px;
+                                                width: 22px;
+                                                height: 22px;
+                                                border-radius: 11px;
+                                                background: Theme.accent;
+                                                Icon { source: Icons.check-bold; size: 13px; tint: Theme.accent-fg; }
+                                            }
+                                            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.wallpaper = r * 4 + k; } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+                }
+
+                // 5 · AI agents
+                Page {
+                    index: 5; current: page; came-from: came-from;
                     ScrollArea {
                     width: parent.width;
                     height: parent.height;
@@ -480,9 +627,9 @@ export component Welcome inherits Window {
                     }
                 }
 
-                // 5 · Ready
+                // 6 · Ready
                 Page {
-                    index: 5; current: page; came-from: came-from;
+                    index: 6; current: page; came-from: came-from;
                     VerticalLayout {
                         alignment: center;
                         spacing: 18px;
@@ -495,7 +642,7 @@ export component Welcome inherits Window {
                                 background: Theme.success-subtle;
                                 Icon {
                                     source: Icons.check-bold;
-                                    size: page == 5 ? 38px : 10px;
+                                    size: page == 6 ? 38px : 10px;
                                     tint: Theme.success-ink;
                                     animate size { duration: Motion.enter; delay: 120ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
                                 }

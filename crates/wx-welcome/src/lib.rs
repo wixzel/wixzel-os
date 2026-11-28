@@ -31,26 +31,204 @@ pub const AUTOLOGIN: &str = "run/systemd/system/getty@tty1.service.d/wixzel-welc
 /// logged the same user straight back in (on the Pi, 2026-11-28).
 pub const AUTOLOGIN_ONCE: &str = "run/wixzel/autologin-once";
 
-/// Languages on the first screen: (name, name in itself, locale).
-pub const LANGUAGES: &[(&str, &str, &str)] = &[
-    ("English (US)", "English", "en_US.UTF-8"),
-    ("English (UK)", "English", "en_GB.UTF-8"),
-    ("Spanish", "Español", "es_ES.UTF-8"),
-    ("French", "Français", "fr_FR.UTF-8"),
-    ("German", "Deutsch", "de_DE.UTF-8"),
-    ("Portuguese", "Português", "pt_PT.UTF-8"),
-    ("Italian", "Italiano", "it_IT.UTF-8"),
-    ("Turkish", "Türkçe", "tr_TR.UTF-8"),
+pub struct LanguageInfo {
+    /// In English, as the list shows it.
+    pub name: &'static str,
+    /// In itself, in its own script.
+    pub native: &'static str,
+    pub locale: &'static str,
+    /// The keyboard picked with it (a [`LAYOUTS`] name), until the person
+    /// picks one themselves.
+    pub keyboard: &'static str,
+    /// The font the native name is drawn in, or "" for Manrope. Scripts that
+    /// need shaping (Indic, Arabic) or that Manrope lacks (CJK, Hangul) are
+    /// drawn from the system's Noto fonts at run time: the software renderer
+    /// shapes those, while Manrope's baked glyphs are drawn one per letter,
+    /// left to right.
+    pub font: &'static str,
+}
+
+const fn lang(
+    name: &'static str,
+    native: &'static str,
+    locale: &'static str,
+    keyboard: &'static str,
+    font: &'static str,
+) -> LanguageInfo {
+    LanguageInfo {
+        name,
+        native,
+        locale,
+        keyboard,
+        font,
+    }
+}
+
+/// Languages on the first screen. Each needs its glibc langpack in the
+/// image, and a font for `font`.
+pub const LANGUAGES: &[LanguageInfo] = &[
+    lang("English (US)", "English", "en_US.UTF-8", "US", ""),
+    lang("English (UK)", "English", "en_GB.UTF-8", "UK", ""),
+    lang("Spanish", "Español", "es_ES.UTF-8", "Spanish", ""),
+    lang("French", "Français", "fr_FR.UTF-8", "French (AZERTY)", ""),
+    lang("German", "Deutsch", "de_DE.UTF-8", "German (QWERTZ)", ""),
+    lang("Portuguese", "Português", "pt_PT.UTF-8", "Portuguese", ""),
+    lang("Italian", "Italiano", "it_IT.UTF-8", "Italian", ""),
+    lang("Turkish", "Türkçe", "tr_TR.UTF-8", "Turkish", ""),
+    lang("Dutch", "Nederlands", "nl_NL.UTF-8", "Dutch", ""),
+    lang("Polish", "Polski", "pl_PL.UTF-8", "Polish", ""),
+    lang("Indonesian", "Bahasa Indonesia", "id_ID.UTF-8", "US", ""),
+    lang("Vietnamese", "Tiếng Việt", "vi_VN.UTF-8", "Vietnamese", ""),
+    lang("Russian", "Русский", "ru_RU.UTF-8", "Russian", ""),
+    lang(
+        "Arabic",
+        "العربية",
+        "ar_EG.UTF-8",
+        "Arabic",
+        "Noto Sans Arabic",
+    ),
+    lang(
+        "Hindi",
+        "हिन्दी",
+        "hi_IN.UTF-8",
+        "Hindi",
+        "Noto Sans Devanagari",
+    ),
+    lang(
+        "Bengali",
+        "বাংলা",
+        "bn_IN.UTF-8",
+        "Bengali",
+        "Noto Sans Bengali",
+    ),
+    lang(
+        "Malayalam",
+        "മലയാളം",
+        "ml_IN.UTF-8",
+        "Malayalam",
+        "Noto Sans Malayalam",
+    ),
+    lang("Tamil", "தமிழ்", "ta_IN.UTF-8", "Tamil", "Noto Sans Tamil"),
+    lang(
+        "Telugu",
+        "తెలుగు",
+        "te_IN.UTF-8",
+        "Telugu",
+        "Noto Sans Telugu",
+    ),
+    lang(
+        "Kannada",
+        "ಕನ್ನಡ",
+        "kn_IN.UTF-8",
+        "Kannada",
+        "Noto Sans Kannada",
+    ),
+    lang(
+        "Chinese (Simplified)",
+        "简体中文",
+        "zh_CN.UTF-8",
+        "US",
+        "Noto Sans CJK SC",
+    ),
+    lang(
+        "Japanese",
+        "日本語",
+        "ja_JP.UTF-8",
+        "Japanese",
+        "Noto Sans CJK JP",
+    ),
+    lang(
+        "Korean",
+        "한국어",
+        "ko_KR.UTF-8",
+        "Korean",
+        "Noto Sans CJK KR",
+    ),
 ];
 
-/// Keyboard layouts: (name, XKB layout).
-pub const LAYOUTS: &[(&str, &str)] = &[
-    ("US", "us"),
-    ("UK", "gb"),
-    ("Spanish", "es"),
-    ("French (AZERTY)", "fr"),
-    ("German (QWERTZ)", "de"),
-    ("Portuguese", "pt"),
+/// Layouts in another script come second to US, so the username and
+/// password (Latin) can always be typed; this switches between the two.
+/// Alt+Space: Alt+Shift is taken (Alt+Shift+Tab, the switcher) and
+/// Super+Space is the ask bar.
+pub const SWITCH_LAYOUTS: &str = "grp:alt_space_toggle";
+
+pub struct LayoutInfo {
+    pub name: &'static str,
+    /// XKB layout, or two: "us,ru".
+    pub layout: &'static str,
+    /// XKB variant, one per layout: ",mal" is `in(mal)` after US.
+    pub variant: &'static str,
+}
+
+impl LayoutInfo {
+    /// XKB options: the switch, when there are two layouts.
+    pub fn options(&self) -> &'static str {
+        if self.layout.contains(',') {
+            SWITCH_LAYOUTS
+        } else {
+            ""
+        }
+    }
+}
+
+const fn kb(name: &'static str, layout: &'static str, variant: &'static str) -> LayoutInfo {
+    LayoutInfo {
+        name,
+        layout,
+        variant,
+    }
+}
+
+/// Keyboard layouts, as xkeyboard-config names them (`evdev.lst`).
+pub const LAYOUTS: &[LayoutInfo] = &[
+    kb("US", "us", ""),
+    kb("UK", "gb", ""),
+    kb("Spanish", "es", ""),
+    kb("French (AZERTY)", "fr", ""),
+    kb("German (QWERTZ)", "de", ""),
+    kb("Portuguese", "pt", ""),
+    kb("Italian", "it", ""),
+    kb("Turkish", "tr", ""),
+    kb("Dutch", "nl", ""),
+    kb("Polish", "pl", ""),
+    kb("Vietnamese", "us,vn", ""),
+    kb("Russian", "us,ru", ""),
+    kb("Arabic", "us,ara", ""),
+    kb("Hindi", "us,in", ""),
+    kb("Bengali", "us,in", ",ben"),
+    kb("Malayalam", "us,in", ",mal"),
+    kb("Tamil", "us,in", ",tamilnet"),
+    kb("Telugu", "us,in", ",tel"),
+    kb("Kannada", "us,in", ",kan"),
+    kb("Japanese", "jp", ""),
+    kb("Korean", "kr", ""),
+];
+
+/// The keyboard that goes with a language: its own, or US.
+pub fn keyboard_for(language: usize) -> usize {
+    LANGUAGES
+        .get(language)
+        .and_then(|l| LAYOUTS.iter().position(|k| k.name == l.keyboard))
+        .unwrap_or(0)
+}
+
+pub fn find_layout(layout: &str, variant: &str) -> Option<&'static LayoutInfo> {
+    LAYOUTS
+        .iter()
+        .find(|k| k.layout == layout && k.variant == variant)
+}
+
+/// The shipped wallpapers (files in /usr/share/backgrounds/wixzel), in the
+/// order setup and Settings show them; the first is the desktop's default.
+pub const WALLPAPERS: &[&str] = &[
+    "pastel-sea",
+    "lilac-peaks",
+    "blue-ridges",
+    "golden-fog",
+    "haze-valley",
+    "white-sands",
+    "dusk-shore",
+    "pink-dune",
 ];
 
 pub struct AgentInfo {
@@ -103,12 +281,23 @@ pub fn is_agent(id: &str) -> bool {
 // ---------------------------------------------------------------- account
 
 /// The username the account screen suggests from a name, until the user
-/// edits it: the first word, lowercased, letters and digits only.
-/// "Alex Morgan" → "alex"; "José María" → "jose".
+/// edits it: the first word that has Latin letters, lowercased, letters and
+/// digits only. "Alex Morgan" → "alex"; "José María" → "jose"; "Nguyễn Văn
+/// An" → "nguyen". A name with no Latin letters at all (Русский, हिन्दी,
+/// 王) suggests "user", which the person can change; an empty name, nothing.
 pub fn derive_username(name: &str) -> String {
-    let first = name.split_whitespace().next().unwrap_or("");
+    if name.trim().is_empty() {
+        return String::new();
+    }
+    name.split_whitespace()
+        .map(username_from_word)
+        .find(|u| !u.is_empty())
+        .unwrap_or_else(|| "user".into())
+}
+
+fn username_from_word(word: &str) -> String {
     let mut out = String::new();
-    for c in first.chars().flat_map(char::to_lowercase) {
+    for c in word.chars().flat_map(char::to_lowercase) {
         let c = fold_accent(c);
         if c.is_ascii_lowercase() || (c.is_ascii_digit() && !out.is_empty()) {
             out.push(c);
@@ -120,21 +309,31 @@ pub fn derive_username(name: &str) -> String {
     out
 }
 
-/// The plain letter under the common Latin accents (enough for the
-/// languages setup offers).
+/// The plain letter under the Latin accents of setup's languages (Vietnamese
+/// and Polish included). Anything else is left as it is, and dropped.
 fn fold_accent(c: char) -> char {
     match c {
-        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-        'ç' => 'c',
-        'è' | 'é' | 'ê' | 'ë' => 'e',
-        'ì' | 'í' | 'î' | 'ï' | 'ı' => 'i',
-        'ñ' => 'n',
-        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => 'o',
-        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ă' | 'ą' => 'a',
+        'ç' | 'ć' => 'c',
+        'đ' => 'd',
+        'è' | 'é' | 'ê' | 'ë' | 'ę' => 'e',
+        'ì' | 'í' | 'î' | 'ï' | 'ı' | 'ĩ' => 'i',
+        'ł' => 'l',
+        'ñ' | 'ń' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ơ' => 'o',
+        'ù' | 'ú' | 'û' | 'ü' | 'ư' | 'ũ' => 'u',
         'ý' | 'ÿ' => 'y',
-        'ş' => 's',
+        'ş' | 'ś' => 's',
         'ğ' => 'g',
         'ß' => 's',
+        'ź' | 'ż' => 'z',
+        // Vietnamese letters with a tone mark (Latin Extended Additional).
+        '\u{1EA0}'..='\u{1EB7}' => 'a',
+        '\u{1EB8}'..='\u{1EC7}' => 'e',
+        '\u{1EC8}'..='\u{1ECB}' => 'i',
+        '\u{1ECC}'..='\u{1EE3}' => 'o',
+        '\u{1EE4}'..='\u{1EF1}' => 'u',
+        '\u{1EF2}'..='\u{1EF9}' => 'y',
         other => other,
     }
 }
@@ -441,7 +640,7 @@ pub fn helper(sys: &Sys, action: &str, input: &Value) -> Result<Value> {
             .to_owned()
     };
     match action {
-        "locale" => set_locale(sys, &s("locale"), &s("layout")),
+        "locale" => set_locale(sys, &s("locale"), &s("layout"), &s("variant")),
         "account" => account(sys, &s("full_name"), &s("username"), &s("password")),
         "finish" => {
             let ids = |k: &str| -> Result<Vec<String>> {
@@ -460,25 +659,35 @@ pub fn helper(sys: &Sys, action: &str, input: &Value) -> Result<Value> {
                 }
                 Ok(ids)
             };
-            finish(sys, &ids("agents")?, &ids("sign_in")?)
+            let look = Look::from_input(input)?;
+            finish(sys, &ids("agents")?, &ids("sign_in")?, &look)
         }
         other => Err(format!("{other:?} isn't a setup step")),
     }
 }
 
-fn set_locale(sys: &Sys, locale: &str, layout: &str) -> Result<Value> {
-    if !LANGUAGES.iter().any(|l| l.2 == locale) {
+fn set_locale(sys: &Sys, locale: &str, layout: &str, variant: &str) -> Result<Value> {
+    if !LANGUAGES.iter().any(|l| l.locale == locale) {
         return Err(format!("{locale:?} isn't one of setup's languages"));
     }
-    if !LAYOUTS.iter().any(|l| l.1 == layout) {
-        return Err(format!("{layout:?} isn't one of setup's keyboard layouts"));
-    }
+    let Some(kb) = find_layout(layout, variant) else {
+        return Err(format!(
+            "{layout:?} {variant:?} isn't one of setup's keyboard layouts"
+        ));
+    };
     let lang = format!("LANG={locale}");
     sys.command("/usr/bin/localectl", &["set-locale", &lang], None)?;
-    sys.command("/usr/bin/localectl", &["set-x11-keymap", layout], None)?;
+    // set-x11-keymap LAYOUT [MODEL [VARIANT [OPTIONS]]]; "" leaves the
+    // model unset.
+    let mut keymap = vec!["set-x11-keymap", kb.layout];
+    if !kb.variant.is_empty() || !kb.options().is_empty() {
+        keymap.extend(["", kb.variant, kb.options()]);
+    }
+    sys.command("/usr/bin/localectl", &keymap, None)?;
     sys.save_state("locale", json!(locale))?;
-    sys.save_state("layout", json!(layout))?;
-    Ok(json!({ "locale": locale, "layout": layout }))
+    sys.save_state("layout", json!(kb.layout))?;
+    sys.save_state("variant", json!(kb.variant))?;
+    Ok(json!({ "locale": locale, "layout": kb.layout, "variant": kb.variant }))
 }
 
 fn account(sys: &Sys, full_name: &str, username: &str, password: &str) -> Result<Value> {
@@ -561,8 +770,13 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 /// doesn't read localed, so the line goes at the end of the user's config
 /// (from skel). Nothing to do for US, Hyprland's default, or without one.
 fn add_keyboard(sys: &Sys, username: &str) -> Result<()> {
-    let layout = sys.state()["layout"].as_str().unwrap_or("us").to_owned();
-    if layout == "us" || !LAYOUTS.iter().any(|l| l.1 == layout) {
+    let state = sys.state();
+    let layout = state["layout"].as_str().unwrap_or("us");
+    let variant = state["variant"].as_str().unwrap_or("");
+    let Some(kb) = find_layout(layout, variant) else {
+        return Ok(());
+    };
+    if kb.layout == "us" && kb.variant.is_empty() {
         return Ok(());
     }
     let user = user_entry(sys, username)?;
@@ -579,8 +793,16 @@ fn add_keyboard(sys: &Sys, username: &str) -> Result<()> {
         Err(rustix::io::Errno::NOENT) => return Ok(()),
         Err(e) => return Err(format!("hyprland.lua: {e}")),
     };
+    // Only table values go in (no quotes or backslashes in them).
+    let mut keys = format!("kb_layout = \"{}\"", kb.layout);
+    if !kb.variant.is_empty() {
+        keys.push_str(&format!(", kb_variant = \"{}\"", kb.variant));
+    }
+    if !kb.options().is_empty() {
+        keys.push_str(&format!(", kb_options = \"{}\"", kb.options()));
+    }
     let line = format!(
-        "\n-- Keyboard picked in the welcome setup.\nhl.config({{ input = {{ kb_layout = \"{layout}\" }} }})\n"
+        "\n-- Keyboard picked in the welcome setup.\nhl.config({{ input = {{ {keys} }} }})\n"
     );
     std::fs::File::from(fd)
         .write_all(line.as_bytes())
@@ -662,7 +884,42 @@ fn put_user_file(
     rustix::fs::renameat(dir, tmp.as_str(), dir, name).map_err(|e| format!("{name}: {e}"))
 }
 
-fn finish(sys: &Sys, agents: &[String], sign_in: &[String]) -> Result<Value> {
+/// The look picked on "Make it yours": each part left out keeps the
+/// desktop's default (light, pastel sea).
+#[derive(Debug, Default, PartialEq)]
+pub struct Look {
+    pub theme: Option<&'static str>,
+    pub wallpaper: Option<&'static str>,
+}
+
+impl Look {
+    /// `theme` light or dark, `wallpaper` one of [`WALLPAPERS`]; anything
+    /// else is refused.
+    pub fn from_input(input: &Value) -> Result<Look> {
+        let theme = match input.get("theme") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(
+                ["light", "dark"]
+                    .into_iter()
+                    .find(|t| v.as_str() == Some(*t))
+                    .ok_or("theme must be light or dark")?,
+            ),
+        };
+        let wallpaper = match input.get("wallpaper") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(
+                WALLPAPERS
+                    .iter()
+                    .copied()
+                    .find(|w| v.as_str() == Some(*w))
+                    .ok_or("wallpaper must be one of the shipped wallpapers")?,
+            ),
+        };
+        Ok(Look { theme, wallpaper })
+    }
+}
+
+fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Result<Value> {
     let username = sys.state()["user"]
         .as_str()
         .map(str::to_owned)
@@ -681,6 +938,16 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String]) -> Result<Value> {
     });
     let dir = open_home_dir(sys, &user, ".config/wixzel", true)?;
     put_user_file(sys, &dir, &user, "agents.json", &format!("{record:#}\n"))?;
+
+    // The look, where Settings > Appearance keeps it: one word in each file,
+    // read at login (Hyprland's theme.lua and desktop.lua, `wx-shell theme
+    // --apply`).
+    if let Some(t) = look.theme {
+        put_user_file(sys, &dir, &user, "theme", &format!("{t}\n"))?;
+    }
+    if let Some(w) = look.wallpaper {
+        put_user_file(sys, &dir, &user, "wallpaper", &format!("{w}\n"))?;
+    }
 
     // Installs run as the user in their own transient units, so they outlive
     // the setup session; the log is the user's.
@@ -794,10 +1061,37 @@ mod tests {
         assert_eq!(derive_username("Alex Morgan"), "alex");
         assert_eq!(derive_username("  José María"), "jose");
         assert_eq!(derive_username("Çağrı"), "cagri");
-        assert_eq!(derive_username("42 Bob"), "");
+        assert_eq!(derive_username("42 Bob"), "bob");
         assert_eq!(derive_username("R2D2"), "r2d2");
-        assert_eq!(derive_username("王"), "");
         assert_eq!(derive_username(&"a".repeat(50)).len(), 32);
+        // Setup's other Latin languages.
+        assert_eq!(derive_username("Nguyễn Văn An"), "nguyen");
+        assert_eq!(derive_username("Đức"), "duc");
+        assert_eq!(derive_username("Łukasz Żółć"), "lukasz");
+        assert_eq!(derive_username("Ğül Ćwik"), "gul");
+        // No Latin letters: a username that works, to edit.
+        for name in [
+            "王",
+            "王小明",
+            "Иван Петров",
+            "अमित शर्मा",
+            "മനു",
+            "தமிழ்",
+            "محمد علي",
+            "さくら",
+            "김민준",
+            "۱۲۳",
+        ] {
+            assert_eq!(derive_username(name), "user", "{name}");
+        }
+        // Latin in a later word still wins.
+        assert_eq!(derive_username("Иван Ivan"), "ivan");
+        assert_eq!(derive_username(""), "");
+        assert_eq!(derive_username("   "), "");
+        for name in ["Alex Morgan", "Nguyễn Văn An", "Иван", "42 Bob", "हिन्दी"]
+        {
+            check_username(&derive_username(name)).unwrap();
+        }
         for good in ["alex", "a", "dev-1", "x_y"] {
             check_username(good).unwrap();
         }
@@ -1038,14 +1332,33 @@ mod tests {
     fn the_tables_match_the_approved_screens() {
         // ui/welcome/welcome.slint's preview data, which the program replaces.
         let slint = include_str!("../../../ui/welcome/welcome.slint");
-        for (name, native, _) in LANGUAGES {
+        for l in LANGUAGES {
             assert!(
-                slint.contains(&format!("{{ name: \"{name}\", native: \"{native}\" }}")),
-                "{name}"
+                slint.contains(&format!(
+                    "{{ name: \"{}\", native: \"{}\", font: \"{}\" }}",
+                    l.name, l.native, l.font
+                )),
+                "{}",
+                l.name
             );
         }
-        for (name, _) in LAYOUTS {
-            assert!(slint.contains(&format!("\"{name}\"")), "{name}");
+        for k in LAYOUTS {
+            assert!(slint.contains(&format!("\"{}\"", k.name)), "{}", k.name);
+        }
+        // The wallpapers, in Settings' order (ui/settings/app.slint).
+        let settings = include_str!("../../../ui/settings/app.slint");
+        let order = |text: &str| -> Vec<usize> {
+            WALLPAPERS
+                .iter()
+                .map(|w| {
+                    text.find(&format!("file: \"{w}\""))
+                        .unwrap_or_else(|| panic!("{w}"))
+                })
+                .collect()
+        };
+        for text in [slint, settings] {
+            let at = order(text);
+            assert!(at.windows(2).all(|p| p[0] < p[1]), "{at:?}");
         }
         for a in AGENTS {
             assert!(
@@ -1057,5 +1370,150 @@ mod tests {
                 a.id
             );
         }
+    }
+
+    #[test]
+    fn every_language_has_a_name_a_locale_and_a_keyboard() {
+        assert_eq!(LANGUAGES.len(), 23);
+        for (i, l) in LANGUAGES.iter().enumerate() {
+            assert!(!l.name.is_empty() && !l.native.trim().is_empty(), "{i}");
+            assert!(
+                l.locale.ends_with(".UTF-8")
+                    && l.locale.len() == "xx_XX.UTF-8".len()
+                    && l.locale.as_bytes()[2] == b'_',
+                "{}",
+                l.locale
+            );
+            assert!(
+                LANGUAGES[..i]
+                    .iter()
+                    .all(|o| o.locale != l.locale && o.name != l.name),
+                "{} twice",
+                l.name
+            );
+            let k = keyboard_for(i);
+            assert_eq!(LAYOUTS[k].name, l.keyboard, "{}'s keyboard", l.name);
+            // A font only where Manrope can't draw it.
+            assert_eq!(
+                l.font.is_empty(),
+                l.native
+                    .chars()
+                    .all(|c| (c as u32) < 0x0590 || (0x1E00..0x1F00).contains(&(c as u32))),
+                "{}",
+                l.name
+            );
+        }
+        assert_eq!(keyboard_for(LANGUAGES.len()), 0, "out of range is US");
+        let ar = LANGUAGES.iter().find(|l| l.name == "Arabic").unwrap();
+        assert_eq!(ar.locale, "ar_EG.UTF-8");
+    }
+
+    #[test]
+    fn layouts_are_well_formed_xkb() {
+        let xkb = |s: &str| s.chars().all(|c| c.is_ascii_lowercase() || c == ',');
+        for (i, k) in LAYOUTS.iter().enumerate() {
+            assert!(!k.name.is_empty() && !k.layout.is_empty(), "{i}");
+            assert!(xkb(k.layout) && xkb(k.variant), "{}", k.name);
+            let n = k.layout.split(',').count();
+            assert!(n <= 2, "{}", k.name);
+            if !k.variant.is_empty() {
+                assert_eq!(
+                    k.variant.split(',').count(),
+                    n,
+                    "{}: a variant per layout",
+                    k.name
+                );
+            }
+            // Two layouts: US first, so the account can be typed.
+            if n == 2 {
+                assert!(k.layout.starts_with("us,"), "{}", k.name);
+                assert_eq!(k.options(), SWITCH_LAYOUTS);
+            } else {
+                assert_eq!(k.options(), "");
+            }
+            assert!(
+                LAYOUTS[..i]
+                    .iter()
+                    .all(|o| o.name != k.name && (o.layout, o.variant) != (k.layout, k.variant)),
+                "{} twice",
+                k.name
+            );
+            assert!(std::ptr::eq(find_layout(k.layout, k.variant).unwrap(), k));
+        }
+        assert_eq!(LAYOUTS[0].layout, "us");
+        assert!(find_layout("us,in", ",xyz").is_none());
+    }
+
+    #[test]
+    fn a_two_layout_keyboard_reaches_localed_and_hyprland() {
+        let sys = temp_root("malayalam");
+        helper(
+            &sys,
+            "locale",
+            &json!({ "locale": "ml_IN.UTF-8", "layout": "us,in", "variant": ",mal" }),
+        )
+        .unwrap();
+        assert_eq!(
+            log(&sys),
+            "/usr/bin/localectl set-locale LANG=ml_IN.UTF-8\n/usr/bin/localectl set-x11-keymap us,in  ,mal grp:alt_space_toggle\n"
+        );
+        for bad in [
+            json!({ "locale": "ml_IN.UTF-8", "layout": "us,in", "variant": ",xyz" }),
+            json!({ "locale": "ml_IN.UTF-8", "layout": "us,in", "variant": ",mal\"" }),
+            json!({ "locale": "ml_IN.UTF-8", "layout": "in", "variant": "mal" }),
+        ] {
+            assert!(helper(&sys, "locale", &bad).is_err(), "{bad}");
+        }
+        make(&sys, "alex", "1").unwrap();
+        let hypr =
+            std::fs::read_to_string(sys.root.join("home/alex/.config/hypr/hyprland.lua")).unwrap();
+        assert!(
+            hypr.ends_with("hl.config({ input = { kb_layout = \"us,in\", kb_variant = \",mal\", kb_options = \"grp:alt_space_toggle\" } })\n"),
+            "{hypr}"
+        );
+    }
+
+    #[test]
+    fn finish_saves_the_look_where_settings_reads_it() {
+        let sys = temp_root("look");
+        make(&sys, "alex", "pw").unwrap();
+        for bad in [
+            json!({ "agents": [], "sign_in": [], "theme": "auto" }),
+            json!({ "agents": [], "sign_in": [], "theme": true }),
+            json!({ "agents": [], "sign_in": [], "theme": "dark\nx" }),
+            json!({ "agents": [], "sign_in": [], "wallpaper": "../../etc/passwd" }),
+            json!({ "agents": [], "sign_in": [], "wallpaper": "pastel-sea.jpg" }),
+            json!({ "agents": [], "sign_in": [], "wallpaper": 3 }),
+        ] {
+            assert!(helper(&sys, "finish", &bad).is_err(), "{bad}");
+            assert!(!sys.done(), "{bad}");
+        }
+        helper(
+            &sys,
+            "finish",
+            &json!({ "agents": [], "sign_in": [], "theme": "dark", "wallpaper": "dusk-shore" }),
+        )
+        .unwrap();
+        let cfg = sys.root.join("home/alex/.config/wixzel");
+        assert_eq!(
+            std::fs::read_to_string(cfg.join("theme")).unwrap(),
+            "dark\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(cfg.join("wallpaper")).unwrap(),
+            "dusk-shore\n"
+        );
+        assert!(sys.done());
+
+        // Left out: nothing written, so the desktop's defaults stay.
+        let sys = temp_root("look-default");
+        make(&sys, "alex", "pw").unwrap();
+        helper(&sys, "finish", &json!({ "agents": [], "sign_in": [] })).unwrap();
+        let cfg = sys.root.join("home/alex/.config/wixzel");
+        assert!(!cfg.join("theme").exists() && !cfg.join("wallpaper").exists());
+        assert_eq!(
+            Look::from_input(&json!({ "theme": null })).unwrap(),
+            Look::default()
+        );
     }
 }

@@ -2,7 +2,8 @@
 //!
 //! Shows the approved screens (ui/welcome/welcome.slint) full screen on a
 //! Wayland layer surface and does each step: the language and keyboard,
-//! Wi-Fi through NetworkManager, the account, the agents, then hands over
+//! Wi-Fi through NetworkManager, the account, the look (theme and
+//! wallpaper), the agents, then hands over
 //! to the desktop. It runs unprivileged; changes that need root go through
 //! `sudo -n wx-welcome-helper`, which checks them again.
 //!
@@ -34,7 +35,7 @@ use std::{
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
-use wx_welcome::{AGENTS, LANGUAGES, LAYOUTS, MARKER, Wifi};
+use wx_welcome::{AGENTS, LANGUAGES, LAYOUTS, MARKER, WALLPAPERS, Wifi};
 
 slint::include_modules!();
 
@@ -83,16 +84,17 @@ fn run() -> Result<()> {
     ui.set_languages(ModelRc::new(VecModel::from(
         LANGUAGES
             .iter()
-            .map(|(n, native, _)| Language {
-                name: (*n).into(),
-                native: (*native).into(),
+            .map(|l| Language {
+                name: l.name.into(),
+                native: l.native.into(),
+                font: l.font.into(),
             })
             .collect::<Vec<_>>(),
     )));
     ui.set_layouts(ModelRc::new(VecModel::from(
         LAYOUTS
             .iter()
-            .map(|(n, _)| SharedString::from(*n))
+            .map(|k| SharedString::from(k.name))
             .collect::<Vec<_>>(),
     )));
     ui.set_agents(ModelRc::new(VecModel::from(
@@ -125,9 +127,10 @@ fn run() -> Result<()> {
         let root = root.clone();
         move || {
             let Some(ui) = w.upgrade() else { return };
-            let locale = LANGUAGES[(ui.get_language().max(0) as usize).min(LANGUAGES.len() - 1)].2;
-            let layout = LAYOUTS[(ui.get_layout().max(0) as usize).min(LAYOUTS.len() - 1)].1;
-            let input = json!({ "locale": locale, "layout": layout });
+            let locale =
+                LANGUAGES[(ui.get_language().max(0) as usize).min(LANGUAGES.len() - 1)].locale;
+            let kb = &LAYOUTS[(ui.get_layout().max(0) as usize).min(LAYOUTS.len() - 1)];
+            let input = json!({ "locale": locale, "layout": kb.layout, "variant": kb.variant });
             let root = root.clone();
             std::thread::spawn(move || {
                 if let Err(e) = helper(&root, "locale", &input) {
@@ -136,11 +139,29 @@ fn run() -> Result<()> {
             });
         }
     };
-    let a = apply_locale.clone();
-    ui.on_language_chosen(move |_| a());
+    // Picking a language picks its keyboard too, until a keyboard is
+    // picked by hand.
+    let keyboard_picked = Rc::new(std::cell::Cell::new(false));
+    {
+        let w = ui.as_weak();
+        let a = apply_locale.clone();
+        let keyboard_picked = keyboard_picked.clone();
+        ui.on_language_chosen(move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            if !keyboard_picked.get() {
+                let k = wx_welcome::keyboard_for(i.max(0) as usize);
+                if k as i32 != ui.get_layout() {
+                    ui.set_layout(k as i32);
+                    live_keymap(&LAYOUTS[k]);
+                }
+            }
+            a();
+        });
+    }
     ui.on_layout_chosen(move |i| {
-        if let Some((_, xkb)) = LAYOUTS.get(i as usize) {
-            live_keymap(xkb);
+        keyboard_picked.set(true);
+        if let Some(kb) = LAYOUTS.get(i as usize) {
+            live_keymap(kb);
         }
         apply_locale();
     });
@@ -205,7 +226,13 @@ fn run() -> Result<()> {
                 .filter(|a| a.selected)
                 .map(|a| a.id.to_string())
                 .collect();
-            let input = json!({ "agents": picked });
+            // "Make it yours": what's showing is what's saved.
+            let theme = if ui.get_dark() { "dark" } else { "light" };
+            let wallpaper = WALLPAPERS
+                .get(ui.get_wallpaper().max(0) as usize)
+                .copied()
+                .unwrap_or(WALLPAPERS[0]);
+            let input = json!({ "agents": picked, "theme": theme, "wallpaper": wallpaper });
             match helper(&root, "finish", &input) {
                 Ok(v) => println!("{v}"),
                 // Nothing else to do from here; the console login still works.
@@ -390,21 +417,39 @@ fn nmcli(args: &[&str]) -> std::result::Result<String, String> {
 }
 
 /// The picked layout, now, in the setup session's compositor, so the
-/// try-it field types in it.
-fn live_keymap(xkb: &str) {
-    let (program, args): (&str, Vec<&str>) =
-        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-            ("hyprctl", vec!["keyword", "input:kb_layout", xkb])
-        } else if std::env::var_os("SWAYSOCK").is_some() {
-            ("swaymsg", vec!["input", "type:keyboard", "xkb_layout", xkb])
+/// try-it field types in it. The variant is cleared first, so no step
+/// pairs a layout with another one's variant.
+fn live_keymap(kb: &wx_welcome::LayoutInfo) {
+    let steps: [(&str, &str); 4] = [
+        ("variant", ""),
+        ("layout", kb.layout),
+        ("variant", kb.variant),
+        ("options", kb.options()),
+    ];
+    let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
+    if !hyprland && std::env::var_os("SWAYSOCK").is_none() {
+        return;
+    }
+    for (i, (key, value)) in steps.into_iter().enumerate() {
+        if i == 2 && value.is_empty() {
+            continue;
+        }
+        let mut cmd = if hyprland {
+            let name = format!("input:kb_{key}");
+            let mut c = Command::new("hyprctl");
+            c.args(["keyword", name.as_str(), value]);
+            c
         } else {
-            return;
+            // swaymsg joins its arguments into one command; "" is an
+            // empty value there.
+            let value = if value.is_empty() { "\"\"" } else { value };
+            let name = format!("xkb_{key}");
+            let mut c = Command::new("swaymsg");
+            c.args(["input", "type:keyboard", name.as_str(), value]);
+            c
         };
-    let _ = Command::new(program)
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+        let _ = cmd.stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
 }
 
 /// One helper action. Ok(its JSON) or Err(the message to show).

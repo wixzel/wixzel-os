@@ -1,9 +1,10 @@
 //! wx-welcome-helper: the welcome setup's changes that need root, one per
 //! run (docs/milestones/m4-gui-checklist.md §5).
 //!
-//!   sudo -n wx-welcome-helper locale  < {"locale", "layout"}
+//!   sudo -n wx-welcome-helper locale  < {"locale", "layout", "variant"}
 //!   sudo -n wx-welcome-helper account < {"full_name", "username", "password"}
-//!   sudo -n wx-welcome-helper finish  < {"agents": [ids], "sign_in": [ids]}
+//!   sudo -n wx-welcome-helper finish  < {"agents": [ids], "sign_in": [ids],
+//!                                        "theme": "light"|"dark", "wallpaper": id}
 //!
 //! Prints the result as JSON; on failure, prints the message to show and
 //! exits 1. Refuses everything once setup is done.
