@@ -14,7 +14,9 @@
 #                      grid and the desktop's tiles), in IconsLarge
 #
 # Still jagged on the Pi at 14 to 18 px (2026-11-28): one bilinear sample a
-# pixel isn't enough even from 24. So the apps also replace every Icons image
+# pixel isn't enough even from 24. Frost's drawn icons (100 x 100, mini/,
+# files/, apps/) were jagged too at 20 px (2026-11-29), so they're loaded
+# the same way. So the apps also replace every Icons image
 # at start with the same SVG loaded at run time (ui/icons/icons.rs, written
 # here; Slint's svg feature), which the software renderer draws at exactly
 # the size it's shown. The build-time 24 px pictures stay as the fallback.
@@ -64,8 +66,17 @@ done
   echo "macro_rules! wx_exact_icons {"
   echo "    (\$icons:expr) => {{"
   echo "        let g = \$icons;"
-  for f in *.svg; do
+  # Frost's drawn icons too (ADR-0016): mini/ as mini-*, files/ as doc-*,
+  # apps/ as app-*. An app with a -dark file has app-NAME-light and
+  # app-NAME-dark, which icons.slint picks between by the theme.
+  for f in *.svg mini/*.svg files/*.svg apps/*.svg; do
     n=${f%.svg}
+    case $f in
+      mini/*) n=mini-${n#mini/} ;;
+      files/*) n=doc-${n#files/} ;;
+      apps/*-dark.svg) n=app-${n#apps/} ;;
+      apps/*) n=app-${n#apps/}; [ -f "${f%.svg}-dark.svg" ] && n=$n-light ;;
+    esac
     setter=$(printf '%s' "$n" | tr '-' '_')
     echo "        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!("
     echo "            env!(\"CARGO_MANIFEST_DIR\"),"
