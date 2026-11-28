@@ -289,13 +289,8 @@ fn hyprland(t: &Value, mode: &str) -> Result<String, String> {
     writeln!(s, "        gaps_out    = {},", d("window-gap-outer")?).unwrap();
     writeln!(s, "        border_size = {},", d("window-border")?).unwrap();
     writeln!(s, "        col = {{").unwrap();
-    writeln!(
-        s,
-        "            active_border   = \"{}\",",
-        col("border-strong")?
-    )
-    .unwrap();
-    writeln!(s, "            inactive_border = \"{}\",", col("border")?).unwrap();
+    writeln!(s, "            active_border   = \"{}\",", col("rim")?).unwrap();
+    writeln!(s, "            inactive_border = \"{}\",", col("rim")?).unwrap();
     writeln!(s, "        }},").unwrap();
     writeln!(s, "    }},").unwrap();
     writeln!(s, "    decoration = {{").unwrap();
@@ -419,7 +414,7 @@ fn titlebar(
         ("bar_buttons_alignment", "\"right\"".into()),
         ("bar_part_of_window", "true".into()),
         ("bar_precedence_over_border", "true".into()),
-        ("bar_color", format!("\"{}\"", col("bg")?)),
+        ("bar_color", format!("\"{}\"", col("frame")?)),
         ("col:text", format!("\"{}\"", col("fg")?)),
         ("col:text_inactive", format!("\"{}\"", col("fg-subtle")?)),
         ("on_double_click", format!("[[{maximise}]]")),
@@ -436,7 +431,7 @@ fn titlebar(
             "col:tile_icon_inactive",
             format!("\"{}\"", col("fg-subtle")?),
         ),
-        ("col:tile_hover", format!("\"{}\"", col("bg-muted")?)),
+        ("col:tile_hover", format!("\"{}\"", col("frame-hover")?)),
         ("col:tile_close_hover", format!("\"{}\"", col("danger")?)),
         (
             "col:tile_close_icon_hover",
@@ -646,6 +641,18 @@ mod tests {
             css_color(&Value::from("#00000080"), "x").unwrap(),
             "rgba(0, 0, 0, 0.502)"
         );
+    }
+
+    #[test]
+    fn hyprland_frames_use_the_frost_edge_and_tint() {
+        // ADR-0016: every window gets the 1 px rim edge, and the title bar
+        // other apps keep is frame-tinted, with a see-through hover fill.
+        let t = load(&repo_root()).unwrap();
+        let lua = hyprland(&t, "light").unwrap();
+        assert!(lua.contains("active_border   = \"rgba(1e325a3d)\""));
+        assert!(lua.contains("inactive_border = \"rgba(1e325a3d)\""));
+        assert!(lua.contains("bar_color = \"rgba(e4ebf6ff)\""));
+        assert!(lua.contains("tile_hover = \"rgba(1428500f)\""));
     }
 
     #[test]

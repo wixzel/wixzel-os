@@ -18,7 +18,7 @@ component FrameButton inherits Rectangle {
     width: Desktop.titlebar-button;
     height: Desktop.titlebar-height;
     border-top-right-radius: corner;
-    background: lit ? (danger ? Theme.danger : (Theme.dark ? #ffffff17 : #1428500f)) : transparent;
+    background: lit ? (danger ? Theme.danger : Theme.frame-hover) : transparent;
     animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
     accessible-role: button;
     Icon {

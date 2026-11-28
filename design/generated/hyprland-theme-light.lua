@@ -6,8 +6,8 @@ hl.config({
         gaps_out    = 10,
         border_size = 1,
         col = {
-            active_border   = "rgba(c3ccdaff)",
-            inactive_border = "rgba(e3e9f2ff)",
+            active_border   = "rgba(1e325a3d)",
+            inactive_border = "rgba(1e325a3d)",
         },
     },
     decoration = {
@@ -39,7 +39,7 @@ if hl.plugin and hl.plugin.hyprbars then
         bar_buttons_alignment = "right",
         bar_part_of_window = true,
         bar_precedence_over_border = true,
-        bar_color = "rgba(ffffffff)",
+        bar_color = "rgba(e4ebf6ff)",
         on_double_click = [[hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized" })']],
         tile_buttons = true,
         tile_width = 46,
@@ -54,7 +54,7 @@ if hl.plugin and hl.plugin.hyprbars then
             tile_icon = "rgba(5d6880ff)",
             tile_icon_hover = "rgba(121826ff)",
             tile_icon_inactive = "rgba(6b758cff)",
-            tile_hover = "rgba(e6ecf5ff)",
+            tile_hover = "rgba(1428500f)",
             tile_close_hover = "rgba(d92d20ff)",
             tile_close_icon_hover = "rgba(ffffffff)",
         },

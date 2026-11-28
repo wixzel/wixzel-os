@@ -1,0 +1,51 @@
+// Window frames (ADR-0016): an app of ours with its own corner buttons, and a
+// third-party app under hyprbars (frame-tinted bar, rim edge, minimise hovered).
+//   slint-viewer -p ui/slint-project.json --component Frames --load-data '{"dark":true}' ui/previews/frames.slint
+import { Theme, Type, Desktop, Icons, Icon, WindowButtons } from "../components/wx.slint";
+import { SettingsApp } from "../settings/app.slint";
+
+// A third-party window as Hyprland draws it: frame-tinted hyprbars bar,
+// rim edge, window radius. Hover shown on minimise.
+component ThirdParty inherits Rectangle {
+    in property <bool> focused: true;
+    border-radius: Desktop.window-radius;
+    border-width: 1px;
+    border-color: Theme.rim;
+    clip: true;
+    background: Theme.bg;
+    VerticalLayout {
+        Rectangle {
+            height: Desktop.titlebar-height;
+            background: Theme.frame;
+            Text { x: 14px; text: "Terminal"; font-size: 13px; font-weight: 600; vertical-alignment: center; height: parent.height;
+                   color: root.focused ? Theme.fg : Theme.fg-subtle; }
+            HorizontalLayout {
+                x: parent.width - self.width; width: Desktop.titlebar-button * 3;
+                Rectangle { background: Theme.frame-hover; Icon { source: Icons.minus-bold; size: 14px; tint: Theme.fg; } }
+                Rectangle { Icon { source: Icons.square-bold; size: 14px; tint: Theme.fg-muted; } }
+                Rectangle { Icon { source: Icons.x-bold; size: 14px; tint: Theme.fg-muted; } }
+            }
+        }
+        Rectangle {
+            Text { x: 14px; y: 12px; text: "aqeel@pi ~ $ ls\nDocuments  Downloads  Pictures\naqeel@pi ~ $ _"; font-family: "JetBrains Mono"; font-size: 13px; color: Theme.fg; }
+        }
+    }
+}
+
+export component Frames inherits Window {
+    in property <bool> dark;
+    width: 1600px; height: 900px;
+    init => { Theme.dark = root.dark; }
+    changed dark => { Theme.dark = self.dark; }
+    Image { source: @image-url("../../design/wallpapers/pink-dune.jpg"); width: parent.width; height: parent.height; image-fit: cover; }
+    if dark: Rectangle { background: #00000066; }
+    Rectangle {
+        x: 40px; y: 40px; width: 1000px; height: 700px;
+        border-radius: Desktop.window-radius; clip: true;
+        drop-shadow-offset-y: 6px; drop-shadow-blur: 20px; drop-shadow-color: Theme.shadow;
+        SettingsApp { width: 100%; height: 100%; }
+        Rectangle { border-radius: Desktop.window-radius; border-width: 1px; border-color: Theme.rim; }
+    }
+    ThirdParty { x: 1000px; y: 420px; width: 560px; height: 300px;
+        drop-shadow-offset-y: 6px; drop-shadow-blur: 20px; drop-shadow-color: Theme.shadow; }
+}
