@@ -475,7 +475,7 @@ svg.i { width: 1em; height: 1em; display: inline-block; vertical-align: middle; 
 /* =========================================================
    H  BLEND = G Islands layout + D Mica material + A Daylight colour.
    No title bars (buttons float), sidebar sits in a wallpaper-tinted frame,
-   content is a lighter pane, accent rail on the selection, crisp 14/10/8 corners,
+   content is a lighter pane, selection is a tint with no rail, crisp 14/10/8 corners,
    the bar and Ask split into floating islands. .dir-h light, .dir-i dark.
    ========================================================= */
 .dir-h, .dir-i { --r-win: 14px; --r-pane: 10px; --r-ctl: 8px; }
@@ -499,7 +499,7 @@ svg.i { width: 1em; height: 1em; display: inline-block; vertical-align: middle; 
 :is(.dir-h,.dir-i) .side { background: transparent; color: var(--ink); padding-top: 10px; }
 :is(.dir-h,.dir-i) .side h6 { color: var(--ink3); }
 :is(.dir-h,.dir-i) .nav { border-radius: var(--r-ctl); } :is(.dir-h,.dir-i) .nav .i { color: var(--ink2); }
-:is(.dir-h,.dir-i) .nav.sel { background: var(--selbg); box-shadow: inset 3px 0 0 var(--accent); } :is(.dir-h,.dir-i) .nav.sel .i { color: var(--accent); }
+:is(.dir-h,.dir-i) .nav.sel { background: var(--selbg); } :is(.dir-h,.dir-i) .nav.sel .i { color: var(--accent); }
 :is(.dir-h,.dir-i) .main { background: var(--pane); border-radius: var(--r-pane); padding-top: 22px; box-shadow: 0 0 0 1px rgba(20,40,80,.07); }
 .dir-i .main { box-shadow: 0 0 0 1px rgba(255,255,255,.05); }
 :is(.dir-h,.dir-i) .main .sub, :is(.dir-h,.dir-i) .file .m, :is(.dir-h,.dir-i) .row .rt span { color: var(--ink2); }
@@ -530,7 +530,7 @@ svg.i { width: 1em; height: 1em; display: inline-block; vertical-align: middle; 
 :is(.dir-h,.dir-i) .ask .list { margin-top: 12px; border-radius: 16px; padding: 4px 0 10px; background: var(--frame);
   box-shadow: inset 0 0 0 1px var(--island-edge), 0 30px 70px -20px var(--shadow); }
 :is(.dir-h,.dir-i) .ask .sec { color: var(--ink3); }
-:is(.dir-h,.dir-i) .res { border-radius: var(--r-ctl); } :is(.dir-h,.dir-i) .res.sel { background: var(--selbg); box-shadow: inset 3px 0 0 var(--accent); }
+:is(.dir-h,.dir-i) .res { border-radius: var(--r-ctl); } :is(.dir-h,.dir-i) .res.sel { background: var(--selbg); }
 :is(.dir-h,.dir-i) .res span, :is(.dir-h,.dir-i) .res .act { color: var(--ink2); }
 :is(.dir-h,.dir-i) .ask .foot { color: #fff; margin-top: 4px; text-shadow: 0 1px 4px rgba(0,20,50,.5); }
 :is(.dir-h,.dir-i) .plan { border-radius: var(--r-pane); background: var(--pane); } :is(.dir-h,.dir-i) .plan li .i { color: var(--accent); }
@@ -582,7 +582,7 @@ svg.i { width: 1em; height: 1em; display: inline-block; vertical-align: middle; 
 :is(.dir-h,.dir-i) .side h6 { color: var(--ink2); }
 :is(.dir-h,.dir-i) .nav { height: 40px; font-size: 14.5px; }
 :is(.dir-h,.dir-i) .nav .i.mini { font-size: 22px; }
-:is(.dir-h,.dir-i) .nav.sel { background: rgba(255,255,255,.72); box-shadow: inset 3px 0 0 var(--accent), 0 1px 2px rgba(20,40,80,.08); }
+:is(.dir-h,.dir-i) .nav.sel { background: rgba(255,255,255,.72); box-shadow: 0 1px 2px rgba(20,40,80,.08); }
 .dir-i .nav.sel { background: rgba(255,255,255,.1); }
 :is(.dir-h,.dir-i) .row .ri { background: none !important; box-shadow: none !important; font-size: 30px; }
 /* Bar: glass dock, Ask is a search field, status sits in one pill */
@@ -621,6 +621,14 @@ svg.i { width: 1em; height: 1em; display: inline-block; vertical-align: middle; 
 :is(.dir-h,.dir-i) .thumb.photo { border-radius: 5px; }
 :is(.dir-h,.dir-i) .walls div { border-radius: 4px; }
 :is(.dir-h,.dir-i) .toggle { border-radius: 999px; }
+/* Ask is one panel, not split islands */
+:is(.dir-h,.dir-i) .ask { border-radius: 10px; overflow: hidden; background: var(--grain), rgba(240,244,251,.86); background-size: 160px 160px, auto; backdrop-filter: blur(40px) saturate(1.6); box-shadow: inset 0 0 0 1px var(--island-edge), 0 30px 70px -20px var(--shadow); }
+.dir-i .ask { background: var(--grain), rgba(26,31,41,.88); background-size: 160px 160px, auto; }
+:is(.dir-h,.dir-i) .ask .in { background: none; backdrop-filter: none; box-shadow: none; border-radius: 0; border-bottom: 1px solid rgba(20,40,80,.1); }
+.dir-i .ask .in { border-bottom-color: rgba(255,255,255,.08); }
+:is(.dir-h,.dir-i) .ask .list { margin-top: 0; border-radius: 0; background: none; box-shadow: none; }
+:is(.dir-h,.dir-i) .ask .foot { color: var(--ink2); text-shadow: none; margin-top: 0; border-top: 1px solid rgba(20,40,80,.08); }
+.dir-i .ask .foot { border-top-color: rgba(255,255,255,.06); }
 </style>
 </head>
 <body>

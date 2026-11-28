@@ -27,12 +27,12 @@ Wixzel OS uses the **Frost** design system. The previews are the reference:
 - Corner radii: **window 8, content pane 6, controls 5, bar 10, Ask 10.** These replace the 10/16/20 window and card radii.
 - **No title bar.** The window controls sit in the top-right corner of the frame. The app's own header (title, search, actions) shares that row.
 - **Window buttons stay as today:** 46×40 tiles flush in the corner, clear at rest, a light grey fill on hover, red (`danger`) on close. The close tile follows the window's corner radius.
-- **Selected item:** a tinted row with a 3 px accent rail inset at its left edge.
+- **Selected item:** a tinted row only. No accent rail, left border or other active-state bar anywhere (sidebars, Ask results, lists).
 
 ### Bar and Ask
 - **One combined glass bar** at the bottom, 64 px tall, floating with a margin. It replaces the separate dock and top bar. In order: app icons (48 px), the Ask field, an agents pill, a status pill, and the clock.
 - **No running indicators** under app icons.
-- **Ask is a search field** in the bar ("Ask or search", Super Space). When opened, it splits into two islands: the input on top, results below.
+- **Ask is a search field** in the bar ("Ask or search", Super Space). When opened, it is one frosted panel: the input on top, a hairline, then the results. No floating islands.
 - The agents pill shows the number of running agents with a drawn robot icon. The status pill groups network, sound and battery.
 
 ### Icons
