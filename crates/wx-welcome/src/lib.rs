@@ -787,16 +787,7 @@ mod tests {
         for good in ["alex", "a", "dev-1", "x_y"] {
             check_username(good).unwrap();
         }
-        for bad in [
-            "",
-            "Alex",
-            "1abc",
-            "-r",
-            "a b",
-            "a:b",
-            "ü",
-            &"a".repeat(33),
-        ] {
+        for bad in ["", "Alex", "1abc", "-r", "a b", "a:b", "ü", &"a".repeat(33)] {
             assert!(check_username(bad).is_err(), "{bad:?}");
         }
     }
