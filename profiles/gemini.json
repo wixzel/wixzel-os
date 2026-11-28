@@ -24,6 +24,16 @@
     "oauth2.googleapis.com",
     "accounts.google.com"
   ],
+  "theme": {
+    "kind": "json",
+    "file": ".gemini/settings.json",
+    "key": [
+      "ui",
+      "theme"
+    ],
+    "light": "Default Light",
+    "dark": "Default"
+  },
   "mcp": {
     "kind": "json",
     "file": ".gemini/settings.json",

@@ -25,7 +25,9 @@ usage: wx agent COMMAND
                        open it in a new Terminal, in DIR (default: the last
                        project, else your home), installing it first
   launch ID [-- ARGS]  run it here through wx run, installing it first
-  pick                 choose the default from a list, then start it";
+  pick                 choose the default from a list, then start it
+  theme [light|dark]   put agents in Wixzel's light or dark (default: the
+                       stored choice); `wx-shell theme` runs it";
 
 /// Node for npm agents: the LTS release, and the SHA-256 of each tarball
 /// (nodejs.org/dist/<version>/SHASUMS256.txt).
@@ -77,6 +79,8 @@ pub struct Entry {
     /// How a starting task is given, with `{task}` for it (`["{task}"]`,
     /// `["-i", "{task}"]`); empty when it can't be.
     pub prompt: Vec<String>,
+    /// Where it keeps its light or dark theme, if Wixzel sets it (M6).
+    pub theme: Option<crate::theme::ThemeSetting>,
 }
 
 /// A path inside the home: relative, with no `..`.
@@ -221,6 +225,7 @@ impl Entry {
             command_args: profile.command[1..].to_vec(),
             install,
             prompt,
+            theme: profile.theme,
         })
     }
 
@@ -915,6 +920,23 @@ pub fn cli(args: &[String]) -> Result<i32> {
     let cat = catalogue(&profile_dirs());
     match args {
         [c] if c == "list" => Ok(list(&cat, &at)),
+        [c, rest @ ..] if c == "theme" && rest.len() <= 1 => {
+            let dark = match rest.first().map(String::as_str) {
+                None => crate::theme::dark_now(&at.home),
+                Some("dark") => true,
+                Some("light") => false,
+                Some(w) => return Err(format!("theme {w:?}: use light or dark")),
+            };
+            let with: Vec<(String, crate::theme::ThemeSetting)> = cat
+                .iter()
+                .filter_map(|e| Some((e.id.clone(), e.theme.clone()?)))
+                .collect();
+            Ok(if crate::theme::apply_all(&at.home, &with, dark) > 0 {
+                1
+            } else {
+                0
+            })
+        }
         [c, id] if c == "install" => {
             let e = find(&cat, id)?;
             let p = install(e, &at, false)?;
@@ -1092,6 +1114,7 @@ mod tests {
                 env: vec![],
             },
             prompt: vec![],
+            theme: None,
         };
         let cat = vec![
             script("claude", "claude-code"),

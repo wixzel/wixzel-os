@@ -668,6 +668,39 @@ fn a_json_settings_file_with_comments_is_left_alone() {
 }
 
 #[test]
+fn the_agents_theme_follows_wixzels_in_its_layer_only() {
+    let s = Setup::new();
+    std::fs::create_dir_all(s.home.join(".config/wixzel")).unwrap();
+    std::fs::write(s.home.join(".config/wixzel/theme"), "dark\n").unwrap();
+    let real = r#"{"ui":{"theme":"Dracula"}}"#;
+    std::fs::create_dir_all(s.home.join(".gemini")).unwrap();
+    std::fs::write(s.home.join(".gemini/settings.json"), real).unwrap();
+    std::fs::write(
+        s.profiles.join("themed.json"),
+        r#"{"name":"themed","theme":{"kind":"json","file":".gemini/settings.json","key":["ui","theme"],
+            "light":"Default Light","dark":"Default"},
+            "limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let out = s.run("themed", &["/bin/sh", "-c", "cat ~/.gemini/settings.json"]);
+    let said = text(&out);
+    assert!(said.contains("\"theme\": \"Default\""), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".gemini/settings.json")).unwrap(),
+        real
+    );
+    // A theme file outside the home is refused like any other profile path.
+    std::fs::write(
+        s.profiles.join("escaping.json"),
+        r#"{"name":"escaping","theme":{"kind":"toml","file":"../x.toml","key":["theme"],
+            "light":"l","dark":"d"},"limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let out = s.run("escaping", &["/bin/true"]);
+    assert_eq!(out.status.code(), Some(125), "{}", text(&out));
+}
+
+#[test]
 fn a_json_settings_path_outside_the_home_is_refused() {
     let s = Setup::new();
     let outside = s.home.parent().unwrap().join("escape.json");

@@ -29,6 +29,15 @@
     "statsig.anthropic.com",
     "sentry.io"
   ],
+  "theme": {
+    "kind": "json",
+    "file": ".claude/settings.json",
+    "key": [
+      "theme"
+    ],
+    "light": "light",
+    "dark": "dark"
+  },
   "mcp": {
     "kind": "flag",
     "args": [

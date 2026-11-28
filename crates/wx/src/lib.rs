@@ -8,6 +8,7 @@
 //! processes.
 
 mod agent;
+mod theme;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -171,7 +172,7 @@ pub enum Mcp {
 }
 
 /// A profile's path for a file in the home: relative, and never climbing out.
-fn home_path(key: &str, file: &str) -> Result<String> {
+pub(crate) fn home_path(key: &str, file: &str) -> Result<String> {
     let p = Path::new(file);
     if file.is_empty() || p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
         return Err(format!("{key} must be a path inside the home"));
@@ -219,6 +220,8 @@ pub struct Profile {
     pub limits: Limits,
     /// `task_limits`: actions, seconds, repeats, tokens and spend_usd, checked by capd.
     pub task_limits: serde_json::Map<String, Value>,
+    /// Where the agent keeps its light or dark theme (M6).
+    pub theme: Option<theme::ThemeSetting>,
 }
 
 impl Profile {
@@ -320,6 +323,7 @@ impl Profile {
         };
         Ok(Profile {
             task_limits,
+            theme: theme::ThemeSetting::parse(&v["theme"])?,
             name: v["name"].as_str().ok_or("name is missing")?.to_owned(),
             dev_container: v["dev_container"].as_bool().unwrap_or(false),
             level,
@@ -346,6 +350,7 @@ impl Profile {
             env: Vec::new(),
             limits: STRICT_LIMITS,
             task_limits: serde_json::Map::new(),
+            theme: None,
         }
     }
 }
@@ -664,6 +669,13 @@ fn run(args: &[String]) -> Result<i32> {
             command
         }
     };
+    // The agent in Wixzel's light or dark (M6).
+    if let (Some(t), Some(layer)) = (&profile.theme, &config.home_layer) {
+        let dark = theme::dark_now(&config.home);
+        if let Err(e) = theme::apply(&config.home, &layer.join("home"), t, dark) {
+            eprintln!("wx: {agent}'s theme: {e}");
+        }
+    }
     if caps {
         if !user_manager() {
             return Err(
@@ -2196,7 +2208,7 @@ fn write_toml_entry(home: &Path, upper: &Path, file: &str) -> Result<()> {
 /// Refuses when `file`, or a folder on the way to it, is a symbolic link in
 /// the agent's layer: the agent made it, and following it would let `wx`
 /// write outside the layer for it.
-fn no_links_below(upper: &Path, file: &str) -> Result<()> {
+pub(crate) fn no_links_below(upper: &Path, file: &str) -> Result<()> {
     let mut at = upper.to_path_buf();
     for part in Path::new(file).components() {
         at.push(part);
@@ -2207,12 +2219,56 @@ fn no_links_below(upper: &Path, file: &str) -> Result<()> {
     Ok(())
 }
 
-/// Puts the `wixzel` entry, `server` with `{os_mcp}` filled in, at the key
-/// path `at` in the JSON file `file` in the agent's home layer. It starts
+/// The layer's copy of `file`, else the real home's.
+pub(crate) fn layer_text(home: &Path, upper: &Path, file: &str) -> Option<String> {
+    std::fs::read_to_string(upper.join(file))
+        .or_else(|_| std::fs::read_to_string(home.join(file)))
+        .ok()
+}
+
+/// Writes `text` as `file` in the layer: a new file renamed over the old,
+/// so a link the agent leaves there between the check and the write is
+/// replaced, not followed.
+pub(crate) fn write_in_layer(upper: &Path, file: &str, text: &str) -> Result<()> {
+    let target = upper.join(file);
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = target.with_file_name(format!(".wixzel-{}.tmp", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// Edits the JSON file `file` in the agent's home layer `upper`, starting
 /// from the layer's copy, else the real home's, else `{}`, so the agent's
-/// own servers and settings stay. A file that isn't plain JSON (JSONC with
-/// comments, say) is left as it is: the error says so, and nothing is
-/// written. The real home is only read.
+/// own settings stay. A file that isn't plain JSON (JSONC with comments,
+/// say) is left as it is: the error says so, and nothing is written. The
+/// real home is only read, and links in the layer aren't followed.
+pub(crate) fn edit_json_in_layer(
+    home: &Path,
+    upper: &Path,
+    file: &str,
+    edit: impl FnOnce(&mut Value) -> Result<()>,
+) -> Result<()> {
+    no_links_below(upper, file)?;
+    let mut doc = match layer_text(home, upper, file) {
+        Some(t) if !t.trim().is_empty() => serde_json::from_str::<Value>(&t)
+            .map_err(|_| format!("~/{file} isn't plain JSON, so it was left alone"))?,
+        _ => json!({}),
+    };
+    if !doc.is_object() {
+        return Err(format!(
+            "~/{file} isn't a JSON object, so it was left alone"
+        ));
+    }
+    edit(&mut doc)?;
+    let out = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n";
+    write_in_layer(upper, file, &out)
+}
+
+/// Puts the `wixzel` entry, `server` with `{os_mcp}` filled in, at the key
+/// path `at` in the JSON file `file` in the agent's home layer
+/// ([`edit_json_in_layer`]).
 fn write_json_entry(
     home: &Path,
     upper: &Path,
@@ -2220,37 +2276,20 @@ fn write_json_entry(
     at: &[String],
     server: &Value,
 ) -> Result<()> {
-    no_links_below(upper, file)?;
-    let target = upper.join(file);
-    let text = match std::fs::read_to_string(&target) {
-        Ok(t) => Some(t),
-        Err(_) => std::fs::read_to_string(home.join(file)).ok(),
-    };
-    let mut doc = match text {
-        Some(t) if !t.trim().is_empty() => serde_json::from_str::<Value>(&t)
-            .map_err(|_| format!("~/{file} isn't plain JSON, so it was left alone"))?,
-        _ => json!({}),
-    };
-    let mut servers = &mut doc;
-    for key in at {
-        let Value::Object(map) = servers else {
-            return Err(format!("~/{file} has something else where its servers go"));
+    edit_json_in_layer(home, upper, file, |doc| {
+        let mut servers = doc;
+        for key in at {
+            let Value::Object(map) = servers else {
+                return Err(format!("~/{file} has something else where its servers go"));
+            };
+            servers = map.entry(key.clone()).or_insert_with(|| json!({}));
+        }
+        let Value::Object(servers) = servers else {
+            return Err(format!("~/{file}: {} isn't an object", at.join(".")));
         };
-        servers = map.entry(key.clone()).or_insert_with(|| json!({}));
-    }
-    let Value::Object(servers) = servers else {
-        return Err(format!("~/{file}: {} isn't an object", at.join(".")));
-    };
-    servers.insert("wixzel".into(), with_os_mcp(server));
-    let out = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n";
-    if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    // A new file renamed over the old, so a link the agent leaves there
-    // between the check and the write is replaced, not followed.
-    let tmp = target.with_file_name(format!(".wixzel-{}.tmp", std::process::id()));
-    std::fs::write(&tmp, out).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))
+        servers.insert("wixzel".into(), with_os_mcp(server));
+        Ok(())
+    })
 }
 
 /// `server` with every `{os_mcp}` in its strings replaced by where os-mcp is

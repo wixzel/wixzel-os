@@ -24,6 +24,15 @@
     "platform.kimi.com",
     "platform.kimi.ai"
   ],
+  "theme": {
+    "kind": "toml",
+    "file": ".kimi-code/tui.toml",
+    "key": [
+      "theme"
+    ],
+    "light": "light",
+    "dark": "dark"
+  },
   "mcp": {
     "kind": "json",
     "file": ".kimi-code/mcp.json",

@@ -19,6 +19,16 @@
     "opencode.ai",
     "registry.npmjs.org"
   ],
+  "theme": {
+    "kind": "json",
+    "file": ".config/opencode/cli.json",
+    "key": [
+      "theme",
+      "mode"
+    ],
+    "light": "light",
+    "dark": "dark"
+  },
   "mcp": {
     "kind": "json",
     "file": ".config/opencode/opencode.json",

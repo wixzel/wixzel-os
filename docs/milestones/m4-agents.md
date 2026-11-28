@@ -112,6 +112,10 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 
 - **Omarchy:** switching theme updates Claude Code, OpenCode, Pi and Hermes.
 - **Wixzel:** `wx-shell theme --apply` (already run on every light/dark change) also writes each installed agent's theme setting: light or dark, and where an agent takes colours, Wixzel's palette. Terminal (foot) already follows.
+- **Built (2026-11-28; CI builds it, not tried on the Pi):** a profile's `theme` says where the agent keeps its setting and the value for each choice: `{"kind": "json", "file": ".gemini/settings.json", "key": ["ui", "theme"], "light": "Default Light", "dark": "Default"}`, or `"kind": "toml"` for one top-level key.
+  - `wx run` writes it at every start, and `wx agent theme [light|dark]` writes it into every agent that already has a layer; `wx-shell theme` (a change, and `--apply` at login) runs that in the background. Like os-mcp's entry, it goes only into the agent's home layer, the copy the agent reads, starting from the real home's file; JSONC is left alone, paths stay inside the home, and links in the layer aren't followed (unit and attack-suite tests).
+  - Agents with it, from documented values: Claude Code (`theme` in `.claude/settings.json`: `light`, `dark`), Gemini CLI (`ui.theme`: `Default Light`, `Default`), OpenCode (`theme.mode` in `.config/opencode/cli.json`) and Kimi Code (`theme` in `.kimi-code/tui.toml`).
+  - **Gaps:** Grok (`[ui] theme`, only `auto` documented), Qwen Code (its light theme's name isn't documented), Copilot, Devin, Pi and Antigravity (keys or values unverified), Codex, Cursor, Amp, Crush, Kiro and Ori (no light/dark setting found). Wixzel's palette in agents that take colours (Claude Code's `custom:<slug>` themes) isn't done: the custom theme format isn't documented.
 
 ### M7. Desktop AI apps and local models in one place
 
