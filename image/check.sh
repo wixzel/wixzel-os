@@ -130,6 +130,8 @@ grep -qx 'inode/directory=org.wixzel.Files.desktop;' "$r/etc/xdg/mimeapps.list" 
   && ok "agents: updated daily" || no "agents: wixzel-agent-update.timer isn't enabled"
 [ -L "$r/etc/systemd/user/graphical-session.target.wants/wixzel-crash-help.service" ] \
   && ok "agents: crash help watches for crashes" || no "agents: wixzel-crash-help.service isn't enabled"
+[ -L "$r/etc/systemd/user/timers.target.wants/wixzel-agent-usage.timer" ] \
+  && ok "agents: usage read every 15 minutes" || no "agents: wixzel-agent-usage.timer isn't enabled"
 grep -q 'wx agent start' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
   && ok "agents: Super+A opens the default agent" || no "agents: no Super+A in desktop.lua"
 # Light and dark (m4-toolkit.md): both themes installed, and new users'
@@ -187,7 +189,8 @@ done
   && ok "welcome: no systemd-firstboot questions before it" || no "welcome: systemd-firstboot isn't masked"
 [ ! -e "$r/var/lib/wixzel/welcome-done" ] && ok "welcome: not marked done in the image" || no "welcome: the image is marked done"
 for l in en es fr de pt it tr nl pl id vi ru ar hi bn ml ta te kn zh ja ko; do
-  ls -d "$r"/usr/lib/locale/${l}_*.utf8 >/dev/null 2>&1 \
+  # UTF-8-only locales (hi_IN, vi_VN, ...) have no .utf8 suffix.
+  ls -d "$r"/usr/lib/locale/${l}_*.utf8 "$r"/usr/lib/locale/${l}_[A-Z][A-Z] 2>/dev/null | grep -q . \
     && ok "welcome: locale $l" || no "welcome: no $l locale (glibc-langpack-$l)"
 done
 grep -q 'start-hyprland' "$r/usr/lib/systemd/system/wixzel-welcome.service" 2>/dev/null \
