@@ -19,7 +19,9 @@ use std::{
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use crate::{AgentRow, DeskData, DesktopWindow, Icons, PickerItem, Tile, desktop_menu as menu};
+use crate::{
+    AgentRow, DeskData, DesktopWindow, Icons, IconsLarge, PickerItem, Tile, desktop_menu as menu,
+};
 
 /// One thing on the desktop, before it becomes a Slint tile.
 #[derive(Clone, Debug, PartialEq)]
@@ -787,7 +789,8 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
         save_layout(&s.layout, &saved);
     }
 
-    let icons = ui.global::<Icons>();
+    // Tiles draw their icon at 30 px: the 64 px set (ui/icons/size.sh).
+    let icons = ui.global::<IconsLarge>();
     let mut tiles = Vec::new();
     let mut opens = Vec::new();
     let mut ids = Vec::new();

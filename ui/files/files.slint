@@ -13,13 +13,15 @@
 //
 // The host (crates/wx-files) fills the models and does everything; this
 // file only draws and reports clicks and keys.
-import { Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast } from "../components/wx.slint";
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast } from "../components/wx.slint";
 
-export { Icons, MenuItem, MenuLeaf, MenuKind }
+export { Icons, IconsLarge, MenuItem, MenuLeaf, MenuKind }
 
 export struct FileItem {
     name: string,
     icon: image,
+    // The same icon at 64 px, for the grid's 38 and 64 px pictures.
+    icon-large: image,
     folder: bool,
     modified: string,
     size: string,
@@ -153,7 +155,7 @@ component Tile inherits Rectangle {
         border-width: root.item.folder ? 0 : 1px;
         border-color: Theme.border;
         Icon {
-            source: root.item.icon;
+            source: root.item.icon-large;
             size: root.item.folder ? 64px : 38px;
             tint: root.item.folder ? Theme.fg : Theme.fg-muted;
         }

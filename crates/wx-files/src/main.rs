@@ -197,32 +197,74 @@ fn place_icon(ui: &FilesWindow, k: Kind) -> Image {
     }
 }
 
-/// The icon for a file, from its type.
-fn file_icon(ui: &FilesWindow, e: &Entry) -> Image {
-    let i = icons(ui);
+/// What a file's icon shows, from its type.
+#[derive(Clone, Copy)]
+enum Glyph {
+    Folder,
+    Pdf,
+    Zip,
+    Picture,
+    Music,
+    Video,
+    Text,
+    Other,
+}
+
+fn glyph(e: &Entry) -> Glyph {
     if e.dir {
-        return i.get_folder();
+        return Glyph::Folder;
     }
     let m = apps::mime(&e.name, false);
     match m {
-        "application/pdf" => i.get_file_pdf(),
+        "application/pdf" => Glyph::Pdf,
         "application/zip"
         | "application/gzip"
         | "application/x-xz"
         | "application/x-tar"
-        | "application/x-7z-compressed" => i.get_file_zip(),
-        _ if m.starts_with("image/") => i.get_file_image(),
-        _ if m.starts_with("audio/") => i.get_music_notes(),
-        _ if m.starts_with("video/") => i.get_file_video(),
+        | "application/x-7z-compressed" => Glyph::Zip,
+        _ if m.starts_with("image/") => Glyph::Picture,
+        _ if m.starts_with("audio/") => Glyph::Music,
+        _ if m.starts_with("video/") => Glyph::Video,
         _ if m.starts_with("text/")
             || m == "application/json"
             || m == "application/xml"
             || m == "application/x-shellscript"
             || m.contains("document") =>
         {
-            i.get_file_text()
+            Glyph::Text
         }
-        _ => i.get_file(),
+        _ => Glyph::Other,
+    }
+}
+
+/// The icon for a file at list size (20 px).
+fn file_icon(ui: &FilesWindow, e: &Entry) -> Image {
+    let i = icons(ui);
+    match glyph(e) {
+        Glyph::Folder => i.get_folder(),
+        Glyph::Pdf => i.get_file_pdf(),
+        Glyph::Zip => i.get_file_zip(),
+        Glyph::Picture => i.get_file_image(),
+        Glyph::Music => i.get_music_notes(),
+        Glyph::Video => i.get_file_video(),
+        Glyph::Text => i.get_file_text(),
+        Glyph::Other => i.get_file(),
+    }
+}
+
+/// The same icon rasterised at 64 px, for the grid's 38 and 64 px pictures:
+/// the 24 px one scaled up that far comes out soft (ui/icons/size.sh).
+fn file_icon_large(ui: &FilesWindow, e: &Entry) -> Image {
+    let i = ui.global::<IconsLarge>();
+    match glyph(e) {
+        Glyph::Folder => i.get_folder(),
+        Glyph::Pdf => i.get_file_pdf(),
+        Glyph::Zip => i.get_file_zip(),
+        Glyph::Picture => i.get_file_image(),
+        Glyph::Music => i.get_music_notes(),
+        Glyph::Video => i.get_file_video(),
+        Glyph::Text => i.get_file_text(),
+        Glyph::Other => i.get_file(),
     }
 }
 
@@ -308,6 +350,7 @@ fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
         .map(|e| FileItem {
             name: e.name.as_str().into(),
             icon: file_icon(&ui, e),
+            icon_large: file_icon_large(&ui, e),
             folder: e.dir,
             modified: format::modified(e.modified, now, s.offset).into(),
             size: if e.dir {
