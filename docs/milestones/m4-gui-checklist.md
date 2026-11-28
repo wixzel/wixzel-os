@@ -159,7 +159,7 @@ Each app is its own project, reusing the same components.
 |---|---|---|
 | ☐ | Settings: network, display, sound, AI and agents, voice, privacy, appearance, about/legal. Designed and approved by Aqeel (2026-11-28): one window, sidebar of 13 pages (Wi-Fi, Bluetooth, Display, Sound, Appearance, Voice, AI & agents, Permissions, Activity, Context, Default apps, Updates, About), all from shared parts. Previews in ui/settings/settings.slint. | v1 (core pages) |
 | ☐ | Terminal theme: foot styled from the tokens now, our own terminal later | v0 (theme) |
-| ☐ | Files | Later |
+| ☐ | Files. **Aqeel chose A, sidebar and grid (2026-11-28)** over a places bar with a list and a search-first layout: places and devices in a sidebar, a toolbar with the path, search and grid/list toggle, folders and files as tiles. Other screens (list view, right-click menu, USB drive, empty folder, dark) to show for approval. Not built. | Later |
 | ☐ | System monitor | Later |
 | ☐ | Store | Later |
 | ☐ | Recovery screen ("roll back to last version") | Later |
