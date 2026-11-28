@@ -60,6 +60,7 @@ No "AI" labels or sparkle icons; AI actions get plain verbs. No GNOME or KDE sty
 ## Alternatives considered
 - **Keep Wixzel UI flat and refine it:** it fails the brief. The flat neutral surfaces are what read as Android and Linux.
 - **The other directions:** Daylight, Midnight, Frame, Mica, Tiled, Paper and Islands. Islands, Mica and Daylight each had parts Aqeel liked, and Frost combines them. The others were not chosen.
+- **Other dock shapes:** islands (three floating pieces), a full-width edge strip, Ask first and widest, a minimal icon-only bar, a vertical rail and a taller shelf with app names. Previews are in `design/directions/final/docks/` (`directions.html?dock=<name>`). Aqeel kept the combined bar.
 - **Live blur behind every window (as on macOS):** too costly on the Pi's software renderer. The static Frost texture looks nearly the same for a fixed wallpaper.
 - **Icons on tiles (as on iOS and Android):** rejected by Aqeel because they look like phone launchers. Glyph-only app icons were also rejected.
 
