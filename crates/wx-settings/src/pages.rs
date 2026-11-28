@@ -914,7 +914,12 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                     if let Some(ui) = c.ui.upgrade() {
                         c.render_agents(&ui);
                     }
-                    c.act(AGENTS_PAGE, None, false, args(&["agent", "folder", path.as_str()]));
+                    c.act(
+                        AGENTS_PAGE,
+                        None,
+                        false,
+                        args(&["agent", "folder", path.as_str()]),
+                    );
                 }
                 "act-agent" => {
                     c.state.borrow_mut().act_agent = (!rest.is_empty()).then(|| rest.to_owned());

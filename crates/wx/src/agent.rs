@@ -777,6 +777,16 @@ fn set_default(id: &str, at: &Places) -> Result<()> {
     std::fs::write(&f, format!("{id}\n")).map_err(|e| format!("{}: {e}", f.display()))
 }
 
+/// The newest session of `agent` that hasn't ended, from `wx session list`.
+fn open_session_of(sessions: &[Value], agent: &str) -> Option<String> {
+    sessions
+        .iter()
+        .rev()
+        .find(|v| v["agent"] == agent && v["exited"].is_null())
+        .and_then(|v| v["name"].as_str())
+        .map(str::to_owned)
+}
+
 /// Whether an agent may have `dir` as its project: never the home folder
 /// or a folder that holds it (the sandbox refuses those, crates/sandbox).
 fn usable_project(dir: &Path, at: &Places) -> bool {
@@ -969,6 +979,18 @@ pub(crate) fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> 
         return Ok(0);
     };
     let e = find(cat, &id)?;
+    // Not installed yet and a window is already on it (installing, or
+    // waiting for setup's install): bring that one forward instead of a
+    // second window. Super+A, Home, the picker and the dock all come here.
+    if installed(e, at).is_none()
+        && let Some(name) = open_session_of(&crate::session::sessions(), &e.id)
+    {
+        Command::new(&wx)
+            .args(["session", "show", &name])
+            .spawn()
+            .map_err(|err| format!("wx session show: {err}"))?;
+        return Ok(0);
+    }
     let dir = start_folder(dir.as_deref(), at);
     if let Some(p) = prompt
         .as_deref()
@@ -1442,6 +1464,25 @@ mod tests {
         // Gone: back to ~/Projects.
         std::fs::remove_dir_all(&work).unwrap();
         assert_eq!(start_folder(None, &at), projects);
+    }
+
+    #[test]
+    fn a_second_open_while_installing_finds_the_open_window() {
+        let list: Vec<Value> = serde_json::from_str(
+            r#"[
+              {"name": "claude-1", "agent": "claude", "exited": 0},
+              {"name": "codex-1", "agent": "codex", "exited": null},
+              {"name": "claude-2", "agent": "claude", "exited": null},
+              {"name": "claude-3", "agent": "claude"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            open_session_of(&list, "claude").as_deref(),
+            Some("claude-3")
+        );
+        assert_eq!(open_session_of(&list[..2], "claude"), None);
+        assert_eq!(open_session_of(&list, "gemini"), None);
     }
 
     #[test]
