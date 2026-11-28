@@ -174,3 +174,11 @@ fields have an eye button that shows or hides the text. Still open: the
 2560 × 1440 MSI monitor gets a 4:3 picture, likely no EDID read (Linux then
 offers only modes up to 1024 × 768); waiting on `hyprctl monitors` and the
 connector's `modes` and `edid` from the Pi.
+
+The 4:3 picture: `hyprctl monitors` showed HDMI-A-1 with no make, model or
+size and only 1024x768 and below, so no EDID reached the kernel. Adding
+`video=HDMI-A-1:2560x1440R@60D` to cmdline.txt on the Pi gave the full
+2560 x 1440 picture. That fixes this one monitor; the image doesn't carry it,
+since it would force the mode on every monitor. Not known yet: whether the
+cable or adapter drops DDC. A display setting with a manual mode is the
+general answer.
