@@ -386,3 +386,67 @@ fn only_plan_only_tasks_have_plans_and_they_see_only_the_users_tools() {
     ids.sort_unstable();
     assert_eq!(ids, ["probe.read", "probe.send"]);
 }
+
+/// The image's default policy (`image/policy.json`, filled in with the
+/// user's uid by `image/capd-policy.sh`) gives the user's plans their local
+/// file tools and gives agents nothing: an agent task sees no tools and is
+/// refused when it calls one, even one the user holds.
+#[test]
+fn the_images_default_policy_gives_agents_nothing() {
+    let template: Value = serde_json::from_str(include_str!("../../image/policy.json")).unwrap();
+    let mut ids: Vec<String> = Vec::new();
+    for g in template["grants"].as_array().unwrap() {
+        // Only the user, never an agent or any other subject.
+        assert_eq!(g["subject"], "uid/@UID@", "{g}");
+        ids.push(g["capability"].as_str().unwrap().to_owned());
+    }
+    assert!(!ids.is_empty());
+    let manifests: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            let mut m = probe(id, "read");
+            m["input_schema"]["properties"]["location"] = json!({ "type": "string" });
+            m
+        })
+        .collect();
+    let policy: Value = serde_json::from_str(
+        &include_str!("../../image/policy.json").replace("uid/@UID@", &my_subject()),
+    )
+    .unwrap();
+    let b = TestBroker::start(&manifests, &policy);
+    assert!(b.refused.is_empty(), "{:?}", b.refused);
+
+    // The user's plans see every tool in the template.
+    let (_l, _t, mut orch) = start(&b, true);
+    let list = orch.request("capabilities.list", json!({}), &[]).unwrap();
+    let mut seen: Vec<&str> = list["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    seen.sort_unstable();
+    let mut want: Vec<&str> = ids.iter().map(String::as_str).collect();
+    want.sort_unstable();
+    assert_eq!(seen, want);
+
+    // An agent sees none and can't call one.
+    let (_l2, _t2, mut claude) = start(&b, false);
+    let list = claude.request("capabilities.list", json!({}), &[]).unwrap();
+    assert_eq!(list["capabilities"], json!([]));
+    for id in &ids {
+        let r = claude.request(
+            "capabilities.call",
+            json!({ "capability": id, "input": { "mode": "handles" } }),
+            &[],
+        );
+        assert!(r.is_err(), "an agent ran {id}: {r:?}");
+    }
+    // Nothing ran.
+    assert!(
+        !audit(&b)
+            .iter()
+            .any(|e| e["outcome"] == "ok" && ids.iter().any(|id| e["capability"] == id.as_str())),
+        "a provider ran"
+    );
+}

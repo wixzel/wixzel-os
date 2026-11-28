@@ -42,6 +42,10 @@ done
 [ $pinned = 1 ] && ok "every manifest is pinned to its provider's hash"
 check "nftables is enabled" systemctl is-enabled nftables.service
 check "capd is enabled for user sessions" systemctl --global is-enabled wixzel-capd.service
+# The user's default grants: only the user, and capd's unit fills them in.
+check "capd's default policy grants only the user" sh -c \
+  'grep -o "\"subject\": *\"[^\"]*\"" /usr/share/wixzel/policy.json | sort -u | grep -qx "\"subject\": \"uid/@UID@\"" && ! grep -o "\"subject\": *\"[^\"]*\"" /usr/share/wixzel/policy.json | grep -vq "uid/@UID@"'
+check "capd's policy is written on first start" test -x /usr/libexec/wixzel/capd-policy.sh
 check "sshd is not enabled" sh -c '! systemctl is-enabled sshd.service'
 check "avahi is not enabled" sh -c '! systemctl is-enabled avahi-daemon.service >/dev/null 2>&1'
 check "boot doesn't wait for the network" sh -c '! systemctl is-enabled NetworkManager-wait-online.service >/dev/null 2>&1'

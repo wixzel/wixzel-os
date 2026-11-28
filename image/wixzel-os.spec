@@ -47,6 +47,7 @@ done
 for m in %{wx_src}/crates/wx-sys/manifests/*.json; do pin "$m" %{_bindir}; done
 install -Dm644 %{wx_src}/image/wixzel-capd.service %{buildroot}%{_userunitdir}/wixzel-capd.service
 install -Dm644 %{wx_src}/image/policy.json %{buildroot}%{_datadir}/wixzel/policy.json
+install -Dm755 %{wx_src}/image/capd-policy.sh %{buildroot}%{_libexecdir}/wixzel/capd-policy.sh
 install -Dm644 %{wx_src}/LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 # The desktop's look (m4-gui-checklist.md): the pointer theme with the icon
 # theme over it (its index.theme wins), the dark icons, the wallpapers, the
