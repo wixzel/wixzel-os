@@ -8,6 +8,8 @@ import {
     Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Lockup, Spinner,
     Button, ButtonKind, TextField, ListRow, Card, Badge, Tone, ScrollArea, SectionHeader,
 } from "../components/wx.slint";
+// The host loads each icon from its SVG at the size shown (ui/icons/icons.rs).
+export { Icons }
 
 export struct Language { name: string, native: string }
 export struct Network { name: string, strength: int, secure: bool, connected: bool }
