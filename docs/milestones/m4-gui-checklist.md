@@ -102,7 +102,7 @@ A full-screen Wixzel flow that runs once, right after the boot screen. It replac
 | ☐ | **Language and keyboard** | | v0 |
 | ☐ | **Wi-Fi** | Network list, password, or skip if on Ethernet | v0 |
 | ☐ | **Account** | Name, username and password; no password rules | v0 |
-| ☐ | **AI agents** | Pick Claude Code, Codex, Gemini CLI and others, and sign in now | v0 |
+| ☐ | **AI agents** | Pick Claude Code, Codex, Gemini CLI and others; sign in later from the terminal | v0 |
 | ☐ | **Local AI** | Pick a model (Gemma 4 E2B by default) and download it in the background | v1 |
 | ☐ | **Voice** | Say something to try it, then pick the hotkey | v1 |
 | ☐ | Browser | Chromium, Firefox or Zen | v1 |
@@ -111,6 +111,38 @@ A full-screen Wixzel flow that runs once, right after the boot screen. It replac
 | ☐ | **Ready** | A short "your OS is ready" moment, then into the desktop with agents set up | v0 |
 | ☐ | Progress dots, back/next, and keyboard-only navigation | | v0 |
 | ☐ | Transitions between screens | | v0 |
+
+### How it works (wx-welcome)
+
+Status: built and run on headless Sway in the dev VM (2026-11-28). Not yet run on the Pi; the image wiring is a hand-over to the image branch (m4-images).
+
+**Two programs, one crate (`crates/wx-welcome`).** Only the small helper runs as root; the screens never do.
+
+- **`wx-welcome`** shows the approved screens (`ui/welcome/welcome.slint`) as one full-screen Wayland layer surface, using the shell's own layer-shell backend (`crates/wx-shell/src/layer.rs`, shared, not copied). It runs as an unprivileged system user, `wx-welcome`, in its own Hyprland session that exists only for setup.
+- **`wx-welcome-helper`** does the four changes that need root, the same way `wx-sys` applies approved system changes: one action per run, JSON on stdin, every field checked again, fixed programs (`localectl`, `useradd`, `chpasswd`, `usermod`, `runuser`, `systemctl`) with a clean environment, never a shell. `wx-welcome` calls it through `sudo -n`; a sudoers rule lets the `wx-welcome` user run exactly that one program. Once setup is done the helper refuses everything, so the rule is dead after first boot.
+
+**Runs once.** The marker is `/var/lib/wixzel/welcome-done`. The helper writes it as the last step; the systemd unit has `ConditionPathExists=!/var/lib/wixzel/welcome-done`, and `wx-welcome` itself exits at once if the marker is there. If the screens can't start at all (no display, a crash), the console account prompt runs after them as today, and it already does nothing once a user exists.
+
+**Each step, for real:**
+
+| Screen | What happens | Skip |
+|---|---|---|
+| Language and keyboard | A pick calls the helper: `localectl set-locale LANG=…` and `localectl set-x11-keymap …` (console too). The keyboard also changes live in the setup session (`hyprctl keyword input:kb_layout`, or `swaymsg` on Sway), so "Type here to try it" types in the new layout. The new user's Hyprland config gets the layout when the account is made. | Continue keeps English (US) and the US layout |
+| Wi-Fi | `nmcli` lists networks (rescans every 10 s while the screen is open) and joins one. It runs as the setup user, which NetworkManager allows for the active local session. On Ethernet the screen is passed over in both directions. | "Skip for now" |
+| Account | Name, username (made from the name until you edit it) and any non-empty password. The helper runs `useradd -m -G wheel -c NAME USER` and `chpasswd`. No password rules, no "type it again". If setup restarts after this step, the same username updates that account instead of failing. | Can't be skipped |
+| Agents | The picks are saved in the user's `~/.config/wixzel/agents.json`. An agent whose installer ships in `/usr/libexec/wixzel/agent-install/` is installed as the user, in the background, with its log in `~/.cache/wixzel/agent-install.log`. In v0 that is Claude Code and OpenCode (their own native installers); Codex and Gemini CLI need Node, which the image doesn't have, so they are saved as picked and installed later from Settings. The cards have no "Sign in" button (Aqeel's call): the setup session runs as a different user and can't open the user's terminal, so you sign in to each agent from the terminal after setup. The subtitle says so. | Untick all, then Continue |
+| Ready | "Start using Wixzel" calls the helper's `finish`: it saves the agents, starts the installs, writes the marker and adds a one-boot autologin for the new user on tty1 (in `/run`, gone at the next restart). Then the setup session ends and tty1 starts the desktop as the user. | — |
+
+Proven in the VM (`dev/welcome-run.sh`, screenshots `ui/previews/screens/25-welcome-sway-*`): the real binary and helper go through all six screens on headless Sway in light and dark, with real key presses and clicks. That covers picking a language and layout, a wrong Wi-Fi password and then a join through a stand-in `nmcli`, the account, the agents and Ready. Ready writes the agents file, the installer unit, the user's keyboard line, the autologin and the marker, then exits. The Ethernet pass-over works both ways with the VM's real `nmcli`. Unit tests cover every helper action against a test folder (commands logged, not run). Still needs the Pi: the Hyprland setup session under systemd, sudo, real `useradd` and `chpasswd`, localed, NetworkManager on Wi-Fi, the installers and the autologin hand-over.
+
+Fixed on the way, with no visible change: the screens now take keys from the first frame (`forward-focus`), and Enter works again after joining a network (the focused password field had gone). The shell's layer backend no longer crashes when a keyboard goes away (unplugged, or each `wtype` in tests); this was in the dock and ask bar too.
+
+Known limits in v0:
+- The interface is English whichever language is picked. The language sets the system locale, and the image ships only English langpacks until the image adds more.
+- The account is made when you press "Create account", so the button doesn't show its spinner (it takes well under a second).
+- The hello screen redraws the whole screen every frame in software while its words animate.
+- Networks, languages and agents can only be picked with the pointer: list rows and agent cards don't take keyboard focus.
+- With no Wi-Fi networks in range and no cable, the Wi-Fi card is empty; the design has no empty state yet.
 
 ## 6. Wixzel apps
 

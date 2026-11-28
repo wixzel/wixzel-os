@@ -1,0 +1,4 @@
+# /etc/sudoers.d/wixzel-welcome (0440): the welcome setup's user may run its
+# helper, and nothing else. The helper refuses everything once setup is done.
+Defaults:wx-welcome !requiretty, !lecture, env_reset
+wx-welcome ALL=(root) NOPASSWD: /usr/libexec/wixzel/wx-welcome-helper locale, /usr/libexec/wixzel/wx-welcome-helper account, /usr/libexec/wixzel/wx-welcome-helper finish

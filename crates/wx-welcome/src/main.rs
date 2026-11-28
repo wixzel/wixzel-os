@@ -1,0 +1,311 @@
+//! wx-welcome: the welcome setup on first boot (docs/milestones/m4-gui-checklist.md §5).
+//!
+//! Shows the approved screens (ui/welcome/welcome.slint) full screen on a
+//! Wayland layer surface and does each step: the language and keyboard,
+//! Wi-Fi through NetworkManager, the account, the agents, then hands over
+//! to the desktop. It runs unprivileged; changes that need root go through
+//! `sudo -n wx-welcome-helper`, which checks them again.
+//!
+//!   wx-welcome           run, unless setup is done (/var/lib/wixzel/welcome-done)
+//!   wx-welcome --force   run anyway (development)
+//!
+//! Environment:
+//!   WX_THEME=dark           dark theme (light is the default)
+//!   WX_WELCOME_ROOT=DIR     run the helper on DIR, without sudo (dev VM, tests)
+//!   WX_NMCLI=path           the nmcli to use (tests use a stand-in)
+
+#[path = "../../wx-shell/src/layer.rs"]
+mod layer;
+
+use std::{
+    cell::RefCell,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    rc::Rc,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
+use wx_welcome::{AGENTS, LANGUAGES, LAYOUTS, MARKER, Wifi};
+
+slint::include_modules!();
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Rows the Wi-Fi card fits.
+const MAX_NETWORKS: usize = 6;
+const RESCAN: Duration = Duration::from_secs(10);
+const WIFI_PAGE: i32 = 2;
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("wx-welcome: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// Answers from work done off the UI thread.
+enum Done {
+    Networks(Vec<Wifi>),
+    Joined(std::result::Result<(), String>),
+}
+
+fn run() -> Result<()> {
+    let force = std::env::args().any(|a| a == "--force");
+    let root = std::env::var_os("WX_WELCOME_ROOT").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+    if !force && root.join(MARKER).exists() {
+        return Ok(());
+    }
+
+    let window = layer::install()?;
+    let ui = Welcome::new()?;
+    ui.set_dark(std::env::var("WX_THEME").is_ok_and(|t| t == "dark"));
+
+    ui.set_languages(ModelRc::new(VecModel::from(
+        LANGUAGES.iter().map(|(n, native, _)| Language { name: (*n).into(), native: (*native).into() }).collect::<Vec<_>>(),
+    )));
+    ui.set_layouts(ModelRc::new(VecModel::from(LAYOUTS.iter().map(|(n, _)| SharedString::from(*n)).collect::<Vec<_>>())));
+    ui.set_agents(ModelRc::new(VecModel::from(
+        AGENTS
+            .iter()
+            .map(|a| Agent {
+                id: a.id.into(),
+                name: a.name.into(),
+                vendor: a.vendor.into(),
+                about: a.about.into(),
+                selected: a.default,
+            })
+            .collect::<Vec<_>>(),
+    )));
+
+    // Wi-Fi: on a cable the screen is passed over.
+    let wired = wx_welcome::parse_wired(&nmcli(&["-t", "-f", "TYPE,STATE", "device"]).unwrap_or_default());
+    ui.set_wired(wired);
+    ui.set_online(wired);
+    ui.set_networks(ModelRc::new(VecModel::from(Vec::<Network>::new())));
+    let networks: Rc<RefCell<Vec<Wifi>>> = Rc::default();
+    let (tx, rx) = mpsc::channel::<Done>();
+    scan(tx.clone());
+
+    // Language and keyboard: the system's, and live in this session.
+    let apply_locale = {
+        let w = ui.as_weak();
+        let root = root.clone();
+        move || {
+            let Some(ui) = w.upgrade() else { return };
+            let locale = LANGUAGES[(ui.get_language().max(0) as usize).min(LANGUAGES.len() - 1)].2;
+            let layout = LAYOUTS[(ui.get_layout().max(0) as usize).min(LAYOUTS.len() - 1)].1;
+            let input = json!({ "locale": locale, "layout": layout });
+            let root = root.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = helper(&root, "locale", &input) {
+                    eprintln!("wx-welcome: language and keyboard: {e}");
+                }
+            });
+        }
+    };
+    let a = apply_locale.clone();
+    ui.on_language_chosen(move |_| a());
+    ui.on_layout_chosen(move |i| {
+        if let Some((_, xkb)) = LAYOUTS.get(i as usize) {
+            live_keymap(xkb);
+        }
+        apply_locale();
+    });
+
+    // Wi-Fi: join in the background; the button shows it's working.
+    {
+        let w = ui.as_weak();
+        let networks = networks.clone();
+        let tx = tx.clone();
+        ui.on_connect(move |i, password| {
+            let Some(ui) = w.upgrade() else { return };
+            let Some(net) = networks.borrow().get(i as usize).cloned() else { return };
+            if net.secure && password.is_empty() {
+                ui.set_wifi_error("Type the network's password.".into());
+                return;
+            }
+            ui.set_connecting(true);
+            ui.set_wifi_error("".into());
+            let tx = tx.clone();
+            let password = password.to_string();
+            std::thread::spawn(move || {
+                let mut args = vec!["device", "wifi", "connect", net.ssid.as_str()];
+                if net.secure {
+                    args.extend(["password", password.as_str()]);
+                }
+                let r = nmcli(&args).map(|_| ()).map_err(|e| wx_welcome::wifi_error(&net.ssid, &e));
+                let _ = tx.send(Done::Joined(r));
+            });
+        });
+    }
+
+    // Account: made when "Create account" is pressed.
+    ui.on_derive_username(|name| wx_welcome::derive_username(&name).into());
+    {
+        let w = ui.as_weak();
+        let root = root.clone();
+        ui.on_create_account(move |name, username, password| {
+            let Some(ui) = w.upgrade() else { return "".into() };
+            let input = json!({ "full_name": name.as_str(), "username": username.as_str(), "password": password.as_str() });
+            let msg = match helper(&root, "account", &input) {
+                Ok(_) => String::new(),
+                Err(e) => e,
+            };
+            ui.set_account_error(msg.as_str().into());
+            msg.into()
+        });
+    }
+
+    // Ready: save, install, mark done, and hand over to the desktop.
+    {
+        let w = ui.as_weak();
+        let root = root.clone();
+        ui.on_finish(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let picked: Vec<String> = ui.get_agents().iter().filter(|a| a.selected).map(|a| a.id.to_string()).collect();
+            let input = json!({ "agents": picked });
+            match helper(&root, "finish", &input) {
+                Ok(v) => println!("{v}"),
+                // Nothing else to do from here; the console login still works.
+                Err(e) => eprintln!("wx-welcome: finishing: {e}"),
+            }
+            layer::quit();
+        });
+    }
+
+    // Answers from the background, and rescans while the Wi-Fi screen is open.
+    let poll = Timer::default();
+    {
+        let w = ui.as_weak();
+        let mut last_scan = Instant::now();
+        poll.start(TimerMode::Repeated, Duration::from_millis(100), move || {
+            let Some(ui) = w.upgrade() else { return };
+            while let Ok(done) = rx.try_recv() {
+                match done {
+                    Done::Networks(list) => {
+                        // Don't move rows under a network being joined.
+                        if ui.get_network() < 0 && !ui.get_connecting() {
+                            show_networks(&ui, &networks, list);
+                        }
+                    }
+                    Done::Joined(r) => {
+                        ui.set_connecting(false);
+                        match r {
+                            Ok(()) => {
+                                ui.set_online(true);
+                                ui.set_network(-1);
+                                ui.set_wifi_password("".into());
+                                ui.invoke_focus_keys();
+                                scan(tx.clone());
+                            }
+                            Err(e) => ui.set_wifi_error(e.into()),
+                        }
+                    }
+                }
+            }
+            if ui.get_page() == WIFI_PAGE && last_scan.elapsed() >= RESCAN && !ui.get_connecting() {
+                last_scan = Instant::now();
+                scan(tx.clone());
+            }
+        });
+    }
+
+    ui.show()?;
+    layer::run(
+        window,
+        layer::Placement {
+            namespace: "wx-welcome",
+            layer: Layer::Overlay,
+            anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+            width: 0,
+            height: 0,
+            exclusive_zone: -1,
+            keyboard: KeyboardInteractivity::Exclusive,
+        },
+    )?;
+    Ok(())
+}
+
+fn show_networks(ui: &Welcome, networks: &Rc<RefCell<Vec<Wifi>>>, list: Vec<Wifi>) {
+    let rows: Vec<Network> = list
+        .iter()
+        .map(|w| Network { name: w.ssid.as_str().into(), strength: w.strength, secure: w.secure, connected: w.connected })
+        .collect();
+    if list.iter().any(|w| w.connected) {
+        ui.set_online(true);
+    }
+    *networks.borrow_mut() = list;
+    ui.set_networks(ModelRc::new(VecModel::from(rows)));
+}
+
+fn scan(tx: mpsc::Sender<Done>) {
+    std::thread::spawn(move || {
+        let out = nmcli(&["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"]).unwrap_or_default();
+        let _ = tx.send(Done::Networks(wx_welcome::parse_wifi_list(&out, MAX_NETWORKS)));
+    });
+}
+
+/// Runs nmcli; Ok(stdout) or Err(stderr).
+fn nmcli(args: &[&str]) -> std::result::Result<String, String> {
+    let program = std::env::var("WX_NMCLI").unwrap_or_else(|_| "nmcli".into());
+    let out = Command::new(program)
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("nmcli: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).into_owned())
+    }
+}
+
+/// The picked layout, now, in the setup session's compositor, so the
+/// try-it field types in it.
+fn live_keymap(xkb: &str) {
+    let (program, args): (&str, Vec<&str>) = if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        ("hyprctl", vec!["keyword", "input:kb_layout", xkb])
+    } else if std::env::var_os("SWAYSOCK").is_some() {
+        ("swaymsg", vec!["input", "type:keyboard", "xkb_layout", xkb])
+    } else {
+        return;
+    };
+    let _ = Command::new(program).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status();
+}
+
+/// One helper action. Ok(its JSON) or Err(the message to show).
+fn helper(root: &Path, action: &str, input: &Value) -> std::result::Result<Value, String> {
+    let mut cmd = if root == Path::new("/") {
+        let mut c = Command::new("sudo");
+        c.args(["-n", "/usr/libexec/wixzel/wx-welcome-helper", action]);
+        c
+    } else {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mut c = Command::new(exe.with_file_name("wx-welcome-helper"));
+        c.arg("--root").arg(root).arg(action);
+        c
+    };
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Setup couldn't start its helper ({e})."))?;
+    if let Some(mut pipe) = child.stdin.take() {
+        pipe.write_all(input.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Something went wrong. Try again.");
+        Err(last.trim().to_owned())
+    }
+}
