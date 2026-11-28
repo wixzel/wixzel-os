@@ -1322,7 +1322,7 @@ impl Broker {
             let granted = |category: &str| self.context_granted(who, category, now);
             let item = self
                 .context
-                .read(&reader, id, &granted, now)
+                .read(reader.as_str(), id, &granted, now)
                 .map_err(|_| format!("context item {id} is gone or no longer readable"))?;
             self.log(
                 Record::new(
