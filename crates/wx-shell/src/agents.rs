@@ -211,8 +211,14 @@ pub fn parse_sessions(v: &Value) -> Vec<Session> {
         .collect()
 }
 
+/// The agent sessions, and the ask bar's request (as "Wixzel") while it
+/// runs or for a while after it ends.
 pub fn sessions() -> Option<Vec<Session>> {
-    wx_json(&["session", "list", "--json"], 3).map(|v| parse_sessions(&v))
+    let mut s = wx_json(&["session", "list", "--json"], 3).map(|v| parse_sessions(&v));
+    if let Some((r, alive)) = crate::request::current() {
+        s.get_or_insert_with(Vec::new).push(r.session(alive));
+    }
+    s
 }
 
 /// Waiting on you first, then working, then done; newest first in each.
@@ -278,12 +284,20 @@ fn tilde(path: &str, home: &str) -> String {
 /// A popover row.
 fn live_item(s: &Session, now: u64, home: &str) -> LiveItem {
     let when = match s.state {
+        // How long it has run.
+        State::Working if s.started > 0 => crate::request::took(now.saturating_sub(s.started)),
         State::Working => String::new(),
         // How long it has waited: since its last output.
         State::Waiting => span(now.saturating_sub(s.last_output) / 1000),
         State::Done => {
             let end = if s.ended > 0 { s.ended } else { s.last_output };
-            crate::notify::age(end / 1000, now / 1000).to_lowercase()
+            let ago = crate::notify::age(end / 1000, now / 1000).to_lowercase();
+            // And how long it took, when that's known.
+            if s.started > 0 && end >= s.started + 1000 {
+                format!("took {} · {ago}", crate::request::took(end - s.started))
+            } else {
+                ago
+            }
         }
     };
     LiveItem {
@@ -776,14 +790,23 @@ fn show_popover() -> crate::Result<()> {
     let r = rows.clone();
     ui.on_open_row(move |i| {
         if let Some(s) = r.borrow().get(i as usize) {
-            crate::spawn_args(&wx(), &["session", "show", &s.name]);
+            if s.name == crate::request::SESSION {
+                // The ask bar shows the request again.
+                crate::me(&["ask"]);
+            } else {
+                crate::spawn_args(&wx(), &["session", "show", &s.name]);
+            }
             crate::layer::quit();
         }
     });
     let r = rows.clone();
     ui.on_stop_row(move |i| {
         if let Some(s) = r.borrow().get(i as usize) {
-            crate::spawn_args(&wx(), &["session", "close", &s.name]);
+            if s.name == crate::request::SESSION {
+                crate::request::control("stop");
+            } else {
+                crate::spawn_args(&wx(), &["session", "close", &s.name]);
+            }
         }
     });
     // Undo is per change, in Activity.
@@ -879,10 +902,15 @@ mod tests {
         assert_eq!((waiting.state, waiting.when.as_str()), (1, "2 min"));
         assert_eq!(waiting.place.as_str(), "/srv/shop");
         let working = live_item(&s[0], now, "/home/a");
-        assert_eq!((working.state, working.when.as_str()), (0, ""));
+        assert_eq!((working.state, working.when.as_str()), (0, "2 min 4 s"));
         assert_eq!(working.place.as_str(), "~/os");
         let done = live_item(&s[1], 70 + 240_000, "/home/a");
+        // Under a second's work: no "took".
         assert_eq!((done.state, done.when.as_str()), (2, "4 min ago"));
+        let mut long = s[1].clone();
+        long.ended = 50 + 18_000;
+        let done = live_item(&long, 18_050 + 240_000, "/home/a");
+        assert_eq!(done.when.as_str(), "took 18 s · 4 min ago");
         assert_eq!(tilde("/home/ab/x", "/home/a"), "/home/ab/x");
         assert_eq!(tilde("/home/a", "/home/a"), "~");
     }

@@ -1,6 +1,7 @@
 // What `wx-shell ask` runs (Super+Space, or Ask in the dock): the approved
 // ask bar over a light scrim, on a full-screen overlay surface that takes the
-// keyboard. Clicking the scrim or pressing Esc closes it.
+// keyboard. Clicking the scrim or pressing Esc closes it; a request goes on
+// running (wx-shell request-run) and shows again when it's opened.
 import { Theme } from "../components/wx.slint";
 import { AskBar, AskPhase, Suggestion, AskStep } from "ask-bar.slint";
 export { AskPhase, Suggestion, AskStep }
@@ -15,12 +16,14 @@ export component AskOverlay inherits Window {
     in property <string> result-title;
     in property <string> result-detail;
     in property <string> effect;
+    in property <string> elapsed;
     callback edited(string);
     callback submit(string);
     callback pick(int);
     callback dismiss();
     callback run();
     callback cancel();
+    callback stop();
     preferred-width: 1600px;
     preferred-height: 900px;
     background: transparent;
@@ -41,12 +44,14 @@ export component AskOverlay inherits Window {
         result-title: root.result-title;
         result-detail: root.result-detail;
         effect: root.effect;
+        elapsed: root.elapsed;
         edited(t) => { root.edited(t); }
         submit(t) => { root.submit(t); }
         pick(i) => { root.pick(i); }
         dismiss => { root.dismiss(); }
         run => { root.run(); }
         cancel => { root.cancel(); }
+        stop => { root.stop(); }
     }
     init => { bar.focus-field(); }
 }

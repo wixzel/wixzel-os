@@ -6,13 +6,13 @@ use std::{
     cell::RefCell,
     io::{BufRead, BufReader, Write},
     path::PathBuf,
-    process::{ChildStdin, Command, Stdio},
+    process::{Command, Stdio},
     rc::Rc,
-    sync::mpsc::{Receiver, channel},
+    sync::mpsc::channel,
     time::Duration,
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use slint::{ModelRc, Timer, TimerMode, VecModel, Weak};
 
 use crate::{AskOverlay, AskPhase, AskStep};
@@ -25,8 +25,10 @@ pub trait JobView {
     fn plan(&self, steps: &[AskStep], effect: &str);
     /// Run was pressed; the plan is running.
     fn approved(&self);
-    /// It finished. `steps` are the plan's, all ticked.
-    fn done(&self, answer: &str, steps: &[AskStep]);
+    /// It finished, in `took` ("18 s"). `steps` are the plan's, all ticked.
+    fn done(&self, answer: &str, steps: &[AskStep], took: &str);
+    /// How long it has run so far ("12 s"), every so often while it runs.
+    fn elapsed(&self, _took: &str) {}
     fn failed(&self, title: &str, detail: &str, answer: &str);
 }
 
@@ -51,7 +53,7 @@ impl JobView for Weak<AskOverlay> {
         ui.set_phase(AskPhase::Running);
         ui.set_answer("Running the plan…".into());
     }
-    fn done(&self, answer: &str, steps: &[AskStep]) {
+    fn done(&self, answer: &str, steps: &[AskStep], took: &str) {
         let Some(ui) = self.upgrade() else { return };
         ui.set_steps(ModelRc::new(VecModel::from(steps.to_vec())));
         ui.set_phase(AskPhase::Done);
@@ -60,8 +62,13 @@ impl JobView for Weak<AskOverlay> {
         } else {
             answer.into()
         });
-        ui.set_result_title("Done".into());
+        ui.set_result_title(format!("Done in {took}").into());
         ui.set_result_detail("".into());
+    }
+    fn elapsed(&self, took: &str) {
+        if let Some(ui) = self.upgrade() {
+            ui.set_elapsed(took.into());
+        }
     }
     fn failed(&self, title: &str, detail: &str, answer: &str) {
         let Some(ui) = self.upgrade() else { return };
@@ -72,27 +79,330 @@ impl JobView for Weak<AskOverlay> {
     }
 }
 
+// ---- The request, on its own (m2-orchestrator.md, "A request outlives the bar")
+
+/// A request's state as `wx-shell request-run` keeps it in `request.json`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Req {
+    /// The runner's pid.
+    pub pid: i32,
+    pub request: String,
+    /// "planning", "confirm", "running", "done", "failed" or "stopped".
+    pub phase: String,
+    pub answer: String,
+    pub steps: Vec<AskStep>,
+    pub effect: String,
+    /// The plan waiting for Run, if any.
+    pub plan: Option<u64>,
+    pub error: String,
+    /// ms since 1970.
+    pub started: u64,
+    pub ended: u64,
+    /// The bar has shown how it ended.
+    pub shown: bool,
+}
+
+impl Req {
+    pub fn live_phase(&self) -> bool {
+        matches!(self.phase.as_str(), "planning" | "confirm" | "running")
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "pid": self.pid, "request": self.request, "phase": self.phase,
+            "answer": self.answer,
+            "steps": self.steps.iter().map(|s| json!({
+                "text": s.text.as_str(), "status": s.status, "flag": s.flag.as_str(),
+            })).collect::<Vec<_>>(),
+            "effect": self.effect, "plan": self.plan, "error": self.error,
+            "started": self.started, "ended": self.ended, "shown": self.shown,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Req> {
+        let t = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+        Some(Req {
+            pid: i32::try_from(v["pid"].as_i64()?).ok()?,
+            request: t("request"),
+            phase: v["phase"].as_str()?.to_string(),
+            answer: t("answer"),
+            steps: v["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| AskStep {
+                    text: s["text"].as_str().unwrap_or_default().into(),
+                    status: s["status"].as_i64().unwrap_or(0) as i32,
+                    flag: s["flag"].as_str().unwrap_or_default().into(),
+                })
+                .collect(),
+            effect: t("effect"),
+            plan: v["plan"].as_u64(),
+            error: t("error"),
+            started: v["started"].as_u64().unwrap_or(0),
+            ended: v["ended"].as_u64().unwrap_or(0),
+            shown: v["shown"].as_bool().unwrap_or(false),
+        })
+    }
+
+    /// The request as the dock lists agents: "Wixzel", working, waiting on
+    /// you while a plan waits for Run, or done. A runner that died with the
+    /// request unfinished is done.
+    pub fn session(&self, alive: bool) -> crate::agents::Session {
+        use crate::agents::State;
+        let state = match self.phase.as_str() {
+            "planning" | "running" if alive => State::Working,
+            "confirm" if alive => State::Waiting,
+            _ => State::Done,
+        };
+        crate::agents::Session {
+            name: SESSION.into(),
+            agent: "wixzel".into(),
+            title: "Wixzel".into(),
+            project: String::new(),
+            task: self.request.clone(),
+            state,
+            started: self.started,
+            last_output: self.ended.max(self.started),
+            ended: if state == State::Done { self.ended } else { 0 },
+        }
+    }
+}
+
+/// The dock's name for the request's row.
+pub const SESSION: &str = "wixzel-ask";
+
+fn state_path() -> PathBuf {
+    crate::home::runtime_dir().join("request.json")
+}
+
+fn ctl_path() -> PathBuf {
+    crate::home::runtime_dir().join("request.ctl")
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn alive(pid: i32) -> bool {
+    rustix::process::Pid::from_raw(pid)
+        .is_some_and(|p| rustix::process::test_kill_process(p).is_ok())
+}
+
+/// The request in `request.json`, and whether its runner is still there.
+pub fn current() -> Option<(Req, bool)> {
+    let text = std::fs::read_to_string(state_path()).ok()?;
+    let r = Req::from_json(&serde_json::from_str(&text).ok()?)?;
+    let a = r.live_phase() && alive(r.pid);
+    Some((r, a))
+}
+
+fn save(r: &Req) {
+    let p = state_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let tmp = p.with_extension("json.tmp");
+    if std::fs::write(&tmp, r.to_json().to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, &p);
+    }
+}
+
+/// Run, Cancel or Stop, for the runner (it reads `request.ctl`).
+pub fn control(word: &str) {
+    let p = ctl_path();
+    let tmp = p.with_extension("tmp");
+    if std::fs::write(&tmp, word).is_ok() {
+        let _ = std::fs::rename(&tmp, &p);
+    }
+}
+
+/// "18 s", "2 min 5 s", "12 min", "1 h 5 min".
+pub fn took(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..60 => format!("{s} s"),
+        60..600 if s % 60 > 0 => format!("{} min {} s", s / 60, s % 60),
+        60..3600 => format!("{} min", s / 60),
+        _ => format!("{} h {} min", s / 3600, (s % 3600) / 60),
+    }
+}
+
 enum Msg {
     Out(String),
     Err(String),
     Exit(bool),
 }
 
-#[derive(Default)]
-struct State {
-    stdin: Option<ChildStdin>,
-    plan: Option<u64>,
-    running: bool,
-    text: Vec<String>,
-    last_err: String,
-    steps: Vec<AskStep>,
+/// `wx-shell request-run -- REQUEST`: runs `wx do --events` with no window
+/// and keeps `request.json` up to date until it ends.
+pub fn run(args: &[String]) -> crate::Result<()> {
+    let request = args
+        .iter()
+        .skip_while(|a| *a == "--")
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let request = request.trim().to_string();
+    if request.is_empty() {
+        return Err("usage: wx-shell request-run -- REQUEST".into());
+    }
+    let _ = std::fs::remove_file(ctl_path());
+    let mut r = Req {
+        pid: std::process::id() as i32,
+        request: request.clone(),
+        phase: "planning".into(),
+        started: now_ms(),
+        ..Req::default()
+    };
+    save(&r);
+    use std::os::unix::process::CommandExt;
+    let spawned = Command::new(wx_path())
+        .args(["do", "--events", "--", &request])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // Its own group, so Stop ends it and everything it started.
+        .process_group(0)
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => {
+            r.phase = "failed".into();
+            r.error = format!("Couldn't start wx do ({e})");
+            r.ended = now_ms();
+            save(&r);
+            return Ok(());
+        }
+    };
+    let group = rustix::process::Pid::from_raw(child.id() as i32);
+    let mut stdin = child.stdin.take();
+    let (tx, rx) = channel();
+    if let Some(err) = child.stderr.take() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                let _ = tx.send(Msg::Err(line));
+            }
+        });
+    }
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(Msg::Out(line));
+            }
+            let ok = child.wait().is_ok_and(|s| s.success());
+            let _ = tx.send(Msg::Exit(ok));
+        });
+    }
+    let (mut text, mut last_err, mut stopped) = (Vec::<String>::new(), String::new(), false);
+    loop {
+        let mut changed = false;
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(Msg::Out(line)) => match serde_json::from_str::<Value>(&line) {
+                Ok(e) if e["event"] == "plan" => {
+                    r.plan = e["id"].as_u64();
+                    r.steps = plan_steps(&e);
+                    r.effect = effect_line(e["effect_class"].as_str().unwrap_or("")).into();
+                    r.phase = "confirm".into();
+                    changed = true;
+                }
+                Ok(e) if e.get("event").is_some() => {}
+                _ => text.push(line),
+            },
+            Ok(Msg::Err(line)) => {
+                if !line.trim().is_empty() {
+                    last_err = line;
+                }
+            }
+            Ok(Msg::Exit(ok)) => {
+                r.phase = if stopped {
+                    "stopped"
+                } else if ok {
+                    "done"
+                } else {
+                    "failed"
+                }
+                .into();
+                r.answer = text.join("\n").trim().to_string();
+                if r.phase == "done" {
+                    for s in &mut r.steps {
+                        s.status = 2;
+                    }
+                }
+                r.error = if stopped {
+                    "Stopped".into()
+                } else if last_err.is_empty() {
+                    "wx do stopped without saying why".into()
+                } else {
+                    last_err
+                };
+                r.plan = None;
+                r.ended = now_ms();
+                save(&r);
+                return Ok(());
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // The reader thread is gone without an exit: treat as failed.
+                r.phase = "failed".into();
+                r.error = "wx do stopped without saying why".into();
+                r.ended = now_ms();
+                save(&r);
+                return Ok(());
+            }
+        }
+        if let Ok(word) = std::fs::read_to_string(ctl_path()) {
+            let _ = std::fs::remove_file(ctl_path());
+            match word.trim() {
+                w @ ("allow" | "deny") => {
+                    if let (Some(id), Some(pipe)) = (r.plan.take(), stdin.as_mut()) {
+                        let _ = writeln!(pipe, "{w} {id}");
+                        let _ = pipe.flush();
+                        if w == "allow" {
+                            r.phase = "running".into();
+                        } else {
+                            // Denied: wx do ends by itself.
+                            stdin = None;
+                        }
+                        changed = true;
+                    }
+                }
+                "stop" => {
+                    stopped = true;
+                    stdin = None;
+                    if let Some(g) = group {
+                        let _ =
+                            rustix::process::kill_process_group(g, rustix::process::Signal::TERM);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if changed {
+            save(&r);
+        }
+    }
 }
 
-/// One request at a time; Enter while it runs does nothing.
+// ---- The bar's side: shows the request in request.json ------------------------
+
+#[derive(Default)]
+struct Seen {
+    phase: String,
+    plan: Option<u64>,
+    /// When it was asked for, for a runner that never wrote its state.
+    asked: u64,
+}
+
+/// One request at a time, shown in a [`JobView`]. It runs in its own
+/// process, so the view can close and come back.
 #[derive(Clone)]
 pub struct Job {
     view: Rc<dyn JobView>,
-    state: Rc<RefCell<State>>,
+    seen: Rc<RefCell<Seen>>,
     timer: Rc<Timer>,
 }
 
@@ -100,138 +410,157 @@ impl Job {
     pub fn new(view: impl JobView + 'static) -> Self {
         Job {
             view: Rc::new(view),
-            state: Rc::default(),
+            seen: Rc::default(),
             timer: Rc::new(Timer::default()),
         }
     }
 
+    /// Starts `request`, or, while one runs, shows that one.
     pub fn start(&self, request: &str) {
-        if self.state.borrow().running {
+        if current().is_some_and(|(_, a)| a) {
+            self.attach();
             return;
         }
-        let spawned = Command::new(wx_path())
-            .args(["do", "--events", "--", request.trim()])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+        let _ = std::fs::remove_file(state_path());
+        let me = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("wx-shell"));
+        use std::os::unix::process::CommandExt;
+        let spawned = Command::new(me)
+            .args(["request-run", "--", request.trim()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // Not ended with the bar.
+            .process_group(0)
             .spawn();
-        let mut child = match spawned {
-            Ok(c) => c,
-            Err(e) => {
-                self.view.failed("Couldn't start wx do", &e.to_string(), "");
-                return;
-            }
-        };
-        let stdin = child.stdin.take();
-        let (tx, rx) = channel();
-        if let Some(err) = child.stderr.take() {
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                for line in BufReader::new(err).lines().map_while(Result::ok) {
-                    let _ = tx.send(Msg::Err(line));
-                }
-            });
+        if let Err(e) = spawned {
+            self.view
+                .failed("Couldn't start the request", &e.to_string(), "");
+            return;
         }
-        if let Some(out) = child.stdout.take() {
-            std::thread::spawn(move || {
-                for line in BufReader::new(out).lines().map_while(Result::ok) {
-                    let _ = tx.send(Msg::Out(line));
-                }
-                let ok = child.wait().is_ok_and(|s| s.success());
-                let _ = tx.send(Msg::Exit(ok));
-            });
-        }
-        *self.state.borrow_mut() = State {
-            stdin,
-            running: true,
-            ..State::default()
+        *self.seen.borrow_mut() = Seen {
+            asked: now_ms(),
+            ..Seen::default()
         };
         self.view.started();
+        self.watch();
+    }
 
+    /// Shows the request in `request.json`, if it's running or its end
+    /// hasn't been shown yet. Its text, for the field; None if nothing.
+    pub fn attach(&self) -> Option<String> {
+        let (r, a) = current()?;
+        if !a && r.shown {
+            return None;
+        }
+        *self.seen.borrow_mut() = Seen::default();
+        self.show(&r, a);
+        if a {
+            self.watch();
+        }
+        Some(r.request)
+    }
+
+    fn watch(&self) {
         let me = self.clone();
-        let rx = Rc::new(rx);
         self.timer
-            .start(TimerMode::Repeated, Duration::from_millis(50), move || {
-                me.drain(&rx)
+            .start(TimerMode::Repeated, Duration::from_millis(100), move || {
+                me.poll()
             });
     }
 
-    /// Run (true) or Cancel (false) on the plan waiting in the bar.
-    pub fn answer(&self, allow: bool) {
-        {
-            let mut st = self.state.borrow_mut();
-            let (Some(id), Some(stdin)) = (st.plan.take(), st.stdin.as_mut()) else {
-                return;
-            };
-            let word = if allow { "allow" } else { "deny" };
-            let _ = writeln!(stdin, "{word} {id}");
-            let _ = stdin.flush();
+    fn poll(&self) {
+        match current() {
+            Some((r, a)) => {
+                if !self.show(&r, a) {
+                    self.timer.stop();
+                }
+            }
+            None => {
+                let asked = self.seen.borrow().asked;
+                if asked > 0 && now_ms().saturating_sub(asked) > 5000 {
+                    self.timer.stop();
+                    self.view
+                        .failed("That didn't work", "The request didn't start", "");
+                }
+            }
         }
+    }
+
+    /// Shows what changed; false once it has ended.
+    fn show(&self, r: &Req, alive: bool) -> bool {
+        let phase = if r.live_phase() && !alive {
+            "failed"
+        } else {
+            r.phase.as_str()
+        };
+        let first = {
+            let mut s = self.seen.borrow_mut();
+            let first = s.phase.is_empty();
+            let new = s.phase != phase || s.plan != r.plan;
+            s.phase = phase.to_string();
+            s.plan = r.plan;
+            s.asked = 0;
+            if !new {
+                self.view.elapsed(&took(now_ms().saturating_sub(r.started)));
+                return r.live_phase() && alive;
+            }
+            first
+        };
+        match phase {
+            "planning" => self.view.started(),
+            "confirm" => self.view.plan(&r.steps, &r.effect),
+            "running" => {
+                if first {
+                    self.view.started();
+                }
+                self.view.approved();
+            }
+            "done" => {
+                self.view.done(
+                    &r.answer,
+                    &r.steps,
+                    &took(r.ended.saturating_sub(r.started)),
+                );
+                self.mark_shown(r);
+                return false;
+            }
+            "stopped" => {
+                self.view.failed("Stopped", "", &r.answer);
+                self.mark_shown(r);
+                return false;
+            }
+            _ => {
+                let why = if r.error.is_empty() {
+                    "It stopped without saying why"
+                } else {
+                    r.error.as_str()
+                };
+                self.view.failed("That didn't work", why, &r.answer);
+                self.mark_shown(r);
+                return false;
+            }
+        }
+        self.view.elapsed(&took(now_ms().saturating_sub(r.started)));
+        true
+    }
+
+    fn mark_shown(&self, r: &Req) {
+        let mut r = r.clone();
+        r.shown = true;
+        save(&r);
+    }
+
+    /// Run (true) or Cancel (false) on the plan waiting.
+    pub fn answer(&self, allow: bool) {
+        control(if allow { "allow" } else { "deny" });
         if allow {
             self.view.approved();
         }
     }
 
-    fn drain(&self, rx: &Receiver<Msg>) {
-        while let Ok(msg) = rx.try_recv() {
-            match msg {
-                Msg::Out(line) => match serde_json::from_str::<Value>(&line) {
-                    Ok(e) if e.get("event").is_some() => self.event(&e),
-                    _ => self.state.borrow_mut().text.push(line),
-                },
-                Msg::Err(line) => {
-                    if !line.trim().is_empty() {
-                        self.state.borrow_mut().last_err = line;
-                    }
-                }
-                Msg::Exit(ok) => {
-                    self.timer.stop();
-                    self.finish(ok);
-                }
-            }
-        }
-    }
-
-    fn event(&self, e: &Value) {
-        if e["event"] != "plan" {
-            return;
-        }
-        let steps = plan_steps(e);
-        {
-            let mut st = self.state.borrow_mut();
-            st.plan = e["id"].as_u64();
-            st.steps = steps.clone();
-        }
-        self.view.plan(
-            &steps,
-            effect_line(e["effect_class"].as_str().unwrap_or("")),
-        );
-    }
-
-    fn finish(&self, ok: bool) {
-        let (text, steps, why) = {
-            let mut st = self.state.borrow_mut();
-            st.running = false;
-            st.stdin = None;
-            let why = if st.last_err.is_empty() {
-                "wx do stopped without saying why".to_string()
-            } else {
-                st.last_err.clone()
-            };
-            (st.text.join("\n").trim().to_string(), st.steps.clone(), why)
-        };
-        if ok {
-            let done: Vec<AskStep> = steps
-                .iter()
-                .map(|s| AskStep {
-                    status: 2,
-                    ..s.clone()
-                })
-                .collect();
-            self.view.done(&text, &done);
-        } else {
-            self.view.failed("That didn't work", &why, &text);
-        }
+    /// Stops the running request.
+    pub fn stop(&self) {
+        control("stop");
     }
 }
 
@@ -361,6 +690,61 @@ mod tests {
         ] {
             assert_ne!(effect_line(c), "Makes a change.", "{c}");
         }
+    }
+
+    #[test]
+    fn a_request_keeps_its_state_and_shows_in_the_dock() {
+        use crate::agents::State;
+        let r = Req {
+            pid: 42,
+            request: "create a sample folder on the desktop".into(),
+            phase: "confirm".into(),
+            steps: vec![AskStep {
+                text: "fs.create_directory desktop sample".into(),
+                status: 0,
+                flag: "".into(),
+            }],
+            effect: "Changes files on this device.".into(),
+            plan: Some(3),
+            started: 1_000,
+            ..Req::default()
+        };
+        let back = Req::from_json(&r.to_json()).unwrap();
+        assert_eq!(back, r);
+        // Waiting for Run is waiting on you; planning and running are work.
+        assert_eq!(r.session(true).state, State::Waiting);
+        let planning = Req {
+            phase: "planning".into(),
+            ..r.clone()
+        };
+        let s = planning.session(true);
+        assert_eq!(
+            (s.state, s.title.as_str(), s.name.as_str()),
+            (State::Working, "Wixzel", SESSION)
+        );
+        assert_eq!(s.task, "create a sample folder on the desktop");
+        // A runner that's gone left it unfinished: done, not working forever.
+        assert_eq!(planning.session(false).state, State::Done);
+        let done = Req {
+            phase: "done".into(),
+            ended: 19_000,
+            ..r
+        };
+        let s = done.session(true);
+        assert_eq!((s.state, s.started, s.ended), (State::Done, 1_000, 19_000));
+        assert!(!done.live_phase());
+        // No pid, no state.
+        assert!(Req::from_json(&json!({ "phase": "done" })).is_none());
+    }
+
+    #[test]
+    fn times_read_plainly() {
+        assert_eq!(took(400), "0 s");
+        assert_eq!(took(18_000), "18 s");
+        assert_eq!(took(125_000), "2 min 5 s");
+        assert_eq!(took(120_000), "2 min");
+        assert_eq!(took(12 * 60_000 + 5_000), "12 min");
+        assert_eq!(took(65 * 60_000), "1 h 5 min");
     }
 
     #[test]

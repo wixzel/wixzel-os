@@ -390,7 +390,12 @@ pub fn bar(today: &mut crate::agents::Today) -> Bar {
         _ => (-1, String::new()),
     };
     let (volume, muted) = volume().unwrap_or((0.0, true));
-    let agents = crate::home::running_agents();
+    // The ask bar's request is in the sessions (as Wixzel), so the
+    // orchestrator's own task isn't counted twice.
+    let agents: Vec<_> = crate::home::running_agents()
+        .into_iter()
+        .filter(|(a, _, _)| a != "orchestrator")
+        .collect();
     let sessions = crate::agents::sessions().unwrap_or_default();
     let live = sessions
         .iter()

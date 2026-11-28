@@ -76,6 +76,8 @@ The ask bar (`wx-shell ask`) runs `wx do --events "…"` and is the trusted surf
 - **The end** is the exit code (0 done, anything else failed), with the reason on stderr.
 - **No per-step progress:** `capd` runs an approved plan as one call, so there is none to report. The ask bar shows the plan's steps while it runs and the answer when it ends; it doesn't tick steps off.
 - Read-only plans need no approval (`needs_approval: false`), so they send no `plan` event and simply run.
+- **A request outlives the bar (2026-11-29, after the Pi check):** the bar doesn't run `wx do` itself. It starts `wx-shell request-run -- "…"`, a small process with no window that runs `wx do --events` in its own process group and keeps the request's state in `$XDG_RUNTIME_DIR/wixzel/request.json`: the request, its phase (planning, waiting for Run, running, done, failed, stopped), the plan's steps and effect, the answer or the reason it failed, and when it started and ended. Run, Cancel and Stop are written to `request.ctl`, which it reads every 200 ms (Run and Cancel go on to `wx do` as `allow N` / `deny N`; Stop ends `wx do`'s process group, and the sandbox dies with it). So closing the bar, by Esc or a click outside, leaves the request running; Super+Space or the dock shows it again, and a finished one is shown once. One request at a time: asking while one runs shows that one.
+- **The dock** lists the request as a **Wixzel** row in the Agents popover (working, waiting on you while a plan waits for Run, done) with how long it has run (or took, once done) and Stop; clicking it opens the bar, which shows the time running and Stop too, and "Done in 18 s" at the end. The pill counts it like an agent session. **Not tried on the Pi yet.**
 
 ## Tests
 

@@ -83,6 +83,7 @@ fn run() -> Result<()> {
     match args.first().map(String::as_str) {
         None => dock(),
         Some("ask") => ask(&args[1..]),
+        Some("request-run") => request::run(&args[1..]),
         Some("desktop") => desktop::run(),
         Some("home") => home::run(&args[1..]),
         Some("pick-agent") => agents::pick(&args[1..]),
@@ -489,8 +490,11 @@ fn ask(args: &[String]) -> Result<()> {
         j.answer(false);
         layer::quit();
     });
-    // Esc while a request runs only hides the bar: wx do carries on, and a
-    // plan it asks about later is denied because nobody is here to answer.
+    let j = job.clone();
+    ui.on_stop(move || j.stop());
+    // Esc or a click outside only hides the bar: the request runs on its
+    // own (request-run), the dock shows it, and opening the bar shows it
+    // again. A plan waiting for Run keeps waiting.
     ui.on_dismiss(layer::quit);
 
     // From Home: run a request at once, or start with some text typed in.
@@ -506,6 +510,9 @@ fn ask(args: &[String]) -> Result<()> {
     } else if let Some(text) = flag("--run") {
         ui.set_query(text.as_str().into());
         job.start(&text);
+    } else if let Some(text) = job.attach() {
+        // A request running, or one that ended while the bar was closed.
+        ui.set_query(text.as_str().into());
     }
 
     ui.show()?;

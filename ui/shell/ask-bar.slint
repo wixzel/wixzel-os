@@ -57,6 +57,8 @@ export component AskBar inherits Rectangle {
     in property <bool> can-undo;
     // What a plan waiting in confirm will do, in plain words.
     in property <string> effect;
+    // How long the request has run ("12 s"), while it runs.
+    in property <string> elapsed;
     in property <bool> open: true;
     in-out property <int> selected: 0;
     callback submit(string);
@@ -66,6 +68,7 @@ export component AskBar inherits Rectangle {
     callback undo();
     callback run();
     callback cancel();
+    callback stop();
     public function focus-field() { input.focus(); }
 
     width: 680px;
@@ -199,6 +202,16 @@ export component AskBar inherits Rectangle {
                     Button { text: "Cancel"; kind: ButtonKind.ghost; size: Control.sm; clicked => { root.cancel(); } }
                     Button { text: "Run  ↵"; kind: ButtonKind.primary; size: Control.sm; clicked => { root.run(); } }
                 }
+                if phase == AskPhase.running: HorizontalLayout {
+                    spacing: 8px;
+                    padding-top: 2px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: root.elapsed != "" ? "Running for " + root.elapsed : ""; spec: Type.caption; color: Theme.fg-muted; }
+                    }
+                    Button { text: "Stop"; kind: ButtonKind.secondary; size: Control.sm; clicked => { root.stop(); } }
+                }
                 if phase == AskPhase.done || phase == AskPhase.failed: Rectangle {
                     border-radius: max(Radius.sm, Radius.xl - 10px);
                     background: phase == AskPhase.failed ? Theme.danger-subtle : Theme.card;
@@ -242,7 +255,7 @@ export component AskBar inherits Rectangle {
                 spacing: 14px;
                 Label {
                     text: phase == AskPhase.confirm ? "↵ to run · esc to cancel"
-                        : phase == AskPhase.running ? "Working on it. Esc hides this; it keeps going."
+                        : phase == AskPhase.running ? "Esc hides this; it keeps going in the dock's Agents."
                         : phase == AskPhase.suggest ? "↑↓ to choose · ↵ to open or ask · esc to close"
                         : "Ask something else, or esc to close";
                     spec: Type.caption;
