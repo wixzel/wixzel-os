@@ -1,0 +1,480 @@
+// What `wx-shell pick-agent` and `wx-shell agents` show (agents plan,
+// screens 1 and 3, approved 2026-11-28; previews in docs/previews/agents/).
+//
+//   AgentPickerWindow  Super+A with no default agent: every catalogue
+//                      agent in setup's card look. One click makes it the
+//                      default and opens it; Esc closes.
+//   AgentsWindow       the popover over the dock's Ask pill: what's running
+//                      now (waiting on you first), each signed-in agent's
+//                      limits and account, and links to Settings.
+//
+// Both cover the screen; a click outside the panel closes it.
+import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon, StatusDot, Tone } from "../components/wx.slint";
+import { PillButton, KeyCap } from "../home/parts.slint";
+
+// ---- Shared parts -------------------------------------------------------------
+
+// The dim an overlay puts over the desktop.
+component Scrim inherits Rectangle {
+    background: Theme.dark ? #00000040 : #12120F12;
+}
+
+// A floating panel: the surface Home and the popovers use.
+component Panel inherits Rectangle {
+    border-radius: Radius.xl;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.xl-blur;
+    drop-shadow-offset-y: Elevation.xl-y;
+    drop-shadow-color: Theme.shadow;
+}
+
+// An agent's tile: the robot, as setup and Settings draw every agent.
+component AgentTile inherits Rectangle {
+    in property <length> size: 32px;
+    in property <bool> ink;
+    width: size;
+    height: size;
+    border-radius: size >= 40px ? Radius.md : Radius.sm;
+    background: ink ? Theme.bg-inverse : Theme.bg-muted;
+    Icon { source: Icons.robot; size: root.size * 0.55; tint: root.ink ? Theme.fg-inverse : Theme.fg; }
+}
+
+// A small overline heading inside a panel.
+component Over inherits Label {
+    spec: Type.overline;
+    color: Theme.fg-subtle;
+}
+
+// ---- 1 · The agent picker -----------------------------------------------------
+
+export struct PickAgent {
+    id: string,
+    name: string,
+    maker: string,
+    about: string,
+    note: string,       // "Installed", or empty
+}
+
+// Setup's AgentCard with the checkbox swapped for what a click does: open
+// it. Hover shows "Open" with an arrow.
+component PickCard inherits Rectangle {
+    in property <PickAgent> agent;
+    callback clicked();
+    property <bool> hot: ta.has-hover;
+    height: 76px;
+    border-radius: Radius.lg;
+    background: hot ? Theme.bg-muted : Theme.card;
+    transform-scale: ta.pressed ? Motion.press-scale : 1;
+    animate background { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.instant; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 40px;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: Radius.md;
+                background: root.hot ? Theme.accent : Theme.bg-muted;
+                Icon { source: Icons.robot; size: 22px; tint: root.hot ? Theme.accent-fg : Theme.fg; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: root.agent.name; spec: Type.body-md; font-weight: 700; overflow: elide; }
+                Label { text: root.agent.maker; spec: Type.caption; color: Theme.fg-subtle; horizontal-stretch: 1; overflow: elide; }
+            }
+            Label { text: root.agent.about; spec: Type.caption; color: Theme.fg-muted; overflow: elide; }
+        }
+        if root.hot: HorizontalLayout {
+            spacing: 6px;
+            Label { text: "Open"; spec: Type.caption; font-weight: 700; }
+            Rectangle { width: 16px; Icon { source: Icons.arrow-right; size: 16px; } }
+        }
+        if !root.hot && root.agent.note != "": VerticalLayout {
+            alignment: center;
+            Label { text: root.agent.note; spec: Type.caption; color: Theme.fg-subtle; }
+        }
+    }
+}
+
+export component AgentPickerWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    // False for the first frame, so the panel fades in.
+    in property <bool> open;
+    in property <[PickAgent]> agents;
+    // Shown instead of the cards when the list couldn't be read.
+    in property <string> problem;
+    callback pick(int);
+    callback dismiss();
+
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    background: transparent;
+
+    Scrim { opacity: root.open ? 1 : 0; animate opacity { duration: Motion.enter; } }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.dismiss(); return accept; }
+            reject
+        }
+        // A click anywhere outside the panel closes it.
+        TouchArea { clicked => { root.dismiss(); } }
+    }
+
+    property <length> card-w: (panel.width - 56px - 10px) / 2;
+    panel := Panel {
+        width: min(960px, root.width - 32px);
+        height: col.preferred-height;
+        x: (root.width - self.width) / 2;
+        // Centred in the space above the dock.
+        y: max(16px, (root.height - 72px - self.height) / 2) + (root.open ? 0 : 8px);
+        opacity: root.open ? 1 : 0;
+        animate y, opacity { duration: Motion.enter; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+        // Swallow clicks on the panel itself, so they don't close it.
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 28px;
+            padding-top: 26px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Label { text: "Which agent should Super+A open?"; spec: Type.heading-lg; }
+                    Label { text: "Pick one and it opens in a new Terminal, in your last project. Change it any time in Settings › Agents."; spec: Type.body-md; color: Theme.fg-muted; wrap: word-wrap; }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    HorizontalLayout { spacing: 6px; KeyCap { text: "Esc"; } Label { text: "to close"; spec: Type.caption; color: Theme.fg-subtle; } }
+                }
+            }
+            Rectangle { height: 6px; }
+            if root.problem != "": Label { text: root.problem; spec: Type.body-sm; color: Theme.fg-muted; wrap: word-wrap; }
+            // Two columns, in catalogue order. On a short screen the cards
+            // scroll inside the panel.
+            list := Flickable {
+                height: min(grid.preferred-height, max(76px, root.height - 72px - 32px - 190px));
+                content-width: self.width;
+                content-height: grid.preferred-height;
+                grid := VerticalLayout {
+                    width: list.width;
+                    height: self.preferred-height;
+                    spacing: 10px;
+                    for r in ceil(root.agents.length / 2): HorizontalLayout {
+                        spacing: 10px;
+                        for c in 2: Rectangle {
+                            width: root.card-w;
+                            height: 76px;
+                            if r * 2 + c < root.agents.length: PickCard {
+                                width: root.card-w;
+                                agent: root.agents[r * 2 + c];
+                                clicked => { root.pick(r * 2 + c); }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-top: 6px;
+                spacing: 6px;
+                Rectangle { width: 16px; Icon { source: Icons.download-simple; size: 15px; tint: Theme.fg-subtle; } }
+                Label { text: "Agents that aren't installed yet install the first time they open, in about a minute. Signing in happens in the agent."; spec: Type.caption; color: Theme.fg-subtle; wrap: word-wrap; horizontal-stretch: 1; }
+            }
+        }
+    }
+
+    init => { keys.focus(); }
+}
+
+// ---- 3 · The Agents popover ---------------------------------------------------
+
+// A session, as the popover lists it. state: 0 working, 1 waiting on you,
+// 2 done.
+export struct LiveItem {
+    name: string,
+    state: int,
+    when: string,       // "2 min", "4 min ago", or empty
+    task: string,       // empty when the session doesn't say
+    place: string,      // "~/Projects/web-shop"
+}
+
+export struct MeterItem {
+    name: string,       // "5-hour", "Week", "Balance"
+    used: float,        // 0..1
+    value-text: string, // overrides the percentage ("$14.20 left")
+    resets: string,     // "1 h 12 min", "Tue", "prepaid"
+}
+
+export struct LimitItem {
+    name: string,       // the agent
+    account: string,    // the account in use, empty with only one
+    accounts: [string], // to switch to, in order; the in-use one included
+    line: string,       // shown when there are no meters
+    meters: [MeterItem],
+}
+
+// One limit: its name and how much is used on one line, the bar under it,
+// and when it resets at the end. Amber from 80%, red from 95%.
+component Meter inherits VerticalLayout {
+    in property <MeterItem> m;
+    property <color> fill: m.used >= 0.95 ? Theme.danger : m.used >= 0.8 ? Theme.warning : Theme.fg;
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: root.m.name; spec: Type.caption; font-weight: 600; horizontal-stretch: 0; }
+        Label {
+            text: root.m.value-text != "" ? root.m.value-text : round(root.m.used * 100) + "% used";
+            spec: Type.caption;
+            color: root.m.used >= 0.8 && root.m.value-text == "" ? (root.m.used >= 0.95 ? Theme.danger-ink : Theme.warning-ink) : Theme.fg-muted;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Label { text: root.m.resets; spec: Type.caption; color: Theme.fg-subtle; horizontal-alignment: right; }
+    }
+    Rectangle {
+        height: 5px;
+        Rectangle { border-radius: self.height / 2; background: Theme.bg-muted; }
+        Rectangle { x: 0; width: parent.width * max(0.02, min(1, root.m.used)); border-radius: self.height / 2; background: root.fill; }
+    }
+}
+
+component LiveRow inherits Rectangle {
+    in property <LiveItem> it;
+    callback open();
+    callback stop();
+    callback undo();
+    property <bool> hot: ta.has-hover;
+    height: 62px;
+    border-radius: Radius.md;
+    background: hot ? Theme.bg-muted : transparent;
+    // A click on the row opens that agent's window.
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                AgentTile { ink: true; }
+                Rectangle {
+                    x: 23px;
+                    y: 23px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: Theme.surface-overlay;
+                    StatusDot { tone: root.it.state == 0 ? Tone.success : root.it.state == 1 ? Tone.warning : Tone.neutral; }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                Label { text: root.it.name; spec: Type.caption; font-weight: 700; horizontal-stretch: 0; }
+                Label {
+                    text: "· " + (root.it.state == 0 ? "working" : root.it.state == 1 ? "waiting on you" : "done") + (root.it.when != "" ? " · " + root.it.when : "");
+                    spec: Type.caption;
+                    font-weight: root.it.state == 1 ? 600 : 400;
+                    color: root.it.state == 1 ? Theme.warning-ink : Theme.fg-subtle;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+            if root.it.task != "": Label { text: root.it.task; spec: Type.body-sm; font-weight: 500; overflow: elide; }
+            Label { text: root.it.place; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.it.state == 0: PillButton { text: "Stop"; icon: Icons.stop; clicked => { root.stop(); } }
+            if root.it.state == 1: PillButton { text: "Open"; strong: true; clicked => { root.open(); } }
+            if root.it.state == 2: PillButton { text: "Undo"; icon: Icons.arrow-counter-clockwise; clicked => { root.undo(); } }
+        }
+    }
+}
+
+// A link with a caret: "Activity ›".
+component Link inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: row.preferred-width;
+    height: row.preferred-height;
+    row := HorizontalLayout {
+        spacing: 2px;
+        Label { text: root.text; spec: Type.caption; font-weight: 600; color: ta.has-hover ? Theme.fg : Theme.fg-muted; }
+        Rectangle { width: 14px; Icon { source: Icons.caret-right; size: 12px; tint: ta.has-hover ? Theme.fg : Theme.fg-muted; } }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component AgentsWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    // The Ask pill's centre, from the screen's left edge (the dock writes
+    // it); below zero when unknown.
+    in property <length> pill-x: -1px;
+    // False for the first frame, so the panel animates in.
+    in property <bool> open;
+    in property <[LiveItem]> live;
+    in property <[LimitItem]> limits;
+    in property <string> limits-when;   // "4 min ago"
+    // The limit block whose account list is open; -1 none.
+    in-out property <int> menu: -1;
+    callback open-row(int);
+    callback stop-row(int);
+    callback undo-row(int);
+    callback use-account(int, int);     // limit block, account
+    callback new-agent();
+    callback activity();
+    callback accounts();
+    callback dismiss();
+
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    background: transparent;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                if root.menu >= 0 { root.menu = -1; } else { root.dismiss(); }
+                return accept;
+            }
+            reject
+        }
+        TouchArea { clicked => { root.dismiss(); } }
+    }
+
+    card := Panel {
+        width: 400px;
+        height: col.preferred-height;
+        x: root.pill-x < 0 ? (root.width - self.width) / 2 : max(16px, min(root.width - self.width - 16px, root.pill-x - self.width / 2));
+        y: root.height - self.height - 74px + (root.open ? 0 : 6px);
+        opacity: root.open ? 1 : 0;
+        animate y, opacity { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 12px;
+            padding-top: 14px;
+            spacing: 2px;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 6px;
+                padding-bottom: 6px;
+                Label { text: "Agents"; spec: Type.heading-sm; horizontal-stretch: 1; }
+                Rectangle {
+                    width: new-row.preferred-width;
+                    new-row := HorizontalLayout {
+                        spacing: 6px;
+                        Label { text: "New"; spec: Type.caption; font-weight: 600; color: new-ta.has-hover ? Theme.fg : Theme.fg-muted; }
+                        VerticalLayout { alignment: center; KeyCap { text: "Super A"; } }
+                    }
+                    new-ta := TouchArea { mouse-cursor: pointer; clicked => { root.new-agent(); } }
+                }
+            }
+            HorizontalLayout { padding-left: 8px; padding-top: 4px; padding-bottom: 2px; Over { text: "RUNNING NOW"; } }
+            for s[i] in root.live: LiveRow {
+                it: s;
+                open => { root.open-row(i); }
+                stop => { root.stop-row(i); }
+                undo => { root.undo-row(i); }
+            }
+            if root.live.length == 0: HorizontalLayout {
+                padding: 8px;
+                padding-top: 6px;
+                padding-bottom: 8px;
+                Label { text: "Nothing running now."; spec: Type.caption; color: Theme.fg-subtle; }
+            }
+
+            if root.limits.length > 0: Rectangle { height: 10px; Rectangle { y: 5px; height: 1px; background: Theme.border; } }
+            if root.limits.length > 0: HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                Over { text: "LIMITS"; }
+                Label { text: root.limits-when; spec: Type.caption; color: Theme.fg-subtle; horizontal-alignment: right; horizontal-stretch: 1; }
+            }
+            for b[bi] in root.limits: VerticalLayout {
+                spacing: 7px;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: b.name; spec: Type.caption; font-weight: 700; horizontal-stretch: 1; }
+                    // The account in use; a click lists the others to switch to.
+                    if b.account != "": Rectangle {
+                        width: acct.preferred-width;
+                        acct := HorizontalLayout {
+                            spacing: 3px;
+                            Label { text: b.account; spec: Type.caption; color: at.has-hover ? Theme.fg : Theme.fg-muted; }
+                            Rectangle { width: 12px; Icon { source: Icons.caret-down; size: 11px; tint: at.has-hover ? Theme.fg : Theme.fg-muted; } }
+                        }
+                        at := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.menu = root.menu == bi ? -1 : bi; }
+                        }
+                    }
+                }
+                if root.menu == bi: Rectangle {
+                    height: picks.preferred-height;
+                    border-radius: Radius.sm;
+                    background: Theme.bg-subtle;
+                    picks := VerticalLayout {
+                        padding: 4px;
+                        for a[ai] in b.accounts: Rectangle {
+                            height: 30px;
+                            border-radius: 8px;
+                            background: pa.has-hover ? Theme.bg-muted : transparent;
+                            pa := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.menu = -1;
+                                    root.use-account(bi, ai);
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 8px;
+                                Label { text: a; spec: Type.caption; font-weight: a == b.account ? 600 : 400; horizontal-stretch: 1; overflow: elide; }
+                                if a == b.account: Rectangle { width: 14px; Icon { source: Icons.check; size: 13px; } }
+                            }
+                        }
+                    }
+                }
+                if b.line != "": Label { text: b.line; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; }
+                for m in b.meters: Meter { m: m; }
+            }
+
+            Rectangle { height: 10px; Rectangle { y: 5px; height: 1px; background: Theme.border; } }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                spacing: 16px;
+                alignment: start;
+                Link { text: "Activity"; clicked => { root.activity(); } }
+                Link { text: "Accounts and limits"; clicked => { root.accounts(); } }
+            }
+        }
+    }
+
+    init => { keys.focus(); }
+}

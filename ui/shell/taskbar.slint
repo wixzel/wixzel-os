@@ -293,11 +293,17 @@ component DockTile inherits Rectangle {
 }
 
 // Ask, or while agents work, what they're doing with a slow green pulse.
+// An amber count on its corner for agents waiting on you (amber, not red,
+// so it doesn't read as an app's notifications); ink while the Agents
+// popover is open.
 component AskPill inherits Rectangle {
     in property <string> line;
+    in property <int> waiting;
+    in property <bool> open;
     callback clicked();
     property <bool> busy: line != "";
     property <bool> dim;
+    property <color> ink: open ? Theme.fg-inverse : Theme.fg-muted;
     width: row.preferred-width + 24px;
     height: 38px;
     pulse := Timer {
@@ -308,7 +314,8 @@ component AskPill inherits Rectangle {
     Press {
         down: ta.pressed;
         border-radius: 11px;
-        background: Theme.bg-muted;
+        background: root.open ? Theme.bg-inverse : Theme.bg-muted;
+        animate background { duration: Motion.fast; }
         row := HorizontalLayout {
             alignment: center;
             spacing: 7px;
@@ -323,15 +330,26 @@ component AskPill inherits Rectangle {
                     animate opacity { duration: 800ms; easing: ease-in-out; }
                 }
             }
-            if !root.busy: Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: Theme.fg-muted; } }
+            if !root.busy: Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: root.ink; } }
             Label {
                 text: root.busy ? root.line : "Ask";
                 spec: Type.caption;
                 font-weight: 500;
-                color: Theme.fg-muted;
+                color: root.ink;
                 max-width: 280px;
                 overflow: elide;
             }
+        }
+        if root.waiting > 0: Rectangle {
+            x: parent.width - self.width / 2 - 4px;
+            y: -5px;
+            width: max(16px, n.preferred-width + 8px);
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.warning;
+            border-width: 1.5px;
+            border-color: Theme.bg;
+            n := Label { text: root.waiting > 9 ? "9+" : "\{root.waiting}"; spec: Type.overline; letter-spacing: 0px; font-weight: 700; color: Theme.warning-fg; }
         }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
@@ -434,7 +452,8 @@ export component Taskbar inherits Rectangle {
     callback mark-menu();
     // Home is open: the mark gets a 2px ink ring.
     in property <bool> home-open;
-    // Style 2: the open panel, 0 none, 1 quick settings, 2 the clock's.
+    // Style 2: the open panel, 0 none, 1 quick settings, 2 the clock's,
+    // 3 the Agents popover (over the Ask pill).
     in property <int> panel;
     callback status-clicked();
     callback clock-clicked();
@@ -445,6 +464,10 @@ export component Taskbar inherits Rectangle {
     // out of it.
     out property <length> mark-x: style == 2 ? (root.width - dock-width) / 2 + 10px + 19px : (root.width - dock-width) / 2 + 14px + 11px;
     property <length> dock-width;
+    // The Ask pill's centre, from the bar's left edge (style 2): the Agents
+    // popover sits over it.
+    out property <length> ask-x: (root.width - dock-width) / 2 + ask-mid;
+    property <length> ask-mid;
     // Height the bar takes from the screen (windows stop above it).
     out property <length> reserve: style == 0 ? 52px : style == 3 ? 56px : 72px;
     // Room above the reserve for app names and the launch hop (style 2).
@@ -565,7 +588,12 @@ export component Taskbar inherits Rectangle {
             Rectangle { width: 9px; Rectangle { width: 1px; height: 26px; background: Theme.border; } }
             AskPill {
                 line: root.state.agent-line;
+                waiting: root.state.waiting;
+                open: root.panel == 3;
                 clicked => { root.ask-clicked(); }
+                init => { root.ask-mid = self.x + self.width / 2; }
+                changed x => { root.ask-mid = self.x + self.width / 2; }
+                changed width => { root.ask-mid = self.x + self.width / 2; }
             }
             StatusPill {
                 state: root.state;

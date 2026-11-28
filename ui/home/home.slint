@@ -9,6 +9,67 @@ import { HomeApp, HomeSuggestion, HomeAgent, HomeResult, AppTileLabeled, Avatar,
 
 export { HomeApp, HomeSuggestion, HomeAgent, HomeResult }
 
+// Something to get from All apps' "Get more" (agents plan, screen 6): an
+// assistant app or a model for this device, one click each.
+export struct HomeOffer {
+    icon: image,
+    name: string,
+    line: string,       // what it is, or "Already here"
+    note: string,       // shown beside Get ("5.1 GB"), or empty
+    model: bool,        // under "Models for this device"; else "Assistant apps"
+    state: int,         // 0 to get, 1 getting it, 2 here (Open), 3 here, 4 not for this device
+}
+
+// One row of "Get more".
+component OfferRow inherits Rectangle {
+    in property <HomeOffer> it;
+    callback get();
+    callback open();
+    height: 54px;
+    border-radius: Radius.md;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                Icon { source: root.it.icon; size: 18px; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label { text: root.it.name; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+            Label {
+                text: root.it.state == 1 ? "Getting it…" : root.it.line;
+                spec: Type.caption;
+                color: Theme.fg-subtle;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.it.state == 0: HorizontalLayout {
+                spacing: 8px;
+                if root.it.note != "": Label { text: root.it.note; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
+                PillButton { text: "Get"; icon: Icons.download-simple; clicked => { root.get(); } }
+            }
+            if root.it.state == 1: Spinner { size: 16px; tint: Theme.fg-muted; }
+            if root.it.state == 2: PillButton { text: "Open"; clicked => { root.open(); } }
+            if root.it.state == 3: Label { text: "Installed"; spec: Type.caption; color: Theme.fg-subtle; }
+            if root.it.state == 4: Label { text: root.it.note != "" ? root.it.note : "Not for this device"; spec: Type.caption; color: Theme.fg-subtle; }
+        }
+    }
+}
+
 export enum HomeMode { home, typing, listening, apps }
 
 // The ask field: type, or hold the mic (or the Wixzel button) and speak.
@@ -246,6 +307,8 @@ export component WixzelHome inherits Rectangle {
     in property <[HomeSuggestion]> suggestions;
     in property <[HomeAgent]> agents;
     in property <[HomeResult]> results;
+    // "Get more", under All apps; hidden while empty.
+    in property <[HomeOffer]> offers;
     in property <string> user-name: "You";
     in property <string> user-initial: "Y";
     in property <string> user-detail: "Account and settings";
@@ -258,6 +321,8 @@ export component WixzelHome inherits Rectangle {
     callback launch(int);             // a pinned app
     callback all-apps();              // switched to the All apps view
     callback launch-app(int);         // an app in the All apps view
+    callback get-offer(int);          // Get, in "Get more"
+    callback open-offer(int);         // Open, on one that's here
     callback open-suggestion(int);
     callback stop-agent(int);
     callback undo-agent(int);
@@ -403,6 +468,40 @@ export component WixzelHome inherits Rectangle {
                             app: root.apps[row * 8 + c];
                             size: 46px;
                             clicked => { root.launch-app(row * 8 + c); }
+                        }
+                    }
+                }
+
+                // Get more: assistant apps and models for this device, one
+                // click each (they install to the home folder: no password).
+                if root.offers.length > 0: VerticalLayout {
+                    Divider { }
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        padding-top: 14px;
+                        padding-bottom: 8px;
+                        Label { text: "GET MORE"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                        Label { text: "One click, no password"; spec: Type.caption; color: Theme.fg-subtle; }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        for side[k] in 2: VerticalLayout {
+                            width: (root.width - 24px - 12px) / 2;
+                            spacing: 2px;
+                            alignment: start;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-bottom: 2px;
+                                Label { text: k == 0 ? "Assistant apps" : "Models for this device"; spec: Type.caption; font-weight: 700; }
+                            }
+                            for o[i] in root.offers: VerticalLayout {
+                                if o.model == (k == 1): OfferRow {
+                                    it: o;
+                                    get => { root.get-offer(i); }
+                                    open => { root.open-offer(i); }
+                                }
+                            }
                         }
                     }
                 }

@@ -7,6 +7,9 @@
 //!                     --quick for the quick menu
 //!   wx-shell ask --run TEXT    the ask bar, running TEXT at once
 //!   wx-shell ask --text TEXT   the ask bar with TEXT typed in
+//!   wx-shell pick-agent  pick the agent Super+A opens (agents.rs)
+//!   wx-shell agents   the Agents popover over the Ask pill (agents.rs);
+//!                     again: closes it
 //!   wx-shell status --panel quick|clock  quick settings, or the calendar
 //!                     and notifications, above the dock (status.rs)
 //!   wx-shell voice    the voice pill, listening until --send (voice.rs)
@@ -31,6 +34,7 @@
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
+mod agents;
 mod app_icons;
 mod apps;
 mod desktop;
@@ -81,13 +85,15 @@ fn run() -> Result<()> {
         Some("ask") => ask(&args[1..]),
         Some("desktop") => desktop::run(),
         Some("home") => home::run(&args[1..]),
+        Some("pick-agent") => agents::pick(&args[1..]),
+        Some("agents") => agents::popover(&args[1..]),
         Some("status") => status::run(&args[1..]),
         Some("voice") => voice::run(&args[1..]),
         Some("switch") => switch::run(&args[1..]),
         Some("lock") => lock::run(&args[1..]),
         Some("theme") => theme::cli(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home, lock, status, switch, voice or theme"
+            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, pick-agent, status, switch, voice or theme"
         )
         .into()),
     }
@@ -162,7 +168,21 @@ fn dock() -> Result<()> {
             _ => entry.app.launch(),
         }
     });
-    dock.on_ask_clicked(|| me(&["ask"]));
+    // The Ask pill opens Ask while no agent has run today, then the Agents
+    // popover (agents::Today); Super+Space is always Ask.
+    let agents_today = Rc::new(std::cell::Cell::new(false));
+    let t = agents_today.clone();
+    dock.on_ask_clicked(move || {
+        if t.get() {
+            me(&["agents"]);
+        } else {
+            me(&["ask"]);
+        }
+    });
+    dock.on_ask_moved(|x| {
+        let _ = std::fs::create_dir_all(home::runtime_dir());
+        let _ = std::fs::write(agents::pill_file(), format!("{x}"));
+    });
     dock.on_status_clicked(|| me(&["status", "--panel", "quick"]));
     dock.on_clock_clicked(|| me(&["status", "--panel", "clock"]));
     dock.on_right_moved(|x| {
@@ -210,7 +230,11 @@ fn dock() -> Result<()> {
             if d.get_home_open() != open {
                 d.set_home_open(open);
             }
-            let panel = status::open_panel();
+            let panel = if agents::popover_open() {
+                3
+            } else {
+                status::open_panel()
+            };
             if d.get_panel() != panel {
                 d.set_panel(panel);
             }
@@ -224,6 +248,8 @@ fn dock() -> Result<()> {
     // None until the first read; then the file's time (None: no file yet).
     let seen: std::cell::Cell<Option<Option<SystemTime>>> = std::cell::Cell::new(None);
     let notes_tick = move || {
+        // Buttons pressed in the clock's panel go back to their senders.
+        notify::deliver_actions();
         let Some(d) = w.upgrade() else { return };
         let stamp = std::fs::metadata(notify::path())
             .and_then(|m| m.modified())
@@ -252,8 +278,9 @@ fn dock() -> Result<()> {
     // picks them up).
     let (btx, brx) = std::sync::mpsc::channel::<status::Bar>();
     std::thread::spawn(move || {
+        let mut today = agents::Today::default();
         loop {
-            if btx.send(status::bar()).is_err() {
+            if btx.send(status::bar(&mut today)).is_err() {
                 return;
             }
             std::thread::sleep(Duration::from_secs(3));
@@ -273,7 +300,9 @@ fn dock() -> Result<()> {
         s.muted = b.muted;
         s.agents_busy = b.agents;
         s.agent_line = b.agent_line.into();
+        s.waiting = b.waiting;
         d.set_state(s);
+        agents_today.set(b.ran_today);
     });
 
     // Keep the clock right: update now, then on each minute boundary.
@@ -369,6 +398,7 @@ fn bar_state() -> BarState {
         agent_line: "".into(),
         unread: 0,
         dnd: false,
+        waiting: 0,
     }
 }
 

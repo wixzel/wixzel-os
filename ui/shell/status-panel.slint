@@ -3,6 +3,7 @@
 // C, approved 2026-11-28). The surface covers the screen; the panel sits
 // above the dock's right end, and a click outside it closes it.
 import { Theme, Type, Radius, Motion, Icons, Label, Icon, Switch, Slider } from "../components/wx.slint";
+import { PillButton } from "../home/parts.slint";
 
 export struct QuickRow {
     icon: image,
@@ -38,6 +39,8 @@ export struct CalDay {
 export struct NoteRow {
     title: string,
     detail: string,     // "Edited 3 files · 2 min ago"
+    alert: bool,        // an app quit unexpectedly: a red warning tile
+    actions: [string],  // the sender's buttons, the first the main one
 }
 
 // Down to 96% while pressed, like everything in the dock.
@@ -231,6 +234,7 @@ export component StatusWindow inherits Window {
     in property <[NoteRow]> notes;
     callback dismiss-note(int);
     callback clear-notes();
+    callback note-action(int, int);  // notification, action
 
     callback dismiss();
 
@@ -480,30 +484,58 @@ export component StatusWindow inherits Window {
                 for n[i] in root.notes: VerticalLayout {
                     padding-top: 6px;
                     Rectangle {
-                        height: col.preferred-height;
+                        height: note.preferred-height;
                         border-radius: 12px;
                         background: Theme.bg;
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 6px;
-                            spacing: 8px;
-                            col := VerticalLayout {
-                                padding-top: 8px;
-                                padding-bottom: 8px;
-                                horizontal-stretch: 1;
-                                Label { text: n.title; spec: Type.caption; font-weight: 600; overflow: elide; }
-                                Label { text: n.detail; spec: Type.overline; letter-spacing: 0px; font-weight: 500; color: Theme.fg-subtle; wrap: word-wrap; }
+                        note := VerticalLayout {
+                            padding-bottom: n.actions.length > 0 ? 10px : 0px;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 6px;
+                                spacing: n.alert ? 9px : 8px;
+                                if n.alert: VerticalLayout {
+                                    alignment: start;
+                                    padding-top: 10px;
+                                    Rectangle {
+                                        width: 28px;
+                                        height: 28px;
+                                        border-radius: 8px;
+                                        background: Theme.danger-subtle;
+                                        Icon { source: Icons.warning; size: 15px; tint: Theme.danger-ink; }
+                                    }
+                                }
+                                col := VerticalLayout {
+                                    padding-top: 8px;
+                                    padding-bottom: 8px;
+                                    horizontal-stretch: 1;
+                                    Label { text: n.title; spec: Type.caption; font-weight: 600; overflow: elide; }
+                                    Label { text: n.detail; spec: Type.overline; letter-spacing: 0px; font-weight: 500; color: Theme.fg-subtle; wrap: word-wrap; }
+                                }
+                                VerticalLayout {
+                                    alignment: start;
+                                    padding-top: 6px;
+                                    Rectangle {
+                                        width: 24px;
+                                        height: 24px;
+                                        border-radius: 7px;
+                                        background: xb.has-hover ? Theme.bg-muted : transparent;
+                                        Icon { source: Icons.x; size: 13px; tint: Theme.fg-subtle; }
+                                        xb := TouchArea { mouse-cursor: pointer; clicked => { root.dismiss-note(i); } }
+                                    }
+                                }
                             }
-                            VerticalLayout {
+                            // The sender's actions; a click does it and the
+                            // notification goes.
+                            if n.actions.length > 0: HorizontalLayout {
+                                // From the card's edge, not under the text: a long
+                                // program name ("Mute Terminal") still fits.
+                                padding-left: 10px;
+                                spacing: 6px;
                                 alignment: start;
-                                padding-top: 6px;
-                                Rectangle {
-                                    width: 24px;
-                                    height: 24px;
-                                    border-radius: 7px;
-                                    background: xb.has-hover ? Theme.bg-muted : transparent;
-                                    Icon { source: Icons.x; size: 13px; tint: Theme.fg-subtle; }
-                                    xb := TouchArea { mouse-cursor: pointer; clicked => { root.dismiss-note(i); } }
+                                for a[j] in n.actions: PillButton {
+                                    text: a;
+                                    strong: j == 0;
+                                    clicked => { root.note-action(i, j); }
                                 }
                             }
                         }

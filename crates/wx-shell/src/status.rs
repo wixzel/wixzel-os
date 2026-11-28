@@ -373,9 +373,15 @@ pub struct Bar {
     pub muted: bool,
     pub agents: i32,
     pub agent_line: String,
+    /// Agent sessions waiting on you: the pill's amber count.
+    pub waiting: i32,
+    /// An agent has run today: a click on the pill opens the Agents
+    /// popover rather than Ask.
+    pub ran_today: bool,
 }
 
-pub fn bar() -> Bar {
+/// `today` carries what's been seen since midnight across calls.
+pub fn bar(today: &mut crate::agents::Today) -> Bar {
     let (wifi, wifi_name) = match wifi_on() {
         Some(true) => match networks().into_iter().find(|n| n.active) {
             Some(n) => (level(n.signal), n.ssid),
@@ -385,22 +391,42 @@ pub fn bar() -> Bar {
     };
     let (volume, muted) = volume().unwrap_or((0.0, true));
     let agents = crate::home::running_agents();
+    let sessions = crate::agents::sessions().unwrap_or_default();
+    let live = sessions
+        .iter()
+        .filter(|s| s.state != crate::agents::State::Done)
+        .count();
     Bar {
         wifi,
         wifi_name,
         volume,
         muted,
-        agents: agents.len() as i32,
-        agent_line: agent_line(&agents),
+        agents: (agents.len() + live) as i32,
+        agent_line: agent_line(&agents, &sessions),
+        waiting: crate::agents::waiting_count(&sessions),
+        ran_today: today.see(&sessions, crate::agents::midnight_ms()),
     }
 }
 
-/// "Claude Code · editing 3 files", or "2 agents working".
-fn agent_line(agents: &[(String, String, String)]) -> String {
-    match agents {
-        [] => String::new(),
-        [(agent, _, step)] => format!("{agent} · {}", lower_first(step)),
-        many => format!("{} agents working", many.len()),
+/// "Claude Code · editing 3 files", "Codex · waiting on you", or "2 agents
+/// working": the requests `wx do` runs, then the agent sessions still open.
+fn agent_line(agents: &[(String, String, String)], sessions: &[crate::agents::Session]) -> String {
+    use crate::agents::State;
+    let live: Vec<&crate::agents::Session> =
+        sessions.iter().filter(|s| s.state != State::Done).collect();
+    match (agents, live.as_slice()) {
+        ([], []) => String::new(),
+        ([(agent, _, step)], []) => format!("{agent} · {}", lower_first(step)),
+        ([], [s]) => format!(
+            "{} · {}",
+            s.shown_name(),
+            if s.state == State::Waiting {
+                "waiting on you"
+            } else {
+                "working"
+            }
+        ),
+        _ => format!("{} agents working", agents.len() + live.len()),
     }
 }
 
@@ -708,6 +734,35 @@ fn show(panel: i32) -> crate::Result<()> {
             show_notes(&ui, &notes);
         }
     });
+    // A notification's button: a crash notice's run `wx crash`; any other
+    // goes back to its sender (the dock sends the signal). Either way the
+    // notification goes.
+    let w = ui.as_weak();
+    ui.on_note_action(move |i, j| {
+        let mut notes = crate::notify::load();
+        let Some(n) = notes.get(i as usize).cloned() else {
+            return;
+        };
+        let Some((key, _)) = n.actions.get(j as usize) else {
+            return;
+        };
+        match crash_command(&n, key) {
+            Some(args) => {
+                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                crate::spawn_args(&crate::request::wx_path().display().to_string(), &refs);
+            }
+            None => crate::notify::invoke(n.id, key),
+        }
+        notes.remove(i as usize);
+        crate::notify::save(&notes);
+        if let Some(ui) = w.upgrade() {
+            show_notes(&ui, &notes);
+        }
+        // Asking opens the agent; the panel steps out of its way.
+        if key == "ask" && n.crash.is_some() {
+            crate::layer::quit();
+        }
+    });
     let w = ui.as_weak();
     ui.on_clear_notes(move || {
         crate::notify::save(&[]);
@@ -815,6 +870,11 @@ fn show_notes(ui: &StatusWindow, notes: &[crate::notify::Note]) {
             };
             let first = n.body.lines().next().unwrap_or_default();
             let age = crate::notify::age(n.time, now);
+            let actions: Vec<slint::SharedString> = n
+                .actions
+                .iter()
+                .map(|(_, label)| label.as_str().into())
+                .collect();
             NoteRow {
                 title: title.as_str().into(),
                 detail: if first.is_empty() {
@@ -822,10 +882,24 @@ fn show_notes(ui: &StatusWindow, notes: &[crate::notify::Note]) {
                 } else {
                     format!("{first} · {age}").into()
                 },
+                alert: n.crash.is_some(),
+                actions: ModelRc::new(VecModel::from(actions)),
             }
         })
         .collect();
     ui.set_notes(ModelRc::new(VecModel::from(rows)));
+}
+
+/// The `wx` arguments a crash notice's button runs: "ask" gets help from the
+/// default agent, "mute" stops notices for that program. None for anything
+/// else, which goes back to the sender.
+fn crash_command(n: &crate::notify::Note, key: &str) -> Option<Vec<String>> {
+    let c = n.crash.as_ref()?;
+    match key {
+        "ask" => Some(vec!["crash".into(), "help".into(), c.pid.to_string()]),
+        "mute" => Some(vec!["crash".into(), "mute".into(), c.name.clone()]),
+        _ => None,
+    }
 }
 
 // ---- The calendar --------------------------------------------------------------
@@ -963,12 +1037,51 @@ mod tests {
             "Fix it".to_string(),
             "Editing 3 files".to_string(),
         )];
-        assert_eq!(agent_line(&one), "Claude Code · editing 3 files");
-        assert_eq!(agent_line(&[]), "");
+        assert_eq!(agent_line(&one, &[]), "Claude Code · editing 3 files");
+        assert_eq!(agent_line(&[], &[]), "");
         let two = vec![one[0].clone(), one[0].clone()];
-        assert_eq!(agent_line(&two), "2 agents working");
+        assert_eq!(agent_line(&two, &[]), "2 agents working");
+        // Agent sessions count too; a finished one doesn't.
+        let v = serde_json::json!([
+            { "name": "codex-1", "agent": "codex", "title": "Codex", "state": "waiting", "started": 1 },
+            { "name": "gemini-1", "agent": "gemini", "title": "Gemini CLI", "state": "done", "started": 2 },
+        ]);
+        let sessions = crate::agents::parse_sessions(&v);
+        assert_eq!(agent_line(&[], &sessions), "Codex · waiting on you");
+        assert_eq!(agent_line(&one, &sessions), "2 agents working");
         // An acronym keeps its capitals.
         assert_eq!(lower_first("NPM install"), "NPM install");
+    }
+
+    #[test]
+    fn crash_buttons_run_wx_crash_and_others_go_back() {
+        let mut n = crate::notify::Note {
+            id: 1,
+            app: "Wixzel".into(),
+            summary: "Terminal quit unexpectedly".into(),
+            body: String::new(),
+            time: 0,
+            actions: vec![
+                ("ask".into(), "Ask Claude Code".into()),
+                ("mute".into(), "Mute Terminal".into()),
+            ],
+            crash: Some(crate::notify::Crash {
+                pid: 4242,
+                name: "foot".into(),
+            }),
+        };
+        assert_eq!(
+            crash_command(&n, "ask"),
+            Some(vec!["crash".into(), "help".into(), "4242".into()])
+        );
+        assert_eq!(
+            crash_command(&n, "mute"),
+            Some(vec!["crash".into(), "mute".into(), "foot".into()])
+        );
+        assert_eq!(crash_command(&n, "other"), None);
+        // Without the hints, "ask" is just the sender's own action.
+        n.crash = None;
+        assert_eq!(crash_command(&n, "ask"), None);
     }
 
     #[test]

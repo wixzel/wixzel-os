@@ -18,7 +18,8 @@ export component Dock inherits Window {
     out property <length> reserve: tb.reserve;
     // The surface is this much taller than the reserve: room for app names.
     out property <length> headroom: tb.headroom;
-    // 0 none, 1 quick settings, 2 the clock's panel (wx-shell status).
+    // 0 none, 1 quick settings, 2 the clock's panel (wx-shell status), 3 the
+    // Agents popover (wx-shell agents).
     in property <int> panel;
     callback status-clicked();
     callback clock-clicked();
@@ -27,6 +28,10 @@ export component Dock inherits Window {
     changed right-x => { root.right-moved(self.right-x); }
     callback app-clicked(int);
     callback ask-clicked();
+    // The Ask pill's centre: the Agents popover sits over it.
+    out property <length> ask-x: tb.ask-x;
+    callback ask-moved(length);
+    changed ask-x => { root.ask-moved(self.ask-x); }
     callback mark-clicked();
     callback mark-held();
     callback mark-released();
@@ -35,7 +40,7 @@ export component Dock inherits Window {
     out property <length> mark-x: tb.mark-x;
     callback mark-moved(length);
     changed mark-x => { root.mark-moved(self.mark-x); }
-    init => { root.mark-moved(self.mark-x); root.right-moved(self.right-x); }
+    init => { root.mark-moved(self.mark-x); root.right-moved(self.right-x); root.ask-moved(self.ask-x); }
     preferred-width: 1280px;
     preferred-height: 112px;
     background: transparent;
