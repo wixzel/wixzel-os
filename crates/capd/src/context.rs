@@ -792,7 +792,7 @@ mod tests {
                 .map(|i| i["id"].as_str().unwrap().to_owned())
                 .collect()
         };
-        assert_eq!(seen(at("codex", "/p/app")), [fact.clone()]);
+        assert_eq!(seen(at("codex", "/p/app")), std::slice::from_ref(&fact));
         assert!(seen(at("codex", "/p/other")).is_empty());
         assert!(seen("codex".into()).is_empty());
         assert_eq!(seen("claude".into()).len(), 3, "its own, all of them");
