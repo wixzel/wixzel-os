@@ -2,9 +2,11 @@
 //!
 //! A drive shows once it's mounted where desktops mount them,
 //! `/run/media/$USER/NAME` (udisks2) or `/media/…`, read from
-//! `/proc/self/mountinfo`. Mounting a drive when it's plugged in and
-//! ejecting it are udisks2's job (`udisksctl`); without it, Eject falls back
-//! to `umount`, which only works for drives the user may unmount.
+//! `/proc/self/mountinfo`. `wx-files --automount` (a user service) mounts a
+//! drive when it's plugged in, and Eject unmounts and powers it off, both
+//! through udisks2 (`udisksctl`), which lets the user at the seat do this
+//! without a password. Without udisks2, Eject falls back to `umount`, which
+//! only works for drives the user may unmount.
 
 use std::path::{Path, PathBuf};
 
@@ -135,4 +137,93 @@ pub fn eject(d: &Drive) -> Result<(), String> {
 /// udisks2 is installed (it mounts drives as they're plugged in).
 pub fn has_udisks() -> bool {
     found("udisksctl")
+}
+
+/// The plugged-in filesystems that aren't mounted yet, from
+/// `lsblk -rnpo PATH,PKNAME,HOTPLUG,FSTYPE,MOUNTPOINT` (raw: one device a
+/// line, fields split by single spaces, an empty field left empty). Swap
+/// and encrypted volumes are skipped: one isn't for files, the other needs
+/// a passphrase first. So is every partition of a disk the system runs
+/// from: an SD card can count as hot-plugged, and its spare boot partition
+/// mustn't turn up as a drive.
+pub fn to_mount(lsblk: &str) -> Vec<String> {
+    let rows: Vec<Vec<&str>> = lsblk.lines().map(|l| l.split(' ').collect()).collect();
+    let system = |m: &str| {
+        m == "/"
+            || m == "[SWAP]"
+            || ["/boot", "/usr", "/var", "/etc", "/home"]
+                .iter()
+                .any(|s| m == *s || m.starts_with(&format!("{s}/")))
+    };
+    let system_disks: std::collections::HashSet<&str> = rows
+        .iter()
+        .filter(|f| f.get(4).is_some_and(|m| system(m)))
+        .flat_map(|f| [f[0], f.get(1).copied().unwrap_or("")])
+        .filter(|d| !d.is_empty())
+        .collect();
+    rows.iter()
+        .filter_map(|f| {
+            let (path, disk, hotplug, fstype, mountpoint) = (
+                f.first()?,
+                f.get(1)?,
+                f.get(2)?,
+                f.get(3)?,
+                f.get(4).unwrap_or(&""),
+            );
+            if system_disks.contains(path) || system_disks.contains(disk) {
+                return None;
+            }
+            let wanted = *hotplug == "1"
+                && !fstype.is_empty()
+                && !matches!(*fstype, "swap" | "crypto_LUKS" | "BitLocker")
+                && mountpoint.is_empty()
+                && path.starts_with("/dev/");
+            wanted.then(|| path.to_string())
+        })
+        .collect()
+}
+
+/// Mounts drives as they're plugged in, until killed. Cheap while nothing
+/// changes: one read of `/proc/partitions` every 2 s, and `lsblk` only when
+/// that changes. Each device is mounted once per plugging-in, so a drive
+/// the user ejected (but didn't pull out) isn't mounted again.
+pub fn automount() -> ! {
+    if !found("udisksctl") {
+        eprintln!("wx-files: no udisksctl, so drives aren't mounted when plugged in");
+    }
+    let mut last = String::new();
+    let mut seen: std::collections::HashSet<String> = Default::default();
+    loop {
+        let now = std::fs::read_to_string("/proc/partitions").unwrap_or_default();
+        if now != last {
+            last = now;
+            let out = std::process::Command::new("lsblk")
+                .args(["-rnpo", "PATH,PKNAME,HOTPLUG,FSTYPE,MOUNTPOINT"])
+                .output();
+            if let Ok(out) = out {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let present: std::collections::HashSet<String> = text
+                    .lines()
+                    .filter_map(|l| l.split(' ').next().map(str::to_string))
+                    .collect();
+                seen.retain(|p| present.contains(p));
+                for dev in to_mount(&text) {
+                    if seen.insert(dev.clone()) {
+                        let r = std::process::Command::new("udisksctl")
+                            .args(["mount", "--no-user-interaction", "-b", &dev])
+                            .output();
+                        if let Ok(r) = r
+                            && !r.status.success()
+                        {
+                            eprintln!(
+                                "wx-files: couldn't mount {dev}: {}",
+                                String::from_utf8_lossy(&r.stderr).trim()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
 }

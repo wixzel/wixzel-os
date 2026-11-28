@@ -383,3 +383,24 @@ fn the_default_app_comes_from_mimeapps_then_mime_types() {
     let h = apps::find_app(&dirs, "hidden.desktop").unwrap();
     assert!(h.hidden);
 }
+
+#[test]
+fn plugged_in_drives_to_mount() {
+    // An SD card the Pi runs from (hot-pluggable, with a spare boot
+    // partition), a USB stick with one new filesystem and one already
+    // mounted, swap, an encrypted volume, and an empty disk.
+    let lsblk = "\
+/dev/mmcblk0  1   
+/dev/mmcblk0p1 /dev/mmcblk0 1 vfat 
+/dev/mmcblk0p2 /dev/mmcblk0 1 ext4 /
+/dev/sda  1   
+/dev/sda1 /dev/sda 1 exfat 
+/dev/sda2 /dev/sda 1 ext4 /run/media/sam/BACKUP
+/dev/sdb  1 crypto_LUKS 
+/dev/sdc  1 swap 
+/dev/sdd  1   
+/dev/nvme0n1p1 /dev/nvme0n1 0 ext4 
+/dev/zram0  0 swap [SWAP]
+";
+    assert_eq!(drives::to_mount(lsblk), vec!["/dev/sda1".to_string()]);
+}
