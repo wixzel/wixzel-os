@@ -2,14 +2,16 @@
 // on 2026-11-28, m4-gui-checklist.md §6). Hyprland frames the window with
 // the Wixzel title bar (hyprbars), so this draws only what's inside it.
 //
-// Sidebar: Places (Home, Recent, Downloads, Documents, Pictures) and Devices
+// Sidebar: Places (Home, Recent, Downloads, Documents, Pictures, Trash) and Devices
 // (This Pi, removable drives with Eject); the current place is a solid ink
 // pill. Toolbar: the path, "Search <folder>" and the grid/list switch.
 // Grid: folders as their icon on the plain ground, files on a card tile,
 // the selected tile on a soft tint. List: Name, Modified, Size. A drive
 // shows a bar with its space and Eject. An empty folder says what goes in
 // it. Right-click: Open, Open with…, Rename, Copy, Cut, Move to Trash, and
-// Move to Trash is undone from the toast; nothing asks first.
+// Move to Trash is undone from the toast; nothing asks first. Trash lists
+// what was trashed from every drive, with a bar to empty it; its items
+// have Restore and Delete permanently.
 //
 // The host (crates/wx-files) fills the models and does everything; this
 // file only draws and reports clicks and keys.
@@ -348,6 +350,9 @@ export component FilesWindow inherits Window {
     in-out property <string> search;
     in property <DriveBar> drive;
     in property <EmptyState> empty;
+    // In the Trash with something in it: the bar with Empty Trash.
+    in property <bool> trash-bar;
+    in property <string> trash-text;
     in-out property <int> renaming: -1;
     in property <[MenuItem]> menu;
     in property <string> toast-text;
@@ -364,10 +369,12 @@ export component FilesWindow inherits Window {
     callback view-changed(bool);
     callback rename-done(int, string);
     // Keys the host handles: "open", "trash", "rename", "copy", "cut",
-    // "paste", "new-folder", "up", "undo".
+    // "paste", "new-folder", "up", "undo"; in the Trash, "trash" deletes
+    // for good.
     callback command(string);
     callback toast-acted();
     callback drive-eject();
+    callback empty-trash();
 
     public function show-menu(x: length, y: length) { cm.show-at(x, y); }
     public function show-toast() { toast.show(); }
@@ -387,7 +394,7 @@ export component FilesWindow inherits Window {
     property <length> content-w: root.width - Grid.sidebar - Grid.pad * 2;
     property <int> cols: max(1, floor((content-w + Grid.gap) / (Grid.tile-min + Grid.gap)));
     property <length> tile-w: (content-w - (cols - 1) * Grid.gap) / cols;
-    property <length> top: drive.shown ? 56px + 68px : 56px;
+    property <length> top: drive.shown || trash-bar ? 56px + 68px : 56px;
 
     function reveal(i: int) {
         if i < 0 { return; }
@@ -550,6 +557,34 @@ export component FilesWindow inherits Window {
                     kind: ButtonKind.secondary;
                     size: Control.sm;
                     clicked => { root.drive-eject(); }
+                }
+            }
+        }
+    }
+
+    // The Trash: how much is in it, and Empty Trash (no asking first).
+    if trash-bar: Rectangle {
+        x: Grid.sidebar + Grid.pad;
+        y: 56px;
+        width: root.width - Grid.sidebar - Grid.pad * 2;
+        height: 56px;
+        border-radius: Radius.lg;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.border;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 10px;
+            spacing: 12px;
+            VerticalLayout { alignment: center; Icon { source: Icons.trash; size: 20px; tint: Theme.fg; } }
+            Label { text: root.trash-text; spec: Type.body-sm; color: Theme.fg-muted; horizontal-stretch: 1; overflow: elide; }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Empty Trash";
+                    kind: ButtonKind.destructive;
+                    size: Control.sm;
+                    clicked => { root.empty-trash(); keys.focus(); }
                 }
             }
         }

@@ -445,3 +445,160 @@ pub fn decode(s: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
+
+/// One thing in a Trash, as the Trash view lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrashItem {
+    /// The file in the trash's `files`, named as it was (`name` is the
+    /// original name, not the trash's `a.txt.2`).
+    pub entry: Entry,
+    /// Where it was, and so where Restore puts it.
+    pub from: PathBuf,
+    /// Its `.trashinfo`.
+    pub info: PathBuf,
+    /// `DeletionDate`, as written (`YYYY-MM-DDThh:mm:ss`).
+    pub deleted: String,
+}
+
+/// The trashes to look in: the home trash, then each drive's
+/// `.Trash-$uid` at its top (`tops`), where it exists. Each with the folder
+/// its relative paths start from (`None` for the home trash, whose paths
+/// are absolute).
+pub fn trashes(home: &Path, tops: &[PathBuf]) -> Vec<(PathBuf, Option<PathBuf>)> {
+    let uid = rustix::process::getuid().as_raw();
+    let mut v = vec![(home.to_path_buf(), None)];
+    for t in tops {
+        let tr = t.join(format!(".Trash-{uid}"));
+        if tr.is_dir() && !v.iter().any(|(p, _)| *p == tr) {
+            v.push((tr, Some(t.clone())));
+        }
+    }
+    v
+}
+
+/// What's in one trash: every `info/*.trashinfo` whose file is still in
+/// `files`, newest first. `top` is the drive's top for a drive's trash.
+pub fn list_trash(trash: &Path, top: Option<&Path>) -> Vec<TrashItem> {
+    let Ok(rd) = std::fs::read_dir(trash.join("info")) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in rd.filter_map(Result::ok) {
+        let fname = e.file_name().to_string_lossy().into_owned();
+        let Some(stem) = fname.strip_suffix(".trashinfo") else {
+            continue;
+        };
+        let file = trash.join("files").join(stem);
+        if std::fs::symlink_metadata(&file).is_err() {
+            continue;
+        }
+        let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+        let Some((path, deleted)) = parse_info(&text) else {
+            continue;
+        };
+        let from = match top {
+            Some(t) if !path.starts_with('/') => t.join(&path),
+            _ => PathBuf::from(&path),
+        };
+        // Restore writes there: no climbing out with "..", and a home
+        // trash's paths must be absolute.
+        if !from.is_absolute()
+            || from
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            continue;
+        }
+        let name = from
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| stem.to_string());
+        out.push(TrashItem {
+            entry: entry(&file, name),
+            from,
+            info: e.path(),
+            deleted,
+        });
+    }
+    // The ISO dates sort as text.
+    out.sort_by(|a, b| b.deleted.cmp(&a.deleted));
+    out
+}
+
+/// `Path` (decoded) and `DeletionDate` from a .trashinfo.
+pub fn parse_info(text: &str) -> Option<(String, String)> {
+    let mut lines = text.lines().map(str::trim);
+    if lines.next() != Some("[Trash Info]") {
+        return None;
+    }
+    let (mut path, mut date) = (None, String::new());
+    for l in lines {
+        if let Some(v) = l.strip_prefix("Path=") {
+            path = Some(decode(v));
+        } else if let Some(v) = l.strip_prefix("DeletionDate=") {
+            date = v.to_string();
+        }
+    }
+    path.filter(|p| !p.is_empty()).map(|p| (p, date))
+}
+
+/// Put a trashed thing back where it was. If something new has that name
+/// now, it comes back as "name 2" beside it; a folder that's gone is made
+/// again. Returns where it landed.
+pub fn restore(t: &TrashItem) -> io::Result<PathBuf> {
+    let dir = t.from.parent().ok_or_else(|| {
+        err(
+            io::ErrorKind::InvalidInput,
+            "it has no folder to go back to",
+        )
+    })?;
+    std::fs::create_dir_all(dir)?;
+    let name = file_name(&t.from)?;
+    loop {
+        let to = if exists(&t.from) {
+            free_name(dir, &name)
+        } else {
+            t.from.clone()
+        };
+        match rename_noreplace(&t.entry.path, &to) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&t.info);
+                return Ok(to);
+            }
+            // Taken between the check and the move: pick again.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Delete a trashed thing for good: its file (a whole folder too), then its
+/// info.
+pub fn delete_forever(t: &TrashItem) -> io::Result<()> {
+    match remove_tree(&t.entry.path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let _ = std::fs::remove_file(&t.info);
+    Ok(())
+}
+
+/// Empty one trash: everything in `files` and `info` (strays with no info
+/// too). The trash's own folders stay. Keeps going past what it can't
+/// delete and returns how many things that was.
+pub fn empty_trash(trash: &Path) -> usize {
+    let mut failed = 0;
+    for sub in ["files", "info"] {
+        let Ok(rd) = std::fs::read_dir(trash.join(sub)) else {
+            continue;
+        };
+        for e in rd.filter_map(Result::ok) {
+            if remove_tree(&e.path()).is_err() && sub == "files" {
+                failed += 1;
+            }
+        }
+    }
+    let _ = std::fs::remove_file(trash.join("directorysizes"));
+    failed
+}

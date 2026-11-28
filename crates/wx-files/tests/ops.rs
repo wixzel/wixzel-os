@@ -425,3 +425,109 @@ fn a_usb_stick_on_the_pi_is_mounted_though_it_reads_not_hot_plugged() {
         "PATH,PKNAME,HOTPLUG,FSTYPE,MOUNTPOINT,RM,TRAN"
     );
 }
+
+#[test]
+fn the_trash_lists_what_was_trashed_with_where_it_came_from() {
+    let d = tmp("trashlist");
+    let trash = d.join("Trash");
+    let a = d.join("docs/a b.txt");
+    write(&a, "a");
+    let b = d.join("b.txt");
+    write(&b, "b");
+    ops::trash(&a, &trash, "2026-11-27T10:00:00").unwrap();
+    ops::trash(&b, &trash, "2026-11-28T10:00:00").unwrap();
+    // A stray info whose file is gone, and one that climbs out: not listed.
+    write(
+        &trash.join("info/gone.txt.trashinfo"),
+        "[Trash Info]\nPath=/x/gone.txt\nDeletionDate=2026-11-28T11:00:00\n",
+    );
+    write(&trash.join("files/up.txt"), "u");
+    write(
+        &trash.join("info/up.txt.trashinfo"),
+        "[Trash Info]\nPath=/x/../../up.txt\nDeletionDate=2026-11-28T11:00:00\n",
+    );
+    let items = ops::list_trash(&trash, None);
+    let names: Vec<&str> = items.iter().map(|t| t.entry.name.as_str()).collect();
+    assert_eq!(names, ["b.txt", "a b.txt"], "newest first");
+    assert_eq!(items[1].from, a);
+    assert_eq!(items[1].deleted, "2026-11-27T10:00:00");
+    assert_eq!(items[1].entry.path, trash.join("files/a b.txt"));
+}
+
+#[test]
+fn a_drives_trash_names_paths_from_its_top() {
+    let d = tmp("trashdrive");
+    let tr = d.join(".Trash-1000");
+    write(&tr.join("files/song.mp3"), "s");
+    write(
+        &tr.join("info/song.mp3.trashinfo"),
+        "[Trash Info]\nPath=Music/song.mp3\nDeletionDate=2026-11-28T10:00:00\n",
+    );
+    let items = ops::list_trash(&tr, Some(&d));
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].from, d.join("Music/song.mp3"));
+}
+
+#[test]
+fn restore_puts_it_back_and_never_overwrites() {
+    let d = tmp("restore");
+    let trash = d.join("Trash");
+    let a = d.join("gone/a.txt");
+    write(&a, "old");
+    ops::trash(&a, &trash, "x").unwrap();
+    // Its folder went away: made again.
+    fs::remove_dir(d.join("gone")).unwrap();
+    let t = ops::list_trash(&trash, None).remove(0);
+    assert_eq!(ops::restore(&t).unwrap(), a);
+    assert_eq!(read(&a), "old");
+    assert!(!t.info.exists());
+    // Something new took the name: it comes back beside it.
+    ops::trash(&a, &trash, "x").unwrap();
+    write(&a, "new");
+    let t = ops::list_trash(&trash, None).remove(0);
+    let to = ops::restore(&t).unwrap();
+    assert_eq!(to, d.join("gone/a 2.txt"));
+    assert_eq!(read(&a), "new");
+    assert_eq!(read(&to), "old");
+}
+
+#[test]
+fn delete_forever_and_empty_clear_the_trash() {
+    let d = tmp("forever");
+    let trash = d.join("Trash");
+    let f = d.join("folder");
+    write(&f.join("in/deep.txt"), "x");
+    write(&d.join("one.txt"), "1");
+    write(&d.join("two.txt"), "2");
+    ops::trash(&f, &trash, "1").unwrap();
+    ops::trash(&d.join("one.txt"), &trash, "2").unwrap();
+    ops::trash(&d.join("two.txt"), &trash, "3").unwrap();
+    let items = ops::list_trash(&trash, None);
+    let folder = items.iter().find(|t| t.entry.name == "folder").unwrap();
+    ops::delete_forever(folder).unwrap();
+    assert!(!folder.entry.path.exists() && !folder.info.exists());
+    assert_eq!(ops::list_trash(&trash, None).len(), 2);
+    assert_eq!(ops::empty_trash(&trash), 0);
+    assert!(ops::list_trash(&trash, None).is_empty());
+    assert_eq!(fs::read_dir(trash.join("files")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(trash.join("info")).unwrap().count(), 0);
+}
+
+#[test]
+fn trashes_finds_each_drives_own_trash() {
+    let d = tmp("trashes");
+    let uid = rustix::process::getuid().as_raw();
+    let usb = d.join("usb");
+    fs::create_dir_all(usb.join(format!(".Trash-{uid}"))).unwrap();
+    let bare = d.join("bare");
+    fs::create_dir_all(&bare).unwrap();
+    let home = d.join("Trash");
+    let v = ops::trashes(&home, &[usb.clone(), bare]);
+    assert_eq!(
+        v,
+        vec![
+            (home, None),
+            (usb.join(format!(".Trash-{uid}")), Some(usb.clone()))
+        ]
+    );
+}

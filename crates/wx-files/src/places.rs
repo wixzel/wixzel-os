@@ -1,5 +1,6 @@
-//! The sidebar's places: Home, Recent, Downloads, Documents and Pictures,
-//! where the user's folders are (XDG user dirs), and what Recent lists.
+//! The sidebar's places: Home, Recent, Downloads, Documents, Pictures and
+//! Trash, where the user's folders are (XDG user dirs), and what Recent
+//! lists.
 
 use std::{
     path::{Path, PathBuf},
@@ -25,6 +26,8 @@ pub enum Kind {
     Device,
     /// A removable drive.
     Drive,
+    /// Everything moved to the Trash, from every drive.
+    Trash,
 }
 
 pub fn home() -> PathBuf {
@@ -97,6 +100,7 @@ pub fn sidebar() -> Vec<(Kind, &'static str, PathBuf)> {
             "Pictures",
             user_dir("XDG_PICTURES_DIR", "Pictures"),
         ),
+        (Kind::Trash, "Trash", PathBuf::new()),
     ]
 }
 
@@ -155,6 +159,10 @@ pub fn empty_words(kind: Kind) -> (&'static str, &'static str) {
             "Files you add or change in the last 30 days show here.",
         ),
         Kind::Home => ("Home is empty", "Your folders and files live here."),
+        Kind::Trash => (
+            "The Trash is empty",
+            "Things you move to the Trash wait here until you empty it.",
+        ),
         Kind::Drive | Kind::Device => (
             "This drive is empty",
             "Copy files here to carry them with you.",

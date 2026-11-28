@@ -24,7 +24,7 @@ use wx_files::{
     apps,
     drives::{self, Drive},
     format,
-    ops::{self, Entry, Trashed},
+    ops::{self, Entry, TrashItem, Trashed},
     places::{self, Kind},
 };
 
@@ -37,6 +37,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 enum At {
     Folder(PathBuf),
     Recent,
+    /// Every trash: the home one and each drive's.
+    Trash,
 }
 
 /// What a toast's button does.
@@ -51,6 +53,8 @@ struct State {
     /// Everything in the folder, and what the search leaves (what's drawn).
     all: Vec<Entry>,
     shown: Vec<Entry>,
+    /// In the Trash: what each entry in `all` is (found by its path).
+    trash: Vec<TrashItem>,
     search: String,
     /// Copy or cut, waiting for Ctrl V: the path, and whether it was cut.
     clip: Option<(PathBuf, bool)>,
@@ -86,6 +90,7 @@ fn main() -> Result<()> {
         at: At::Folder(places::home()),
         all: Vec::new(),
         shown: Vec::new(),
+        trash: Vec::new(),
         search: String::new(),
         clip: None,
         last_trash: None,
@@ -199,6 +204,7 @@ fn place_icon(ui: &FilesWindow, k: Kind) -> Image {
         Kind::Device => i.get_hard_drive(),
         Kind::Drive => i.get_usb(),
         Kind::Folder => i.get_folder_simple(),
+        Kind::Trash => i.get_trash(),
     }
 }
 
@@ -303,7 +309,7 @@ fn sidebar(st: &Rc<RefCell<State>>) {
 fn folder(at: &At) -> Option<&Path> {
     match at {
         At::Folder(p) => Some(p),
-        At::Recent => None,
+        At::Recent | At::Trash => None,
     }
 }
 
@@ -328,7 +334,16 @@ fn load(st: &Rc<RefCell<State>>, select: Option<&str>) {
                 std::fs::metadata(&p).and_then(|m| m.modified()).ok(),
             ),
             At::Recent => (places::recent(&places::home(), SystemTime::now(), 60), None),
+            At::Trash => {
+                let items = trash_items(&s.drives);
+                let all: Vec<Entry> = items.iter().map(|t| t.entry.clone()).collect();
+                s.trash = items;
+                (all, trash_stamp(&s.drives))
+            }
         };
+        if s.at != At::Trash {
+            s.trash.clear();
+        }
         s.all = all;
         s.stamp = stamp;
     }
@@ -379,6 +394,7 @@ fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
     // The empty state: the place's words, or no matches for the search.
     let kind = match &s.at {
         At::Recent => Kind::Recent,
+        At::Trash => Kind::Trash,
         At::Folder(p) if drives::drive_of(p, &s.drives).is_some_and(|d| &d.mount == p) => {
             Kind::Drive
         }
@@ -414,6 +430,14 @@ fn chrome(st: &Rc<RefCell<State>>) {
     let n_places = places.len() as i32;
     let (crumbs, current, drive) = match &s.at {
         At::Recent => (vec!["Recent".to_string()], 1, None),
+        At::Trash => (
+            vec!["Trash".to_string()],
+            places
+                .iter()
+                .position(|(k, _, _)| *k == Kind::Trash)
+                .map_or(-1, |i| i as i32),
+            None,
+        ),
         At::Folder(p) => {
             // The deepest root the folder is under names the start of the
             // path: a drive, Home, or This Pi.
@@ -448,7 +472,9 @@ fn chrome(st: &Rc<RefCell<State>>) {
                 .iter()
                 .enumerate()
                 .skip(2)
-                .filter(|(_, (_, _, pp))| p.starts_with(pp) && *pp != home)
+                .filter(|(_, (_, _, pp))| {
+                    !pp.as_os_str().is_empty() && p.starts_with(pp) && *pp != home
+                })
                 .max_by_key(|(_, (_, _, pp))| pp.components().count())
                 .map_or(row, |(i, _)| i as i32);
             // This Pi shows its own space too, without Eject.
@@ -490,6 +516,124 @@ fn chrome(st: &Rc<RefCell<State>>) {
         None => DriveBar::default(),
     };
     ui.set_drive(bar);
+    let n = s.all.len();
+    ui.set_trash_bar(s.at == At::Trash && n > 0);
+    ui.set_trash_text(
+        if n == 1 {
+            "1 item in the Trash".to_string()
+        } else {
+            format!("{n} items in the Trash")
+        }
+        .into(),
+    );
+}
+
+/// Everything in every trash: Home's, then each drive's.
+fn trash_items(drives: &[Drive]) -> Vec<TrashItem> {
+    let tops: Vec<PathBuf> = drives.iter().map(|d| d.mount.clone()).collect();
+    let mut v: Vec<TrashItem> = ops::trashes(&ops::home_trash(), &tops)
+        .iter()
+        .flat_map(|(t, top)| ops::list_trash(t, top.as_deref()))
+        .collect();
+    v.sort_by(|a, b| b.deleted.cmp(&a.deleted));
+    v
+}
+
+/// The newest change to any trash's info folder, to spot things trashed or
+/// restored elsewhere.
+fn trash_stamp(drives: &[Drive]) -> Option<SystemTime> {
+    let tops: Vec<PathBuf> = drives.iter().map(|d| d.mount.clone()).collect();
+    ops::trashes(&ops::home_trash(), &tops)
+        .iter()
+        .filter_map(|(t, _)| {
+            std::fs::metadata(t.join("info"))
+                .and_then(|m| m.modified())
+                .ok()
+        })
+        .max()
+}
+
+/// The trashed thing an entry in the Trash is.
+fn trash_item(st: &Rc<RefCell<State>>, e: &Entry) -> Option<TrashItem> {
+    st.borrow()
+        .trash
+        .iter()
+        .find(|t| t.entry.path == e.path)
+        .cloned()
+}
+
+/// The folder a path is in, named as the sidebar would ("Documents").
+fn folder_label(p: &Path) -> String {
+    let Some(dir) = p.parent() else {
+        return String::new();
+    };
+    if dir == places::home() {
+        return "Home".into();
+    }
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "This Pi".into())
+}
+
+fn restore(st: &Rc<RefCell<State>>, e: &Entry) {
+    let Some(t) = trash_item(st, e) else { return };
+    match ops::restore(&t) {
+        Ok(to) => {
+            load(st, None);
+            let name = to
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            toast(
+                st,
+                &format!("Put {name} back in {}", folder_label(&to)),
+                ToastAct::None,
+            );
+        }
+        Err(err) => toast(
+            st,
+            &format!("Couldn't put {} back: {err}", e.name),
+            ToastAct::None,
+        ),
+    }
+}
+
+fn delete_forever(st: &Rc<RefCell<State>>, e: &Entry) {
+    let Some(t) = trash_item(st, e) else { return };
+    match ops::delete_forever(&t) {
+        Ok(()) => {
+            load(st, None);
+            toast(st, &format!("Deleted {}", e.name), ToastAct::None);
+        }
+        Err(err) => toast(
+            st,
+            &format!("Couldn't delete {}: {err}", e.name),
+            ToastAct::None,
+        ),
+    }
+}
+
+fn empty_trash(st: &Rc<RefCell<State>>) {
+    let tops: Vec<PathBuf> = st.borrow().drives.iter().map(|d| d.mount.clone()).collect();
+    let failed: usize = ops::trashes(&ops::home_trash(), &tops)
+        .iter()
+        .map(|(t, _)| ops::empty_trash(t))
+        .sum();
+    st.borrow_mut().last_trash = None;
+    load(st, None);
+    match failed {
+        0 => toast(st, "Emptied the Trash", ToastAct::None),
+        1 => toast(
+            st,
+            "Emptied the Trash, but 1 item couldn't be deleted",
+            ToastAct::None,
+        ),
+        n => toast(
+            st,
+            &format!("Emptied the Trash, but {n} items couldn't be deleted"),
+            ToastAct::None,
+        ),
+    }
 }
 
 /// Go to a place: clears the search and the selection.
@@ -605,6 +749,18 @@ fn paste(st: &Rc<RefCell<State>>) {
 
 fn command(st: &Rc<RefCell<State>>, cmd: &str) {
     let sel = selected(st);
+    if st.borrow().at == At::Trash {
+        // In the Trash: Open, Restore, Delete permanently and Empty; nothing
+        // is renamed, copied or pasted here.
+        match (cmd, sel) {
+            ("open", Some(e)) => open(st, &e),
+            ("restore", Some(e)) => restore(st, &e),
+            ("trash", Some(e)) => delete_forever(st, &e),
+            ("empty", _) => empty_trash(st),
+            _ => {}
+        }
+        return;
+    }
     match (cmd, sel) {
         ("open", Some(e)) => open(st, &e),
         ("trash", Some(e)) => trash(st, &e),
@@ -645,6 +801,9 @@ fn command(st: &Rc<RefCell<State>>, cmd: &str) {
 /// The right-click menu for an item (approved: Open, Open with…, then
 /// Rename, Copy, Cut, then Move to Trash in red).
 fn menu(st: &Rc<RefCell<State>>, e: &Entry) -> Vec<MenuItem> {
+    if st.borrow().at == At::Trash {
+        return trash_menu(st);
+    }
     let mut s = st.borrow_mut();
     let Some(ui) = s.ui.upgrade() else {
         return Vec::new();
@@ -716,6 +875,38 @@ fn menu(st: &Rc<RefCell<State>>, e: &Entry) -> Vec<MenuItem> {
     ]
 }
 
+/// The right-click menu for something in the Trash: Restore, Open, then
+/// Delete permanently in red (no asking first, as with Move to Trash).
+fn trash_menu(st: &Rc<RefCell<State>>) -> Vec<MenuItem> {
+    let mut s = st.borrow_mut();
+    let Some(ui) = s.ui.upgrade() else {
+        return Vec::new();
+    };
+    let i = icons(&ui);
+    let row = |id: &str, label: &str, icon: Image, shortcut: &str| MenuItem {
+        kind: MenuKind::Action,
+        id: id.into(),
+        label: label.into(),
+        icon,
+        shortcut: shortcut.into(),
+        ..Default::default()
+    };
+    s.menu_apps = Vec::new();
+    s.menu_for = None;
+    vec![
+        row("restore", "Restore", i.get_arrow_counter_clockwise(), ""),
+        row("open", "Open", i.get_arrow_square_out(), ""),
+        MenuItem {
+            kind: MenuKind::Separator,
+            ..Default::default()
+        },
+        MenuItem {
+            destructive: true,
+            ..row("trash", "Delete permanently", i.get_x(), "Del")
+        },
+    ]
+}
+
 /// The right-click menu for the folder itself, on empty space: Paste (what
 /// Copy or Cut picked up), New folder, then Open in Terminal. Recent isn't a
 /// folder, so it has none.
@@ -724,6 +915,19 @@ fn folder_menu(st: &Rc<RefCell<State>>) -> Vec<MenuItem> {
     let Some(ui) = s.ui.upgrade() else {
         return Vec::new();
     };
+    if s.at == At::Trash {
+        if s.all.is_empty() {
+            return Vec::new();
+        }
+        return vec![MenuItem {
+            kind: MenuKind::Action,
+            id: "empty".into(),
+            label: "Empty Trash".into(),
+            icon: icons(&ui).get_trash(),
+            destructive: true,
+            ..Default::default()
+        }];
+    }
     let At::Folder(dir) = s.at.clone() else {
         return Vec::new();
     };
@@ -829,10 +1033,10 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
         let Some((k, _, path)) = p.get(i as usize) else {
             return;
         };
-        let at = if *k == Kind::Recent {
-            At::Recent
-        } else {
-            At::Folder(path.clone())
+        let at = match k {
+            Kind::Recent => At::Recent,
+            Kind::Trash => At::Trash,
+            _ => At::Folder(path.clone()),
         };
         go(&s, at, None);
     });
@@ -854,6 +1058,8 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
             eject(&s, d);
         }
     });
+    let s = st.clone();
+    ui.on_empty_trash(move || empty_trash(&s));
     let s = st.clone();
     ui.on_drive_eject(move || {
         let d = {
@@ -987,7 +1193,7 @@ fn tick(st: &Rc<RefCell<State>>) {
             let s = st.borrow();
             match &s.at {
                 At::Folder(p) => !p.exists(),
-                At::Recent => false,
+                At::Recent | At::Trash => false,
             }
         };
         if gone {
@@ -1006,6 +1212,7 @@ fn tick(st: &Rc<RefCell<State>>) {
                 let m = std::fs::metadata(p).and_then(|m| m.modified()).ok();
                 m != s.stamp || m.is_none()
             }
+            At::Trash => trash_stamp(&s.drives) != s.stamp,
             At::Recent => false,
         };
         (changed, renaming)
