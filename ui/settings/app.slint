@@ -53,7 +53,7 @@ component WifiPage inherits VerticalLayout {
     Heading { title: "Wi-Fi & network"; }
     Group {
         Row {
-            icon: Icons.wifi-high;
+            art: Icons.mini-wifi;
             title: "Wi-Fi";
             subtitle: !root.wifi-on ? "Off" : root.networks.length > 0 && root.networks[0].connected ? "Connected to " + root.networks[0].name : "Not connected";
             last: !(root.wifi-on && root.networks.length > 0 && root.networks[0].connected);
@@ -173,7 +173,7 @@ component DisplayPage inherits VerticalLayout {
             size-sel := Select { value: root.size-label; clicked => { root.size-clicked(self.absolute-position.x, self.absolute-position.y); } }
         }
         if root.keep-asked: Row {
-            icon: Icons.monitor;
+            art: Icons.mini-display;
             title: "Keep this resolution?";
             subtitle: "Going back in " + root.keep-seconds + " s";
             icon-bg: Theme.bg-inverse;
@@ -195,11 +195,11 @@ component DisplayPage inherits VerticalLayout {
     if root.error != "": Label { text: root.error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
     Group {
         soon: true;
-        Row { soon: true; icon: Icons.sun; title: "Brightness"; last: true; Slider { width: 260px; value: 1; enabled: false; } }
+        Row { soon: true; art: Icons.mini-display; title: "Brightness"; last: true; Slider { width: 260px; value: 1; enabled: false; } }
     }
     Group {
         soon: true;
-        Row { soon: true; icon: Icons.moon; title: "Night light"; subtitle: "Warmer colours from sunset to sunrise"; last: true; Switch { checked: false; enabled: false; } }
+        Row { soon: true; art: Icons.mini-moon; title: "Night light"; subtitle: "Warmer colours from sunset to sunrise"; last: true; Switch { checked: false; enabled: false; } }
     }
 }
 
@@ -320,14 +320,14 @@ component BluetoothPage inherits VerticalLayout {
     spacing: 22px;
     Heading { title: "Bluetooth"; }
     if !root.ready: Group {
-        Row { icon: Icons.bluetooth; title: "Bluetooth"; last: true; Spinner { size: 16px; } }
+        Row { art: Icons.mini-bt; title: "Bluetooth"; last: true; Spinner { size: 16px; } }
     }
     if root.ready && !root.present: Group {
-        Row { icon: Icons.bluetooth; title: "No Bluetooth here"; subtitle: "Plug in a Bluetooth adapter to connect devices"; last: true; muted: true; }
+        Row { art: Icons.mini-bt; title: "No Bluetooth here"; subtitle: "Plug in a Bluetooth adapter to connect devices"; last: true; muted: true; }
     }
     if root.ready && root.present: Group {
         Row {
-            icon: Icons.bluetooth;
+            art: Icons.mini-bt;
             title: "Bluetooth";
             subtitle: root.on ? "Visible to nearby devices while this page is open" : "Off";
             last: true;
@@ -464,7 +464,7 @@ component SoundPage inherits VerticalLayout {
         title: "Output";
         soon: true;
         Row { title: "Play sound through"; Select { value: ""; w: 220px; enabled: false; } }
-        Row { icon: Icons.speaker-high; title: "Volume"; last: true; Slider { width: 260px; value: 0; enabled: false; } }
+        Row { art: Icons.mini-sound; title: "Volume"; last: true; Slider { width: 260px; value: 0; enabled: false; } }
     }
     Group {
         title: "Input";
@@ -474,7 +474,7 @@ component SoundPage inherits VerticalLayout {
     }
     Group {
         soon: true;
-        Row { soon: true; icon: Icons.bell; title: "Alert sounds"; subtitle: "When something needs you"; last: true; Switch { checked: false; enabled: false; } }
+        Row { soon: true; art: Icons.mini-bell; title: "Alert sounds"; subtitle: "When something needs you"; last: true; Switch { checked: false; enabled: false; } }
     }
 }
 
@@ -483,7 +483,7 @@ component VoicePage inherits VerticalLayout {
     Heading { title: "Voice"; subtitle: "Talk to type into any app, or say what you want done."; }
     Group {
         soon: true;
-        Row { soon: true; icon: Icons.microphone; title: "Start talking"; subtitle: "Press and hold, or press once to start and again to stop"; }
+        Row { soon: true; art: Icons.mini-mic; title: "Start talking"; subtitle: "Press and hold, or press once to start and again to stop"; }
         Row { title: "When a text box is focused"; subtitle: "What you say is typed there"; Segmented { options: ["Type it", "Do it"]; selected: 0; enabled: false; } }
         Row { title: "Clean up what I say"; subtitle: "Removes ums, fixes punctuation, on this device"; Switch { checked: false; enabled: false; } }
         Row { title: "Microphone"; last: true; Select { value: ""; w: 200px; enabled: false; } }
@@ -501,7 +501,7 @@ component AgentsPage inherits VerticalLayout {
     Group {
         title: "Agents";
         soon: true;
-        for a[i] in root.agents: Row { icon: Icons.robot; title: a.name; subtitle: a.about; last: i == root.agents.length - 1; }
+        for a[i] in root.agents: Row { art: Icons.mini-agent; title: a.name; subtitle: a.about; last: i == root.agents.length - 1; }
     }
     Group {
         title: "Where models run";
@@ -544,11 +544,11 @@ component DefaultsPage inherits VerticalLayout {
     Heading { title: "Default apps"; subtitle: "What opens your links and files."; }
     Group {
         soon: true;
-        Row { soon: true; icon: Icons.globe; title: "Web browser"; Select { value: "None installed"; enabled: false; } }
-        Row { icon: Icons.terminal-window; title: "Terminal"; Select { value: "Terminal"; enabled: false; } }
+        Row { soon: true; art: Icons.app-web; title: "Web browser"; Select { value: "None installed"; enabled: false; } }
+        Row { art: Icons.app-terminal; title: "Terminal"; Select { value: "Terminal"; enabled: false; } }
         Row { icon: Icons.app-window; title: "Code editor"; Select { value: "None installed"; enabled: false; } }
         Row { icon: Icons.play; title: "Music and video"; Select { value: "None installed"; enabled: false; } }
-        Row { icon: Icons.folder; title: "Files"; last: true; Select { value: "Terminal"; enabled: false; } }
+        Row { art: Icons.doc-folder; title: "Files"; last: true; Select { value: "Terminal"; enabled: false; } }
     }
 }
 
