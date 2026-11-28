@@ -96,6 +96,9 @@ pub fn parse_monitors(json: &str) -> Vec<Monitor> {
         .collect()
 }
 
+/// The make and model Hyprland reads from Wixzel's fallback EDID.
+pub const FALLBACK_EDID: (&str, &str) = ("WXZ", "Monitor");
+
 /// Rates offered for a size a monitor didn't describe, highest first.
 pub const COMMON_RATES: &[u32] = &[144, 120, 100, 75, 60];
 
@@ -119,15 +122,28 @@ impl Monitor {
     /// No EDID reached the system: no make or model, no physical size, and
     /// only the kernel's fallback modes (nothing above 1024 × 768). Aqeel's
     /// MSI on the Pi 5 (2026-11-28) looked exactly like this.
+    /// Or Wixzel's fallback EDID stands in for it (`wixzel-edid-fallback`),
+    /// which lists only safe 60 Hz modes, so it's still undescribed.
     pub fn undescribed(&self) -> bool {
-        self.make.is_empty()
-            && self.model.is_empty()
-            && self.mm == (0, 0)
-            && self.modes.iter().all(|m| m.w <= 1024 && m.h <= 768)
+        self.fallback_edid()
+            || (self.make.is_empty()
+                && self.model.is_empty()
+                && self.mm == (0, 0)
+                && self.modes.iter().all(|m| m.w <= 1024 && m.h <= 768))
+    }
+
+    /// Whether this is Wixzel's fallback EDID
+    /// (image/rpi5/rootfs/usr/lib/firmware/edid/wixzel-fallback.bin), loaded
+    /// for a monitor that gave none.
+    pub fn fallback_edid(&self) -> bool {
+        self.make == FALLBACK_EDID.0 && self.model == FALLBACK_EDID.1
     }
 
     /// What to call it: its make and model, or its connector.
     pub fn label(&self) -> String {
+        if self.fallback_edid() {
+            return "Monitor".to_owned();
+        }
         let name = format!("{} {}", self.make, self.model);
         let name = name.trim();
         if name.is_empty() {
@@ -183,17 +199,19 @@ impl Monitor {
     /// The rate to start a size at: its best offered one, or 60 Hz for a
     /// size it didn't offer (safest; faster ones are picked by hand).
     pub fn start_rate(&self, w: u32, h: u32) -> u32 {
-        if self.offers(w, h) {
-            self.rates(w, h)[0]
-        } else {
-            60
-        }
+        self.modes
+            .iter()
+            .filter(|m| m.w == w && m.h == h)
+            .map(|m| m.hz)
+            .max()
+            .unwrap_or(60)
     }
 
-    /// Refresh rates for a size, highest first. For a size it didn't offer:
-    /// the usual rates on a monitor that didn't describe itself (the MSI on
-    /// the Pi gave no EDID, so 2560 × 1440 ran at 60 Hz with nothing faster
-    /// to pick, 2026-11-28), each kept only if "Keep" is pressed; else 60 Hz.
+    /// Refresh rates for a size, highest first. A monitor that didn't
+    /// describe itself also gets the usual rates (the MSI on the Pi gave no
+    /// EDID, so 2560 × 1440 ran at 60 Hz with nothing faster to pick,
+    /// 2026-11-28), each kept only if "Keep" is pressed. Else 60 Hz for a
+    /// size it didn't offer.
     pub fn rates(&self, w: u32, h: u32) -> Vec<u32> {
         let mut r: Vec<u32> = self
             .modes
@@ -201,12 +219,10 @@ impl Monitor {
             .filter(|m| m.w == w && m.h == h)
             .map(|m| m.hz)
             .collect();
-        if r.is_empty() {
-            if self.undescribed() {
-                r.extend_from_slice(COMMON_RATES);
-            } else {
-                r.push(60);
-            }
+        if self.undescribed() {
+            r.extend_from_slice(COMMON_RATES);
+        } else if r.is_empty() {
+            r.push(60);
         }
         r.sort_unstable_by(|a, b| b.cmp(a));
         r.dedup();
@@ -492,9 +508,52 @@ mod tests {
         assert_eq!(m.rates(2560, 1440), vec![144, 120, 100, 75, 60]);
         assert_eq!(m.start_rate(2560, 1440), 60);
         assert!(!m.offers_rate(2560, 1440, 120));
-        assert_eq!(m.rates(800, 600), vec![60, 56]);
+        assert_eq!(m.rates(800, 600), vec![144, 120, 100, 75, 60, 56]);
         assert_eq!(m.start_rate(800, 600), 60);
         assert!(m.offers_rate(800, 600, 56));
+    }
+
+    #[test]
+    fn treats_the_fallback_edid_as_undescribed() {
+        let mut m = parse_monitors(NO_EDID).remove(0);
+        m.make = "WXZ".into();
+        m.model = "Monitor".into();
+        m.modes.push(Mode {
+            w: 2560,
+            h: 1440,
+            hz: 60,
+        });
+        assert!(m.undescribed());
+        assert_eq!(m.label(), "Monitor");
+        // Its listed size starts at its listed 60 Hz; faster ones ask "Keep".
+        assert_eq!(m.start_rate(2560, 1440), 60);
+        assert_eq!(m.rates(2560, 1440), vec![144, 120, 100, 75, 60]);
+        assert!(m.offers_rate(2560, 1440, 60) && !m.offers_rate(2560, 1440, 120));
+    }
+
+    #[test]
+    fn the_fallback_edid_file_is_whole_and_names_itself() {
+        let e: &[u8] =
+            include_bytes!("../../../image/rpi5/rootfs/usr/lib/firmware/edid/wixzel-fallback.bin");
+        assert_eq!(e.len(), 256);
+        assert_eq!(&e[..8], &[0, 255, 255, 255, 255, 255, 255, 0]);
+        // Both blocks' checksums.
+        assert_eq!(e[..128].iter().map(|&b| u32::from(b)).sum::<u32>() % 256, 0);
+        assert_eq!(e[128..].iter().map(|&b| u32::from(b)).sum::<u32>() % 256, 0);
+        // Maker "WXZ" (three 5-bit letters) and the name "Monitor".
+        let id = u16::from_be_bytes([e[8], e[9]]);
+        let letter = |s: u16| char::from(b'A' - 1 + ((id >> s) & 31) as u8);
+        assert_eq!([letter(10), letter(5), letter(0)], ['W', 'X', 'Z']);
+        assert!(e[108..126].windows(7).any(|w| w == b"Monitor"));
+        // Its preferred mode: 2560 x 1440, 241.5 MHz (60 Hz, reduced blanking).
+        let d = &e[54..72];
+        assert_eq!(u16::from_le_bytes([d[0], d[1]]), 24150);
+        assert_eq!(u16::from(d[2]) | (u16::from(d[4] >> 4) << 8), 2560);
+        assert_eq!(u16::from(d[5]) | (u16::from(d[7] >> 4) << 8), 1440);
+        // A CEA extension that says it takes sound (basic audio).
+        assert_eq!(e[126], 1);
+        assert_eq!(e[128], 2);
+        assert_ne!(e[131] & 0x40, 0);
     }
 
     #[test]

@@ -60,8 +60,23 @@ Not done yet:
     and the monitor's other input, and check the EDID size again. If the EDID
     comes through, the monitor's real modes (and 120 Hz, if it has it) and
     HDMI sound should both appear without any change in Wixzel. If no cable
-    gives one, the fallback is an EDID file loaded at boot
-    (`drm.edid_firmware`), which needs a design decision.
+    gives one, the fallback is an EDID file loaded at boot.
+  - **Aqeel chose the EDID file (2026-11-28). Fixed in code:**
+    `wixzel-edid-fallback.service` at boot, and a udev rule on hotplug, run
+    `/usr/libexec/wixzel/edid-fallback`: for a connected HDMI port that sent
+    no EDID (a port that sends one is left alone), it writes
+    `/usr/lib/firmware/edid/wixzel-fallback.bin` to the kernel's debugfs
+    `edid_override` and re-probes the port. The file (256 bytes, checked by a
+    wx-settings test) names itself "WXZ Monitor", lists only safe 60 Hz modes
+    (2560×1440 reduced blanking, 1920×1080, 1680×1050, 1600×900, 1280×1024,
+    1280×720 and the VGA ones) and says it takes HDMI sound (LPCM stereo; HDMI
+    and HDMI Forum blocks, up to 600 MHz). Settings treats it as undescribed:
+    "Monitor", the common sizes, and 144/120/100/75 Hz offered with the
+    "Keep" countdown. Hyprland's `highres` still picks 2560×1440 at 60 Hz.
+  - **Limits:** the override stays until reboot, so another monitor plugged
+    into that port in the same boot gets the fallback too. If the monitor has
+    no speakers, the sound output it adds plays to nothing. Whether vc4
+    applies the override for sound as well as modes is to be seen on the Pi.
 
 **Not a bug:**
 
@@ -369,6 +384,43 @@ Not done yet:
   close red on hover. Not yet known: whether Chromium and Claude ask for
   client-side decorations (if not, our bar stays), and whether Chromium's
   "Classic" theme uses GTK's style for these buttons (its "GTK" theme does).
+
+## 2l. Found in the Pi's logs (2026-11-28, read by a Claude session on the Pi)
+
+- **The portals never start. Fixed in code.** `xdg-desktop-portal` requires
+  `graphical-session.target`, which nothing started, so each start failed
+  ("Dependency failed"). Apps had no portal file chooser or screen sharing.
+  Hyprland now imports the display into the user manager, then restarts
+  `wixzel-session.target`, which binds `graphical-session.target` (systemd
+  refuses to start that one by hand). Restarted, not started, so a login
+  after Log out doesn't keep a session with the old display.
+- **Pointer and keyboard lag, measured.** libinput logged "event processing
+  lagging behind by 21–26 ms, your system is too slow" for the mouse (a
+  1000 Hz Razer) and 64 ms once for the keyboard: Hyprland's main loop
+  stalls, not the cursor (hardware cursor in use). At the time the Claude app
+  used about 34 % CPU plus 15 % for its GPU process, and Hyprland 10 %. The
+  saved display is 2560×1440 at **scale 1.25**: a fractional scale makes
+  Hyprland scale every window each frame. To try: scale 1 (Settings →
+  Display), then see whether the lag and the libinput warnings go.
+- **Keyring prompt.** `gkr-pam` couldn't unlock the login keyring at
+  login (an autologin has no password to unlock it with), so when Chromium
+  or Claude stored a secret, gnome-keyring asked for a password and made a
+  "Default" keyring. Aqeel saw the prompt. It will ask again at each login.
+  The fix belongs with the Wixzel login screen (its password unlocks the
+  keyring): needs a design.
+- **The dock shows Claude with the generic app glyph.** By design the dock
+  draws a glyph for the app's category, not the app's own icon, and Claude's
+  entry has none that maps. Whether third-party apps should show their own
+  icons is a design question.
+- **Chromium opened from Claude takes Claude's identity.** Claude sets
+  `CHROME_DESKTOP=com.anthropic.Claude.desktop`, which its children inherit;
+  a Chromium started from it (a link it opens) reports app ID
+  `com.anthropic.Claude`, so the dock files it under Claude. Not fixed.
+- **Chromium dumped core once** (SIGTRAP, 10:23, no stack in `coredumpctl`).
+  Not reproduced; watch for it.
+- **Bluetooth runs without its patch file** (`BCM4345C0.hcd` isn't in the
+  image; the controller is powered, pairing untested). Fetching it means a
+  download; ask first. Wi-Fi works with the generic `brcmfmac43455-sdio.bin`.
 
 ## 3. Phosphor icons look jagged (welcome screen, dock, quick settings)
 

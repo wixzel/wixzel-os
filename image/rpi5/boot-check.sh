@@ -70,6 +70,7 @@ done
   systemctl --failed --no-legend --plain | sed 's/^/failed /'
   for u in nftables NetworkManager systemd-resolved; do echo "unit $u $(systemctl is-active $u)"; done
   echo "unit sshd $(systemctl is-enabled sshd 2>/dev/null)"
+  echo "unit edid-fallback $(systemctl is-enabled wixzel-edid-fallback 2>/dev/null) $(systemctl is-active wixzel-edid-fallback 2>/dev/null)"
   nft list table inet wixzel >/dev/null 2>&1 && echo "nft loaded" || echo "nft missing"
   useradd -m wxtest && loginctl enable-linger wxtest
   for i in $(seq 1 30); do
@@ -90,6 +91,9 @@ if [ -s "$out/result" ]; then
   grep -qE '^state (running|degraded)' "$out/result" && ok "the root boots in a container" || no "the root didn't finish booting"
   grep -q '^unit nftables active' "$out/result" && grep -q '^nft loaded' "$out/result" && ok "nftables rules load" || no "nftables"
   grep -q '^unit sshd disabled' "$out/result" && ok "sshd is off" || no "sshd isn't off"
+  # In the container there's no monitor, so it finds nothing to do and exits.
+  grep -q '^unit edid-fallback enabled active' "$out/result" \
+    && ok "the fallback EDID service runs at boot" || no "the fallback EDID service doesn't run"
   grep -q '^capd active' "$out/result" && ok "capd runs in a user session" || no "capd doesn't run"
 else
   no "the container boot gave no result; console:"

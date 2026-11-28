@@ -1,0 +1,4 @@
+# A monitor plugged in that sends no EDID gets Wixzel's fallback one
+# (usr/libexec/wixzel/edid-fallback). The script's own re-probe raises
+# another change event; by then the port has an EDID, so it stops there.
+ACTION=="change", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", ENV{HOTPLUG}=="1", RUN+="/usr/libexec/wixzel/edid-fallback"

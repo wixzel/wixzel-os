@@ -110,6 +110,19 @@ for d in Desktop Documents Downloads Music Pictures Videos; do
 done
 grep -q XDG_DESKTOP_DIR "$r/etc/skel/.config/user-dirs.dirs" 2>/dev/null \
   && ok "home: new homes get Desktop, Documents, Downloads, Music, Pictures, Videos" || no "home: no user-dirs.dirs in new homes"
+# A monitor that sends no EDID gets Wixzel's (m4-pi-issues.md §2c, §5).
+[ "$(wc -c < "$r/usr/lib/firmware/edid/wixzel-fallback.bin" 2>/dev/null)" = 256 ] \
+  && [ -x "$r/usr/libexec/wixzel/edid-fallback" ] \
+  && [ -f "$r/usr/lib/udev/rules.d/70-wixzel-edid-fallback.rules" ] \
+  && ok "display: the fallback EDID, its script and udev rule" || no "display: the fallback EDID is incomplete"
+# The portals need a graphical session (m4-pi-issues.md §2l).
+[ -f "$r/usr/lib/systemd/user/wixzel-session.target" ] \
+  && grep -q "wixzel-session.target" "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: Hyprland starts the graphical session" || no "desktop: nothing starts the graphical session (no portals)"
+# Apps with their own title bar get our window buttons (m4-pi-issues.md §2k).
+[ -f "$r/usr/share/wixzel/theme/gtk-window-buttons-light.css" ] \
+  && grep -q "gtk-decoration-layout=:minimize,maximize,close" "$r/etc/gtk-3.0/settings.ini" 2>/dev/null \
+  && ok "desktop: apps' own window buttons are ours" || no "desktop: apps' own window buttons aren't set"
 [ -x "$r/usr/bin/xdg-open" ] && ok "links: xdg-open" || no "links: no xdg-open (apps can't open links or sign-in callbacks)"
 [ -x "$r/usr/bin/update-desktop-database" ] && ok "links: update-desktop-database" || no "links: no update-desktop-database"
 grep -q '^x-scheme-handler/https=chromium-browser.desktop' "$r/etc/xdg/mimeapps.list" 2>/dev/null \

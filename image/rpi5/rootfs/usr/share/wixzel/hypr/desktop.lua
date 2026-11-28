@@ -29,8 +29,10 @@ end
 hl.env("XCURSOR_THEME", "Wixzel")
 hl.on("hyprland.start", function()
     -- Services started on demand (the portals, gnome-keyring) need to
-    -- know the display: hand it to the user's systemd and D-Bus.
-    hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XCURSOR_THEME")
+    -- know the display: hand it to the user's systemd and D-Bus. Then start
+    -- the graphical session, which the portals require (wixzel-session.target),
+    -- afresh: after Log out the old one may still run with the old display.
+    hl.exec_cmd([[sh -c 'systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XCURSOR_THEME; systemctl --user restart --no-block wixzel-session.target']])
     -- Bring foot's and GTK's files in line with the stored light/dark
     -- choice before anything opens (the shell reads the choice itself).
     hl.exec_cmd("wx-shell theme --apply")

@@ -5,3 +5,5 @@ enable wixzel-welcome.service
 enable wixzel-firstboot-user.service
 # NetworkManager's Wi-Fi backend (usr/lib/NetworkManager/conf.d).
 enable iwd.service
+# A monitor that sends no EDID gets Wixzel's fallback one (m4-pi-issues.md §2c).
+enable wixzel-edid-fallback.service

@@ -1,0 +1,16 @@
+# A monitor that sent no EDID gets Wixzel's fallback one, before the
+# desktop starts (usr/libexec/wixzel/edid-fallback). udev runs the same
+# script when a monitor is plugged in later.
+[Unit]
+Description=Give a monitor without an EDID Wixzel's fallback EDID
+After=sys-kernel-debug.mount systemd-udev-trigger.service
+Wants=sys-kernel-debug.mount
+Before=getty@tty1.service wixzel-welcome.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/wixzel/edid-fallback
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
