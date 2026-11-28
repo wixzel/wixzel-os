@@ -11,7 +11,7 @@ import {
 
 export struct Language { name: string, native: string }
 export struct Network { name: string, strength: int, secure: bool, connected: bool }
-export struct Agent { id: string, name: string, vendor: string, about: string, selected: bool, signed-in: bool }
+export struct Agent { id: string, name: string, vendor: string, about: string, selected: bool }
 
 // One screen: slides in from the side and fades up when it becomes current.
 component Page inherits Rectangle {
@@ -54,7 +54,6 @@ component Dots inherits HorizontalLayout {
 component AgentCard inherits Rectangle {
     in property <Agent> agent;
     callback toggle();
-    callback sign-in();
     height: 76px;
     border-radius: Radius.lg;
     background: agent.selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : Theme.card;
@@ -90,11 +89,6 @@ component AgentCard inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
             }
             Label { text: agent.about; spec: Type.caption; color: Theme.fg-muted; overflow: elide; }
-        }
-        if agent.selected && agent.signed-in: VerticalLayout { alignment: center; Badge { text: "Signed in"; tone: Tone.success; } }
-        if agent.selected && !agent.signed-in: VerticalLayout {
-            alignment: center;
-            Button { text: "Sign in"; kind: ButtonKind.secondary; size: Control.sm; clicked => { root.sign-in(); } }
         }
         Rectangle {
             width: 22px;
@@ -159,10 +153,10 @@ export component Welcome inherits Window {
 
     // Agents
     in-out property <[Agent]> agents: [
-        { id: "claude-code", name: "Claude Code", vendor: "Anthropic", about: "Writes and runs code with you, in the terminal", selected: true, signed-in: false },
-        { id: "codex", name: "Codex", vendor: "OpenAI", about: "Coding agent for the terminal", selected: false, signed-in: false },
-        { id: "gemini-cli", name: "Gemini CLI", vendor: "Google", about: "Google's agent for the terminal", selected: false, signed-in: false },
-        { id: "opencode", name: "OpenCode", vendor: "Open source", about: "Works with any model, local or cloud", selected: false, signed-in: false },
+        { id: "claude-code", name: "Claude Code", vendor: "Anthropic", about: "Writes and runs code with you, in the terminal", selected: true },
+        { id: "codex", name: "Codex", vendor: "OpenAI", about: "Coding agent for the terminal", selected: false },
+        { id: "gemini-cli", name: "Gemini CLI", vendor: "Google", about: "Google's agent for the terminal", selected: false },
+        { id: "opencode", name: "OpenCode", vendor: "Open source", about: "Works with any model, local or cloud", selected: false },
     ];
 
     callback language-chosen(int);
@@ -171,7 +165,6 @@ export component Welcome inherits Window {
     // Returns "" when the account was made, or what to fix.
     callback create-account(string, string, string) -> string;
     callback derive-username(string) -> string;
-    callback sign-in(int);
     callback finish();
 
     derive-username(name) => { name.to-lowercase() }
@@ -422,11 +415,10 @@ export component Welcome inherits Window {
                             padding-top: 24px;
                             alignment: start;
                             spacing: 10px;
-                            Title { title: "Pick your agents"; subtitle: "Wixzel sets them up for you. Sign in now, or later from the terminal."; }
+                            Title { title: "Pick your agents"; subtitle: "Wixzel sets them up for you. Sign in later from the terminal."; }
                             for a[i] in agents: AgentCard {
                                 agent: a;
                                 toggle => { root.agents[i].selected = !root.agents[i].selected; }
-                                sign-in => { root.sign-in(i); }
                             }
                         }
                     }

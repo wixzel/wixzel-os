@@ -19,7 +19,6 @@ mod layer;
 
 use std::{
     cell::RefCell,
-    collections::BTreeSet,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -79,7 +78,6 @@ fn run() -> Result<()> {
                 vendor: a.vendor.into(),
                 about: a.about.into(),
                 selected: a.default,
-                signed_in: false,
             })
             .collect::<Vec<_>>(),
     )));
@@ -163,19 +161,6 @@ fn run() -> Result<()> {
         });
     }
 
-    // Agents: a sign-in is saved and happens at first login, as the user.
-    let sign_in: Rc<RefCell<BTreeSet<String>>> = Rc::default();
-    {
-        let w = ui.as_weak();
-        let sign_in = sign_in.clone();
-        ui.on_sign_in(move |i| {
-            let Some(ui) = w.upgrade() else { return };
-            if let Some(a) = ui.get_agents().row_data(i as usize) {
-                sign_in.borrow_mut().insert(a.id.to_string());
-            }
-        });
-    }
-
     // Ready: save, install, mark done, and hand over to the desktop.
     {
         let w = ui.as_weak();
@@ -183,7 +168,7 @@ fn run() -> Result<()> {
         ui.on_finish(move || {
             let Some(ui) = w.upgrade() else { return };
             let picked: Vec<String> = ui.get_agents().iter().filter(|a| a.selected).map(|a| a.id.to_string()).collect();
-            let input = json!({ "agents": picked, "sign_in": sign_in.borrow().iter().collect::<Vec<_>>() });
+            let input = json!({ "agents": picked });
             match helper(&root, "finish", &input) {
                 Ok(v) => println!("{v}"),
                 // Nothing else to do from here; the console login still works.
