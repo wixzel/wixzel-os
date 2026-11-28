@@ -113,22 +113,33 @@ pub(crate) fn run(args: &[String]) -> crate::Result<()> {
     wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(crate::dark());
     let installed = apps::installed();
-    let icons = ui.global::<Icons>();
-    let items: Vec<SwitchItem> = wins
-        .iter()
-        .map(|w| {
-            let (app, _) = apps::for_window(&installed, &w.class, &w.title);
-            let (icon, own) = apps::image(&icons, &app);
-            SwitchItem {
-                icon,
-                own,
-                ink: app.ink(),
-                name: app.name.as_str().into(),
-                title: w.title.as_str().into(),
-            }
-        })
-        .collect();
-    ui.set_items(ModelRc::new(VecModel::from(items)));
+    // The tiles, now and again once the surface's scale is known (or
+    // changes): apps' own icons are scaled to the pixels they take.
+    let show = {
+        let (ui, wins) = (ui.as_weak(), wins.clone());
+        move || {
+            let Some(ui) = ui.upgrade() else { return };
+            let icons = ui.global::<Icons>();
+            let items: Vec<SwitchItem> = wins
+                .iter()
+                .map(|w| {
+                    let (app, _) = apps::for_window(&installed, &w.class, &w.title);
+                    // SwitchTile's own-icon size in switcher.slint.
+                    let (icon, own) = apps::image(&icons, &app, 64);
+                    SwitchItem {
+                        icon,
+                        own,
+                        ink: app.ink(),
+                        name: app.name.as_str().into(),
+                        title: w.title.as_str().into(),
+                    }
+                })
+                .collect();
+            ui.set_items(ModelRc::new(VecModel::from(items)));
+        }
+    };
+    show();
+    layer::on_scale(move |_| show());
     ui.set_selected(first_pick(wins.len(), next) as i32);
 
     // What to bring forward once the surface is gone; None: nothing (Esc).

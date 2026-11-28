@@ -127,15 +127,27 @@ fn window_of(app: &App, clients: &str) -> Option<String> {
     })
 }
 
-/// Pinned in Home and the dock, by name, when installed (Aqeel,
-/// 2026-11-28).
-pub(crate) const PINNED: &[&str] = &["Terminal", "Files", "Settings"];
+/// Pinned in Home and the dock when installed, by desktop file ID (names
+/// are translated): Terminal, Files, Settings and Chromium (Aqeel,
+/// 2026-11-28). Each pin lists the IDs it goes by, first found wins:
+/// Fedora names Chromium chromium-browser, others chromium.
+pub(crate) const PINNED: &[&[&str]] = &[
+    &["foot.desktop"],
+    &["org.wixzel.Files.desktop"],
+    &["wixzel-settings.desktop"],
+    &["chromium-browser.desktop", "chromium.desktop"],
+];
 
-/// The installed apps named in PINNED, in that order.
+/// The installed apps in PINNED, in that order; a pin that isn't installed
+/// doesn't show.
 pub(crate) fn pinned(installed: &[App]) -> Vec<App> {
     PINNED
         .iter()
-        .filter_map(|n| installed.iter().find(|a| a.name == *n).cloned())
+        .filter_map(|ids| {
+            ids.iter()
+                .find_map(|id| installed.iter().find(|a| a.id == *id))
+                .cloned()
+        })
         .collect()
 }
 
@@ -540,11 +552,13 @@ pub(crate) fn glyph_for(cats: &[String]) -> &'static str {
 
 /// What to draw for an app: its own icon (`true`) when it's a third-party
 /// app with one, else its Wixzel glyph (`false`, drawn tinted on a tile).
-pub(crate) fn image(icons: &crate::Icons<'_>, a: &App) -> (slint::Image, bool) {
+/// `size` is the logical size the own icon is drawn at (its Image's width
+/// in the .slint), so it can be scaled to exactly the pixels it takes.
+pub(crate) fn image(icons: &crate::Icons<'_>, a: &App, size: u32) -> (slint::Image, bool) {
     a.icon
         .as_deref()
         .filter(|n| !crate::app_icons::is_wixzel(n))
-        .and_then(crate::app_icons::named)
+        .and_then(|n| crate::app_icons::named(n, size))
         .map_or_else(|| (glyph(icons, a.glyph), false), |img| (img, true))
 }
 
@@ -735,7 +749,7 @@ mod tests {
         let pinned = pinned(&installed);
         assert_eq!(
             pinned.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
-            ["Terminal", "Files"]
+            ["Terminal", "Files", "Chromium"]
         );
         let win = |id: &str, title: &str, on: bool| Win {
             app_id: id.into(),
@@ -766,7 +780,14 @@ mod tests {
             ]
         );
         assert_eq!(e[4].window_id.as_deref(), Some("mystery"));
-        assert_eq!(dock_entries(&pinned, &installed, &[]).len(), 2);
+        assert_eq!(dock_entries(&pinned, &installed, &[]).len(), 3);
+        // Pinned by desktop ID, not name, and only when installed.
+        let renamed = vec![App {
+            name: "Chromium Web Browser".into(),
+            ..app("chromium.desktop", "", "/usr/bin/chromium")
+        }];
+        assert_eq!(super::pinned(&renamed).len(), 1);
+        assert!(super::pinned(&[]).is_empty());
     }
 
     #[test]

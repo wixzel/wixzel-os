@@ -57,6 +57,7 @@ component MenuRow inherits Rectangle {
     in property <bool> ai-above;     // the row above is part of the AI group
     in property <bool> ai-below;
     callback hovered();
+    callback unhovered();            // the pointer left the row
     callback picked();
 
     property <bool> sep: item.kind == MenuKind.separator;
@@ -71,6 +72,19 @@ component MenuRow inherits Rectangle {
         : item.ai ? Theme.border : Theme.bg-muted;
 
     height: sep ? 9px : head ? 28px : 32px;
+    // Wide enough for the whole label and its shortcut: the menu takes its
+    // widest row's width (within its min and max), so labels aren't cut.
+    // Measured here to add 12px to spare, for text drawn at the screen's
+    // scale coming out a little wider than it measures (on the Pi it cut
+    // "Ask Wixzel…" short).
+    preferred-width: sep ? 0 : head ? 20px + head-size.preferred-width
+        : 20px + 18px + 10px + label-size.preferred-width
+            + (item.shortcut != "" ? 10px + shortcut-size.preferred-width : 0)
+            + (item.kind == MenuKind.submenu ? 10px + 13px : 0)
+            + 12px;
+    label-size := Label { visible: false; text: root.item.label; spec: Type.body-sm; font-weight: root.item.ai ? 600 : 500; }
+    shortcut-size := Label { visible: false; text: root.item.shortcut; spec: Type.caption; }
+    head-size := Label { visible: false; text: root.head ? root.item.label : ""; spec: Type.overline; }
     accessible-role: list-item;
     accessible-label: item.label;
     accessible-enabled: !item.disabled;
@@ -117,7 +131,9 @@ component MenuRow inherits Rectangle {
     touch := TouchArea {
         enabled: root.live;
         moved => { if !root.current { root.hovered(); } }
-        changed has-hover => { if self.has-hover { root.hovered(); } }
+        changed has-hover => {
+            if self.has-hover { root.hovered(); } else { root.unhovered(); }
+        }
         clicked => { root.picked(); }
     }
 
@@ -245,14 +261,14 @@ export component ContextMenu inherits Rectangle {
 
     // Placement: open down and right of the pointer; flip when that would
     // cross an edge, and never leave the surface.
-    property <length> pw: clamp(list.preferred-width + 12px, 208px, 340px);
+    property <length> pw: clamp(list.preferred-width + 12px, 208px, 380px);
     property <length> ph: list.preferred-height + 12px;
     property <bool> flip-x: anchor-x + pw + edge > root.width;
     property <bool> flip-y: anchor-y + ph + edge > root.height;
     property <length> px: flip-x ? max(edge, anchor-x - pw) : anchor-x;
     property <length> py: flip-y ? max(edge, anchor-y - ph) : anchor-y;
 
-    property <length> sw: clamp(sub-list.preferred-width + 12px, 236px, 320px);
+    property <length> sw: clamp(sub-list.preferred-width + 12px, 236px, 360px);
     property <length> sh: sub-list.preferred-height + 12px;
     property <bool> sub-flip: px + pw + 2px + sw + edge > root.width;
     property <length> sx: sub-flip ? max(edge, px - sw - 2px) : px + pw + 2px;
@@ -419,11 +435,12 @@ export component ContextMenu inherits Rectangle {
         root.close();
     }
 
-    // Clicking anywhere outside the menu closes it.
+    // Pressing any button anywhere outside the menu closes it, at once: a
+    // click needs the press and release on the same spot, and a drag or a
+    // long press would otherwise leave the menu up.
     if open: TouchArea {
-        clicked => { root.close(); }
         pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.close(); }
+            if e.kind == PointerEventKind.down { root.close(); }
         }
     }
 
@@ -528,6 +545,11 @@ export component ContextMenu inherits Rectangle {
                     hover-timer.running = false;
                     hover-timer.running = true;
                 }
+                // The pointer left this row for the menu's padding or outside:
+                // unlight it, so a stale tint never sits next to the lit row.
+                unhovered => {
+                    if root.current == i && !root.keyboard { root.current = -1; }
+                }
                 picked => {
                     root.current = i;
                     if item.kind == MenuKind.submenu { root.open-sub(i, false); } else { root.pick-main(i); }
@@ -556,6 +578,9 @@ export component ContextMenu inherits Rectangle {
                     root.current = root.sub-of;
                     root.sub-current = j;
                     hover-timer.running = false;
+                }
+                unhovered => {
+                    if root.sub-current == j && !root.keyboard { root.sub-current = -1; }
                 }
                 picked => { root.pick-sub(j); }
             }

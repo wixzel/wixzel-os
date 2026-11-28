@@ -107,6 +107,16 @@ fn dock() -> Result<()> {
         apps::dock_entries(&pinned, &installed, &[]),
     ));
     show_apps(&dock, &entries.borrow(), &counts.borrow());
+    // Again once the surface's scale is known (or changes): apps' own icons
+    // are scaled to the pixels they take.
+    layer::on_scale({
+        let (d, e, c) = (dock.as_weak(), entries.clone(), counts.clone());
+        move |_| {
+            if let Some(d) = d.upgrade() {
+                show_apps(&d, &e.borrow(), &c.borrow());
+            }
+        }
+    });
     let watcher = windows::Watcher::start().map(Rc::new);
     if watcher.is_none() {
         eprintln!("wx-shell: the compositor doesn't list windows; the dock shows pinned apps only");
@@ -293,7 +303,7 @@ fn show_apps(
     let items: Vec<AppItem> = entries
         .iter()
         .map(|e| {
-            let (icon, own) = apps::image(&icons, &e.app);
+            let (icon, own) = apps::image(&icons, &e.app, 34);
             AppItem {
                 icon,
                 own,
@@ -485,7 +495,7 @@ fn suggestions(ui: &AskOverlay, all: &[apps::App], q: &str) -> Vec<Suggestion> {
         .into_iter()
         .take(5)
         .map(|a| {
-            let (icon, own) = apps::image(&icons, &a);
+            let (icon, own) = apps::image(&icons, &a, 32);
             Suggestion {
                 icon,
                 own,

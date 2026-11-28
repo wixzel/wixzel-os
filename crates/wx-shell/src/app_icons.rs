@@ -21,12 +21,8 @@ const WIXZEL_APPS: &[&str] = &[
     "utilities-terminal",
 ];
 
-/// PNG sizes to look for, best first: big enough to scale down cleanly.
-const SIZES: &[u32] = &[256, 512, 192, 128, 96, 72, 64, 48, 32, 24, 16];
-
-/// The longest side an app's PNG icon is kept at (memory; the biggest tile
-/// is 48 px at scale 2).
-const MAX_PX: u32 = 128;
+/// The PNG sizes apps install under hicolor, smallest first.
+const SIZES: &[u32] = &[16, 24, 32, 48, 64, 72, 96, 128, 192, 256, 512];
 
 /// Whether this `Icon=` value is one of Wixzel's own apps.
 pub(crate) fn is_wixzel(icon: &str) -> bool {
@@ -56,9 +52,10 @@ fn bases() -> (Vec<PathBuf>, Vec<PathBuf>) {
     (icons, pixmaps)
 }
 
-/// The file for an icon: a path as given, else `hicolor`'s scalable SVG,
-/// then its biggest PNG, then `pixmaps`.
-pub(crate) fn find(name: &str, icons: &[PathBuf], pixmaps: &[PathBuf]) -> Option<PathBuf> {
+/// The file for an icon drawn `px` device pixels wide: a path as given, else
+/// `hicolor`'s scalable SVG, then its smallest PNG at least `px` wide (the
+/// biggest if none is), then `pixmaps`.
+pub(crate) fn find(name: &str, px: u32, icons: &[PathBuf], pixmaps: &[PathBuf]) -> Option<PathBuf> {
     let name = name.trim();
     if name.is_empty() {
         return None;
@@ -78,7 +75,12 @@ pub(crate) fn find(name: &str, icons: &[PathBuf], pixmaps: &[PathBuf]) -> Option
         if svg.is_file() {
             return Some(svg);
         }
-        for s in SIZES {
+        // Big enough to scale down from, else the biggest there is.
+        let order = SIZES
+            .iter()
+            .filter(|s| **s >= px)
+            .chain(SIZES.iter().rev().filter(|s| **s < px));
+        for s in order {
             for ext in ["png", "svg"] {
                 let p = hi.join(format!("{s}x{s}/apps/{stem}.{ext}"));
                 if p.is_file() {
@@ -98,9 +100,12 @@ pub(crate) fn find(name: &str, icons: &[PathBuf], pixmaps: &[PathBuf]) -> Option
     None
 }
 
-/// An icon file as an image: SVG drawn at the size it's shown (Slint's svg
-/// support), PNG decoded and kept at most `MAX_PX` on its longest side.
-fn load(path: &Path) -> Option<slint::Image> {
+/// An icon file as an image `px` device pixels on its longest side: SVG is
+/// drawn at the size it's shown (Slint's svg support); PNG is scaled here
+/// with a smooth filter to exactly that size, because Slint's software
+/// renderer scales pictures with one sample a pixel (nearest), which left
+/// the dock's and All apps' icons jagged (m4-pi-issues R2.10).
+fn load(path: &Path, px: u32) -> Option<slint::Image> {
     if path.extension().is_some_and(|e| e == "svg") {
         let data = std::fs::read(path).ok()?;
         return slint::Image::load_from_svg_data(&data).ok();
@@ -111,10 +116,10 @@ fn load(path: &Path) -> Option<slint::Image> {
         .ok()?
         .decode()
         .ok()?;
-    let img = if img.width().max(img.height()) > MAX_PX {
-        img.resize(MAX_PX, MAX_PX, image::imageops::FilterType::Lanczos3)
-    } else {
+    let img = if img.width().max(img.height()) == px {
         img
+    } else {
+        img.resize(px, px, image::imageops::FilterType::Lanczos3)
     };
     let rgba = img.to_rgba8();
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
@@ -126,17 +131,27 @@ fn load(path: &Path) -> Option<slint::Image> {
 }
 
 thread_local! {
-    static CACHE: RefCell<HashMap<String, Option<slint::Image>>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<HashMap<(String, u32), Option<slint::Image>>> =
+        RefCell::new(HashMap::new());
 }
 
-/// An app's own icon by its `Icon=` value, loaded once per process.
-pub(crate) fn named(name: &str) -> Option<slint::Image> {
-    if let Some(hit) = CACHE.with(|c| c.borrow().get(name).cloned()) {
+/// The device pixels `size` logical pixels take at `scale`.
+pub(crate) fn device_px(size: u32, scale: f32) -> u32 {
+    ((size as f32 * scale).round() as u32).clamp(1, 1024)
+}
+
+/// An app's own icon by its `Icon=` value, for drawing `size` logical pixels
+/// wide on this process's surface (at its current scale; the host redoes its
+/// icons when the scale changes, `layer::on_scale`). Loaded once per size.
+pub(crate) fn named(name: &str, size: u32) -> Option<slint::Image> {
+    let px = device_px(size, crate::layer::scale());
+    let key = (name.to_string(), px);
+    if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return hit;
     }
     let (icons, pixmaps) = bases();
-    let img = find(name, &icons, &pixmaps).and_then(|p| load(&p));
-    CACHE.with(|c| c.borrow_mut().insert(name.to_string(), img.clone()));
+    let img = find(name, px, &icons, &pixmaps).and_then(|p| load(&p, px));
+    CACHE.with(|c| c.borrow_mut().insert(key, img.clone()));
     img
 }
 
@@ -172,21 +187,50 @@ mod tests {
         let icons = [user.clone(), sys.clone()];
         let pixmaps = [pix.clone()];
         assert_eq!(
-            find("chromium-browser", &icons, &pixmaps),
+            find("chromium-browser", 96, &icons, &pixmaps),
+            Some(sys.join("hicolor/256x256/apps/chromium-browser.png"))
+        );
+        // The smallest PNG big enough, so less is thrown away scaling down.
+        assert_eq!(
+            find("chromium-browser", 43, &icons, &pixmaps),
+            Some(sys.join("hicolor/48x48/apps/chromium-browser.png"))
+        );
+        // None big enough: the biggest.
+        assert_eq!(
+            find("chromium-browser", 300, &icons, &pixmaps),
             Some(sys.join("hicolor/256x256/apps/chromium-browser.png"))
         );
         assert_eq!(
-            find("claude-desktop", &icons, &pixmaps),
+            find("claude-desktop", 96, &icons, &pixmaps),
             Some(user.join("hicolor/scalable/apps/claude-desktop.svg"))
         );
         assert_eq!(
-            find("oldapp.png", &icons, &pixmaps),
+            find("oldapp.png", 96, &icons, &pixmaps),
             Some(pix.join("oldapp.png"))
         );
         let abs = pix.join("oldapp.png");
-        assert_eq!(find(abs.to_str().unwrap(), &icons, &pixmaps), Some(abs));
-        assert_eq!(find("nothing-here", &icons, &pixmaps), None);
-        assert_eq!(find("", &icons, &pixmaps), None);
+        assert_eq!(find(abs.to_str().unwrap(), 96, &icons, &pixmaps), Some(abs));
+        assert_eq!(find("nothing-here", 96, &icons, &pixmaps), None);
+        assert_eq!(find("", 96, &icons, &pixmaps), None);
+    }
+
+    #[test]
+    fn icons_are_sized_to_the_pixels_they_take() {
+        assert_eq!(device_px(34, 1.0), 34);
+        assert_eq!(device_px(34, 1.25), 43);
+        assert_eq!(device_px(46, 1.25), 58);
+        assert_eq!(device_px(34, 2.0), 68);
+    }
+
+    #[test]
+    fn a_png_is_scaled_smoothly_to_its_exact_size() {
+        let d = tmp("load");
+        let p = d.join("big.png");
+        image::RgbaImage::from_pixel(256, 256, image::Rgba([200, 30, 30, 255]))
+            .save(&p)
+            .unwrap();
+        let img = load(&p, 43).unwrap();
+        assert_eq!((img.size().width, img.size().height), (43, 43));
     }
 
     #[test]

@@ -115,25 +115,36 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     );
     ui.set_user_name(name.into());
 
-    let icons = ui.global::<Icons>();
     // Every installed app for All apps; the pinned row is apps::PINNED.
     let installed = Rc::new(crate::apps::installed());
     let pinned: Rc<Vec<App>> = Rc::new(crate::apps::pinned(&installed));
-    let tile = |a: &App| {
-        let (icon, own) = crate::apps::image(&icons, a);
-        HomeApp {
-            icon,
-            own,
-            name: a.name.as_str().into(),
-            ink: a.ink(),
+    // The tiles, now and again once the surface's scale is known (or
+    // changes): apps' own icons are scaled to the pixels they take.
+    let tiles = {
+        let (ui, installed, pinned) = (ui.as_weak(), installed.clone(), pinned.clone());
+        move || {
+            let Some(ui) = ui.upgrade() else { return };
+            let icons = ui.global::<Icons>();
+            let tile = |a: &App| {
+                // AppTileLabeled's size in home.slint.
+                let (icon, own) = crate::apps::image(&icons, a, 46);
+                HomeApp {
+                    icon,
+                    own,
+                    name: a.name.as_str().into(),
+                    ink: a.ink(),
+                }
+            };
+            ui.set_pinned(ModelRc::new(VecModel::from(
+                pinned.iter().map(tile).collect::<Vec<_>>(),
+            )));
+            ui.set_apps(ModelRc::new(VecModel::from(
+                installed.iter().map(tile).collect::<Vec<_>>(),
+            )));
         }
     };
-    ui.set_pinned(ModelRc::new(VecModel::from(
-        pinned.iter().map(tile).collect::<Vec<_>>(),
-    )));
-    ui.set_apps(ModelRc::new(VecModel::from(
-        installed.iter().map(tile).collect::<Vec<_>>(),
-    )));
+    tiles();
+    crate::layer::on_scale(move |_| tiles());
 
     let desk = crate::desktop::desktop_dir();
     let recent = recent_files(&desk, 3);
@@ -356,7 +367,7 @@ fn results(ui: &HomeWindow, apps: &[App], desk: &Path, q: &str) -> (Vec<HomeResu
     let mut rows = Vec::new();
     let mut picks = Vec::new();
     for app in crate::apps::matching(apps, &low).into_iter().take(5) {
-        let (icon, own) = crate::apps::image(&icons, &app);
+        let (icon, own) = crate::apps::image(&icons, &app, 30);
         rows.push(HomeResult {
             icon,
             own,

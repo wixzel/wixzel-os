@@ -414,6 +414,30 @@ pub fn run() -> crate::Result<()> {
             }
         }
     });
+    // The menu closes when the pointer leaves the desktop for a window, the
+    // dock or the bar (m4-pi-issues R2.2): a click there never reaches us,
+    // and the dock takes no keyboard, so losing focus alone missed it. A
+    // short pause lets the pointer brush past an edge and come back.
+    let leave = Rc::new(Timer::default());
+    crate::layer::on_pointer({
+        let (ui, leave) = (ui.as_weak(), leave.clone());
+        move |on| {
+            if on {
+                leave.stop();
+                return;
+            }
+            let ui = ui.clone();
+            leave.start(
+                TimerMode::SingleShot,
+                Duration::from_millis(300),
+                move || {
+                    if let Some(u) = ui.upgrade() {
+                        u.invoke_close_menu();
+                    }
+                },
+            );
+        }
+    });
     let trashed: Rc<std::cell::RefCell<Option<menu::Trashed>>> = Rc::default();
     ui.on_menu_activated({
         let (ui, st, target, trashed) = (ui.as_weak(), st.clone(), target.clone(), trashed.clone());

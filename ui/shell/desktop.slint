@@ -666,6 +666,7 @@ export component DesktopWindow inherits Window {
     callback menu-activated(string);
     in property <[MenuItem]> menu;
     public function show-menu(x: length, y: length) { cm.show-at(x, y); }
+    public function close-menu() { cm.close(); }
     // A toast above the dock, with Undo.
     callback toast-acted();
     in property <string> toast-text;
