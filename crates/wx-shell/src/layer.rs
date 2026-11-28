@@ -229,6 +229,9 @@ struct Surface {
     /// Kept alive for the surface's life; None without the protocols.
     _fractional_scale: Option<WpFractionalScaleV1>,
     viewport: Option<WpViewport>,
+    /// The two protocols' managers, when the compositor has both: a lock
+    /// makes its Slint surface later, per output, and attaches them then.
+    scalers: Option<(WpFractionalScaleManagerV1, WpViewporter)>,
     configured: bool,
     /// A frame callback is outstanding: the compositor hasn't shown the last
     /// frame yet, so drawing now would be wasted.
@@ -432,6 +435,7 @@ fn serve(
         scale120: 0,
         _fractional_scale: None,
         viewport: None,
+        scalers: None,
         configured: false,
         waiting_for_frame: false,
         closed: false,
@@ -443,12 +447,10 @@ fn serve(
         .bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, Scaling)
         .ok();
     let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, Scaling).ok();
-    // A lock has no surface yet (one comes per output, below); it keeps the
-    // integer scale.
-    if let (Some(f), Some(v), Some(s)) = (&fractions, &viewporter, surface.role.wl_surface()) {
-        let s = s.clone();
-        surface._fractional_scale = Some(f.get_fractional_scale(&s, &qh, Scaling));
-        surface.viewport = Some(v.get_viewport(&s, &qh, Scaling));
+    surface.scalers = fractions.zip(viewporter);
+    // A lock has no surface yet: `cover` attaches them to its first one.
+    if let Some(s) = surface.role.wl_surface().cloned() {
+        surface.scale_exactly(&s, &qh);
     }
 
     // A lock surface on every output there is now.
@@ -655,6 +657,14 @@ impl OutputHandler for Surface {
 
 impl Surface {
     /// For a lock: a lock surface on each output, Slint's on the first.
+    /// Draw `s` at the output's exact scale, if the compositor offers it.
+    fn scale_exactly(&mut self, s: &wl_surface::WlSurface, qh: &QueueHandle<Self>) {
+        if let Some((f, v)) = &self.scalers {
+            self._fractional_scale = Some(f.get_fractional_scale(s, qh, Scaling));
+            self.viewport = Some(v.get_viewport(s, qh, Scaling));
+        }
+    }
+
     fn lock_outputs(&mut self, qh: &QueueHandle<Self>) {
         let outputs: Vec<wl_output::WlOutput> = self.output_state.outputs().collect();
         for o in outputs {
@@ -674,11 +684,14 @@ impl Surface {
         let s = l.compositor.create_surface(qh);
         let ls = l.lock.create_lock_surface(s, &output, qh);
         l.covered.push(output);
-        if l.main.is_none() {
-            l.main = Some(ls);
-        } else {
+        if l.main.is_some() {
             l.others.push(ls);
+            return;
         }
+        // Slint's surface: drawn at the exact scale, like the others.
+        let ws = ls.wl_surface().clone();
+        l.main = Some(ls);
+        self.scale_exactly(&ws, qh);
     }
 
     /// Fill a lock surface on another output with the lock's dark ground.

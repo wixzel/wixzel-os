@@ -8,6 +8,11 @@
 //!
 //! The compositor draws the title bar (hyprbars in Hyprland), so the window
 //! asks for server-side decorations and draws none of its own.
+//!
+//! At a fractional output scale (1.25 on the Pi's monitor) it draws at
+//! exactly that scale (wp_fractional_scale_v1 and wp_viewporter), as
+//! layer.rs does, instead of a scale-2 buffer the compositor shrinks
+//! (m4-pi-issues R2.10).
 use std::{error::Error, rc::Rc, time::Duration};
 
 use slint::{
@@ -20,17 +25,23 @@ use slint::{
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     delegate_registry,
+    dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
     reexports::{
         calloop::{EventLoop, LoopHandle},
         calloop_wayland_source::WaylandSource,
         client::{
-            Connection, QueueHandle,
+            Connection, Proxy, QueueHandle,
             globals::registry_queue_init,
             protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
         },
-        protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
-            Shape, WpCursorShapeDeviceV1,
+        protocols::wp::{
+            cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+            fractional_scale::v1::client::{
+                wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+                wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+            },
+            viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
         },
     },
     registry::{ProvidesRegistryState, RegistryState},
@@ -117,12 +128,16 @@ struct Surface {
     /// The surface's size in logical pixels (what the compositor configures).
     width: u32,
     height: u32,
-    /// The output's scale: the buffer is width × scale by height × scale
-    /// device pixels, so text is sharp on a scaled monitor instead of being
-    /// stretched by the compositor. Integer only (wl_surface buffer scale);
-    /// at a fractional scale the compositor sends the next integer up and
-    /// shrinks our buffer, which still looks sharp.
+    /// The output's integer scale (wl_surface buffer scale), used only
+    /// without fractional scaling: at 1.25 the compositor sends 2 here and
+    /// would shrink our buffer to fit, roughening every edge.
     scale: u32,
+    /// The preferred fractional scale in 120ths (150 is 1.25), 0 until the
+    /// compositor sends one. With the viewport it wins over `scale`.
+    scale120: u32,
+    /// Kept alive for the surface's life; None without the protocols.
+    _fractional_scale: Option<WpFractionalScaleV1>,
+    viewport: Option<WpViewport>,
     configured: bool,
     /// A frame callback is outstanding: the compositor hasn't shown the last
     /// frame yet, so drawing now would be wasted.
@@ -171,10 +186,25 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, spec: WindowSpec) -> Result<(), Bo
         width: 0,
         height: 0,
         scale: 1,
+        scale120: 0,
+        _fractional_scale: None,
+        viewport: None,
         configured: false,
         waiting_for_frame: false,
         closed: false,
     };
+
+    // Draw at the output's exact scale where the compositor offers both
+    // protocols (a fractional scale needs the viewport).
+    let fractions = globals
+        .bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, Scaling)
+        .ok();
+    let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, Scaling).ok();
+    if let (Some(f), Some(v)) = (&fractions, &viewporter) {
+        let s = surface.xdg.wl_surface().clone();
+        surface._fractional_scale = Some(f.get_fractional_scale(&s, &qh, Scaling));
+        surface.viewport = Some(v.get_viewport(&s, &qh, Scaling));
+    }
 
     WaylandSource::new(conn, event_queue)
         .insert(event_loop.handle())
@@ -200,7 +230,7 @@ impl Surface {
         if !self.configured || self.waiting_for_frame || self.width == 0 || self.height == 0 {
             return Ok(());
         }
-        let (bw, bh) = (self.width * self.scale, self.height * self.scale);
+        let (bw, bh) = self.buffer_size();
         let (w, h) = (bw as usize, bh as usize);
         // Kept between frames (ReusedBuffer): Slint paints only what changed,
         // and all of it after a resize.
@@ -244,7 +274,13 @@ impl Surface {
             out.copy_from_slice(&[p.blue, p.green, p.red, p.alpha]);
         }
         let s = self.xdg.wl_surface();
-        s.set_buffer_scale(self.scale as i32);
+        if let Some(v) = self.viewport.as_ref().filter(|_| self.scale120 > 0) {
+            // Drawn at the fractional scale: shown at the surface's size.
+            s.set_buffer_scale(1);
+            v.set_destination(self.width as i32, self.height as i32);
+        } else {
+            s.set_buffer_scale(self.scale as i32);
+        }
         // The whole buffer is new to the compositor, but only the changed
         // part differs from the last frame.
         let (x, y, dw, dh) = match dirty {
@@ -261,14 +297,40 @@ impl Surface {
 }
 
 impl Surface {
-    /// Tells Slint the buffer's new size in device pixels (logical size ×
-    /// scale); Slint lays out in logical pixels, size / scale factor.
+    /// Whether the buffer is drawn at the fractional scale.
+    fn fractional(&self) -> bool {
+        self.viewport.is_some() && self.scale120 > 0
+    }
+
+    /// The buffer's size in device pixels: the logical size times the
+    /// scale, rounded half up as the fractional-scale protocol asks.
+    fn buffer_size(&self) -> (u32, u32) {
+        if self.fractional() {
+            let px = |v: u32| (v * self.scale120 + 60) / 120;
+            (px(self.width).max(1), px(self.height).max(1))
+        } else {
+            (self.width * self.scale, self.height * self.scale)
+        }
+    }
+
+    /// Tells Slint the buffer's new size in device pixels; Slint lays out
+    /// in logical pixels, size / scale factor.
     fn resized(&mut self) {
-        self.window.set_size(PhysicalSize::new(
-            self.width * self.scale,
-            self.height * self.scale,
-        ));
+        let (w, h) = self.buffer_size();
+        self.window.set_size(PhysicalSize::new(w, h));
         self.window.request_redraw();
+    }
+
+    /// The scale changed (either kind): tell Slint and resize.
+    fn rescaled(&mut self) {
+        let scale_factor = if self.fractional() {
+            self.scale120 as f32 / 120.0
+        } else {
+            self.scale as f32
+        };
+        self.window
+            .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor });
+        self.resized();
     }
 }
 
@@ -283,10 +345,10 @@ impl CompositorHandler for Surface {
         let scale = factor.clamp(1, 4) as u32;
         if scale != self.scale {
             self.scale = scale;
-            self.window.dispatch_event(WindowEvent::ScaleFactorChanged {
-                scale_factor: scale as f32,
-            });
-            self.resized();
+            // Ignored while there's a fractional scale.
+            if !self.fractional() {
+                self.rescaled();
+            }
         }
     }
     fn transform_changed(
@@ -487,6 +549,65 @@ impl ProvidesRegistryState for Surface {
 }
 
 smithay_client_toolkit::delegate_dispatch2!(Surface);
+
+/// The user data of the fractional-scale and viewporter objects.
+struct Scaling;
+
+impl Dispatch2<WpFractionalScaleManagerV1, Surface> for Scaling {
+    fn event(
+        &self,
+        _: &mut Surface,
+        _: &WpFractionalScaleManagerV1,
+        _: <WpFractionalScaleManagerV1 as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<Surface>,
+    ) {
+    }
+}
+
+impl Dispatch2<WpViewporter, Surface> for Scaling {
+    fn event(
+        &self,
+        _: &mut Surface,
+        _: &WpViewporter,
+        _: <WpViewporter as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<Surface>,
+    ) {
+    }
+}
+
+impl Dispatch2<WpViewport, Surface> for Scaling {
+    fn event(
+        &self,
+        _: &mut Surface,
+        _: &WpViewport,
+        _: <WpViewport as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<Surface>,
+    ) {
+    }
+}
+
+impl Dispatch2<WpFractionalScaleV1, Surface> for Scaling {
+    fn event(
+        &self,
+        s: &mut Surface,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<Surface>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            // 120ths; kept within 1x to 4x like the integer scale.
+            let scale = scale.clamp(120, 480);
+            if scale != s.scale120 {
+                s.scale120 = scale;
+                s.rescaled();
+            }
+        }
+    }
+}
 
 /// The Slint key for keys that type no text; None for the rest.
 fn special(sym: Keysym) -> Option<Key> {
