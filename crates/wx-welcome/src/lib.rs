@@ -991,7 +991,10 @@ mod tests {
         // Once: the login takes the ticket, and without it it's the usual one.
         assert!(sys.root.join(AUTOLOGIN_ONCE).exists());
         assert!(conf.contains("if rm /run/wixzel/autologin-once 2>/dev/null; then exec /usr/sbin/agetty --autologin alex "), "{conf}");
-        assert!(conf.contains("fi; exec /usr/sbin/agetty --noclear - ${TERM}'"), "{conf}");
+        assert!(
+            conf.contains("fi; exec /usr/sbin/agetty --noclear - ${TERM}'"),
+            "{conf}"
+        );
         assert!(sys.done());
 
         // Once done, the helper (and so the sudo rule) does nothing.

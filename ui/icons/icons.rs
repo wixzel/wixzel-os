@@ -5,358 +5,712 @@
 macro_rules! wx_exact_icons {
     ($icons:expr) => {{
         let g = $icons;
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/app-window.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/app-window.svg"
+        ))) {
             g.set_app_window(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/arrow-clockwise.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/arrow-clockwise.svg"
+        ))) {
             g.set_arrow_clockwise(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/arrow-counter-clockwise.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/arrow-counter-clockwise.svg"
+        ))) {
             g.set_arrow_counter_clockwise(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/arrow-left.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/arrow-left.svg"
+        ))) {
             g.set_arrow_left(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/arrow-right.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/arrow-right.svg"
+        ))) {
             g.set_arrow_right(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/arrow-square-out.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/arrow-square-out.svg"
+        ))) {
             g.set_arrow_square_out(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/arrow-up.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/arrow-up.svg"
+        ))) {
             g.set_arrow_up(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/arrows-clockwise.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/arrows-clockwise.svg"
+        ))) {
             g.set_arrows_clockwise(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/article.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/article.svg"
+        ))) {
             g.set_article(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/battery-charging.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/battery-charging.svg"
+        ))) {
             g.set_battery_charging(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/battery-high.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/battery-high.svg"
+        ))) {
             g.set_battery_high(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/battery-low.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/battery-low.svg"
+        ))) {
             g.set_battery_low(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/battery-medium.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/battery-medium.svg"
+        ))) {
             g.set_battery_medium(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/bell.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/bell.svg"
+        ))) {
             g.set_bell(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/bluetooth.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/bluetooth.svg"
+        ))) {
             g.set_bluetooth(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/brain.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/brain.svg"
+        ))) {
             g.set_brain(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/calculator.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/calculator.svg"
+        ))) {
             g.set_calculator(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/calendar-blank.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/calendar-blank.svg"
+        ))) {
             g.set_calendar_blank(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/camera.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/camera.svg"
+        ))) {
             g.set_camera(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/caret-down.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/caret-down.svg"
+        ))) {
             g.set_caret_down(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/caret-left.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/caret-left.svg"
+        ))) {
             g.set_caret_left(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/caret-right.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/caret-right.svg"
+        ))) {
             g.set_caret_right(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/chart-line-up.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/chart-line-up.svg"
+        ))) {
             g.set_chart_line_up(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/chat-circle.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/chat-circle.svg"
+        ))) {
             g.set_chat_circle(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/chat-teardrop-text.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/chat-teardrop-text.svg"
+        ))) {
             g.set_chat_teardrop_text(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/check-bold.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/check-bold.svg"
+        ))) {
             g.set_check_bold(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/check-circle.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/check-circle.svg"
+        ))) {
             g.set_check_circle(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/check-square.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/check-square.svg"
+        ))) {
             g.set_check_square(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/check.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/check.svg"
+        ))) {
             g.set_check(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/circle-half.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/circle-half.svg"
+        ))) {
             g.set_circle_half(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/circle-notch.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/circle-notch.svg"
+        ))) {
             g.set_circle_notch(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/clipboard-text.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/clipboard-text.svg"
+        ))) {
             g.set_clipboard_text(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/clock-counter-clockwise.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/clock-counter-clockwise.svg"
+        ))) {
             g.set_clock_counter_clockwise(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/clock.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/clock.svg"
+        ))) {
             g.set_clock(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/cloud.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/cloud.svg"
+        ))) {
             g.set_cloud(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/command.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/command.svg"
+        ))) {
             g.set_command(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/copy-bold.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/copy-bold.svg"
+        ))) {
             g.set_copy_bold(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/copy.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/copy.svg"
+        ))) {
             g.set_copy(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/cpu.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/cpu.svg"
+        ))) {
             g.set_cpu(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/database.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/database.svg"
+        ))) {
             g.set_database(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/desktop.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/desktop.svg"
+        ))) {
             g.set_desktop(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/dots-six-vertical.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/dots-six-vertical.svg"
+        ))) {
             g.set_dots_six_vertical(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/download-simple.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/download-simple.svg"
+        ))) {
             g.set_download_simple(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/eject.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/eject.svg"
+        ))) {
             g.set_eject(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/eye-slash.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/eye-slash.svg"
+        ))) {
             g.set_eye_slash(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/eye.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/eye.svg"
+        ))) {
             g.set_eye(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/file-image.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/file-image.svg"
+        ))) {
             g.set_file_image(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/file-pdf.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/file-pdf.svg"
+        ))) {
             g.set_file_pdf(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/file-plus.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/file-plus.svg"
+        ))) {
             g.set_file_plus(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/file-text.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/file-text.svg"
+        ))) {
             g.set_file_text(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/file-video.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/file-video.svg"
+        ))) {
             g.set_file_video(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/file-zip.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/file-zip.svg"
+        ))) {
             g.set_file_zip(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/file.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/file.svg"
+        ))) {
             g.set_file(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/folder-open.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/folder-open.svg"
+        ))) {
             g.set_folder_open(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/folder-plus.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/folder-plus.svg"
+        ))) {
             g.set_folder_plus(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/folder-simple.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/folder-simple.svg"
+        ))) {
             g.set_folder_simple(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/folder.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/folder.svg"
+        ))) {
             g.set_folder(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/gear.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/gear.svg"
+        ))) {
             g.set_gear(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/globe.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/globe.svg"
+        ))) {
             g.set_globe(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/hard-drive.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/hard-drive.svg"
+        ))) {
             g.set_hard_drive(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/hard-drives.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/hard-drives.svg"
+        ))) {
             g.set_hard_drives(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/house.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/house.svg"
+        ))) {
             g.set_house(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/image.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/image.svg"
+        ))) {
             g.set_image(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/info.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/info.svg"
+        ))) {
             g.set_info(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/key.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/key.svg"
+        ))) {
             g.set_key(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/keyboard.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/keyboard.svg"
+        ))) {
             g.set_keyboard(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/list-bullets.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/list-bullets.svg"
+        ))) {
             g.set_list_bullets(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/list-checks.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/list-checks.svg"
+        ))) {
             g.set_list_checks(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/lock-key.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/lock-key.svg"
+        ))) {
             g.set_lock_key(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/lock.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/lock.svg"
+        ))) {
             g.set_lock(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/magic-wand.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/magic-wand.svg"
+        ))) {
             g.set_magic_wand(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/magnifying-glass.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/magnifying-glass.svg"
+        ))) {
             g.set_magnifying_glass(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/microphone-slash.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/microphone-slash.svg"
+        ))) {
             g.set_microphone_slash(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/microphone.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/microphone.svg"
+        ))) {
             g.set_microphone(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/minus-bold.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/minus-bold.svg"
+        ))) {
             g.set_minus_bold(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/monitor.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/monitor.svg"
+        ))) {
             g.set_monitor(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/moon.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/moon.svg"
+        ))) {
             g.set_moon(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/music-notes.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/music-notes.svg"
+        ))) {
             g.set_music_notes(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/note-pencil.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/note-pencil.svg"
+        ))) {
             g.set_note_pencil(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/note.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/note.svg"
+        ))) {
             g.set_note(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/palette.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/palette.svg"
+        ))) {
             g.set_palette(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/pencil-simple.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/pencil-simple.svg"
+        ))) {
             g.set_pencil_simple(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/play.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/play.svg"
+        ))) {
             g.set_play(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/plugs-connected.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/plugs-connected.svg"
+        ))) {
             g.set_plugs_connected(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/plus.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/plus.svg"
+        ))) {
             g.set_plus(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/power.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/power.svg"
+        ))) {
             g.set_power(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/pulse.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/pulse.svg"
+        ))) {
             g.set_pulse(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/push-pin.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/push-pin.svg"
+        ))) {
             g.set_push_pin(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/robot.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/robot.svg"
+        ))) {
             g.set_robot(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/scissors.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/scissors.svg"
+        ))) {
             g.set_scissors(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/share-network.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/share-network.svg"
+        ))) {
             g.set_share_network(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/shield-check.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/shield-check.svg"
+        ))) {
             g.set_shield_check(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/sliders-horizontal.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/sliders-horizontal.svg"
+        ))) {
             g.set_sliders_horizontal(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/sort-ascending.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/sort-ascending.svg"
+        ))) {
             g.set_sort_ascending(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/speaker-high.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/speaker-high.svg"
+        ))) {
             g.set_speaker_high(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/speaker-low.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/speaker-low.svg"
+        ))) {
             g.set_speaker_low(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/speaker-x.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/speaker-x.svg"
+        ))) {
             g.set_speaker_x(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/square-bold.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/square-bold.svg"
+        ))) {
             g.set_square_bold(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/squares-four.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/squares-four.svg"
+        ))) {
             g.set_squares_four(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/stack.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/stack.svg"
+        ))) {
             g.set_stack(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/stop.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/stop.svg"
+        ))) {
             g.set_stop(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/sun.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/sun.svg"
+        ))) {
             g.set_sun(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/terminal-window.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/terminal-window.svg"
+        ))) {
             g.set_terminal_window(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/text-aa.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/text-aa.svg"
+        ))) {
             g.set_text_aa(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/timer.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/timer.svg"
+        ))) {
             g.set_timer(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/translate.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/translate.svg"
+        ))) {
             g.set_translate(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/trash.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/trash.svg"
+        ))) {
             g.set_trash(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/usb.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/usb.svg"
+        ))) {
             g.set_usb(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/user-circle.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/user-circle.svg"
+        ))) {
             g.set_user_circle(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/user.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/user.svg"
+        ))) {
             g.set_user(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/warning.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/warning.svg"
+        ))) {
             g.set_warning(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/waveform.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/waveform.svg"
+        ))) {
             g.set_waveform(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/wifi-high.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/wifi-high.svg"
+        ))) {
             g.set_wifi_high(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/wifi-low.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/wifi-low.svg"
+        ))) {
             g.set_wifi_low(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/wifi-medium.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/wifi-medium.svg"
+        ))) {
             g.set_wifi_medium(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/wifi-slash.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/wifi-slash.svg"
+        ))) {
             g.set_wifi_slash(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/x-bold.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/x-bold.svg"
+        ))) {
             g.set_x_bold(i);
         }
-        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/icons/x.svg"))) {
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/x.svg"
+        ))) {
             g.set_x(i);
         }
     }};

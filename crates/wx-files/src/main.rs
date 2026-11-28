@@ -741,14 +741,24 @@ fn folder_menu(st: &Rc<RefCell<State>>) -> Vec<MenuItem> {
             disabled: s.clip.is_none(),
             ..row("paste", "Paste", i.get_clipboard_text(), "Ctrl V")
         },
-        row("new-folder", "New folder", i.get_folder_plus(), "Ctrl Shift N"),
+        row(
+            "new-folder",
+            "New folder",
+            i.get_folder_plus(),
+            "Ctrl Shift N",
+        ),
     ];
     if on_path("foot") {
         items.push(MenuItem {
             kind: MenuKind::Separator,
             ..Default::default()
         });
-        items.push(row("with:terminal", "Open in Terminal", i.get_terminal_window(), ""));
+        items.push(row(
+            "with:terminal",
+            "Open in Terminal",
+            i.get_terminal_window(),
+            "",
+        ));
     }
     s.menu_apps = Vec::new();
     s.menu_for = Some(dir);

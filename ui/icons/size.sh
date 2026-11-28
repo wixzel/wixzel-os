@@ -67,7 +67,10 @@ done
   for f in *.svg; do
     n=${f%.svg}
     setter=$(printf '%s' "$n" | tr '-' '_')
-    echo "        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../ui/icons/$f\"))) {"
+    echo "        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!("
+    echo "            env!(\"CARGO_MANIFEST_DIR\"),"
+    echo "            \"/../../ui/icons/$f\""
+    echo "        ))) {"
     echo "            g.set_$setter(i);"
     echo "        }"
   done

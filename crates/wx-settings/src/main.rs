@@ -225,7 +225,9 @@ fn run() -> Result<()> {
             let f = runtime_dir().join("settings-page");
             if let Ok(word) = std::fs::read_to_string(&f) {
                 let _ = std::fs::remove_file(&f);
-                if let (Some(ui), Some(i)) = (w.upgrade(), PAGES.iter().position(|p| *p == word.trim())) {
+                if let (Some(ui), Some(i)) =
+                    (w.upgrade(), PAGES.iter().position(|p| *p == word.trim()))
+                {
                     ui.set_page(i as i32);
                 }
             }
@@ -278,7 +280,10 @@ fn only_window() -> Option<std::fs::File> {
         let _ = std::fs::write(dir.join("settings-page"), page);
     }
     let _ = Command::new("hyprctl")
-        .args(["dispatch", r#"hl.dsp.focus({ window = "class:^wixzel-settings$" })"#])
+        .args([
+            "dispatch",
+            r#"hl.dsp.focus({ window = "class:^wixzel-settings$" })"#,
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

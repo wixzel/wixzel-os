@@ -97,7 +97,10 @@ impl App {
 impl App {
     /// Focuses this app's window, if Hyprland has one; true if it did.
     fn focus_running(&self) -> bool {
-        let Ok(out) = std::process::Command::new("hyprctl").args(["clients", "-j"]).output() else {
+        let Ok(out) = std::process::Command::new("hyprctl")
+            .args(["clients", "-j"])
+            .output()
+        else {
             return false;
         };
         let Some(address) = window_of(self, &String::from_utf8_lossy(&out.stdout)) else {
@@ -556,9 +559,21 @@ mod tests {
         )
         .unwrap();
         assert!(one.single_window);
-        let many = parse("[Desktop Entry]\nType=Application\nName=Web\nExec=chromium-browser %U\n", "chromium-browser.desktop", "en", &[]).unwrap();
+        let many = parse(
+            "[Desktop Entry]\nType=Application\nName=Web\nExec=chromium-browser %U\n",
+            "chromium-browser.desktop",
+            "en",
+            &[],
+        )
+        .unwrap();
         assert!(!many.single_window);
-        let gnome = parse("[Desktop Entry]\nType=Application\nName=G\nExec=g\nX-GNOME-SingleWindow=true\n", "g.desktop", "en", &[]).unwrap();
+        let gnome = parse(
+            "[Desktop Entry]\nType=Application\nName=G\nExec=g\nX-GNOME-SingleWindow=true\n",
+            "g.desktop",
+            "en",
+            &[],
+        )
+        .unwrap();
         assert!(gnome.single_window);
         let clients = r#"[{"address":"0x5f1a","class":"foot"},{"address":"0x6b20","class":"wixzel-settings"}]"#;
         assert_eq!(window_of(&one, clients).as_deref(), Some("0x6b20"));

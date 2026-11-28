@@ -155,9 +155,8 @@ pub fn to_mount(lsblk: &str) -> Vec<String> {
     // isn't enough: on the Pi 5 a USB stick reads HOTPLUG 0 and the SD card
     // the system runs from reads 1 (2026-11-28). A partition's own row may
     // leave TRAN empty, so its disk's row counts too (checked by the caller).
-    let is_removable = |f: &[&str]| {
-        f.get(2) == Some(&"1") || f.get(5) == Some(&"1") || f.get(6) == Some(&"usb")
-    };
+    let is_removable =
+        |f: &[&str]| f.get(2) == Some(&"1") || f.get(5) == Some(&"1") || f.get(6) == Some(&"usb");
     let system = |m: &str| {
         m == "/"
             || m == "[SWAP]"
@@ -173,17 +172,15 @@ pub fn to_mount(lsblk: &str) -> Vec<String> {
         .collect();
     rows.iter()
         .filter_map(|f| {
-            let (path, disk, fstype, mountpoint) = (
-                f.first()?,
-                f.get(1)?,
-                f.get(3)?,
-                f.get(4).unwrap_or(&""),
-            );
+            let (path, disk, fstype, mountpoint) =
+                (f.first()?, f.get(1)?, f.get(3)?, f.get(4).unwrap_or(&""));
             if system_disks.contains(path) || system_disks.contains(disk) {
                 return None;
             }
             let wanted = (is_removable(f.as_slice())
-                || rows.iter().any(|d| d[0] == *disk && is_removable(d.as_slice())))
+                || rows
+                    .iter()
+                    .any(|d| d[0] == *disk && is_removable(d.as_slice())))
                 && !fstype.is_empty()
                 && !matches!(*fstype, "swap" | "crypto_LUKS" | "BitLocker")
                 && mountpoint.is_empty()
