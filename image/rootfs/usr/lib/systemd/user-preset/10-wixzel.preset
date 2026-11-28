@@ -2,3 +2,7 @@
 enable wixzel-capd.service
 # Files: mount drives when they are plugged in (udisks2).
 enable wixzel-automount.service
+# Saved app logins (org.freedesktop.secrets). Fedora's user presets leave
+# it out, and mkosi applies presets after the build's own enables, so the
+# enable in the Pi's postinst alone is undone (CI, 2026-11-28).
+enable gnome-keyring-daemon.socket
