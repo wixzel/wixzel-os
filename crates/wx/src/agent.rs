@@ -21,9 +21,11 @@ usage: wx agent COMMAND
   update [ID]          update one, or every installed one
   remove ID            uninstall one
   default [ID]         print, or set, the agent Super+A opens
+  folder [DIR]         print, or set, where agents start when there's no
+                       project (default ~/Projects; never your whole home)
   start [ID] [--in DIR] [--prompt TEXT]
                        open it in a new Terminal, in DIR (default: the last
-                       project, else your home), installing it first
+                       project, else the start folder), installing it first
   launch ID [-- ARGS]  run it here through wx run, installing it first
   pick                 choose the default from a list, then start it
   account ID [add NAME | use NAME | usual | rename OLD NEW | remove NAME]
@@ -315,6 +317,9 @@ impl Places {
     }
     fn picked_file(&self) -> PathBuf {
         self.home.join(".config/wixzel/agents.json")
+    }
+    fn folder_file(&self) -> PathBuf {
+        self.home.join(".config/wixzel/agent-folder")
     }
     fn last_project(&self) -> PathBuf {
         self.home.join(".local/state/wixzel/last-project")
@@ -778,12 +783,39 @@ fn usable_project(dir: &Path, at: &Places) -> bool {
     dir.is_absolute() && !at.home.starts_with(dir)
 }
 
-/// Where an agent works when there's no project yet: `~/Projects`, made
-/// if it isn't there.
+/// Where an agent works when there's no project yet: the folder chosen in
+/// Settings > Agents (`wx agent folder DIR`) if it's still there, else
+/// `~/Projects`, made if it isn't there.
 fn default_project(at: &Places) -> PathBuf {
-    let p = at.home.join("Projects");
-    let _ = std::fs::create_dir_all(&p);
-    p
+    let chosen = std::fs::read_to_string(at.folder_file())
+        .ok()
+        .map(|t| PathBuf::from(t.trim_end_matches('\n')))
+        .filter(|p| p.is_dir() && usable_project(p, at));
+    chosen.unwrap_or_else(|| {
+        let p = at.home.join("Projects");
+        let _ = std::fs::create_dir_all(&p);
+        p
+    })
+}
+
+/// `wx agent folder DIR`: agents start there when there's no project, and
+/// the next start opens there.
+fn set_folder(dir: &Path, at: &Places) -> Result<PathBuf> {
+    let dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if !dir.is_dir() {
+        return Err(format!("{} isn't a folder", dir.display()));
+    }
+    if !usable_project(&dir, at) {
+        return Err("an agent can't have your whole home folder; pick a folder inside it".into());
+    }
+    let f = at.folder_file();
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    std::fs::write(&f, format!("{}\n", dir.display()))
+        .map_err(|e| format!("{}: {e}", f.display()))?;
+    note_project(&dir, at);
+    Ok(dir)
 }
 
 /// The folder `start` opens in: the one given, else the last project if
@@ -1192,6 +1224,15 @@ pub fn cli(args: &[String]) -> Result<i32> {
             println!("Super+A opens {}", e.title);
             Ok(0)
         }
+        [c] if c == "folder" => {
+            println!("{}", default_project(&at).display());
+            Ok(0)
+        }
+        [c, dir] if c == "folder" => {
+            let d = set_folder(Path::new(dir), &at)?;
+            println!("Agents start in {}", d.display());
+            Ok(0)
+        }
         [c, rest @ ..] if c == "usage" => crate::usage::cli(&cat, &at, rest),
         [c, rest @ ..] if c == "start" => start(&cat, &at, rest),
         [c, rest @ ..] if c == "launch" => launch(&cat, &at, rest),
@@ -1387,6 +1428,19 @@ mod tests {
             PathBuf::from("/srv")
         );
         std::fs::remove_dir_all(&proj).unwrap();
+        assert_eq!(start_folder(None, &at), projects);
+
+        // A folder chosen in Settings: the fallback, and the next start.
+        let work = home.join("Work");
+        std::fs::create_dir_all(&work).unwrap();
+        let work = std::fs::canonicalize(&work).unwrap();
+        assert_eq!(set_folder(&work, &at).unwrap(), work);
+        assert_eq!(start_folder(None, &at), work);
+        assert_eq!(start_folder(Some(&home), &at), work);
+        assert!(set_folder(&home, &at).is_err());
+        assert!(set_folder(&home.join("missing"), &at).is_err());
+        // Gone: back to ~/Projects.
+        std::fs::remove_dir_all(&work).unwrap();
         assert_eq!(start_folder(None, &at), projects);
     }
 

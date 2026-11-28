@@ -846,10 +846,67 @@ pub fn who_sees(agents: &[Agent], walls: &[(String, String)]) -> Vec<Sees> {
         .collect()
 }
 
+/// A folder as the page shows it: `~/Projects` for one in the home.
+pub fn shown_folder(path: &str, home: &str) -> String {
+    let home = home.trim_end_matches('/');
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+            format!("~{rest}")
+        }
+        _ => path.to_owned(),
+    }
+}
+
+/// The "Agents start in" choices: the home's own folders (not hidden), with
+/// `~/Projects` (made when picked) and the current one, sorted by name.
+pub fn folder_choices(home: &std::path::Path, current: &str) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .map(|e| e.path().display().to_string())
+        .collect();
+    v.push(home.join("Projects").display().to_string());
+    if !current.is_empty() {
+        v.push(current.to_owned());
+    }
+    v.sort_by_key(|p| {
+        let name = std::path::Path::new(p)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase());
+        (name, p.clone())
+    });
+    v.dedup();
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_start_folder_shows_under_the_home_and_offers_its_folders() {
+        assert_eq!(shown_folder("/home/a/Projects", "/home/a"), "~/Projects");
+        assert_eq!(shown_folder("/home/a/x/y", "/home/a/"), "~/x/y");
+        assert_eq!(shown_folder("/home/ab/x", "/home/a"), "/home/ab/x");
+        assert_eq!(shown_folder("/srv/w", "/home/a"), "/srv/w");
+        let home = std::env::temp_dir().join(format!("wx-settings-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for d in ["work", "Music", ".cache"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        std::fs::write(home.join("notes.txt"), "").unwrap();
+        let h = home.display().to_string();
+        let got: Vec<String> = folder_choices(&home, "/srv/w")
+            .iter()
+            .map(|p| shown_folder(p, &h))
+            .collect();
+        assert_eq!(got, ["~/Music", "~/Projects", "/srv/w", "~/work"]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn wx_errors_read_as_sentences_and_a_tampered_timeline_is_noticed() {

@@ -41,6 +41,8 @@ export global AgentsData {
     // Agents
     in property <bool> ready;
     in property <string> default-name;
+    // Where agents start when there's no project, as "~/Projects".
+    in property <string> folder-name;
     in property <[AgBlock]> blocks;
     in property <bool> limits-ready;
     in property <string> limits-note;
@@ -321,12 +323,22 @@ export component AgentsPage inherits VerticalLayout {
             icon-tint: Theme.fg-inverse;
             title: "Default agent";
             subtitle: "Super+A, Files and Home open this one";
-            last: true;
             if !AgentsData.ready: Spinner { size: 16px; }
             if AgentsData.ready: Select {
                 value: AgentsData.default-name != "" ? AgentsData.default-name : "None yet";
                 w: 200px;
                 clicked => { root.pick("default", self.absolute-position.x, self.absolute-position.y); }
+            }
+        }
+        Row {
+            icon: Icons.folder-simple;
+            title: "Agents start in";
+            subtitle: "Super+A and Home open here until you open a project";
+            last: true;
+            if AgentsData.ready: Select {
+                value: AgentsData.folder-name != "" ? AgentsData.folder-name : "~/Projects";
+                w: 200px;
+                clicked => { root.pick("folder", self.absolute-position.x, self.absolute-position.y); }
             }
         }
     }

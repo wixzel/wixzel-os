@@ -33,6 +33,7 @@ enum Msg {
     Agents {
         agents: Vec<ag::Agent>,
         crash: Option<ag::Crash>,
+        folder: String,
     },
     Usage(Vec<ag::Usage>),
     Activity {
@@ -57,6 +58,8 @@ enum Msg {
 #[derive(Default)]
 struct State {
     agents: Vec<ag::Agent>,
+    /// Where agents start when there's no project (`wx agent folder`).
+    folder: String,
     usage: Vec<ag::Usage>,
     usage_read: bool,
     crash: Option<ag::Crash>,
@@ -147,6 +150,10 @@ fn wx<S: AsRef<str>>(args: &[S]) -> Result<String, String> {
     }
 }
 
+fn home_dir() -> String {
+    std::env::var("HOME").unwrap_or_default()
+}
+
 fn agent_list() -> Vec<ag::Agent> {
     ag::parse_agents(&wx(&["agent", "list", "--json"]).unwrap_or_default())
 }
@@ -184,7 +191,14 @@ impl Ctx {
                     let crash = wx(&["crash", "status", "--json"])
                         .ok()
                         .and_then(|j| ag::parse_crash(&j));
-                    let _ = tx.send(Msg::Agents { agents, crash });
+                    let folder = wx(&["agent", "folder"])
+                        .map(|f| f.trim_end().to_owned())
+                        .unwrap_or_default();
+                    let _ = tx.send(Msg::Agents {
+                        agents,
+                        crash,
+                        folder,
+                    });
                     // Can reach a vendor (at most every 15 minutes): last.
                     let usage =
                         ag::parse_usage(&wx(&["agent", "usage", "--json"]).unwrap_or_default());
@@ -254,11 +268,16 @@ impl Ctx {
         let Some(ui) = self.ui.upgrade() else { return };
         let d = ui.global::<AgentsData>();
         match msg {
-            Msg::Agents { agents, crash } => {
+            Msg::Agents {
+                agents,
+                crash,
+                folder,
+            } => {
                 {
                     let mut s = self.state.borrow_mut();
                     s.agents = agents;
                     s.crash = crash;
+                    s.folder = folder;
                 }
                 self.render_agents(&ui);
             }
@@ -375,6 +394,7 @@ impl Ctx {
         d.set_ready(true);
         d.set_default_name(default.map_or("", |a| a.title.as_str()).into());
         d.set_crash_agent(default.map_or("", |a| a.title.as_str()).into());
+        d.set_folder_name(ag::shown_folder(&s.folder, &home_dir()).into());
         match &s.crash {
             Some(c) => {
                 d.set_crash_ready(true);
@@ -820,6 +840,16 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                     .iter()
                     .map(|a| radio(format!("default:{}", a.id), &a.title, a.default))
                     .collect(),
+                "folder" => {
+                    let home = home_dir();
+                    ag::folder_choices(std::path::Path::new(&home), &s.folder)
+                        .into_iter()
+                        .map(|p| {
+                            let label = ag::shown_folder(&p, &home);
+                            radio(format!("folder:{p}"), &label, p == s.folder)
+                        })
+                        .collect()
+                }
                 "act-agent" => std::iter::once(radio(
                     "act-agent:".into(),
                     "All agents",
@@ -870,6 +900,21 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                         c.render_agents(&ui);
                     }
                     c.act(AGENTS_PAGE, None, false, args(&["agent", "default", rest]));
+                }
+                "folder" => {
+                    let path = rest.to_owned();
+                    if let Err(e) = std::fs::create_dir_all(&path) {
+                        if let Some(ui) = c.ui.upgrade() {
+                            ui.global::<AgentsData>()
+                                .set_agents_error(format!("Couldn't make {path} ({e}).").into());
+                        }
+                        return;
+                    }
+                    c.state.borrow_mut().folder = path.clone();
+                    if let Some(ui) = c.ui.upgrade() {
+                        c.render_agents(&ui);
+                    }
+                    c.act(AGENTS_PAGE, None, false, args(&["agent", "folder", path.as_str()]));
                 }
                 "act-agent" => {
                     c.state.borrow_mut().act_agent = (!rest.is_empty()).then(|| rest.to_owned());
