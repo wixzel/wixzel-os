@@ -116,6 +116,24 @@ grep -q '^x-scheme-handler/https=chromium-browser.desktop' "$r/etc/xdg/mimeapps.
   && ok "links: web links default to Chromium" || no "links: no default browser in /etc/xdg/mimeapps.list"
 grep -q update-desktop-database "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
   && ok "links: the user's own apps' URL handlers are registered at login" || no "links: user URL handlers aren't registered"
+# Desktop plumbing apps expect (m4-gui-checklist.md, "Desktop plumbing").
+for b in xdg-user-dirs-update wl-copy grim slurp bluetoothctl gnome-keyring-daemon; do
+  [ -x "$r/usr/bin/$b" ] && ok "plumbing: $b" || no "plumbing: no $b"
+done
+for x in xdg-desktop-portal xdg-desktop-portal-wlr; do
+  [ -x "$r/usr/libexec/$x" ] && ok "plumbing: $x" || no "plumbing: no $x (portals: OpenURI, screen sharing)"
+done
+grep -q '^default=wlr' "$r/usr/share/xdg-desktop-portal/hyprland-portals.conf" 2>/dev/null \
+  && ok "plumbing: Hyprland uses the wlr portal" || no "plumbing: no hyprland-portals.conf"
+grep -q pam_gnome_keyring "$r/etc/authselect/system-auth" 2>/dev/null \
+  && ok "plumbing: the login unlocks the keyring" || no "plumbing: gnome-keyring isn't in PAM (apps would ask for a keyring password)"
+for u in pipewire.socket pipewire-pulse.socket wireplumber.service gnome-keyring-daemon.socket; do
+  ls "$r"/etc/systemd/user/*.wants/"$u" >/dev/null 2>&1 && ok "plumbing: $u for every user" || no "plumbing: $u isn't enabled for users"
+done
+[ -e "$r/usr/share/glib-2.0/schemas/org.gnome.desktop.interface.gschema.xml" ] \
+  && ok "plumbing: GTK's settings schemas" || no "plumbing: no gsettings-desktop-schemas (GTK file choosers crash)"
+grep -q 'XCURSOR_THEME' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
+  && ok "plumbing: Hyprland uses the Wixzel pointer" || no "plumbing: no XCURSOR_THEME in desktop.lua"
 for f in icons/Wixzel/index.theme icons/Wixzel/cursors/default icons/Wixzel-Dark/index.theme \
   backgrounds/wixzel/pastel-sea.jpg fonts/wixzel/JetBrainsMono-Regular.ttf wixzel/hypr/desktop.lua; do
   [ -e "$r/usr/share/$f" ] && ok "desktop: /usr/share/$f" || no "desktop: /usr/share/$f is missing"

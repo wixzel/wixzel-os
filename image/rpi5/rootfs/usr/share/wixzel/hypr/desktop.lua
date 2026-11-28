@@ -25,7 +25,12 @@ do
         hl.plugin.load(so)
     end
 end
+-- The Wixzel pointer in Hyprland and in every app it starts.
+hl.env("XCURSOR_THEME", "Wixzel")
 hl.on("hyprland.start", function()
+    -- Services started on demand (the portals, gnome-keyring) need to
+    -- know the display: hand it to the user's systemd and D-Bus.
+    hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XCURSOR_THEME")
     -- Bring foot's and GTK's files in line with the stored light/dark
     -- choice before anything opens (the shell reads the choice itself).
     hl.exec_cmd("wx-shell theme --apply")

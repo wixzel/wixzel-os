@@ -30,6 +30,10 @@ usermod -p '!*' root
 # pam_systemd, which gives user sessions their runtime folder and capd).
 [ -e /etc/authselect/system-auth ] || authselect select local --force
 grep -q pam_systemd /etc/pam.d/system-auth /etc/authselect/system-auth
+# Saved app logins: the login password unlocks gnome-keyring at login, so
+# apps never ask for a keyring password.
+authselect enable-feature with-pam-gnome-keyring
+grep -q pam_gnome_keyring /etc/authselect/system-auth
 # Firmware: Raspberry Pi's kernel can't read compressed firmware
 # (CONFIG_FW_LOADER_COMPRESS is off) and Fedora ships it xz-compressed,
 # so the Wi-Fi had none (found on the Pi 5). Unpack it, links included.
@@ -112,16 +116,25 @@ XDG_VIDEOS_DIR="$HOME/Videos"
 DIRS
 fc-cache -s >/dev/null 2>&1 || true
 # Default apps for xdg-open: web links and HTML in Chromium (once it's
-# installed; until then xdg-open finds no handler and says so). Other
-# defaults (folders in Files) go in this same file.
+# installed; until then xdg-open finds no handler and says so). Added to
+# the file wixzel-os installs (folders in Files), never replacing it.
+m=/etc/xdg/mimeapps.list
 mkdir -p /etc/xdg
-cat > /etc/xdg/mimeapps.list <<'MIME'
-[Default Applications]
-x-scheme-handler/http=chromium-browser.desktop
-x-scheme-handler/https=chromium-browser.desktop
-text/html=chromium-browser.desktop
-application/xhtml+xml=chromium-browser.desktop
-MIME
+grep -qx '\[Default Applications\]' "$m" 2>/dev/null || printf '[Default Applications]\n' >> "$m"
+for t in x-scheme-handler/http x-scheme-handler/https text/html application/xhtml+xml; do
+  grep -q "^$t=" "$m" || sed -i "/^\[Default Applications\]/a $t=chromium-browser.desktop" "$m"
+done
 # The URL handlers (x-scheme-handler/...) of what's installed now; dnf
 # refreshes this when packages change.
 update-desktop-database -q /usr/share/applications || true
+# Sound, the microphone and saved logins start with each user session
+# (socket-activated). mkosi's preset-all covers system units only.
+systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service gnome-keyring-daemon.socket
+# Portals on Hyprland: the wlr backend for screen sharing and screenshots,
+# gnome-keyring for secrets; the rest (OpenURI) is in the portal itself.
+mkdir -p /usr/share/xdg-desktop-portal
+cat > /usr/share/xdg-desktop-portal/hyprland-portals.conf <<'PORTALS'
+[preferred]
+default=wlr
+org.freedesktop.impl.portal.Secret=gnome-keyring
+PORTALS
