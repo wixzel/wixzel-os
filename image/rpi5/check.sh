@@ -105,6 +105,11 @@ grep -q 'disable_hyprland_guiutils_check *= *true' "$r/etc/skel/.config/hypr/hyp
 ls "$r"/usr/share/fonts/google-noto*/ >/dev/null 2>&1 && ok "desktop: fonts" || no "desktop: no fonts"
 grep -q "wx-shell desktop" "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && ok "desktop: the Wixzel shell starts with Hyprland" || no "desktop: the Wixzel shell doesn't start"
+for d in Desktop Documents Downloads Music Pictures Videos; do
+  [ -d "$r/etc/skel/$d" ] || no "home: no ~/$d in new homes"
+done
+grep -q XDG_DESKTOP_DIR "$r/etc/skel/.config/user-dirs.dirs" 2>/dev/null \
+  && ok "home: new homes get Desktop, Documents, Downloads, Music, Pictures, Videos" || no "home: no user-dirs.dirs in new homes"
 for f in icons/Wixzel/index.theme icons/Wixzel/cursors/default icons/Wixzel-Dark/index.theme \
   backgrounds/wixzel/pastel-sea.jpg fonts/wixzel/JetBrainsMono-Regular.ttf wixzel/hypr/desktop.lua; do
   [ -e "$r/usr/share/$f" ] && ok "desktop: /usr/share/$f" || no "desktop: /usr/share/$f is missing"
