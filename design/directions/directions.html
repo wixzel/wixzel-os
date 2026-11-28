@@ -669,10 +669,10 @@ const names = { a: "A · Daylight", b: "B · Midnight", c: "C · Frame", d: "D �
 const WALL = { a: "blue-ridges", b: "dusk-shore", c: "lilac-peaks", d: "haze-valley", e: "pink-dune", f: "golden-fog", g: "pastel-sea", h: "blue-ridges", i: "blue-ridges" };
 const ACC = { a: "#2f6bff", b: "#ff6b4a", c: "#7b5cff", d: "#0e7c86", e: "#ffb547", f: "#ff5a1f", g: "#d9487d", h: "#111318", i: "#f2f3f5" };
 // Frost options: ?w=<wallpaper>&a=<black|blue|orange|purple|green|pink>
-const WPP = P.get("w"), ACP = P.get("a") || "blue";
+const WPP = P.get("w"), ACP = P.get("a") || "black";
 const ACCS = { black: ["#111318", "#f2f3f5"], blue: ["#2f6bff", "#6b95ff"], orange: ["#e8571c", "#ff8a5c"], purple: ["#7b5cff", "#a08bff"], green: ["#0e9f6e", "#3ecf95"], pink: ["#dd3f76", "#ff7aa5"] };
 const WDIM = { "blue-ridges": 1709, "dusk-shore": 1708, "golden-fog": 1708, "haze-valley": 1709, "lilac-peaks": 1934, "pastel-sea": 1682, "pink-dune": 1707, "white-sands": 1708 };
-if (WPP) { WALL.h = WALL.i = WPP; }
+WALL.h = WALL.i = WPP || "pink-dune";
 if (ACP && ACCS[ACP]) { ACC.h = ACCS[ACP][0]; ACC.i = ACCS[ACP][1]; }
 const walls4 = [WALL[D], ...["blue-ridges", "dusk-shore", "lilac-peaks", "haze-valley", "golden-fog", "pastel-sea"].filter(w => w !== WALL[D])].slice(0, 4);
 const sw5 = [ACC[D], ...["#2f6bff", "#ff6b4a", "#7b5cff", "#0e9f8a", "#e83e6c"].filter(c => c !== ACC[D])].slice(0, 5);

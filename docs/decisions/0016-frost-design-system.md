@@ -48,8 +48,8 @@ Wixzel OS uses the **Frost** design system. The previews are the reference:
 - **Files** shows drawn folder and document icons. A document is a page with a folded corner and a coloured type label (PDF, TXT, ZIP, video).
 
 ### Colour and type
-- **Accent:** blue by default, `#2f6bff` in light and `#6b95ff` in dark, with white text on it. It drives primary buttons, toggles, sliders, the "on" quick-settings tiles, the text caret and selected-item tints. Black is a first-class option: ink `#111318` in light and near-white `#f2f3f5` in dark, with matching text (previews in `design/directions/final/black/`).
-- **Defaults:** the `blue-ridges` wallpaper, dimmed in dark mode, with the blue accent. People can pick another wallpaper and accent (black, orange, purple, green or pink) in Settings → Appearance. The frost always samples the current wallpaper. Previews: `design/directions/final/themes/`.
+- **Accent:** black by default: ink `#111318` in light and near-white `#f2f3f5` in dark, with matching text on it. It drives primary buttons, toggles, sliders, the "on" quick-settings tiles, the text caret and selected-item tints. Blue (`#2f6bff` light, `#6b95ff` dark), orange, purple, green and pink are options.
+- **Defaults:** the `pink-dune` wallpaper (warm orange sky over a dark dune), dimmed in dark mode, with the black accent. People can pick another wallpaper and accent in Settings → Appearance. The frost always samples the current wallpaper, so the frames turn warm on this default. Previews: `design/directions/final/` (default), `final/themes/` and `final/black/` (other wallpapers and accents).
 - **Neutrals** turn slightly cool to sit on the frost (light `#f0f5fc`-based veils instead of warm off-white).
 - **Type:** Manrope stays. Headings get a bolder hierarchy (page titles 800, section labels 700).
 
