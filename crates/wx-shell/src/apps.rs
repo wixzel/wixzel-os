@@ -26,6 +26,11 @@ pub(crate) struct App {
     /// `StartupWMClass`: the window app ID it opens with, when that isn't
     /// its desktop file ID.
     pub wm_class: Option<String>,
+    /// `SingleMainWindow` (or the older `X-GNOME-SingleWindow`): the app has
+    /// one window, so starting it while it runs brings that window forward.
+    /// Apps without it (browsers, Files) decide for themselves: starting
+    /// them again usually opens another window.
+    pub single_window: bool,
 }
 
 impl App {
@@ -38,6 +43,7 @@ impl App {
             glyph: "terminal",
             terminal: false,
             wm_class: None,
+            single_window: false,
         }
     }
 
@@ -68,8 +74,12 @@ impl App {
         self.glyph == "terminal"
     }
 
-    /// Start it, detached.
+    /// Start it, detached. A one-window app that's already running is
+    /// brought forward instead (and back from minimised).
     pub(crate) fn launch(&self) {
+        if self.single_window && self.focus_running() {
+            return;
+        }
         let Some((prog, rest)) = self.argv.split_first() else {
             return;
         };
@@ -82,6 +92,31 @@ impl App {
             crate::spawn_args(prog, &rest);
         }
     }
+}
+
+impl App {
+    /// Focuses this app's window, if Hyprland has one; true if it did.
+    fn focus_running(&self) -> bool {
+        let Ok(out) = std::process::Command::new("hyprctl").args(["clients", "-j"]).output() else {
+            return false;
+        };
+        let Some(address) = window_of(self, &String::from_utf8_lossy(&out.stdout)) else {
+            return false;
+        };
+        let to = format!(r#"hl.dsp.focus({{ window = "address:{address}" }})"#);
+        crate::spawn_args("hyprctl", &["dispatch", &to]);
+        true
+    }
+}
+
+/// The address of `app`'s first window in `hyprctl clients -j`.
+fn window_of(app: &App, clients: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(clients).ok()?;
+    v.as_array()?.iter().find_map(|c| {
+        let class = c["class"].as_str().or_else(|| c["initialClass"].as_str())?;
+        let address = c["address"].as_str()?;
+        (app.owns(class) && address.starts_with("0x")).then(|| address.to_string())
+    })
 }
 
 /// Pinned in Home and the dock, by name, when installed (Aqeel,
@@ -152,6 +187,7 @@ pub(crate) fn dock_entries(
                     glyph: "app",
                     terminal: false,
                     wm_class: None,
+                    single_window: false,
                 },
                 window_id: Some(w.app_id.clone()),
                 running: true,
@@ -358,6 +394,7 @@ pub(crate) fn parse(text: &str, id: &str, lang: &str, desktops: &[String]) -> Op
         glyph: glyph_for(&cats),
         terminal: yes("Terminal"),
         wm_class: keys.get("StartupWMClass").map(|v| unescape(v)),
+        single_window: yes("SingleMainWindow") || yes("X-GNOME-SingleWindow"),
     })
 }
 
@@ -509,6 +546,26 @@ pub(crate) fn glyph(icons: &crate::Icons<'_>, g: &str) -> slint::Image {
 mod tests {
     use super::*;
 
+    #[test]
+    fn one_window_apps_are_found_running_and_others_say_so() {
+        let one = parse(
+            "[Desktop Entry]\nType=Application\nName=Settings\nExec=wx-settings\nStartupWMClass=wixzel-settings\nSingleMainWindow=true\n",
+            "wixzel-settings.desktop",
+            "en",
+            &[],
+        )
+        .unwrap();
+        assert!(one.single_window);
+        let many = parse("[Desktop Entry]\nType=Application\nName=Web\nExec=chromium-browser %U\n", "chromium-browser.desktop", "en", &[]).unwrap();
+        assert!(!many.single_window);
+        let gnome = parse("[Desktop Entry]\nType=Application\nName=G\nExec=g\nX-GNOME-SingleWindow=true\n", "g.desktop", "en", &[]).unwrap();
+        assert!(gnome.single_window);
+        let clients = r#"[{"address":"0x5f1a","class":"foot"},{"address":"0x6b20","class":"wixzel-settings"}]"#;
+        assert_eq!(window_of(&one, clients).as_deref(), Some("0x6b20"));
+        assert_eq!(window_of(&one, "[]"), None);
+        assert_eq!(window_of(&one, "not json"), None);
+    }
+
     const HYPR: &[&str] = &["hyprland"];
 
     fn desk() -> Vec<String> {
@@ -597,6 +654,7 @@ mod tests {
             glyph: "app",
             terminal: false,
             wm_class: None,
+            single_window: false,
         };
         let installed = vec![
             App::terminal(),
@@ -608,6 +666,7 @@ mod tests {
             app("org.wixzel.Files.desktop", "Files", "wx-files"),
             App {
                 wm_class: Some("Code".into()),
+                single_window: false,
                 ..app("code.desktop", "Editor", "/usr/share/code/code")
             },
         ];

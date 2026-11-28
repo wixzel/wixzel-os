@@ -24,6 +24,7 @@ Fixed in code since (2026-11-28, not pushed yet):
 
 | Issue | Fix |
 |---|---|
+| One-window and many-window apps (Aqeel: "make sure Wixzel OS is compatible") | The shell reads `SingleMainWindow=true` (or `X-GNOME-SingleWindow`) from an app's desktop file. Starting such an app from Home, the ask bar or the desktop while it runs focuses its window (found with `hyprctl clients -j`). Other apps start again and decide for themselves: Chromium opens a new window, a single-instance app focuses its own. The dock always brings a running app's window forward. Settings' desktop file says `SingleMainWindow=true`. |
 | Settings opened more than once (several windows from Home) | wx-settings holds a lock (`$XDG_RUNTIME_DIR/wixzel/settings.lock`). A second launch hands its page to the open window (`settings-page`, checked every 400 ms) and asks Hyprland to focus it (`class:^wixzel-settings$`). That focus also brings it back if it's minimised. |
 
 Not done yet:
