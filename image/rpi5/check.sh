@@ -111,6 +111,16 @@ for f in icons/Wixzel/index.theme icons/Wixzel/cursors/default icons/Wixzel-Dark
 done
 grep -q "Inherits=Wixzel" "$r/usr/share/icons/default/index.theme" 2>/dev/null \
   && ok "desktop: Wixzel pointers by default" || no "desktop: not the Wixzel pointers"
+# Files (m4-gui-checklist.md §6): the app, its entry and icon, and the
+# default for folders, so xdg-open and the desktop open folders in it.
+[ -x "$r/usr/bin/wx-files" ] && ok "files: /usr/bin/wx-files" || no "files: /usr/bin/wx-files is missing"
+grep -qx 'Exec=wx-files %U' "$r/usr/share/applications/org.wixzel.Files.desktop" 2>/dev/null \
+  && grep -qx 'Icon=org.wixzel.Files' "$r/usr/share/applications/org.wixzel.Files.desktop" \
+  && ok "files: its app entry" || no "files: org.wixzel.Files.desktop is missing or wrong"
+[ -f "$r/usr/share/icons/Wixzel/scalable/apps/org.wixzel.Files.svg" ] \
+  && ok "files: its icon" || no "files: no org.wixzel.Files icon in the Wixzel theme"
+grep -qx 'inode/directory=org.wixzel.Files.desktop;' "$r/etc/xdg/mimeapps.list" 2>/dev/null \
+  && ok "files: the default for folders" || no "files: not the default for folders (/etc/xdg/mimeapps.list)"
 # Light and dark (m4-toolkit.md): both themes installed, and new users'
 # Hyprland and foot configs read the stored choice.
 for f in hyprland-theme-light.lua hyprland-theme-dark.lua foot.ini; do

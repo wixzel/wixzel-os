@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File manager
+Comment=Your folders, files and drives
+Exec=wx-files %U
+Icon=org.wixzel.Files
+Terminal=false
+Categories=System;FileManager;Utility;
+MimeType=inode/directory;
+StartupWMClass=org.wixzel.Files
+Keywords=folder;files;drive;usb;
