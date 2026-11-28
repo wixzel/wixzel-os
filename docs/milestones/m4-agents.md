@@ -124,7 +124,7 @@ After Part 1. Each is something Omarchy doesn't do at all.
 5. **Free to run, nothing to fear.** Agents run in their no-questions modes, like Omarchy's, but inside the sandbox: keys, passwords and other projects aren't there for them, and there's no "give the agent root" switch. System changes go through `wx-sys` with one tap. The user doesn't see any of this unless something needs them.
 6. **See what they did, and undo it.** Settings > Activity and the Agents popover show each agent's day in plain words (files changed, commands run, sites reached), from capd's timeline, with Undo per change.
 7. **Everything without the terminal.** Picking, signing in, switching accounts, limits, stopping and history are all in setup, the dock and Settings. Nothing in Part 1 or 2 is terminal-only.
-8. **Agents in the dock, live.** The Ask pill already shows what an agent is doing; add a count badge for agents waiting on you and a click-through to that agent's window.
+8. **Agents in the dock, live.** The Ask pill already shows what an agent is doing; add a count badge for agents waiting on you and a click-through to that agent's window. Each running agent shows as working, waiting on you, or done, and its session keeps running when its window is closed, so it can be opened again from the dock.
 9. **What one agent learns, the others know** (Aqeel, 2026-11-28). Built on the context store (M3 §A, §B, [m3-context.md](m3-context.md); built and tested in the VM, never on the Pi). Today a fact an agent offers (`context_propose`) is readable only by that agent and the orchestrator. The change:
    - A fact an agent learns about a project (its stack, how to run its tests, decisions made, what's left to do) is readable by every agent the user lets into that project. Open Codex where Claude Code worked yesterday, and Codex starts knowing what Claude Code learned. Facts about the user themself (profile, people) still go only to the agents the user picks.
    - Facts keep their source: who offered them, from what, and whether the user entered them or an agent guessed. A guess from a web page or a file is never handed on as if the user said it (the memory-poisoning rule in architecture §4.7).
@@ -132,6 +132,10 @@ After Part 1. Each is something Omarchy doesn't do at all.
    - Agents get the project's facts when they start (os-mcp resources, plus a short summary in the Wixzel skill from item 4), so nothing has to be pasted.
    - Neither Omarchy nor T3 Code has this (checked 2026-11-28): Omarchy shares one skill between agents, and T3 Code moves a conversation from one agent to another within a thread; neither keeps facts that every agent reads.
    - Needs a design change first: the readers rule for agent-offered facts in ADR-0013 (proposed), then a preview of the Activity and Context screens.
+
+## Our own, not someone else's
+
+Aqeel, 2026-11-28: **Wixzel builds its own agent system.** Third-party agent managers (T3 Code, Herdr and the like) aren't preinstalled or offered; what's good in them is built into Wixzel instead (item 8's live status and sessions that outlast their window; item 9's shared knowledge).
 
 ## Order of work
 
