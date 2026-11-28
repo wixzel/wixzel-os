@@ -8,6 +8,10 @@ enable wixzel-agent-update.timer
 enable wixzel-crash-help.service
 # Agents' limits, every 15 minutes (wx agent usage).
 enable wixzel-agent-usage.timer
+# The AI model service (wx do, voice, agents' local models). Missing here,
+# so on the Pi, where mkosi applies presets after desktop-setup.sh's
+# enables, it was never started and the ask bar couldn't plan (2026-11-29).
+enable wixzel-model.service
 # Saved app logins (org.freedesktop.secrets). Fedora's user presets leave
 # it out, and mkosi applies presets after the build's own enables, so the
 # enable in the Pi's postinst alone is undone (CI, 2026-11-28).

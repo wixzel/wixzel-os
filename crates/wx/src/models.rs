@@ -265,9 +265,10 @@ fn write_models(home: &Path, text: &str) -> Result<()> {
     let tmp = cfg.with_extension("json.tmp");
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &cfg).map_err(|e| e.to_string())?;
-    // The model service reads models.json when it starts.
+    // The model service reads models.json when it starts; started here if
+    // it wasn't running, so a new model is usable at once.
     let _ = Command::new("systemctl")
-        .args(["--user", "try-restart", "wixzel-model.service"])
+        .args(["--user", "restart", "wixzel-model.service"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
