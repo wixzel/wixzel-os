@@ -287,6 +287,8 @@ struct State {
     agents: Option<Receiver<Agents>>,
     agents_last: Agents,
     tick: u32,
+    /// Photo thumbnails, decoded off the UI thread.
+    thumbs: crate::thumbs::Thumbs,
 }
 
 /// The widgets v0 offers: kind, title, what it shows, and its icon.
@@ -352,6 +354,7 @@ pub fn run() -> crate::Result<()> {
         agents: None,
         agents_last: Agents::default(),
         tick: 0,
+        thumbs: crate::thumbs::Thumbs::new(),
     }));
 
     ui.on_clicked({
@@ -702,6 +705,10 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
         s.agents = Some(rx);
     }
     ui.set_data(desk_data(&s.agents_last, &home()));
+    // A thumbnail came in: show it on the next rebuild (this one).
+    if s.thumbs.collect() {
+        s.dirty = true;
+    }
 
     let (cols, rows) = (ui.get_cols(), ui.get_rows());
     // Not while something is held or resized: the tiles are under the pointer.
@@ -786,6 +793,7 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
     let mut tiles = Vec::new();
     let mut opens = Vec::new();
     let mut ids = Vec::new();
+    let mut pictures = Vec::new();
     for it in &items {
         let Some(c) = cells.get(&it.id) else { continue };
         ids.push(it.id.clone());
@@ -827,12 +835,20 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
                     _ => icons.get_file(),
                 };
                 let p = s.desk.join(rest);
+                if !dir && crate::thumbs::readable(rest) {
+                    pictures.push(p.clone());
+                    if let Some(img) = s.thumbs.get(&p) {
+                        t.kind = "photo".into();
+                        t.thumb = img;
+                    }
+                }
                 if dir { Open::Folder(p) } else { Open::File(p) }
             }
         };
         tiles.push(t);
         opens.push(open);
     }
+    s.thumbs.keep_only(&pictures);
     ui.set_selected(-1);
     s.tiles.set_vec(tiles);
     s.opens = opens;

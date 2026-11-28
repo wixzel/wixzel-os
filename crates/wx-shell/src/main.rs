@@ -21,6 +21,7 @@ mod desktop_menu;
 mod home;
 mod layer;
 mod request;
+mod thumbs;
 mod voice;
 
 use std::{

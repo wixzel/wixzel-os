@@ -2149,6 +2149,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
@@ -5565,6 +5566,7 @@ dependencies = [
 name = "wx-shell"
 version = "0.0.1"
 dependencies = [
+ "image",
  "rustix 1.1.6",
  "serde_json",
  "slint",

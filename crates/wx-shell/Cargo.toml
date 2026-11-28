@@ -17,6 +17,9 @@ slint = { version = "1.19", default-features = false, features = ["std", "compat
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 serde_json.workspace = true
 rustix.workspace = true
+# Photo thumbnails on the desktop (thumbs.rs): decoders only, no encoders
+# beyond what the formats bring, held to size and memory limits.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [build-dependencies]
 slint-build = "1.19"
