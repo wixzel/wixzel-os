@@ -1,0 +1,191 @@
+// 3 · The Agents popover (M3, M4, item 8), from a click on the dock's Ask
+// pill: what's running now (working, waiting on you, done) with Stop, a
+// click on a row opens that agent's window; then each signed-in agent's
+// limits and its account. The pill carries an amber count of agents
+// waiting on you.
+//   slint-viewer -p ui/slint-project.json --size 2048x1152 --component AgentsPopover docs/previews/agents/03-agents-popover.slint
+import { Theme, Type, Radius, Motion, Icons, Label, Icon, StatusDot, Tone } from "../../../ui/components/wx.slint";
+import { Wallpaper } from "../../../ui/shell/wallpaper.slint";
+import { AgentTile, Meter, Pill, Over, Cap, Dock, DockApps, Panel } from "common.slint";
+
+export struct Live { name: string, state: int, when: string, task: string, place: string }  // state 0 working, 1 waiting on you, 2 done
+
+component LiveRow inherits Rectangle {
+    in property <Live> it;
+    in property <bool> hot;
+    height: 62px;
+    border-radius: Radius.md;
+    background: hot ? Theme.bg-muted : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                AgentTile { ink: true; }
+                Rectangle {
+                    x: 23px;
+                    y: 23px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: Theme.surface-overlay;
+                    StatusDot { tone: root.it.state == 0 ? Tone.success : root.it.state == 1 ? Tone.warning : Tone.neutral; }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                Label { text: root.it.name; spec: Type.caption; font-weight: 700; horizontal-stretch: 0; }
+                Label {
+                    text: "· " + (root.it.state == 0 ? "working" : root.it.state == 1 ? "waiting on you" : "done") + (root.it.when != "" ? " · " + root.it.when : "");
+                    spec: Type.caption;
+                    font-weight: root.it.state == 1 ? 600 : 400;
+                    color: root.it.state == 1 ? Theme.warning-ink : Theme.fg-subtle;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+            Label { text: root.it.task; spec: Type.body-sm; font-weight: 500; overflow: elide; }
+            Label { text: root.it.place; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.it.state == 0: Pill { text: "Stop"; icon: Icons.stop; on-card: root.hot; }
+            if root.it.state == 1: Pill { text: "Open"; strong: true; }
+            if root.it.state == 2: Pill { text: "Undo"; icon: Icons.arrow-counter-clockwise; }
+        }
+    }
+}
+
+// An agent's limits, small: name, the account in use (click to switch), meters.
+component LimitBlock inherits VerticalLayout {
+    in property <string> name;
+    in property <string> account;
+    in property <string> line;           // when there are no meters
+    spacing: 7px;
+    padding-left: 8px;
+    padding-right: 8px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: root.name; spec: Type.caption; font-weight: 700; horizontal-stretch: 1; }
+        if root.account != "": HorizontalLayout {
+            spacing: 3px;
+            Label { text: root.account; spec: Type.caption; color: Theme.fg-muted; }
+            Rectangle { width: 12px; Icon { source: Icons.caret-down; size: 11px; tint: Theme.fg-muted; } }
+        }
+    }
+    if root.line != "": Label { text: root.line; spec: Type.caption; color: Theme.fg-muted; }
+    @children
+}
+
+component AgentsCard inherits Panel {
+    width: 400px;
+    height: col.preferred-height;
+    col := VerticalLayout {
+        padding: 12px;
+        padding-top: 14px;
+        spacing: 2px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 6px;
+            padding-bottom: 6px;
+            Label { text: "Agents"; spec: Type.heading-sm; horizontal-stretch: 1; }
+            HorizontalLayout {
+                spacing: 6px;
+                Label { text: "New"; spec: Type.caption; font-weight: 600; color: Theme.fg-muted; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Cap { text: "Super A"; } }
+            }
+        }
+        HorizontalLayout { padding-left: 8px; padding-top: 4px; padding-bottom: 2px; Over { text: "RUNNING NOW"; } }
+        LiveRow { it: { name: "Codex", state: 1, when: "2 min", task: "Wants to run npm install", place: "~/Projects/web-shop" }; }
+        LiveRow { it: { name: "Claude Code", state: 0, when: "", task: "Editing 3 files: wx-shell tests", place: "~/Aqeel/ai-native-os" }; hot: true; }
+        LiveRow { it: { name: "Gemini CLI", state: 2, when: "4 min ago", task: "Fixed 2 failing tests", place: "~/Projects/invoices" }; }
+        Rectangle { height: 10px; Rectangle { y: 5px; height: 1px; background: Theme.border; } }
+        HorizontalLayout { padding-left: 8px; padding-top: 2px; padding-bottom: 2px; Over { text: "LIMITS"; } Label { text: "4 min ago"; spec: Type.caption; color: Theme.fg-subtle; horizontal-alignment: right; horizontal-stretch: 1; } Rectangle { width: 8px; } }
+        LimitBlock {
+            name: "Claude Code";
+            account: "Personal";
+            Meter { compact: true; name: "5-hour"; used: 0.64; resets: "1 h 12 min"; }
+            Meter { compact: true; name: "Week"; used: 0.38; resets: "Tue"; }
+        }
+        LimitBlock {
+            name: "Codex";
+            account: "Personal";
+            Meter { compact: true; name: "5-hour"; used: 0.22; resets: "3 h 40 min"; }
+            Meter { compact: true; name: "Week"; used: 0.71; resets: "Mon"; }
+        }
+        LimitBlock {
+            name: "Ori Code";
+            Meter { compact: true; name: "Balance"; used: 0.29; value-text: "$14.20 left"; resets: "prepaid"; }
+        }
+        LimitBlock { name: "Gemini CLI"; line: "6 sessions, 1.2 M tokens today · limits not shown"; }
+        Rectangle { height: 10px; Rectangle { y: 5px; height: 1px; background: Theme.border; } }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 2px;
+            padding-bottom: 2px;
+            spacing: 16px;
+            alignment: start;
+            for t in ["Activity", "Accounts and limits"]: HorizontalLayout {
+                spacing: 2px;
+                Label { text: t; spec: Type.caption; font-weight: 600; color: Theme.fg-muted; }
+                Rectangle { width: 14px; Icon { source: Icons.caret-right; size: 12px; tint: Theme.fg-muted; } }
+            }
+        }
+    }
+}
+
+export component AgentsPopover inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 2048px;
+    preferred-height: 1152px;
+    default-font-family: Type.sans;
+    Wallpaper { }
+    dock := Dock {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 12px;
+        apps: DockApps.usual;
+        agent-line: "Claude Code · editing 3 files";
+        waiting: 1;
+        ask-open: true;
+    }
+    AgentsCard {
+        x: dock.x + dock.pill-x + dock.pill-w / 2 - self.width / 2;
+        y: dock.y - self.height - 10px;
+    }
+}
+
+// The pill's states, close up.
+export component PillStates inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1100px;
+    preferred-height: 300px;
+    default-font-family: Type.sans;
+    background: Theme.bg-subtle;
+    VerticalLayout {
+        padding: 24px;
+        spacing: 14px;
+        for s in [
+            { t: "Nothing running", line: "", w: 0 },
+            { t: "Agents working", line: "Claude Code · editing 3 files", w: 0 },
+            { t: "Two waiting on you", line: "Claude Code · editing 3 files", w: 2 },
+        ]: HorizontalLayout {
+            spacing: 24px;
+            height: 66px;
+            Label { text: s.t; spec: Type.body-sm; color: Theme.fg-muted; width: 200px; }
+            VerticalLayout { alignment: center; Dock { apps: DockApps.usual; agent-line: s.line; waiting: s.w; } }
+            Rectangle { }
+        }
+    }
+}

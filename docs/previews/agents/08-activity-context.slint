@@ -1,0 +1,146 @@
+// 8 · Settings › Activity (items 6, 9): each agent's day in plain words,
+// Undo per change, and what it shared with and read from the others.
+// Settings › Context (item 9): facts with their source (which agent, from
+// what, entered by you or guessed), Correct and Delete, and who sees whose.
+// Delete and Undo act at once, with a toast to take it back: no confirm.
+import { Theme, Type, Radius, Control, Icons, Label, Icon, Button, ButtonKind, Badge, Tone } from "../../../ui/components/wx.slint";
+import { Group, Row, Select, Heading } from "../../../ui/settings/parts.slint";
+import { SettingsFrame } from "settings-frame.slint";
+
+component UndoBtn inherits Button { text: "Undo"; kind: ButtonKind.ghost; size: Control.sm; icon: Icons.arrow-counter-clockwise; }
+component Ghost inherits Button { kind: ButtonKind.ghost; size: Control.sm; }
+
+// A source chip with an x: this agent sees that one's facts; x stops it.
+component SourceChip inherits Rectangle {
+    in property <string> text;
+    height: 28px;
+    width: t.preferred-width + 34px;
+    border-radius: 14px;
+    background: Theme.bg-muted;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 4px;
+        t := Label { text: root.text; spec: Type.caption; font-weight: 600; }
+        Rectangle { width: 16px; Icon { source: Icons.x; size: 12px; tint: Theme.fg-muted; } }
+    }
+}
+
+export component ActivityPage inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    SettingsFrame {
+        page: 8;
+        VerticalLayout {
+            spacing: 22px;
+            Heading { title: "Activity"; subtitle: "What each agent did today, in plain words. Undo any change."; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Select { value: "All agents"; w: 160px; }
+                Select { value: "Today"; w: 120px; }
+            }
+            Group {
+                title: "Claude Code";
+                note: "Changed 9 files · ran 14 commands · reached 2 sites";
+                Row { icon: Icons.folder; title: "Changed 3 files in wx-shell"; subtitle: "ai-native-os · 11:40 · main.rs, dock.rs and status.rs"; UndoBtn { } }
+                Row { icon: Icons.file-plus; title: "Made a new file, docs/agents-notes.md"; subtitle: "ai-native-os · 11:12"; UndoBtn { } }
+                Row { icon: Icons.terminal-window; title: "Ran the tests 4 times"; subtitle: "cargo test · all passed the last time, 11:38"; }
+                Row { icon: Icons.globe; title: "Reached crates.io and github.com"; subtitle: "Downloaded 3 packages · pushed 1 branch"; }
+                Row {
+                    icon: Icons.share-network;
+                    icon-bg: Theme.info-subtle;
+                    icon-tint: Theme.info-ink;
+                    title: "Shared: \"Run the tests with dev/vm-cargo.sh test\"";
+                    subtitle: "Learned from CLAUDE.md · Codex and Gemini CLI can read it in ai-native-os";
+                    Ghost { text: "Delete"; }
+                }
+                Row {
+                    icon: Icons.brain;
+                    title: "Read 2 facts from Codex";
+                    subtitle: "\"The dock is in ui/shell/taskbar.slint\" and 1 more";
+                    last: true;
+                    Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; }
+                }
+            }
+            Group {
+                title: "Codex";
+                note: "Waiting on you · changed 1 file · ran 3 commands";
+                Row { icon: Icons.terminal-window; icon-bg: Theme.warning-subtle; icon-tint: Theme.warning-ink; title: "Wants to run npm install"; subtitle: "web-shop · waiting since 11:39"; Button { text: "Open"; kind: ButtonKind.secondary; size: Control.sm; } }
+                Row { icon: Icons.folder; title: "Changed package.json"; subtitle: "web-shop · 11:35 · added 2 packages"; UndoBtn { } }
+                Row { icon: Icons.lock-key; icon-bg: Theme.danger-subtle; icon-tint: Theme.danger-ink; title: "Tried to read ~/.ssh and was stopped"; subtitle: "web-shop · 10:31 · nothing was read"; last: true; }
+            }
+            Group {
+                title: "Gemini CLI";
+                note: "Done · changed 2 files";
+                Row { icon: Icons.folder; title: "Fixed 2 failing tests"; subtitle: "invoices · 11:37 · totals_test.py and parse.py"; UndoBtn { } }
+                Row {
+                    icon: Icons.brain;
+                    title: "Read 1 fact from Claude Code";
+                    subtitle: "\"Prices are stored in pence\"";
+                    last: true;
+                    Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; }
+                }
+            }
+        }
+    }
+}
+
+export component ContextPage inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    SettingsFrame {
+        page: 9;
+        VerticalLayout {
+            spacing: 22px;
+            Heading { title: "Context"; subtitle: "What your agents know, where it came from, and who can read it. Correct or delete anything."; }
+            Group {
+                title: "ai-native-os";
+                note: "~/Aqeel/ai-native-os · 4 facts";
+                Row {
+                    title: "Run the tests with dev/vm-cargo.sh test";
+                    subtitle: "Claude Code, from CLAUDE.md · read by Codex, Gemini CLI";
+                    Ghost { text: "Correct"; } Ghost { text: "Delete"; }
+                }
+                Row {
+                    title: "No GNOME or KDE styling anywhere users look";
+                    subtitle: "You entered it · read by all 3 agents";
+                    Ghost { text: "Correct"; } Ghost { text: "Delete"; }
+                }
+                Row {
+                    title: "Release builds happen in CI";
+                    subtitle: "Codex guessed it from .github/workflows · passed on as a guess";
+                    Badge { text: "Guess"; tone: Tone.warning; }
+                    Ghost { text: "Correct"; } Ghost { text: "Delete"; }
+                }
+                Row {
+                    title: "Slint 2.0 is out, so upgrade";
+                    subtitle: "Gemini CLI, from a web page · kept to Gemini CLI";
+                    last: true;
+                    Badge { text: "From the web"; tone: Tone.danger; }
+                    Ghost { text: "Correct"; } Ghost { text: "Delete"; }
+                }
+            }
+            Group {
+                title: "Who sees whose";
+                note: "In ai-native-os";
+                Row { icon: Icons.robot; title: "Codex"; subtitle: "Sees what these learn here"; HorizontalLayout { spacing: 6px; SourceChip { text: "Claude Code"; } SourceChip { text: "Gemini CLI"; } } }
+                Row { icon: Icons.robot; title: "Gemini CLI"; subtitle: "Sees what these learn here"; HorizontalLayout { spacing: 6px; SourceChip { text: "Claude Code"; } } Ghost { text: "Add"; icon: Icons.plus; } }
+                Row { icon: Icons.robot; title: "Claude Code"; subtitle: "Sees what these learn here"; last: true; HorizontalLayout { spacing: 6px; SourceChip { text: "Codex"; } } Ghost { text: "Add"; icon: Icons.plus; } }
+            }
+            Group {
+                title: "About you";
+                note: "Only the agents you pick";
+                Row { title: "Name: Aqeel"; subtitle: "You entered it · Claude Code, Codex"; Ghost { text: "Correct"; } Ghost { text: "Delete"; } }
+                Row { title: "Prefers short answers"; subtitle: "Claude Code guessed it from your chats · only Claude Code"; last: true; Badge { text: "Guess"; tone: Tone.warning; } Ghost { text: "Correct"; } Ghost { text: "Delete"; } }
+            }
+            HorizontalLayout { alignment: start; Button { text: "Add something"; kind: ButtonKind.secondary; icon: Icons.plus; } }
+        }
+    }
+}

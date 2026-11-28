@@ -1,0 +1,216 @@
+// Settings › Agents, redesigned for M2, M3, M4 and M5 (crash help). Used by
+// 02-settings-agents.slint and 05-crash-help.slint. Fake data.
+import {
+    Theme, Type, Radius, Control, Icons, Label, Icon, Button, ButtonKind, Switch, Badge, Tone, Spinner,
+} from "../../../ui/components/wx.slint";
+import { Group, Row, Select, Segmented, Heading, Chip } from "../../../ui/settings/parts.slint";
+import { AgentTile, Meter, Over } from "common.slint";
+
+export struct Limit { name: string, used: float, resets: string, value: string }
+export struct Account { name: string, detail: string, active: bool, room: string }
+
+// A small square icon button for a row (rename, remove).
+component Tiny inherits Rectangle {
+    in property <image> icon;
+    width: 28px;
+    height: 28px;
+    border-radius: Radius.sm;
+    Icon { source: root.icon; size: 15px; tint: Theme.fg-muted; }
+}
+
+// One signed-in agent: plan, a meter per limit, then its accounts.
+component UsageBlock inherits VerticalLayout {
+    in property <string> name;
+    in property <string> plan;          // "Max plan · Personal"
+    in property <bool> ink;             // the default agent
+    in property <[Limit]> limits;
+    in property <string> counted;       // limits can't be read: what Wixzel counted instead
+    in property <string> counted-note;
+    in property <[Account]> accounts;
+    in property <bool> multi;           // this agent can hold several accounts
+    in property <bool> auto-switch;
+    in property <bool> last;
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 14px;
+    padding-bottom: 14px;
+    spacing: 12px;
+    HorizontalLayout {
+        spacing: 12px;
+        AgentTile { ink: root.ink; }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.name; spec: Type.body-sm; font-weight: 700; }
+            Label { text: root.plan; spec: Type.caption; color: Theme.fg-subtle; }
+        }
+        if root.ink: VerticalLayout { alignment: center; Badge { text: "Default"; } }
+    }
+    for l in root.limits: Meter { name: l.name; used: l.used; resets: l.resets; value-text: l.value; }
+    if root.counted != "": VerticalLayout {
+        spacing: 4px;
+        Label { text: root.counted; spec: Type.body-sm; font-weight: 600; }
+        Label { text: root.counted-note; spec: Type.caption; color: Theme.fg-subtle; wrap: word-wrap; }
+    }
+    if root.accounts.length > 0: VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout { padding-top: 4px; padding-bottom: 2px; Over { text: root.multi ? "ACCOUNTS" : "ACCOUNT"; } }
+        for a in root.accounts: Rectangle {
+            height: 46px;
+            border-radius: Radius.md;
+            background: a.active ? Theme.bg-muted : transparent;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: a.name; spec: Type.body-sm; font-weight: 600; horizontal-stretch: 0; }
+                        Label { text: a.detail; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; horizontal-stretch: 1; }
+                    }
+                    if a.room != "": Label { text: a.room; spec: Type.caption; color: Theme.fg-muted; }
+                }
+                if a.active: VerticalLayout { alignment: center; Badge { text: "In use"; tone: Tone.success; } }
+                if !a.active: VerticalLayout { alignment: center; Button { text: "Use"; kind: ButtonKind.secondary; size: Control.xs; } }
+                if root.multi: VerticalLayout { alignment: center; Tiny { icon: Icons.pencil-simple; } }
+                if root.multi: VerticalLayout { alignment: center; Tiny { icon: Icons.x; } }
+            }
+        }
+        if root.multi: HorizontalLayout {
+            padding-top: 4px;
+            alignment: start;
+            Button { text: "Add account"; kind: ButtonKind.ghost; size: Control.sm; icon: Icons.plus; }
+        }
+        if root.multi && root.accounts.length > 1: HorizontalLayout {
+            padding-top: 4px;
+            padding-left: 10px;
+            padding-right: 6px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: "Switch automatically near the limit"; spec: Type.body-sm; font-weight: 600; }
+                Label { text: "At 95%, a notification offers Switch to the account with the most room. Running sessions keep theirs."; spec: Type.caption; color: Theme.fg-subtle; wrap: word-wrap; }
+            }
+            VerticalLayout { alignment: center; Switch { checked: root.auto-switch; } }
+        }
+    }
+    if !root.last: Rectangle { height: 1px; background: Theme.border; }
+}
+
+// The crash-help group (M5), at the bottom of the page.
+export component CrashGroup inherits Group {
+    title: "When an app crashes";
+    Row {
+        icon: Icons.warning;
+        title: "Offer help from Claude Code";
+        subtitle: "The crash notification gets Ask Claude Code. It reads the report and changes nothing.";
+        Switch { checked: true; }
+    }
+    Row {
+        title: "Muted apps";
+        subtitle: "No crash notifications from these";
+        last: true;
+        HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                height: 28px;
+                width: mt.preferred-width + 34px;
+                border-radius: 14px;
+                background: Theme.bg-muted;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 4px;
+                    mt := Label { text: "Foot"; spec: Type.caption; font-weight: 600; }
+                    Rectangle { width: 16px; Icon { source: Icons.x; size: 12px; tint: Theme.fg-muted; } }
+                }
+            }
+        }
+    }
+}
+
+export component AgentsPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Agents"; }
+
+    // M2: the default
+    Group {
+        Row {
+            icon: Icons.robot;
+            icon-bg: Theme.bg-inverse;
+            icon-tint: Theme.fg-inverse;
+            title: "Default agent";
+            subtitle: "Super+A, Files and Home open this one";
+            last: true;
+            Select { value: "Claude Code"; w: 200px; }
+        }
+    }
+
+    // M3 + M4: one block per signed-in agent
+    Group {
+        title: "Limits";
+        note: "Updated 4 min ago";
+        UsageBlock {
+            name: "Claude Code";
+            plan: "Max plan · Personal account";
+            ink: true;
+            multi: true;
+            auto-switch: true;
+            limits: [
+                { name: "5-hour", used: 0.64, resets: "resets in 1 h 12 min", value: "" },
+                { name: "This week", used: 0.38, resets: "resets Tue 09:00", value: "" },
+                { name: "Opus this week", used: 0.83, resets: "resets Tue 09:00", value: "" },
+            ];
+            accounts: [
+                { name: "Personal", detail: "aqeel@gmail.com · Max", active: true, room: "" },
+                { name: "Work", detail: "aqeel@wixzel.dev · Pro", active: false, room: "5-hour 12% used · week 20% used" },
+            ];
+        }
+        UsageBlock {
+            name: "Codex";
+            plan: "Plus plan · ChatGPT account";
+            limits: [
+                { name: "5-hour", used: 0.22, resets: "resets in 3 h 40 min", value: "" },
+                { name: "This week", used: 0.71, resets: "resets Mon 02:00", value: "" },
+            ];
+            accounts: [ { name: "Personal", detail: "aqeel@gmail.com · Plus", active: true, room: "" } ];
+            multi: true;
+            auto-switch: false;
+        }
+        UsageBlock {
+            name: "Ori Code";
+            plan: "OpenRouter credits";
+            limits: [ { name: "Balance", used: 0.29, resets: "prepaid, doesn't reset", value: "$14.20 left of $20.00" } ];
+        }
+        UsageBlock {
+            name: "Gemini CLI";
+            plan: "Google account · free tier";
+            counted: "Today: 6 sessions · 1.2 M tokens";
+            counted-note: "Google doesn't show Gemini CLI's limits to other apps, so this is what Wixzel counted on this device.";
+            last: true;
+        }
+    }
+
+    // M1: installed agents, update and remove
+    Group {
+        title: "Installed";
+        note: "Updates once a day";
+        Row { icon: Icons.robot; title: "Claude Code"; subtitle: "Anthropic · 2.1.12 · up to date"; Button { text: "Remove"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { icon: Icons.robot; title: "Codex"; subtitle: "OpenAI · 0.9.1 · 0.9.2 is ready"; Button { text: "Update"; kind: ButtonKind.secondary; size: Control.sm; } Button { text: "Remove"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { icon: Icons.robot; title: "Gemini CLI"; subtitle: "Google · 0.18.0 · up to date"; Button { text: "Remove"; kind: ButtonKind.ghost; size: Control.sm; } }
+        Row { icon: Icons.robot; title: "Ori Code"; subtitle: "OpenRouter · updating to 0.4.3"; HorizontalLayout { spacing: 8px; VerticalLayout { alignment: center; Spinner { size: 16px; } } Label { text: "Updating"; spec: Type.caption; color: Theme.fg-subtle; } } }
+        Row { icon: Icons.plus; title: "More agents"; subtitle: "12 more: GitHub Copilot CLI, Cursor CLI, Amp, Grok Build…"; last: true; clickable: true; Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; } }
+    }
+
+    // Kept from the approved layout.
+    Group {
+        title: "Where models run";
+        Row { title: "For your requests"; subtitle: "Ask bar, voice and the terminal's help"; last: true; Segmented { options: ["On this device", "Cloud", "Both"]; selected: 2; } }
+    }
+
+    CrashGroup { }
+}

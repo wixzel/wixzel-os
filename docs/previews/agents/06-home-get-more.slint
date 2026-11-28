@@ -1,0 +1,176 @@
+// 6 · Home › All apps, "Get more" (M7): assistant apps and models for this
+// device, one click each. The plan calls it an "AI" section; Aqeel's rule
+// is no "AI" labels, so this proposes "Get more", split into "Assistant
+// apps" and "Models for this device". The panel copies Wixzel Home's All
+// apps view (ui/home/home.slint), whose field isn't exported.
+// The apps and models listed are placeholders: which have arm64 Linux
+// builds is unchecked.
+import { Theme, Type, Radius, Icons, Label, Icon, WixzelMark } from "../../../ui/components/wx.slint";
+import { Wallpaper } from "../../../ui/shell/wallpaper.slint";
+import { AppTileLabeled } from "../../../ui/home/parts.slint";
+import { FakeHome } from "../../../ui/home/fake-data.slint";
+import { Dock, DockApps, Panel, Pill, Over, Cap } from "common.slint";
+
+struct Offer { icon: image, name: string, line: string, size: string, progress: float }  // progress < 0: not started; 1: installed
+
+component OfferRow inherits Rectangle {
+    in property <Offer> it;
+    height: 54px;
+    border-radius: Radius.md;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                Icon { source: root.it.icon; size: 18px; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label { text: root.it.name; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+            if root.it.progress < 0 || root.it.progress >= 1: Label { text: root.it.line; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+            if root.it.progress >= 0 && root.it.progress < 1: VerticalLayout {
+                spacing: 4px;
+                Label { text: "Getting it · " + round(root.it.progress * 100) + "% of " + root.it.size; spec: Type.caption; color: Theme.fg-subtle; }
+                Rectangle {
+                    height: 4px;
+                    Rectangle { border-radius: 2px; background: Theme.bg-muted; }
+                    Rectangle { x: 0; width: parent.width * root.it.progress; border-radius: 2px; background: Theme.fg; }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.it.progress < 0: HorizontalLayout {
+                spacing: 8px;
+                Label { text: root.it.size; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
+                Pill { text: "Get"; icon: Icons.download-simple; }
+            }
+            if root.it.progress >= 0 && root.it.progress < 1: Pill { text: "Stop"; icon: Icons.stop; }
+            if root.it.progress >= 1: Pill { text: "Open"; }
+        }
+    }
+}
+
+export component HomeGetMore inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 2048px;
+    preferred-height: 1152px;
+    default-font-family: Type.sans;
+    Wallpaper { }
+    dock := Dock {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 12px;
+        apps: DockApps.usual;
+        home-open: true;
+    }
+    Rectangle { background: Theme.dark ? #00000040 : #12120F12; }
+    Panel {
+        width: 720px;
+        height: col.preferred-height;
+        x: dock.x - 34px;
+        y: dock.y - self.height - 12px;
+        col := VerticalLayout {
+            padding: 12px;
+            // The ask field, as Home draws it
+            Rectangle {
+                height: 60px;
+                border-radius: Radius.lg;
+                background: Theme.bg-muted;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 10px;
+                    spacing: 14px;
+                    VerticalLayout { alignment: center; WixzelMark { size: 20px; } }
+                    Label { text: "Ask, search, or say what to do"; spec: Type.body-lg; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: center; Cap { text: "Super"; } }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Theme.surface; Icon { source: Icons.microphone; size: 18px; } }
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 2px;
+                padding-right: 6px;
+                padding-top: 14px;
+                padding-bottom: 10px;
+                spacing: 4px;
+                Rectangle { width: 24px; height: 18px; Icon { source: Icons.arrow-left; size: 15px; tint: Theme.fg-muted; } }
+                Over { text: "ALL APPS"; horizontal-stretch: 1; }
+                Label { text: FakeHome.all-apps.length + " apps"; spec: Type.caption; color: Theme.fg-subtle; }
+            }
+            for row in 2: HorizontalLayout {
+                padding-bottom: 10px;
+                for c in 8: Rectangle {
+                    width: (720px - 24px) / 8;
+                    height: 78px;
+                    AppTileLabeled { app: FakeHome.all-apps[row * 8 + c]; size: 46px; }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 14px;
+                padding-bottom: 8px;
+                Over { text: "GET MORE"; horizontal-stretch: 1; }
+                Label { text: "One click, no password"; spec: Type.caption; color: Theme.fg-subtle; }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    width: (720px - 24px - 12px) / 2;
+                    spacing: 2px;
+                    alignment: start;
+                    HorizontalLayout { padding-left: 8px; padding-bottom: 2px; Label { text: "Assistant apps"; spec: Type.caption; font-weight: 700; } }
+                    OfferRow { it: { icon: Icons.chat-circle, name: "Claude", line: "Anthropic's desktop app", size: "180 MB", progress: -1 }; }
+                    OfferRow { it: { icon: Icons.chat-teardrop-text, name: "ChatGPT", line: "OpenAI's desktop app", size: "210 MB", progress: 0.42 }; }
+                    OfferRow { it: { icon: Icons.magnifying-glass, name: "Perplexity", line: "Web answers, with sources", size: "160 MB", progress: -1 }; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    alignment: start;
+                    HorizontalLayout { padding-left: 8px; padding-bottom: 2px; Label { text: "Models for this device"; spec: Type.caption; font-weight: 700; } }
+                    OfferRow { it: { icon: Icons.cpu, name: "Gemma 4 E2B", line: "Already here · offline", size: "", progress: 1 }; }
+                    OfferRow { it: { icon: Icons.cpu, name: "Gemma 4 E4B", line: "Smarter, needs 8 GB", size: "5.1 GB", progress: -1 }; }
+                    OfferRow { it: { icon: Icons.cpu, name: "Qwen 3 4B", line: "Good at code", size: "2.6 GB", progress: -1 }; }
+                }
+            }
+            Rectangle { height: 12px; }
+            // Footer, as Home's
+            Rectangle {
+                height: 56px;
+                border-radius: Radius.md;
+                background: Theme.bg-subtle;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 8px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle { width: 32px; height: 32px; border-radius: 16px; background: Theme.bg-muted; Label { text: "A"; font-size: 13px; font-weight: 700; } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: "Aqeel"; spec: Type.body-sm; font-weight: 700; }
+                        Label { text: "Account and settings"; spec: Type.caption; color: Theme.fg-subtle; }
+                    }
+                    for b in [Icons.gear, Icons.lock, Icons.power]: Rectangle { width: 38px; Icon { source: b; size: 19px; tint: Theme.fg-muted; } }
+                }
+            }
+        }
+    }
+}

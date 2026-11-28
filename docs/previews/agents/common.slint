@@ -1,0 +1,257 @@
+// Shared parts for the agents previews (docs/milestones/m4-agents.md).
+// Design previews only: fake data, nothing wired. They reuse the shipped
+// tokens and components from ui/ and copy only what isn't exported (the
+// dock's pills, setup's agent card), so they look like the real surfaces.
+import {
+    Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, WixzelMark,
+    StatusDot, Tone, Badge,
+} from "../../../ui/components/wx.slint";
+
+export struct CatAgent { id: string, name: string, vendor: string, about: string }
+
+// The first catalogue, in the plan's order (titles, makers and lines from
+// profiles/*.json).
+export global Catalogue {
+    out property <[CatAgent]> all: [
+        { id: "claude", name: "Claude Code", vendor: "Anthropic", about: "Writes and runs code with you, in the terminal" },
+        { id: "codex", name: "Codex", vendor: "OpenAI", about: "OpenAI's coding agent for the terminal" },
+        { id: "gemini", name: "Gemini CLI", vendor: "Google", about: "Google's agent for the terminal" },
+        { id: "opencode", name: "OpenCode", vendor: "Anomaly", about: "Works with any model, local or cloud" },
+        { id: "copilot", name: "GitHub Copilot CLI", vendor: "GitHub", about: "GitHub Copilot's coding agent in the terminal" },
+        { id: "cursor", name: "Cursor CLI", vendor: "Cursor", about: "Cursor's agent in the terminal" },
+        { id: "amp", name: "Amp", vendor: "Amp", about: "A coding agent built for frontier models" },
+        { id: "qwen", name: "Qwen Code", vendor: "Alibaba", about: "An agent for Qwen models, in the terminal" },
+        { id: "kimi", name: "Kimi Code", vendor: "Moonshot AI", about: "Moonshot's coding agent for the terminal" },
+        { id: "crush", name: "Crush", vendor: "Charm", about: "A coding agent that works with many models" },
+        { id: "grok", name: "Grok Build", vendor: "xAI", about: "xAI's coding agent for the terminal" },
+        { id: "kiro", name: "Kiro", vendor: "AWS", about: "AWS's coding agent for the terminal" },
+        { id: "devin", name: "Devin", vendor: "Cognition", about: "Devin, working on your machine" },
+        { id: "antigravity", name: "Antigravity", vendor: "Google", about: "Google's agent platform, in the terminal" },
+        { id: "pi", name: "Pi", vendor: "Earendil", about: "A small coding agent you can extend" },
+        { id: "ori", name: "Ori Code", vendor: "OpenRouter", about: "OpenRouter's coding agent, for many models" },
+    ];
+}
+
+// An agent's tile: the robot, as setup and Settings draw every agent today.
+// Ink for the default agent.
+export component AgentTile inherits Rectangle {
+    in property <length> size: 32px;
+    in property <bool> ink;
+    width: size;
+    height: size;
+    border-radius: size >= 40px ? Radius.md : Radius.sm;
+    background: ink ? Theme.bg-inverse : Theme.bg-muted;
+    Icon { source: Icons.robot; size: root.size * 0.55; tint: root.ink ? Theme.fg-inverse : Theme.fg; }
+}
+
+// One limit: its name and how much is used on one line, the bar under it,
+// and when it resets at the end. Amber from 80%, red from 95%.
+export component Meter inherits VerticalLayout {
+    in property <string> name;
+    in property <float> used;          // 0..1
+    in property <string> resets;       // "resets in 1 h 12 min"
+    in property <string> value-text;   // overrides the percentage ("$14.20 left")
+    in property <bool> compact;
+    property <color> fill: used >= 0.95 ? Theme.danger : used >= 0.8 ? Theme.warning : Theme.fg;
+    spacing: compact ? 4px : 6px;
+    HorizontalLayout {
+        spacing: 6px;
+        Label { text: root.name; spec: Type.caption; font-weight: 600; horizontal-stretch: 0; }
+        Label {
+            text: root.value-text != "" ? root.value-text : round(root.used * 100) + "% used";
+            spec: Type.caption;
+            color: root.used >= 0.8 && root.value-text == "" ? (root.used >= 0.95 ? Theme.danger-ink : Theme.warning-ink) : Theme.fg-muted;
+            horizontal-stretch: 1;
+        }
+        Label { text: root.resets; spec: Type.caption; color: Theme.fg-subtle; horizontal-alignment: right; }
+    }
+    Rectangle {
+        height: compact ? 5px : 6px;
+        Rectangle { border-radius: self.height / 2; background: Theme.bg-muted; }
+        Rectangle { x: 0; width: parent.width * max(0.02, min(1, root.used)); border-radius: self.height / 2; background: root.fill; }
+    }
+}
+
+// The small pill button Home uses for rows (Stop, Undo, Open).
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> strong;
+    in property <bool> on-card;        // drawn on a card: one step darker
+    height: 28px;
+    width: row.preferred-width;
+    border-radius: 14px;
+    background: strong ? Theme.accent : on-card ? Theme.border : Theme.bg-muted;
+    row := HorizontalLayout {
+        padding-left: icon.width > 0 ? 9px : 12px;
+        padding-right: 12px;
+        spacing: 5px;
+        if icon.width > 0: Rectangle { width: 14px; Icon { source: root.icon; size: 14px; tint: root.strong ? Theme.accent-fg : Theme.fg; } }
+        Label { text: root.text; spec: Type.caption; font-weight: 600; color: root.strong ? Theme.accent-fg : Theme.fg; }
+    }
+}
+
+// A small key cap, for shortcuts.
+export component Cap inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    width: k.preferred-width + 12px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    k := Label { text: root.text; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; }
+}
+
+// A small overline heading inside a panel.
+export component Over inherits Label {
+    spec: Type.overline;
+    color: Theme.fg-subtle;
+}
+
+// ---------- The dock (style 2, as ui/shell/taskbar.slint draws it) ----------
+// Copied because its pills aren't exported; the one change is the Ask
+// pill's count of agents waiting on you (item 8).
+
+export struct DockApp { icon: image, name: string, running: bool, focused: bool, ink: bool }
+
+component DockTile inherits Rectangle {
+    in property <DockApp> app;
+    width: 38px;
+    height: 38px;
+    Rectangle {
+        border-radius: 11px;
+        background: root.app.ink ? Theme.bg-inverse : Theme.bg-muted;
+        Icon { source: root.app.icon; size: 20px; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+    }
+    if root.app.running: Rectangle {
+        y: root.height + 2px;
+        width: root.app.focused ? 12px : 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.fg;
+    }
+}
+
+export component Dock inherits Rectangle {
+    in property <[DockApp]> apps;
+    in property <string> agent-line;   // "" shows Ask
+    in property <int> waiting;         // agents waiting on you: the count badge
+    in property <bool> ask-open;       // the Agents popover is open: the pill goes ink
+    in property <bool> home-open;
+    in property <int> unread;
+    in property <bool> clock-open;
+    in property <string> clock: "11:42";
+    in property <string> date: "Sat 28 Nov";
+    out property <length> pill-x: ask.x;
+    out property <length> pill-w: ask.width;
+    out property <length> clock-right: self.width;
+    width: one.preferred-width;
+    height: 52px;
+    border-radius: 18px;
+    background: Theme.bg;
+    drop-shadow-blur: Elevation.md-blur;
+    drop-shadow-offset-y: Elevation.md-y;
+    drop-shadow-color: Theme.shadow;
+    one := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 5px;
+        Rectangle {
+            width: 38px;
+            height: 38px;
+            Rectangle { width: 44px; height: 44px; border-radius: 14px; border-width: root.home-open ? 2px : 0; border-color: Theme.fg; }
+            Rectangle { border-radius: 11px; background: Theme.bg-inverse; WixzelMark { size: 17px; ink: Theme.fg-inverse; } }
+        }
+        for a in root.apps: DockTile { app: a; }
+        Rectangle { width: 9px; Rectangle { width: 1px; height: 26px; background: Theme.border; } }
+        ask := Rectangle {
+            width: row.preferred-width + 24px;
+            height: 38px;
+            border-radius: 11px;
+            background: root.ask-open ? Theme.bg-inverse : Theme.bg-muted;
+            row := HorizontalLayout {
+                alignment: center;
+                spacing: 7px;
+                if root.agent-line != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.success; }
+                }
+                if root.agent-line == "": Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: root.ask-open ? Theme.fg-inverse : Theme.fg-muted; } }
+                Label {
+                    text: root.agent-line != "" ? root.agent-line : "Ask";
+                    spec: Type.caption;
+                    font-weight: 500;
+                    color: root.ask-open ? Theme.fg-inverse : Theme.fg-muted;
+                    max-width: 280px;
+                    overflow: elide;
+                }
+            }
+            // Agents waiting on you: an amber count on the pill's corner.
+            if root.waiting > 0: Rectangle {
+                x: parent.width - self.width / 2 - 4px;
+                y: -5px;
+                width: max(16px, n.preferred-width + 8px);
+                height: 16px;
+                border-radius: 8px;
+                background: Theme.warning;
+                border-width: 1.5px;
+                border-color: Theme.bg;
+                n := Label { text: root.waiting; spec: Type.overline; letter-spacing: 0px; font-weight: 700; color: Theme.warning-fg; }
+            }
+        }
+        // Wi-Fi and sound
+        Rectangle {
+            width: 62px;
+            height: 38px;
+            border-radius: 11px;
+            background: Theme.bg-muted;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle { width: 26px; Icon { size: 16px; source: Icons.wifi-high; tint: Theme.fg-muted; } }
+                Rectangle { width: 26px; Icon { size: 16px; source: Icons.speaker-high; tint: Theme.fg-muted; } }
+            }
+        }
+        // The clock
+        Rectangle {
+            width: col.preferred-width;
+            height: 38px;
+            border-radius: 10px;
+            background: root.clock-open ? Theme.bg-muted : transparent;
+            col := VerticalLayout {
+                alignment: center;
+                padding-left: 8px;
+                padding-right: 8px;
+                Label { text: root.clock; spec: Type.caption; font-weight: 700; horizontal-alignment: right; }
+                Label { text: root.date; spec: Type.overline; letter-spacing: 0px; font-weight: 500; color: Theme.fg-muted; horizontal-alignment: right; }
+            }
+            if root.unread > 0: Rectangle { x: parent.width - 7px; y: 3px; width: 6px; height: 6px; border-radius: 3px; background: Theme.danger; }
+        }
+    }
+}
+
+export global DockApps {
+    out property <[DockApp]> usual: [
+        { icon: Icons.terminal-window, name: "Terminal", running: true, focused: true, ink: true },
+        { icon: Icons.folder, name: "Files", running: true, focused: false, ink: false },
+        { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
+        { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+    ];
+}
+
+// The dim a popover or overlay puts over the desktop; a click on it closes.
+export component Scrim inherits Rectangle {
+    background: Theme.dark ? #00000040 : #12120F12;
+}
+
+// A floating panel: the surface Home and the popovers use.
+export component Panel inherits Rectangle {
+    border-radius: Radius.xl;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.xl-blur;
+    drop-shadow-offset-y: Elevation.xl-y;
+    drop-shadow-color: Theme.shadow;
+}

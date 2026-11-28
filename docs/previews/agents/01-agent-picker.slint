@@ -1,0 +1,111 @@
+// 1 · Agent picker (M2). Super+A with no default agent yet: setup's agent
+// cards for the 16 catalogue agents, over the desktop. A click picks it,
+// makes it the default and opens it (installing first if needed): no
+// Continue button, no confirm.
+//   slint-viewer -p ui/slint-project.json --size 2048x1152 docs/previews/agents/01-agent-picker.slint
+import { Theme, Type, Radius, Motion, Icons, Label, Icon } from "../../../ui/components/wx.slint";
+import { Wallpaper } from "../../../ui/shell/wallpaper.slint";
+import { Catalogue, CatAgent, Dock, DockApps, Scrim, Panel, Cap } from "common.slint";
+
+// Setup's AgentCard (ui/welcome/welcome.slint), with the checkbox swapped
+// for what a click does: open it. Hover shows "Open" with an arrow.
+component PickCard inherits Rectangle {
+    in property <CatAgent> agent;
+    in property <bool> hot;            // preview: the pointer is on it
+    in property <string> note;         // "Installed" or ""
+    height: 76px;
+    border-radius: Radius.lg;
+    background: hot ? Theme.bg-muted : Theme.card;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 40px;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: Radius.md;
+                background: root.hot ? Theme.accent : Theme.bg-muted;
+                Icon { source: Icons.robot; size: 22px; tint: root.hot ? Theme.accent-fg : Theme.fg; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: root.agent.name; spec: Type.body-md; font-weight: 700; }
+                Label { text: root.agent.vendor; spec: Type.caption; color: Theme.fg-subtle; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            Label { text: root.agent.about; spec: Type.caption; color: Theme.fg-muted; overflow: elide; }
+        }
+        if root.hot: HorizontalLayout {
+            spacing: 6px;
+            Label { text: "Open"; spec: Type.caption; font-weight: 700; }
+            Rectangle { width: 16px; Icon { source: Icons.arrow-right; size: 16px; } }
+        }
+        if !root.hot && root.note != "": VerticalLayout {
+            alignment: center;
+            Label { text: root.note; spec: Type.caption; color: Theme.fg-subtle; }
+        }
+    }
+}
+
+export component AgentPicker inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 2048px;
+    preferred-height: 1152px;
+    default-font-family: Type.sans;
+
+    Wallpaper { }
+    dock := Dock {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 12px;
+        apps: DockApps.usual;
+    }
+    Scrim { }
+
+    Panel {
+        width: 960px;
+        height: col.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - 72px - self.height) / 2;
+        col := VerticalLayout {
+            padding: 28px;
+            padding-top: 26px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Label { text: "Which agent should Super+A open?"; spec: Type.heading-lg; }
+                    Label { text: "Pick one and it opens in a new Terminal, in your last project. Change it any time in Settings › Agents."; spec: Type.body-md; color: Theme.fg-muted; wrap: word-wrap; }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    HorizontalLayout { spacing: 6px; Cap { text: "Esc"; } Label { text: "to close"; spec: Type.caption; color: Theme.fg-subtle; } }
+                }
+            }
+            Rectangle { height: 6px; }
+            for r in 8: HorizontalLayout {
+                spacing: 10px;
+                for c in 2: PickCard {
+                    width: (960px - 56px - 10px) / 2;
+                    agent: Catalogue.all[r * 2 + c];
+                    hot: r * 2 + c == 0;
+                    // Installed ones (setup's picks) say so; the rest install on the first open.
+                    note: r * 2 + c == 1 || r * 2 + c == 2 ? "Installed" : "";
+                }
+            }
+            HorizontalLayout {
+                padding-top: 6px;
+                spacing: 6px;
+                Rectangle { width: 16px; Icon { source: Icons.download-simple; size: 15px; tint: Theme.fg-subtle; } }
+                Label { text: "Agents that aren't installed yet install the first time they open, in about a minute. Signing in happens in the agent."; spec: Type.caption; color: Theme.fg-subtle; }
+            }
+        }
+    }
+}
