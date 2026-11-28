@@ -5,6 +5,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
+pub mod bt;
+
 // ---------------------------------------------------------------- display
 
 /// One monitor, from `hyprctl monitors -j`.
@@ -20,6 +22,13 @@ pub struct Monitor {
     pub modes: Vec<Mode>,
     /// Physical size in millimetres (0 when it didn't say).
     pub mm: (u32, u32),
+    /// The monitor with the keyboard focus (where a new window opens).
+    pub focused: bool,
+    /// Room kept for the shell at each edge, in logical pixels: left, top,
+    /// right, bottom (Hyprland's `reserved`).
+    pub reserved: [u32; 4],
+    /// Turned a quarter or three quarters (width and height swap).
+    pub sideways: bool,
 }
 
 /// A size and refresh rate. `hz` is rounded to whole hertz, as the list
@@ -90,6 +99,12 @@ pub fn parse_monitors(json: &str) -> Vec<Monitor> {
                 scale: m["scale"].as_f64().unwrap_or(1.0),
                 modes,
                 mm: (u("physicalWidth"), u("physicalHeight")),
+                focused: m["focused"].as_bool().unwrap_or(false),
+                reserved: {
+                    let r = |i: usize| m["reserved"][i].as_u64().unwrap_or(0) as u32;
+                    [r(0), r(1), r(2), r(3)]
+                },
+                sideways: m["transform"].as_u64().unwrap_or(0) % 2 == 1,
             })
             .filter(|m| !m.name.is_empty())
         })
@@ -235,6 +250,76 @@ impl Monitor {
             .iter()
             .map(|m| (m.w, m.h))
             .max_by_key(|(w, h)| (w * h, *w))
+    }
+}
+
+impl Monitor {
+    /// The screen's size in logical pixels (what windows are measured in).
+    pub fn logical(&self) -> (u32, u32) {
+        let s = if self.scale > 0.0 { self.scale } else { 1.0 };
+        let (w, h) = if self.sideways {
+            (self.mode.h, self.mode.w)
+        } else {
+            (self.mode.w, self.mode.h)
+        };
+        (
+            (f64::from(w) / s).floor() as u32,
+            (f64::from(h) / s).floor() as u32,
+        )
+    }
+}
+
+/// The monitor a new window opens on: the focused one, or the first.
+pub fn focused(monitors: &[Monitor]) -> Option<&Monitor> {
+    monitors.iter().find(|m| m.focused).or(monitors.first())
+}
+
+/// Kept clear around a window that's opened smaller than it wants.
+pub const WINDOW_MARGIN: u32 = 24;
+/// The title bar Hyprland draws above the window (hyprbars), with room.
+pub const TITLE_BAR: u32 = 40;
+
+/// A window's starting and smallest size, cut down to what fits on the
+/// screen (with the shell's reserved room, the title bar and a margin):
+/// 1200 × 860 ran off a 125 % screen (R2.5). None of the screen known:
+/// what was asked for.
+pub fn fit_window(
+    screen: Option<&Monitor>,
+    want: (u32, u32),
+    min: (u32, u32),
+) -> ((u32, u32), (u32, u32)) {
+    let Some(m) = screen else {
+        return (want, min);
+    };
+    let (lw, lh) = m.logical();
+    let [l, t, r, b] = m.reserved;
+    let room_w = lw.saturating_sub(l + r + 2 * WINDOW_MARGIN);
+    let room_h = lh.saturating_sub(t + b + TITLE_BAR + 2 * WINDOW_MARGIN);
+    // Never smaller than something that can still show a page.
+    let w = want.0.min(room_w).max(480);
+    let h = want.1.min(room_h).max(360);
+    ((w, h), (min.0.min(w), min.1.min(h)))
+}
+
+/// Whether the monitor runs the mode that was asked for (Hyprland reports
+/// 143.97 Hz for 144, so a hertz either way counts).
+pub fn took(asked: Mode, now: Mode) -> bool {
+    (asked.w, asked.h) == (now.w, now.h) && asked.hz.abs_diff(now.hz) <= 1
+}
+
+/// What to say when the monitor stayed on (or went back to) another mode.
+pub fn refused_message(asked: Mode, now: Mode) -> String {
+    if (asked.w, asked.h) != (now.w, now.h) {
+        format!(
+            "This monitor can't show {} here. It's back to {}.",
+            asked.size_label(),
+            now.size_label()
+        )
+    } else {
+        format!(
+            "This monitor can't run at {} Hz here. It's back to {} Hz.",
+            asked.hz, now.hz
+        )
     }
 }
 
@@ -568,6 +653,88 @@ mod tests {
         assert_eq!(m.sizes(), vec![(3840, 2160), (2560, 1440), (1920, 1080)]);
         assert_eq!(m.rates(3840, 2160), vec![60, 30]);
         assert_eq!(m.best(), Some((3840, 2160)));
+    }
+
+    #[test]
+    fn fits_the_window_on_the_screen() {
+        // The Pi's 2560 × 1440 at 125 %: 2048 × 1152 logical, room enough.
+        let mut m = parse_monitors(DELL).remove(0);
+        m.mode = Mode {
+            w: 2560,
+            h: 1440,
+            hz: 60,
+        };
+        m.scale = 1.25;
+        assert_eq!(m.logical(), (2048, 1152));
+        assert_eq!(
+            fit_window(Some(&m), (1200, 860), (760, 520)),
+            ((1200, 860), (760, 520))
+        );
+        // The undescribed 1024 × 768 at 125 %: 819 × 614, so it's cut down.
+        let mut small = parse_monitors(NO_EDID).remove(0);
+        small.scale = 1.25;
+        assert_eq!(small.logical(), (819, 614));
+        let ((w, h), (mw, mh)) = fit_window(Some(&small), (1200, 860), (760, 520));
+        assert_eq!((w, h), (819 - 48, 614 - 40 - 48));
+        assert!(mw <= w && mh <= h);
+        // The shell's reserved room (a dock at the bottom) is kept clear.
+        small.reserved = [0, 0, 0, 80];
+        assert_eq!(
+            fit_window(Some(&small), (1200, 860), (760, 520)).0.1,
+            614 - 80 - 40 - 48
+        );
+        // Turned sideways: width and height swap.
+        m.sideways = true;
+        assert_eq!(m.logical(), (1152, 2048));
+        // Nothing known: what was asked.
+        assert_eq!(
+            fit_window(None, (1200, 860), (760, 520)),
+            ((1200, 860), (760, 520))
+        );
+        // Reads focus and reserved room from hyprctl.
+        let ms = parse_monitors(
+            r#"[{"name":"DP-1","width":1920,"height":1080,"scale":1.0,"focused":false,"availableModes":[]},
+                {"name":"HDMI-A-1","width":2560,"height":1440,"scale":1.25,"focused":true,"reserved":[0,0,0,64],"transform":1,"availableModes":[]}]"#,
+        );
+        let f = focused(&ms).unwrap();
+        assert_eq!(f.name, "HDMI-A-1");
+        assert_eq!(f.reserved, [0, 0, 0, 64]);
+        assert!(f.sideways);
+    }
+
+    #[test]
+    fn tells_whether_a_mode_was_taken() {
+        let asked = Mode {
+            w: 2560,
+            h: 1440,
+            hz: 144,
+        };
+        assert!(took(asked, Mode { hz: 143, ..asked }));
+        assert!(took(asked, asked));
+        assert!(!took(asked, Mode { hz: 60, ..asked }));
+        assert!(!took(
+            asked,
+            Mode {
+                w: 1920,
+                h: 1080,
+                hz: 144
+            }
+        ));
+        assert_eq!(
+            refused_message(asked, Mode { hz: 60, ..asked }),
+            "This monitor can't run at 144 Hz here. It's back to 60 Hz."
+        );
+        assert_eq!(
+            refused_message(
+                asked,
+                Mode {
+                    w: 1024,
+                    h: 768,
+                    hz: 60
+                }
+            ),
+            "This monitor can't show 2560 × 1440 here. It's back to 1024 × 768."
+        );
     }
 
     #[test]

@@ -22,7 +22,9 @@ slint = { version = "1.19", default-features = false, features = ["std", "compat
 i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg"] }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 serde_json.workspace = true
-rustix.workspace = true
+# pty and termios: Bluetooth's pairing agent runs bluetoothctl in a
+# terminal of its own (src/bluetooth.rs).
+rustix = { workspace = true, features = ["pty", "termios"] }
 # The welcome's Wi-Fi parsing (nmcli output, error messages).
 wx-welcome = { path = "../wx-welcome" }
 

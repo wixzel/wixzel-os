@@ -8,13 +8,16 @@ import {
 // ---------- Parts ----------
 
 // A group of rows on a tinted panel, with an optional heading above it.
+// The note sits at the right of the heading. A group with no heading has no
+// line above it: its "Not available yet" goes in its first row (Row's
+// `soon`), so it doesn't sit apart from the rows it's about (R2.5).
 export component Group inherits VerticalLayout {
     in property <string> title;
     in property <string> note;
     // Drawn, but nothing in it works yet: faded, and clicks go nowhere.
     in property <bool> soon;
     spacing: 8px;
-    if title != "" || soon: HorizontalLayout {
+    if title != "": HorizontalLayout {
         padding-left: 4px;
         Label { text: root.title; spec: Type.body-sm; font-weight: 700; horizontal-stretch: 1; }
         if root.note != "" || root.soon: Label { text: root.soon ? "Not available yet" : root.note; spec: Type.caption; color: Theme.fg-subtle; }
@@ -42,6 +45,9 @@ export component Row inherits Rectangle {
     in property <color> icon-bg: Theme.bg-muted;
     in property <color> icon-tint: Theme.fg;
     in property <bool> clickable;      // the whole row is a button
+    // In a group that isn't built yet and has no heading: says so, beside
+    // the (turned off) control.
+    in property <bool> soon;
     callback clicked();
     min-height: subtitle != "" ? 58px : 48px;
     if root.clickable: Rectangle {
@@ -74,7 +80,12 @@ export component Row inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            HorizontalLayout { alignment: end; spacing: 8px; @children }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                if root.soon: Label { text: "Not available yet"; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
+                @children
+            }
         }
     }
     if !root.last: Rectangle {

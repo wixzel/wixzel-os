@@ -6,7 +6,7 @@
 //!
 //! A normal window, drawn in software on the shell's own Slint backend. It
 //! changes the system with the tools the system uses: hyprctl (through
-//! ~/.config/wixzel/display), nmcli and `wx-shell theme`.
+//! ~/.config/wixzel/display), nmcli, bluetoothctl and `wx-shell theme`.
 //!
 //! Environment (development and tests):
 //!   WX_THEME=dark               draw dark (otherwise the stored choice)
@@ -20,6 +20,7 @@
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
+mod bluetooth;
 #[path = "../../wx-shell/src/layer.rs"]
 #[allow(dead_code)]
 mod layer;
@@ -29,6 +30,7 @@ mod theme;
 
 use std::{
     cell::RefCell,
+    collections::HashSet,
     path::PathBuf,
     process::{Command, Stdio},
     rc::Rc,
@@ -37,7 +39,7 @@ use std::{
 };
 
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use wx_settings::{Mode, Monitor, SCALES, Saved};
+use wx_settings::{Mode, Monitor, SCALES, Saved, bt::AgentEvent};
 use wx_welcome::Wifi;
 
 slint::include_modules!();
@@ -60,6 +62,7 @@ const PAGES: &[&str] = &[
     "about",
 ];
 const WIFI_PAGE: i32 = 0;
+const BT_PAGE: i32 = 1;
 const DISPLAY_PAGE: i32 = 2;
 /// Wi-Fi card states (app.slint `wifi-state`).
 const LOOKING: i32 = 0;
@@ -69,6 +72,17 @@ const MAX_NETWORKS: usize = 12;
 const RESCAN: Duration = Duration::from_secs(10);
 /// How long a size the monitor didn't offer stays without "Keep".
 const KEEP_SECONDS: i32 = 15;
+/// After a display change: how long to wait before reading what Hyprland
+/// did, and how many more reads before deciding it didn't take.
+const CHECK_AFTER: Duration = Duration::from_millis(900);
+const CHECK_TRIES: u32 = 3;
+/// The Bluetooth lists are read again this often while the page is open.
+const BT_RELOOK: Duration = Duration::from_secs(3);
+/// A pairing nothing more is heard of is given up after this.
+const PAIR_TIMEOUT: Duration = Duration::from_secs(60);
+/// The window's size, cut down to fit the screen (R2.5).
+const WINDOW: (u32, u32) = (1200, 860);
+const WINDOW_MIN: (u32, u32) = (760, 520);
 
 fn main() {
     if let Err(e) = run() {
@@ -81,6 +95,13 @@ fn main() {
 enum Done {
     Networks(std::result::Result<(bool, Vec<Wifi>, String, bool), String>),
     Joined(std::result::Result<(), String>),
+    /// Bluetooth: the adapter and the devices.
+    Bt(bluetooth::Look),
+    /// Bluetooth: what the pairing agent asked or said.
+    Agent(AgentEvent),
+    /// Bluetooth: an action on a device (its address) finished; and whether
+    /// to search again (Bluetooth was just turned on).
+    BtDone(Option<String>, std::result::Result<(), String>, bool),
 }
 
 fn run() -> Result<()> {
@@ -119,6 +140,10 @@ fn run() -> Result<()> {
     wifi_wire(&ui, &networks, &tx);
     ui.set_wifi_state(LOOKING);
     scan(tx.clone());
+
+    // Bluetooth
+    let bt = Rc::new(RefCell::new(BtState::default()));
+    bt_wire(&ui, &bt, &tx);
 
     // Appearance
     ui.set_wallpaper(current_wallpaper());
@@ -162,9 +187,16 @@ fn run() -> Result<()> {
     {
         let w = ui.as_weak();
         let display = display.clone();
+        let bt = bt.clone();
         let tx = tx.clone();
         ui.on_page_opened(move |p| {
             let Some(ui) = w.upgrade() else { return };
+            // Bluetooth searches, and is visible, only while its page is open.
+            if p == BT_PAGE {
+                bt_open(&ui, &bt, &tx);
+            } else {
+                bt_close(&ui, &bt, false);
+            }
             match p {
                 WIFI_PAGE => scan(tx.clone()),
                 DISPLAY_PAGE => display_refresh(&ui, &display),
@@ -172,12 +204,16 @@ fn run() -> Result<()> {
             }
         });
     }
+    if page == BT_PAGE {
+        bt_open(&ui, &bt, &tx);
+    }
 
     // Background answers, and the Wi-Fi rescan while the page is open.
     let poll = Timer::default();
     {
         let w = ui.as_weak();
         let networks = networks.clone();
+        let bt = bt.clone();
         let tx = tx.clone();
         let since = Rc::new(RefCell::new(std::time::Instant::now()));
         poll.start(TimerMode::Repeated, Duration::from_millis(200), move || {
@@ -207,6 +243,32 @@ fn run() -> Result<()> {
                         }
                         scan(tx.clone());
                     }
+                    Done::Bt(look) => {
+                        bt.borrow_mut().looking = false;
+                        bt_show(&ui, &bt, look);
+                    }
+                    Done::Agent(e) => bt_agent(&ui, &bt, &tx, e),
+                    Done::BtDone(mac, r, rescan) => {
+                        {
+                            let mut b = bt.borrow_mut();
+                            if let Some(mac) = &mac {
+                                b.busy.remove(mac);
+                            }
+                            if rescan && let Some(s) = b.session.as_mut() {
+                                s.look_around();
+                            }
+                        }
+                        if let Err(e) = r {
+                            ui.set_bt_error(e.into());
+                        }
+                        bt_look(&ui, &bt, &tx);
+                    }
+                }
+            }
+            if ui.get_page() == BT_PAGE {
+                let due = bt.borrow().last.is_none_or(|t| t.elapsed() >= BT_RELOOK);
+                if due {
+                    bt_look(&ui, &bt, &tx);
                 }
             }
             let mut s = since.borrow_mut();
@@ -227,25 +289,35 @@ fn run() -> Result<()> {
                 let _ = std::fs::remove_file(&f);
                 if let (Some(ui), Some(i)) =
                     (w.upgrade(), PAGES.iter().position(|p| *p == word.trim()))
+                    && ui.get_page() != i as i32
                 {
                     ui.set_page(i as i32);
+                    ui.invoke_page_opened(i as i32);
                 }
             }
         });
     }
 
-    layer::run_window(
+    // Opened smaller than it wants on a small (or scaled-up) screen, so it
+    // never runs off the edge (R2.5).
+    let screens = monitors();
+    let ((width, height), (min_width, min_height)) =
+        wx_settings::fit_window(wx_settings::focused(&screens), WINDOW, WINDOW_MIN);
+    let r = layer::run_window(
         window,
         layer::WindowSpec {
             title: "Settings",
             app_id: "wixzel-settings",
-            width: 1200,
-            height: 860,
-            min_width: 760,
-            min_height: 520,
+            width,
+            height,
+            min_width,
+            min_height,
         },
-    )?;
+    );
+    // Stop searching and being visible before going.
+    bt_close(&ui, &bt, true);
     drop(ui);
+    r?;
     Ok(())
 }
 
@@ -369,8 +441,21 @@ struct DisplayState {
     /// is being asked, and the countdown.
     before: Option<String>,
     countdown: Option<Timer>,
-    /// What was last asked for, to tell whether Hyprland took it.
-    asked: Option<Mode>,
+    /// A change being checked against what Hyprland then shows.
+    checking: Option<Check>,
+    /// Modes this monitor didn't take (this session): not offered again.
+    refused: Vec<Mode>,
+}
+
+/// A mode asked for and not yet seen running (R2.6: 144 Hz was asked, the
+/// monitor stayed at 60 Hz, and Settings still asked "Keep").
+struct Check {
+    asked: Mode,
+    /// The saved file before it, to go back to if it didn't take.
+    before: String,
+    /// Ask "Keep" once it's running (a mode the monitor didn't offer).
+    keep: bool,
+    tries: u32,
 }
 
 fn display_file() -> PathBuf {
@@ -397,29 +482,19 @@ fn monitors() -> Vec<Monitor> {
 /// Read the monitor and show it.
 fn display_refresh(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
     let mut s = state.borrow_mut();
-    let Some(m) = monitors().into_iter().next() else {
+    // The same monitor as before, if it's still there.
+    let mut all = monitors();
+    let at = s
+        .monitor
+        .as_ref()
+        .and_then(|old| all.iter().position(|m| m.name == old.name))
+        .unwrap_or(0);
+    if at >= all.len() {
         s.monitor = None;
         ui.set_monitor_found(false);
         return;
-    };
-    // Asked for a size and Hyprland showed another: say so, and go back.
-    if let Some(asked) = s.asked.take()
-        && (asked.w, asked.h) != (m.mode.w, m.mode.h)
-    {
-        ui.set_display_error(
-            format!(
-                "This monitor didn't take {}. It's back to {}.",
-                asked.size_label(),
-                m.mode.size_label()
-            )
-            .into(),
-        );
-        if let Some(before) = s.before.take() {
-            let _ = write_display(&before);
-        }
-        s.countdown = None;
-        ui.set_keep_asked(false);
     }
+    let m = all.swap_remove(at);
     ui.set_monitor_found(true);
     ui.set_monitor(m.label().into());
     let detail = match m.inches() {
@@ -433,7 +508,21 @@ fn display_refresh(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
         SharedString::new()
     });
     let best = m.best();
-    s.sizes = m.sizes();
+    // What it didn't take isn't offered again; what it runs now always is.
+    let refused = s.refused.clone();
+    let current = (m.mode.w, m.mode.h);
+    s.sizes = m
+        .sizes()
+        .into_iter()
+        .filter(|&(w, h)| {
+            (w, h) == current
+                || !refused.contains(&Mode {
+                    w,
+                    h,
+                    hz: m.start_rate(w, h),
+                })
+        })
+        .collect();
     ui.set_size_items(ModelRc::new(VecModel::from(
         s.sizes
             .iter()
@@ -452,7 +541,18 @@ fn display_refresh(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
         size.push_str(" (best)");
     }
     ui.set_size_label(size.into());
-    s.rates = m.rates(m.mode.w, m.mode.h);
+    s.rates = m
+        .rates(m.mode.w, m.mode.h)
+        .into_iter()
+        .filter(|&hz| {
+            hz == m.mode.hz
+                || !refused.contains(&Mode {
+                    w: m.mode.w,
+                    h: m.mode.h,
+                    hz,
+                })
+        })
+        .collect();
     ui.set_rate_items(ModelRc::new(VecModel::from(
         s.rates
             .iter()
@@ -515,15 +615,22 @@ fn write_display(text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Save a mode and scale for the monitor, and apply them.
-fn display_apply(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>, mode: Mode, scale: f64) {
+/// Save a mode and scale for the monitor and apply them; then check the
+/// monitor took it, and ask "Keep" (`keep`) only once it's running.
+fn display_apply(
+    ui: &SettingsApp,
+    state: &Rc<RefCell<DisplayState>>,
+    mode: Mode,
+    scale: f64,
+    keep: bool,
+) {
     let output = match &state.borrow().monitor {
         Some(m) => m.name.clone(),
         None => return,
     };
-    let old = std::fs::read_to_string(display_file()).unwrap_or_default();
+    let before = std::fs::read_to_string(display_file()).unwrap_or_default();
     let new = wx_settings::with_saved(
-        &old,
+        &before,
         &Saved {
             output,
             mode,
@@ -535,22 +642,85 @@ fn display_apply(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>, mode: Mode
         ui.set_display_error(format!("Couldn't change the display: {e}").into());
         return;
     }
-    // Under Hyprland, check the monitor took it. Without it (tests), the
-    // file is what's shown.
-    if hyprland() {
-        state.borrow_mut().asked = Some(mode);
+    // Without Hyprland (tests) there's nothing to check: the file is what's
+    // shown.
+    if !hyprland() {
+        display_refresh(ui, state);
+        if keep {
+            ask_keep(ui, state, before);
+        }
+        return;
     }
-    // Give Hyprland a moment, then show what it did.
+    state.borrow_mut().checking = Some(Check {
+        asked: mode,
+        before,
+        keep,
+        tries: 0,
+    });
+    check_later(ui, state);
+}
+
+fn check_later(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
     let w = ui.as_weak();
     let state = state.clone();
-    Timer::single_shot(
-        Duration::from_millis(if hyprland() { 1200 } else { 0 }),
-        move || {
-            if let Some(ui) = w.upgrade() {
-                display_refresh(&ui, &state);
+    Timer::single_shot(CHECK_AFTER, move || {
+        if let Some(ui) = w.upgrade() {
+            display_check(&ui, &state);
+        }
+    });
+}
+
+/// Read what the monitor runs now. The mode asked for: show it (and ask
+/// "Keep"). Something else, still after a few reads: Hyprland or the
+/// monitor turned it down, so go back to the saved file before it, say so
+/// in plain words, and stop offering it.
+fn display_check(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
+    let name = state.borrow().monitor.as_ref().map(|m| m.name.clone());
+    let now = monitors()
+        .into_iter()
+        .find(|m| Some(&m.name) == name.as_ref())
+        .map(|m| m.mode);
+    let check = {
+        let mut s = state.borrow_mut();
+        let Some(c) = s.checking.as_mut() else { return };
+        let ran = now.is_some_and(|n| wx_settings::took(c.asked, n));
+        if !ran && c.tries < CHECK_TRIES {
+            c.tries += 1;
+            drop(s);
+            check_later(ui, state);
+            return;
+        }
+        let Some(c) = s.checking.take() else { return };
+        if !ran {
+            s.refused.push(c.asked);
+        }
+        (c, ran)
+    };
+    match check {
+        (c, true) => {
+            display_refresh(ui, state);
+            if c.keep {
+                ask_keep(ui, state, c.before);
             }
-        },
-    );
+        }
+        (c, false) => {
+            let mut msg = match now {
+                Some(n) => wx_settings::refused_message(c.asked, n),
+                None => "This monitor can't show that here.".to_owned(),
+            };
+            if let Err(e) = write_display(&c.before) {
+                msg = format!("{msg} Couldn't go back: {e}");
+            }
+            ui.set_display_error(msg.into());
+            let w = ui.as_weak();
+            let state = state.clone();
+            Timer::single_shot(Duration::from_millis(1200), move || {
+                if let Some(ui) = w.upgrade() {
+                    display_refresh(&ui, &state);
+                }
+            });
+        }
+    }
 }
 
 fn display_wire(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
@@ -588,11 +758,9 @@ fn display_wire(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
                     _ => return,
                 }
             };
-            let before = std::fs::read_to_string(display_file()).unwrap_or_default();
-            display_apply(&ui, &state, mode, scale);
-            if !offered {
-                ask_keep(&ui, &state, before);
-            }
+            // One it didn't offer may show nothing: "Keep" is asked once it
+            // runs.
+            display_apply(&ui, &state, mode, scale, !offered);
         });
     }
     {
@@ -607,7 +775,7 @@ fn display_wire(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
             let want = SCALES[(i.max(0) as usize).min(SCALES.len() - 1)];
             let scale = wx_settings::clean_scale(mode.w, mode.h, want);
             ui.set_scale_note(scale_note(want, scale).into());
-            display_apply(&ui, &state, mode, scale);
+            display_apply(&ui, &state, mode, scale, false);
         });
     }
     {
@@ -663,7 +831,7 @@ fn revert(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
     let before = {
         let mut s = state.borrow_mut();
         s.countdown = None;
-        s.asked = None;
+        s.checking = None;
         s.before.take()
     };
     if let Some(text) = before
@@ -681,6 +849,354 @@ fn revert(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
             }
         },
     );
+}
+
+// ---------------------------------------------------------------- bluetooth
+
+#[derive(Default)]
+struct BtState {
+    /// bluetoothctl as the pairing agent, searching; while the page is open.
+    session: Option<bluetooth::Session>,
+    /// What the page shows now.
+    look: bluetooth::Look,
+    /// Devices with an action under way (their button spins).
+    busy: HashSet<String>,
+    /// The device being paired from here: its address and name.
+    pairing: Option<(String, String)>,
+    /// A read of the lists is under way, and when the last one started.
+    looking: bool,
+    last: Option<std::time::Instant>,
+    cache: bluetooth::InfoCache,
+}
+
+/// The pairing dialog's kinds (app.slint `bt-pair-kind`).
+const PAIR_CONFIRM: i32 = 0;
+const PAIR_TYPE: i32 = 1;
+
+fn bt_open(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, tx: &mpsc::Sender<Done>) {
+    {
+        let mut b = bt.borrow_mut();
+        if b.session.is_none() {
+            let tx = tx.clone();
+            match bluetooth::Session::start(move |e| {
+                let _ = tx.send(Done::Agent(e));
+            }) {
+                Ok(s) => b.session = Some(s),
+                Err(e) => eprintln!("wx-settings: bluetoothctl: {e}"),
+            }
+        }
+    }
+    bt_look(ui, bt, tx);
+}
+
+/// Leave the page: stop searching and being visible; a pairing under way
+/// is left to finish or fail on its own.
+fn bt_close(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, wait: bool) {
+    let session = {
+        let mut b = bt.borrow_mut();
+        b.pairing = None;
+        b.busy.clear();
+        b.session.take()
+    };
+    ui.set_bt_pair_open(false);
+    if let Some(s) = session {
+        s.stop(wait);
+    }
+}
+
+/// Read the lists again, off the UI thread (one read at a time).
+fn bt_look(_ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, tx: &mpsc::Sender<Done>) {
+    let cache = {
+        let mut b = bt.borrow_mut();
+        if b.looking {
+            return;
+        }
+        b.looking = true;
+        b.last = Some(std::time::Instant::now());
+        b.cache.clone()
+    };
+    let tx = tx.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(Done::Bt(bluetooth::look(&cache)));
+    });
+}
+
+fn bt_rows(list: &[bluetooth::Dev], busy: &HashSet<String>, mine: bool) -> ModelRc<BtDev> {
+    ModelRc::new(VecModel::from(
+        list.iter()
+            .map(|d| BtDev {
+                name: d.name.as_str().into(),
+                detail: if mine {
+                    wx_settings::bt::mine_detail(d.connected, d.battery).into()
+                } else {
+                    SharedString::new()
+                },
+                icon: d.icon,
+                connected: d.connected,
+                busy: busy.contains(&d.mac),
+            })
+            .collect::<Vec<_>>(),
+    ))
+}
+
+fn bt_show(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, look: bluetooth::Look) {
+    let mut b = bt.borrow_mut();
+    ui.set_bt_ready(true);
+    ui.set_bt_present(look.present);
+    ui.set_bt_on(look.on);
+    ui.set_bt_mine(bt_rows(&look.mine, &b.busy, true));
+    ui.set_bt_nearby(bt_rows(&look.nearby, &b.busy, false));
+    b.look = look;
+}
+
+/// Show the lists again with the busy marks as they are now.
+fn bt_redraw(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>) {
+    let look = bt.borrow().look.clone();
+    bt_show(ui, bt, look);
+}
+
+/// Run a bluetoothctl action for a device on a thread; the page is read
+/// again when it's done.
+fn bt_act(
+    ui: &SettingsApp,
+    bt: &Rc<RefCell<BtState>>,
+    tx: &mpsc::Sender<Done>,
+    mac: String,
+    work: impl FnOnce(&str) -> std::result::Result<(), String> + Send + 'static,
+) {
+    ui.set_bt_error("".into());
+    bt.borrow_mut().busy.insert(mac.clone());
+    bt_redraw(ui, bt);
+    let tx = tx.clone();
+    std::thread::spawn(move || {
+        let r = work(&mac);
+        let _ = tx.send(Done::BtDone(Some(mac), r, false));
+    });
+}
+
+fn bt_wire(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, tx: &mpsc::Sender<Done>) {
+    {
+        let w = ui.as_weak();
+        let tx = tx.clone();
+        ui.on_bt_toggled(move |on| {
+            let Some(ui) = w.upgrade() else { return };
+            ui.set_bt_error("".into());
+            ui.set_bt_on(on);
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let r = bluetooth::ctl(5, &["power", if on { "on" } else { "off" }])
+                    .map(|_| ())
+                    .map_err(|_| {
+                        format!("Couldn't turn Bluetooth {}.", if on { "on" } else { "off" })
+                    });
+                let ok = r.is_ok();
+                let _ = tx.send(Done::BtDone(None, r, on && ok));
+            });
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let bt = bt.clone();
+        let tx = tx.clone();
+        ui.on_bt_connect(move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let Some(d) = bt.borrow().look.mine.get(i as usize).cloned() else {
+                return;
+            };
+            bt_act(&ui, &bt, &tx, d.mac, move |mac| {
+                bluetooth::ctl(20, &["connect", mac])
+                    .map(|_| ())
+                    .map_err(|_| wx_settings::bt::connect_error(&d.name))
+            });
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let bt = bt.clone();
+        let tx = tx.clone();
+        ui.on_bt_disconnect(move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let Some(d) = bt.borrow().look.mine.get(i as usize).cloned() else {
+                return;
+            };
+            bt_act(&ui, &bt, &tx, d.mac, move |mac| {
+                bluetooth::ctl(10, &["disconnect", mac])
+                    .map(|_| ())
+                    .map_err(|_| format!("Couldn't disconnect {}.", d.name))
+            });
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let bt = bt.clone();
+        let tx = tx.clone();
+        ui.on_bt_forget(move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let Some(d) = bt.borrow().look.mine.get(i as usize).cloned() else {
+                return;
+            };
+            bt_act(&ui, &bt, &tx, d.mac, move |mac| {
+                bluetooth::ctl(10, &["remove", mac])
+                    .map(|_| ())
+                    .map_err(|_| format!("Couldn't forget {}.", d.name))
+            });
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let bt = bt.clone();
+        ui.on_bt_pair(move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let Some(d) = bt.borrow().look.nearby.get(i as usize).cloned() else {
+                return;
+            };
+            ui.set_bt_error("".into());
+            {
+                let mut b = bt.borrow_mut();
+                if b.pairing.is_some() {
+                    return;
+                }
+                if b.session.is_none() {
+                    drop(b);
+                    ui.set_bt_error(format!("Couldn't pair with {}.", d.name).into());
+                    return;
+                }
+                if let Some(s) = b.session.as_mut() {
+                    s.send(&format!("pair {}", d.mac));
+                }
+                b.busy.insert(d.mac.clone());
+                b.pairing = Some((d.mac.clone(), d.name.clone()));
+            }
+            bt_redraw(&ui, &bt);
+            // Nothing heard back: give up, so the row doesn't spin forever.
+            let w = ui.as_weak();
+            let bt = bt.clone();
+            Timer::single_shot(PAIR_TIMEOUT, move || {
+                let Some(ui) = w.upgrade() else { return };
+                let stuck = bt
+                    .borrow()
+                    .pairing
+                    .as_ref()
+                    .is_some_and(|(mac, _)| *mac == d.mac);
+                if stuck {
+                    bt_pair_ended(
+                        &ui,
+                        &bt,
+                        Some(wx_settings::bt::pair_error("timeout", &d.name)),
+                    );
+                    if let Some(s) = bt.borrow_mut().session.as_mut() {
+                        s.send(&format!("cancel-pairing {}", d.mac));
+                    }
+                }
+            });
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let bt = bt.clone();
+        ui.on_bt_pair_answer(move |yes| {
+            let Some(ui) = w.upgrade() else { return };
+            let kind = ui.get_bt_pair_kind();
+            ui.set_bt_pair_open(false);
+            let mut b = bt.borrow_mut();
+            let mac = b.pairing.as_ref().map(|(m, _)| m.clone());
+            let Some(s) = b.session.as_mut() else { return };
+            if kind == PAIR_CONFIRM {
+                s.send(if yes { "yes" } else { "no" });
+            } else if !yes && let Some(mac) = mac {
+                s.send(&format!("cancel-pairing {mac}"));
+            }
+        });
+    }
+}
+
+/// A pairing from here ended: the row stops spinning; `error` says why it
+/// failed.
+fn bt_pair_ended(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, error: Option<String>) {
+    ui.set_bt_pair_open(false);
+    {
+        let mut b = bt.borrow_mut();
+        if let Some((mac, _)) = b.pairing.take() {
+            b.busy.remove(&mac);
+        }
+    }
+    if let Some(e) = error {
+        ui.set_bt_error(e.into());
+    }
+    bt_redraw(ui, bt);
+}
+
+fn bt_pair_dialog(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, kind: i32, code: &str) {
+    let name = bt.borrow().pairing.as_ref().map(|(_, n)| n.clone());
+    let name = name.unwrap_or_else(|| {
+        if kind == PAIR_CONFIRM {
+            "a nearby device".into()
+        } else {
+            "the device".into()
+        }
+    });
+    ui.set_bt_pair_kind(kind);
+    ui.set_bt_pair_name(name.into());
+    ui.set_bt_pair_code(wx_settings::bt::spaced(code).into());
+    ui.set_bt_pair_open(true);
+}
+
+/// What bluetoothctl's agent asked or said.
+fn bt_agent(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, tx: &mpsc::Sender<Done>, e: AgentEvent) {
+    let ours = bt.borrow().pairing.is_some();
+    let answer = |line: &str| {
+        if let Some(s) = bt.borrow_mut().session.as_mut() {
+            s.send(line);
+        }
+    };
+    match e {
+        // A phone or computer: both show this code.
+        AgentEvent::Confirm(code) => bt_pair_dialog(ui, bt, PAIR_CONFIRM, &code),
+        // A keyboard: type this code on it.
+        AgentEvent::Show(code) => bt_pair_dialog(ui, bt, PAIR_TYPE, &code),
+        // It wants a code typed on it: pick one, answer with it, show it.
+        AgentEvent::AskPasskey | AgentEvent::AskPin => {
+            let code = bluetooth::random_code();
+            answer(&code);
+            bt_pair_dialog(ui, bt, PAIR_TYPE, &code);
+        }
+        // Pairings and services are accepted only while pairing from here.
+        AgentEvent::Authorize | AgentEvent::AuthorizeService(_) => {
+            answer(if ours { "yes" } else { "no" });
+        }
+        AgentEvent::Canceled => {
+            ui.set_bt_pair_open(false);
+        }
+        AgentEvent::Paired => {
+            let pairing = bt.borrow().pairing.clone();
+            ui.set_bt_pair_open(false);
+            match pairing {
+                // Trusted, so it reconnects on its own later; then connected.
+                Some((mac, _)) => {
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        let _ = bluetooth::ctl(5, &["trust", &mac]);
+                        let _ = bluetooth::ctl(20, &["connect", &mac]);
+                        let _ = tx.send(Done::BtDone(Some(mac), Ok(()), false));
+                    });
+                    // The row spins until it's connected.
+                    bt.borrow_mut().pairing = None;
+                }
+                None => bt_look(ui, bt, tx),
+            }
+        }
+        AgentEvent::PairFailed(why) => {
+            let name = bt.borrow().pairing.as_ref().map(|(_, n)| n.clone());
+            let error = match name {
+                // Already paired: nothing went wrong.
+                _ if why.contains("AlreadyExists") => None,
+                Some(n) => Some(wx_settings::bt::pair_error(&why, &n)),
+                None => None,
+            };
+            bt_pair_ended(ui, bt, error);
+            bt_look(ui, bt, tx);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- wi-fi

@@ -1,11 +1,12 @@
 // Wixzel Settings, the app (crates/wx-settings; docs/milestones/m4-settings.md).
 // The approved design (settings.slint) with real data: Display, Wi-Fi,
 // Appearance and About work; the other pages show their layout with the
-// controls turned off and no example data.
+// controls turned off and no example data. Bluetooth works too (R2.13),
+// with the pairing dialog approved as previewed (ui/previews/bt-pair-preview.slint).
 import {
-    Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Button, ButtonKind,
+    Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Button, ButtonKind,
     Switch, Slider, ProgressBar, Lockup, TextField, Spinner, ScrollArea,
-    ContextMenu, MenuItem, MenuKind,
+    ContextMenu, MenuItem, MenuKind, Badge, Tone,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
 // For the host, which swaps each icon for its SVG (ui/icons/icons.rs).
@@ -13,6 +14,8 @@ export { Icons }
 
 export struct WifiNet { name: string, strength: int, secure: bool, connected: bool }
 export struct AgentLine { name: string, about: string }
+// icon: 0 Bluetooth, 1 keyboard, 2 headphones or speaker, 3 computer, 4 screen.
+export struct BtDev { name: string, detail: string, icon: int, connected: bool, busy: bool }
 
 // The shipped wallpapers, thumbnails only (the desktop draws the full ones).
 global Thumbs {
@@ -192,11 +195,11 @@ component DisplayPage inherits VerticalLayout {
     if root.error != "": Label { text: root.error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
     Group {
         soon: true;
-        Row { icon: Icons.sun; title: "Brightness"; last: true; Slider { width: 260px; value: 1; enabled: false; } }
+        Row { soon: true; icon: Icons.sun; title: "Brightness"; last: true; Slider { width: 260px; value: 1; enabled: false; } }
     }
     Group {
         soon: true;
-        Row { icon: Icons.moon; title: "Night light"; subtitle: "Warmer colours from sunset to sunrise"; last: true; Switch { checked: false; enabled: false; } }
+        Row { soon: true; icon: Icons.moon; title: "Night light"; subtitle: "Warmer colours from sunset to sunrise"; last: true; Switch { checked: false; enabled: false; } }
     }
 }
 
@@ -256,7 +259,7 @@ component AppearancePage inherits VerticalLayout {
     }
     Group {
         soon: true;
-        Row { title: "Text size"; subtitle: "Aa  · 15 px"; Slider { width: 260px; value: 0.4; enabled: false; } }
+        Row { soon: true; title: "Text size"; subtitle: "Aa  · 15 px"; Slider { width: 260px; value: 0.4; enabled: false; } }
         Row { title: "Reduce motion"; subtitle: "Fewer animations"; last: true; Switch { checked: false; enabled: false; } }
     }
 }
@@ -293,7 +296,7 @@ component AboutPage inherits VerticalLayout {
     }
     Group {
         soon: true;
-        Row { title: "Licences and source code"; subtitle: "Every open-source part of Wixzel OS"; Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; } }
+        Row { soon: true; title: "Licences and source code"; subtitle: "Every open-source part of Wixzel OS"; Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; } }
         Row { title: "Made with Slint"; subtitle: "The toolkit Wixzel's interface is built with"; last: true; Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; } }
     }
 }
@@ -301,11 +304,156 @@ component AboutPage inherits VerticalLayout {
 // ---------- Pages not built yet: their layout, turned off ----------
 
 component BluetoothPage inherits VerticalLayout {
+    in property <bool> ready;              // read at least once
+    in property <bool> present;            // there's an adapter
+    in property <bool> on;
+    in property <[BtDev]> mine;
+    in property <[BtDev]> nearby;
+    in property <string> error;
+    callback toggled(bool);
+    callback connect(int);
+    callback more(int, length, length);    // a device's menu: Disconnect, Forget
+    callback pair(int);
+    pure function icon-for(k: int) -> image {
+        return k == 1 ? Icons.keyboard : k == 2 ? Icons.speaker-high : k == 3 ? Icons.desktop : k == 4 ? Icons.monitor : Icons.bluetooth;
+    }
     spacing: 22px;
     Heading { title: "Bluetooth"; }
-    Group {
-        soon: true;
-        Row { icon: Icons.bluetooth; title: "Bluetooth"; subtitle: "Visible to nearby devices while this page is open"; last: true; Switch { checked: false; enabled: false; } }
+    if !root.ready: Group {
+        Row { icon: Icons.bluetooth; title: "Bluetooth"; last: true; Spinner { size: 16px; } }
+    }
+    if root.ready && !root.present: Group {
+        Row { icon: Icons.bluetooth; title: "No Bluetooth here"; subtitle: "Plug in a Bluetooth adapter to connect devices"; last: true; muted: true; }
+    }
+    if root.ready && root.present: Group {
+        Row {
+            icon: Icons.bluetooth;
+            title: "Bluetooth";
+            subtitle: root.on ? "Visible to nearby devices while this page is open" : "Off";
+            last: true;
+            Switch { checked: root.on; toggled(v) => { root.toggled(v); } }
+        }
+    }
+    if root.ready && root.present && root.on && root.mine.length > 0: Group {
+        title: "My devices";
+        for d[i] in root.mine: Row {
+            icon: root.icon-for(d.icon);
+            title: d.name;
+            subtitle: d.detail;
+            last: i == root.mine.length - 1;
+            clickable: true;
+            clicked => { root.more(i, self.absolute-position.x + self.width - 220px, self.absolute-position.y + self.height - 4px); }
+            if d.connected && !d.busy: Badge { text: "Connected"; tone: Tone.success; }
+            if !d.connected || d.busy: Button {
+                text: d.busy ? "Working…" : "Connect";
+                kind: ButtonKind.secondary;
+                size: Control.sm;
+                loading: d.busy;
+                enabled: !d.busy;
+                clicked => { root.connect(i); }
+            }
+            Rectangle { width: 14px; Icon { source: Icons.caret-down; size: 14px; tint: Theme.fg-subtle; } }
+        }
+    }
+    if root.ready && root.present && root.on: Group {
+        title: "Nearby";
+        note: "Searching…";
+        if root.nearby.length == 0: Row { title: "Nothing found yet"; subtitle: "Put the device in pairing mode to see it here"; last: true; muted: true; }
+        for d[i] in root.nearby: Row {
+            icon: root.icon-for(d.icon);
+            title: d.name;
+            last: i == root.nearby.length - 1;
+            Button {
+                text: d.busy ? "Pairing…" : "Pair";
+                kind: ButtonKind.secondary;
+                size: Control.sm;
+                loading: d.busy;
+                enabled: !d.busy;
+                clicked => { root.pair(i); }
+            }
+        }
+    }
+    if root.error != "": Label { text: root.error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
+}
+
+// The code a pairing shows (the approved preview, bt-pair-preview.slint).
+component Digits inherits Rectangle {
+    in property <string> code;
+    height: 84px;
+    border-radius: Radius.lg;
+    background: Theme.bg-muted;
+    Text {
+        text: root.code;
+        font-family: Type.sans;
+        font-size: 40px;
+        font-weight: 700;
+        letter-spacing: 6px;
+        color: Theme.fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Asked while pairing. kind 0: a phone or computer shows the same code;
+// Cancel or Pair. kind 1: a keyboard; type the code on it; Cancel only.
+component PairDialog inherits Rectangle {
+    in property <int> kind;
+    in property <string> device;
+    in property <string> code;
+    callback answer(bool);
+    Rectangle { background: Theme.overlay; }
+    TouchArea { }   // nothing behind it takes clicks
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.answer(false); return accept; }
+            if (e.text == Key.Return && root.kind == 0) { root.answer(true); return accept; }
+            reject
+        }
+    }
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 - root.height * 0.04;
+        width: min(420px, root.width - 32px);
+        height: content.preferred-height;
+        border-radius: Radius.xl;
+        background: Theme.surface-overlay;
+        border-width: 1px;
+        border-color: Theme.rim;
+        drop-shadow-blur: Elevation.xl-blur * 2;
+        drop-shadow-offset-y: Elevation.xl-y * 1.5;
+        drop-shadow-color: Theme.shadow;
+        content := VerticalLayout {
+            padding: 24px;
+            spacing: 8px;
+            Label {
+                text: root.kind == 0 ? "Pair with " + root.device + "?" : "Type this code on " + root.device;
+                spec: Type.heading-md;
+                wrap: word-wrap;
+            }
+            Label {
+                text: root.kind == 0 ? "Check that " + root.device + " shows the same code." : "Then press Enter on the keyboard.";
+                spec: Type.body-sm;
+                color: Theme.fg-muted;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 8px; }
+            Digits { code: root.code; }
+            if root.kind == 1: HorizontalLayout {
+                padding-top: 6px;
+                spacing: 8px;
+                alignment: center;
+                VerticalLayout { alignment: center; Spinner { size: 14px; tint: Theme.fg-muted; } }
+                Label { text: "Waiting for the keyboard"; spec: Type.caption; color: Theme.fg-muted; }
+            }
+            Rectangle { height: 12px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button { text: "Cancel"; kind: ButtonKind.ghost; clicked => { root.answer(false); } }
+                if root.kind == 0: Button { text: "Pair"; kind: ButtonKind.primary; clicked => { root.answer(true); } }
+            }
+        }
     }
 }
 
@@ -326,7 +474,7 @@ component SoundPage inherits VerticalLayout {
     }
     Group {
         soon: true;
-        Row { icon: Icons.bell; title: "Alert sounds"; subtitle: "When something needs you"; last: true; Switch { checked: false; enabled: false; } }
+        Row { soon: true; icon: Icons.bell; title: "Alert sounds"; subtitle: "When something needs you"; last: true; Switch { checked: false; enabled: false; } }
     }
 }
 
@@ -335,14 +483,14 @@ component VoicePage inherits VerticalLayout {
     Heading { title: "Voice"; subtitle: "Talk to type into any app, or say what you want done."; }
     Group {
         soon: true;
-        Row { icon: Icons.microphone; title: "Start talking"; subtitle: "Press and hold, or press once to start and again to stop"; }
+        Row { soon: true; icon: Icons.microphone; title: "Start talking"; subtitle: "Press and hold, or press once to start and again to stop"; }
         Row { title: "When a text box is focused"; subtitle: "What you say is typed there"; Segmented { options: ["Type it", "Do it"]; selected: 0; enabled: false; } }
         Row { title: "Clean up what I say"; subtitle: "Removes ums, fixes punctuation, on this device"; Switch { checked: false; enabled: false; } }
         Row { title: "Microphone"; last: true; Select { value: ""; w: 200px; enabled: false; } }
     }
     Group {
         soon: true;
-        Row { title: "Wake word"; subtitle: "Listen for \"Hey Wixzel\" all the time. Off by default."; last: true; Switch { checked: false; enabled: false; } }
+        Row { soon: true; title: "Wake word"; subtitle: "Listen for \"Hey Wixzel\" all the time. Off by default."; last: true; Switch { checked: false; enabled: false; } }
     }
 }
 
@@ -368,7 +516,7 @@ component PermissionsPage inherits VerticalLayout {
     HorizontalLayout { alignment: start; Segmented { options: ["By agent", "By folder or site"]; selected: 0; enabled: false; } }
     Group {
         soon: true;
-        Row { icon: Icons.key; title: "Admin session"; subtitle: "Lets an agent change system settings for 15 minutes"; last: true; Button { text: "Start"; kind: ButtonKind.secondary; size: Control.sm; enabled: false; } }
+        Row { soon: true; icon: Icons.key; title: "Admin session"; subtitle: "Lets an agent change system settings for 15 minutes"; last: true; Button { text: "Start"; kind: ButtonKind.secondary; size: Control.sm; enabled: false; } }
     }
 }
 
@@ -396,7 +544,7 @@ component DefaultsPage inherits VerticalLayout {
     Heading { title: "Default apps"; subtitle: "What opens your links and files."; }
     Group {
         soon: true;
-        Row { icon: Icons.globe; title: "Web browser"; Select { value: "None installed"; enabled: false; } }
+        Row { soon: true; icon: Icons.globe; title: "Web browser"; Select { value: "None installed"; enabled: false; } }
         Row { icon: Icons.terminal-window; title: "Terminal"; Select { value: "Terminal"; enabled: false; } }
         Row { icon: Icons.app-window; title: "Code editor"; Select { value: "None installed"; enabled: false; } }
         Row { icon: Icons.play; title: "Music and video"; Select { value: "None installed"; enabled: false; } }
@@ -426,7 +574,7 @@ component UpdatesPage inherits VerticalLayout {
     }
     Group {
         soon: true;
-        Row { title: "Install updates"; subtitle: "They download in the background and install when you restart"; Segmented { options: ["Tonight", "When I restart"]; selected: -1; enabled: false; } }
+        Row { soon: true; title: "Install updates"; subtitle: "They download in the background and install when you restart"; Segmented { options: ["Tonight", "When I restart"]; selected: -1; enabled: false; } }
         Row { title: "Get updates early"; subtitle: "Beta versions, a week before everyone"; last: true; Switch { checked: false; enabled: false; } }
     }
 }
@@ -445,8 +593,10 @@ export component SettingsApp inherits Window {
     title: "Settings";
     preferred-width: 1200px;
     preferred-height: 860px;
-    min-width: 760px;
-    min-height: 520px;
+    // Rust opens it smaller on a small screen (fit_window, R2.5); this is
+    // the least it can still be laid out at.
+    min-width: 480px;
+    min-height: 360px;
     background: Theme.bg;
 
     // Wi-Fi
@@ -484,6 +634,28 @@ export component SettingsApp inherits Window {
     callback keep-display();
     callback revert-display();
 
+    // Bluetooth
+    in property <bool> bt-ready;
+    in property <bool> bt-present;
+    in-out property <bool> bt-on;
+    in property <[BtDev]> bt-mine;
+    in property <[BtDev]> bt-nearby;
+    in-out property <string> bt-error;
+    in-out property <bool> bt-pair-open;
+    in property <int> bt-pair-kind;
+    in property <string> bt-pair-name;
+    in property <string> bt-pair-code;
+    callback bt-toggled(bool);
+    callback bt-connect(int);
+    callback bt-disconnect(int);
+    callback bt-forget(int);
+    callback bt-pair(int);
+    callback bt-pair-answer(bool);
+    property <int> bt-menu-device;
+    property <[MenuItem]> bt-menu-items: root.bt-menu-device >= 0 && root.bt-menu-device < root.bt-mine.length && root.bt-mine[root.bt-menu-device].connected
+        ? [{ kind: MenuKind.action, id: "bt-disconnect", label: "Disconnect" }, { kind: MenuKind.action, id: "bt-forget", label: "Forget", destructive: true }]
+        : [{ kind: MenuKind.action, id: "bt-forget", label: "Forget", destructive: true }];
+
     // Appearance
     in property <int> wallpaper: -1;
     callback theme-chosen(bool);
@@ -499,7 +671,7 @@ export component SettingsApp inherits Window {
     in property <[AgentLine]> agents;
 
     callback page-opened(int);
-    property <int> menu-for;               // 0 resolution, 1 refresh rate
+    property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device
 
     // Placed, not sized from: the page column's width follows the window's,
     // which made a binding loop while the window also sized itself from
@@ -539,7 +711,18 @@ export component SettingsApp inherits Window {
                         join-other(n, p) => { root.wifi-join-other(n, p); }
                         forget(i) => { root.wifi-forget(i); }
                     }
-                    if root.page == 1: BluetoothPage { }
+                    if root.page == 1: BluetoothPage {
+                        ready: root.bt-ready;
+                        present: root.bt-present;
+                        on: root.bt-on;
+                        mine: root.bt-mine;
+                        nearby: root.bt-nearby;
+                        error: root.bt-error;
+                        toggled(on) => { root.bt-toggled(on); }
+                        connect(i) => { root.bt-connect(i); }
+                        more(i, x, y) => { root.bt-menu-device = i; root.menu-for = 2; menu.show-at(x, y); }
+                        pair(i) => { root.bt-pair(i); }
+                    }
                     if root.page == 2: DisplayPage {
                         found: root.monitor-found;
                         monitor: root.monitor;
@@ -590,7 +773,26 @@ export component SettingsApp inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        items: root.menu-for == 0 ? root.size-items : root.rate-items;
-        activated(id) => { root.menu-picked(id); }
+        items: root.menu-for == 0 ? root.size-items : root.menu-for == 1 ? root.rate-items : root.bt-menu-items;
+        activated(id) => {
+            if (id == "bt-disconnect") {
+                root.bt-disconnect(root.bt-menu-device);
+            } else if (id == "bt-forget") {
+                root.bt-forget(root.bt-menu-device);
+            } else {
+                root.menu-picked(id);
+            }
+        }
+    }
+
+    if root.bt-pair-open: PairDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        kind: root.bt-pair-kind;
+        device: root.bt-pair-name;
+        code: root.bt-pair-code;
+        answer(yes) => { root.bt-pair-answer(yes); }
     }
 }
