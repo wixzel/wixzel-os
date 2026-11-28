@@ -5,7 +5,6 @@
 // '{"popover":true}', '{"toast":true}', plus "dark":true.
 import { Theme, Type, Radius, Icons, Label, Icon, Button, ButtonKind, Slider } from "../components/wx.slint";
 import { Dialog, Popover, Toast } from "../components/overlays.slint";
-import { Wallpaper } from "../shell/wallpaper.slint";
 import { Taskbar } from "../shell/taskbar.slint";
 import { WindowFrame } from "../shell/window-frame.slint";
 
@@ -43,7 +42,9 @@ export component OverlaysPreview inherits Window {
     preferred-width: 1280px;
     preferred-height: 800px;
 
-    Wallpaper { }
+    // The default wallpaper (ADR-0016), dimmed in dark mode.
+    Image { width: parent.width; height: parent.height; source: @image-url("../../design/wallpapers/pink-dune.jpg"); image-fit: cover; }
+    if Theme.dark: Rectangle { background: #00000066; }
 
     WindowFrame {
         x: 140px;
@@ -82,10 +83,10 @@ export component OverlaysPreview inherits Window {
             battery: -1, charging: false, mic-live: false, agents-busy: 0,
         };
         apps: [
-            { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
-            { icon: Icons.folder, name: "Files", running: true, focused: true, ink: false },
-            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
-            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+            { icon: Icons.app-terminal, own: true, name: "Terminal", running: false, focused: false, ink: true },
+            { icon: Icons.app-files, own: true, name: "Files", running: true, focused: true, ink: false },
+            { icon: Icons.app-web, own: true, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.app-settings, own: true, name: "Settings", running: false, focused: false, ink: false },
         ];
     }
 

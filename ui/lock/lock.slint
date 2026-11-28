@@ -21,15 +21,19 @@ component Avatar inherits Rectangle {
     width: size;
     height: size;
     border-radius: size / 2;
-    background: #FFFFFF;
-    drop-shadow-blur: 12px;
+    // Frost (ADR-0016): a frosted disc with a light ring, the initial in ink.
+    background: Theme.panel;
+    border-width: 3px;
+    border-color: #FFFFFF59;
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
     drop-shadow-color: #00000026;
     Text {
         text: root.initial;
         font-family: Type.sans;
-        font-size: root.size * 0.42;
-        font-weight: 700;
-        color: #191815;
+        font-size: root.size * 0.4;
+        font-weight: 800;
+        color: Theme.fg;
     }
 }
 
@@ -46,14 +50,14 @@ component PhotoText inherits Text {
 component Clock inherits VerticalLayout {
     in property <string> time;
     in property <string> date;
-    in property <length> size: 112px;
+    in property <length> size: 128px;
     alignment: start;
     Text {
         text: root.time;
         font-family: Type.sans;
         font-size: root.size;
-        font-weight: 700;
-        letter-spacing: -0.04 * root.size;
+        font-weight: 800;
+        letter-spacing: -0.03 * root.size;
         color: #FFFFFF;
         horizontal-alignment: center;
     }
@@ -67,7 +71,8 @@ component Clock inherits VerticalLayout {
     }
 }
 
-// The password pill: a frosted field with the go button on its end.
+// The password field: a frosted field (Frost, ADR-0016) with the ink go
+// button inside its end.
 component PasswordPill inherits Rectangle {
     in property <bool> checking;
     in property <bool> no-password;       // shows just "Continue"
@@ -83,19 +88,19 @@ component PasswordPill inherits Rectangle {
     property <float> t: (animation-tick() - shake-at) / 420ms;
     changed errors => { root.shake-at = animation-tick(); input.text = ""; }
 
-    width: 300px;
-    height: 48px;
+    width: 320px;
+    height: 46px;
 
   face := Rectangle {
     x: t >= 0 && t < 1 ? sin(t * 4 * 360deg) * 9px * (1 - t) : 0;
-    border-radius: Radius.full;
-    background: Theme.surface-overlay.with-alpha(0.9);
+    border-radius: Radius.lg;
+    background: Theme.panel;
     border-width: 1px;
-    border-color: root.error != "" ? Theme.danger : #FFFFFF40;
+    border-color: root.error != "" ? Theme.danger : Theme.rim;
 
     TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
     HorizontalLayout {
-        padding-left: 20px;
+        padding-left: 16px;
         padding-right: 5px;
         spacing: 10px;
         Rectangle {
@@ -127,9 +132,9 @@ component PasswordPill inherits Rectangle {
         VerticalLayout {
             alignment: center;
             go := Rectangle {
-                width: 38px;
-                height: 38px;
-                border-radius: 19px;
+                width: 36px;
+                height: 36px;
+                border-radius: Radius.md;
                 background: Theme.accent;
                 opacity: root.no-password || input.text != "" || root.checking ? 1 : 0.35;
                 transform-scale: go-touch.pressed ? Motion.press-scale : 1;
@@ -146,17 +151,18 @@ component PasswordPill inherits Rectangle {
   }
 }
 
-// A round chip in the corner: language, Wi-Fi, battery, power.
+// A chip in the corner: language, Wi-Fi, battery, power. Frost: a rounded
+// square of frosted glass.
 component Chip inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     callback clicked();
-    width: 40px;
-    height: 40px;
-    border-radius: 20px;
-    background: touch.has-hover ? #FFFFFF40 : #FFFFFF26;
+    width: 44px;
+    height: 44px;
+    border-radius: Radius.lg;
+    background: touch.has-hover ? #FFFFFF47 : #FFFFFF2E;
     border-width: 1px;
-    border-color: #FFFFFF33;
+    border-color: #FFFFFF26;
     animate background { duration: Motion.fast; }
     accessible-role: button;
     accessible-label: label;
@@ -216,7 +222,7 @@ export component LockScreen inherits Rectangle {
             width: 340px;
             spacing: 12px;
             alignment: start;
-            HorizontalLayout { alignment: center; Avatar { initial: root.person.initial; } }
+            HorizontalLayout { alignment: center; Avatar { initial: root.person.initial; size: 88px; } }
             PhotoText { text: root.person.name; size: 17px; }
             Rectangle { height: 4px; }
             HorizontalLayout {

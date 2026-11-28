@@ -13,7 +13,7 @@ export component Dock inherits Window {
     // wx-shell sets these: the pinned apps, then the open ones. This is the
     // preview value.
     in property <[AppItem]> apps: [
-        { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true, badge: 0 },
+        { icon: Icons.app-terminal, own: true, name: "Terminal", running: false, focused: false, ink: true, badge: 0 },
     ];
     out property <length> reserve: tb.reserve;
     // The surface is this much taller than the reserve: room for app names.

@@ -7,7 +7,6 @@
 // Design: direction A (grouped), picked by Aqeel 2026-11-28.
 import { Theme, Type, Radius, Desktop, Motion, Elevation, Icons, Label, Icon, TextField, Button, ButtonKind } from "../components/wx.slint";
 import { ContextMenu, MenuItem, MenuKind } from "../components/context-menu.slint";
-import { Wallpaper } from "../shell/wallpaper.slint";
 import { Taskbar } from "../shell/taskbar.slint";
 import { WindowFrame } from "../shell/window-frame.slint";
 
@@ -305,7 +304,9 @@ export component ContextMenuPreview inherits Window {
     property <[MenuItem]> items: scene == 1 ? Menus.desktop : scene == 3 ? Menus.text
         : scene == 4 ? Menus.bar : scene == 5 ? Menus.window : Menus.file;
 
-    Wallpaper { }
+    // The default wallpaper (ADR-0016), dimmed in dark mode.
+    Image { width: parent.width; height: parent.height; source: @image-url("../../design/wallpapers/pink-dune.jpg"); image-fit: cover; }
+    if Theme.dark: Rectangle { background: #00000066; }
 
     // Scene backdrops ---------------------------------------------------
     if scene == 1 || scene == 2: VerticalLayout {
@@ -353,10 +354,10 @@ export component ContextMenuPreview inherits Window {
             battery: -1, charging: false, mic-live: false, agents-busy: 0,
         };
         apps: [
-            { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
-            { icon: Icons.folder, name: "Files", running: root.scene == 5, focused: root.scene == 5, ink: false },
-            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
-            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+            { icon: Icons.app-terminal, own: true, name: "Terminal", running: false, focused: false, ink: true },
+            { icon: Icons.app-files, own: true, name: "Files", running: root.scene == 5, focused: root.scene == 5, ink: false },
+            { icon: Icons.app-web, own: true, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.app-settings, own: true, name: "Settings", running: false, focused: false, ink: false },
         ];
     }
 

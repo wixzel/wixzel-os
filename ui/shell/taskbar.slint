@@ -603,8 +603,8 @@ component FrostStatus inherits Rectangle {
             }
             Rectangle {
                 width: 30px;
-                // The drawn icon when connected; the line glyph says off or no network.
-                if root.state.wifi > 0: Image { source: Icons.mini-wifi; width: 20px; height: 20px; image-fit: contain; }
+                // Line glyphs (Phosphor), as in the mockup: the bar of the signal, or off.
+                if root.state.wifi > 0: Icon { size: 18px; tint: root.ink; source: root.state.wifi >= 3 ? Icons.wifi-high : root.state.wifi == 2 ? Icons.wifi-medium : Icons.wifi-low; }
                 if root.state.wifi <= 0: Icon {
                     size: 18px;
                     tint: root.state.wifi == 0 ? Theme.fg-subtle : root.ink;
@@ -613,7 +613,7 @@ component FrostStatus inherits Rectangle {
             }
             Rectangle {
                 width: 30px;
-                if !(root.state.muted || root.state.volume <= 0): Image { source: Icons.mini-sound; width: 20px; height: 20px; image-fit: contain; }
+                if !(root.state.muted || root.state.volume <= 0): Icon { size: 18px; tint: root.ink; source: root.state.volume < 0.4 ? Icons.speaker-low : Icons.speaker-high; }
                 if root.state.muted || root.state.volume <= 0: Icon { size: 18px; tint: root.ink; source: Icons.speaker-x; }
             }
             if root.state.battery >= 0: Rectangle {

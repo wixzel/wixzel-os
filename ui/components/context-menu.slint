@@ -189,8 +189,9 @@ component Panel inherits Rectangle {
     in property <bool> from-right;   // grew leftwards (flipped at the right edge)
     in property <bool> from-bottom;  // grew upwards
     in property <length> natural-width;
+    // Frost (ADR-0016): a frosted panel with the rim edge.
     border-radius: Radius.lg;
-    background: Theme.surface-overlay;
+    background: Theme.panel;
     border-width: 1px;
     border-color: Theme.rim;
     drop-shadow-blur: Elevation.xl-blur * 2;

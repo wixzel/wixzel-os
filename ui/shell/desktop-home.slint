@@ -80,10 +80,10 @@ export component DesktopHome inherits Window {
             battery: -1, charging: false, mic-live: false, agents-busy: 1,
         };
         apps: [
-            { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
-            { icon: Icons.folder, name: "Files", running: false, focused: false, ink: false },
-            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
-            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+            { icon: Icons.app-terminal, own: true, name: "Terminal", running: false, focused: false, ink: true },
+            { icon: Icons.app-files, own: true, name: "Files", running: false, focused: false, ink: false },
+            { icon: Icons.app-web, own: true, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.app-settings, own: true, name: "Settings", running: false, focused: false, ink: false },
         ];
     }
 }

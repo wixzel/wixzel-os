@@ -10,7 +10,6 @@
 import { Theme, Type, Radius, Icons, Label, Icon } from "../components/wx.slint";
 import { Taskbar } from "../shell/taskbar.slint";
 import { AskBar } from "../shell/ask-bar.slint";
-import { Wallpaper } from "../shell/wallpaper.slint";
 import { WixzelHome, HomeMode, QuickMenu } from "home.slint";
 import { LauncherPanel, OverviewScreen } from "directions.slint";
 import { FakeHome } from "fake-data.slint";
@@ -30,7 +29,9 @@ component Scene inherits Rectangle {
     property <length> mark-x: (root.width - dock-w) / 2 + 24px;
     property <length> dock-top: root.height - 72px;
 
-    Wallpaper { }
+    // The default wallpaper (ADR-0016), dimmed in dark mode.
+    Image { width: parent.width; height: parent.height; source: @image-url("../../design/wallpapers/pink-dune.jpg"); image-fit: cover; }
+    if Theme.dark: Rectangle { background: #00000066; }
     tb := Taskbar {
         x: 0;
         y: root.height - self.height;
@@ -42,10 +43,10 @@ component Scene inherits Rectangle {
             battery: -1, charging: false, mic-live: root.dir == 2 && root.state == 3, agents-busy: root.dir == 2 && root.state == 1 ? 0 : 2,
         };
         apps: [
-            { icon: Icons.terminal-window, name: "Terminal", running: true, focused: false, ink: true },
-            { icon: Icons.folder, name: "Files", running: false, focused: false, ink: false },
-            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
-            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+            { icon: Icons.app-terminal, own: true, name: "Terminal", running: true, focused: false, ink: true },
+            { icon: Icons.app-files, own: true, name: "Files", running: false, focused: false, ink: false },
+            { icon: Icons.app-web, own: true, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.app-settings, own: true, name: "Settings", running: false, focused: false, ink: false },
         ];
     }
     // The Wixzel button, pressed: a ring around the mark while Home is open.
