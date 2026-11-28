@@ -102,7 +102,7 @@ enum Done {
     Agent(AgentEvent),
     /// Bluetooth: an action on a device (its address) finished; and whether
     /// to search again (Bluetooth was just turned on).
-    BtDone(Option<String>, std::result::Result<(), String>, bool),
+    BtAction(Option<String>, std::result::Result<(), String>, bool),
 }
 
 fn run() -> Result<()> {
@@ -255,7 +255,7 @@ fn run() -> Result<()> {
                         bt_show(&ui, &bt, look);
                     }
                     Done::Agent(e) => bt_agent(&ui, &bt, &tx, e),
-                    Done::BtDone(mac, r, rescan) => {
+                    Done::BtAction(mac, r, rescan) => {
                         {
                             let mut b = bt.borrow_mut();
                             if let Some(mac) = &mac {
@@ -968,7 +968,7 @@ fn bt_act(
     let tx = tx.clone();
     std::thread::spawn(move || {
         let r = work(&mac);
-        let _ = tx.send(Done::BtDone(Some(mac), r, false));
+        let _ = tx.send(Done::BtAction(Some(mac), r, false));
     });
 }
 
@@ -988,7 +988,7 @@ fn bt_wire(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, tx: &mpsc::Sender<Done>)
                         format!("Couldn't turn Bluetooth {}.", if on { "on" } else { "off" })
                     });
                 let ok = r.is_ok();
-                let _ = tx.send(Done::BtDone(None, r, on && ok));
+                let _ = tx.send(Done::BtAction(None, r, on && ok));
             });
         });
     }
@@ -1175,7 +1175,7 @@ fn bt_agent(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, tx: &mpsc::Sender<Done>
                     std::thread::spawn(move || {
                         let _ = bluetooth::ctl(5, &["trust", &mac]);
                         let _ = bluetooth::ctl(20, &["connect", &mac]);
-                        let _ = tx.send(Done::BtDone(Some(mac), Ok(()), false));
+                        let _ = tx.send(Done::BtAction(Some(mac), Ok(()), false));
                     });
                     // The row spins until it's connected.
                     bt.borrow_mut().pairing = None;

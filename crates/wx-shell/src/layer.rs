@@ -704,7 +704,7 @@ impl Surface {
             return;
         };
         // #191815, as B, G, R, A in memory.
-        for px in canvas.chunks_exact_mut(4) {
+        for px in canvas.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[0x15, 0x18, 0x19, 0xFF]);
         }
         let ws = s.wl_surface();

@@ -162,7 +162,9 @@ fn add(notes: &mut Vec<Note>, replaces: u32, mut n: Note) -> u32 {
 /// The spec's flat action list, key then label, as pairs; an odd one out
 /// is dropped, and so is "default" (the click on the notification itself).
 fn pairs(flat: &[String]) -> Vec<(String, String)> {
-    flat.chunks_exact(2)
+    flat.as_chunks::<2>()
+        .0
+        .iter()
         .filter(|p| p[0] != "default")
         .map(|p| (p[0].clone(), p[1].clone()))
         .take(3)
