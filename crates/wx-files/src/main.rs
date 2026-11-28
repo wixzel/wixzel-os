@@ -189,8 +189,28 @@ fn icons(ui: &FilesWindow) -> Icons<'_> {
     ui.global::<Icons>()
 }
 
-/// The icon for a place.
+/// The drawn icon for a place, in colour (Frost, ADR-0016): the sidebar
+/// and the drive bar.
 fn place_icon(ui: &FilesWindow, k: Kind) -> Image {
+    let i = icons(ui);
+    match k {
+        Kind::Home => i.get_mini_home(),
+        Kind::Recent => i.get_mini_activity(),
+        Kind::Downloads => i.get_mini_down(),
+        Kind::Documents => i.get_mini_docs(),
+        Kind::Pictures => i.get_mini_pics(),
+        Kind::Desktop => i.get_mini_desktop(),
+        Kind::Music => i.get_mini_music(),
+        Kind::Videos => i.get_mini_video(),
+        Kind::Device => i.get_mini_drive(),
+        Kind::Drive => i.get_mini_usb(),
+        Kind::Folder => i.get_doc_folder(),
+        Kind::Trash => i.get_mini_bin(),
+    }
+}
+
+/// The line glyph for a place, tinted: an empty folder's picture.
+fn place_glyph(ui: &FilesWindow, k: Kind) -> Image {
     let i = icons(ui);
     match k {
         Kind::Home => i.get_house(),
@@ -248,34 +268,19 @@ fn glyph(e: &Entry) -> Glyph {
     }
 }
 
-/// The icon for a file at list size (20 px).
+/// A file's drawn icon (Frost, ADR-0016): folder, or a page with its type.
+/// SVG, so the list's 22 px and the grid's 72 px both come out sharp.
 fn file_icon(ui: &FilesWindow, e: &Entry) -> Image {
     let i = icons(ui);
     match glyph(e) {
-        Glyph::Folder => i.get_folder(),
-        Glyph::Pdf => i.get_file_pdf(),
-        Glyph::Zip => i.get_file_zip(),
-        Glyph::Picture => i.get_file_image(),
-        Glyph::Music => i.get_music_notes(),
-        Glyph::Video => i.get_file_video(),
-        Glyph::Text => i.get_file_text(),
-        Glyph::Other => i.get_file(),
-    }
-}
-
-/// The same icon rasterised at 64 px, for the grid's 38 and 64 px pictures:
-/// the 24 px one scaled up that far comes out soft (ui/icons/size.sh).
-fn file_icon_large(ui: &FilesWindow, e: &Entry) -> Image {
-    let i = ui.global::<IconsLarge>();
-    match glyph(e) {
-        Glyph::Folder => i.get_folder(),
-        Glyph::Pdf => i.get_file_pdf(),
-        Glyph::Zip => i.get_file_zip(),
-        Glyph::Picture => i.get_file_image(),
-        Glyph::Music => i.get_music_notes(),
-        Glyph::Video => i.get_file_video(),
-        Glyph::Text => i.get_file_text(),
-        Glyph::Other => i.get_file(),
+        Glyph::Folder => i.get_doc_folder(),
+        Glyph::Pdf => i.get_doc_pdf(),
+        Glyph::Zip => i.get_doc_zip(),
+        Glyph::Picture => i.get_doc_image(),
+        Glyph::Music => i.get_doc_music(),
+        Glyph::Video => i.get_doc_video(),
+        Glyph::Text => i.get_doc_text(),
+        Glyph::Other => i.get_doc_file(),
     }
 }
 
@@ -370,7 +375,7 @@ fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
         .map(|e| FileItem {
             name: e.name.as_str().into(),
             icon: file_icon(&ui, e),
-            icon_large: file_icon_large(&ui, e),
+            icon_large: file_icon(&ui, e),
             folder: e.dir,
             modified: format::modified(e.modified, now, s.offset).into(),
             size: if e.dir {
@@ -413,7 +418,7 @@ fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
         let (title, line) = places::empty_words(kind);
         EmptyState {
             shown: true,
-            icon: place_icon(&ui, kind),
+            icon: place_glyph(&ui, kind),
             title: title.into(),
             line: line.into(),
         }
