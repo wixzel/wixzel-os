@@ -22,6 +22,10 @@
 //!                     following it
 //!   WX=path           the wx to run requests with (tests use a stand-in)
 
+// Icons drawn from their SVG at the exact size shown (generated).
+#[macro_use]
+#[path = "../../../ui/icons/icons.rs"]
+mod exact_icons;
 mod apps;
 mod desktop;
 mod desktop_menu;
@@ -81,6 +85,7 @@ fn run() -> Result<()> {
 fn dock() -> Result<()> {
     let window = layer::install()?;
     let dock = Dock::new()?;
+    wx_exact_icons!(dock.global::<Icons>());
     dock.set_dark(dark());
     let _theme = theme::follow(dock.as_weak(), |d, dark| d.set_dark(dark));
     dock.set_state(bar_state());
@@ -386,6 +391,7 @@ pub(crate) fn me(args: &[&str]) {
 fn ask(args: &[String]) -> Result<()> {
     let window = layer::install()?;
     let ui = AskOverlay::new()?;
+    wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(dark());
     let installed = std::rc::Rc::new(apps::installed());
 

@@ -5,6 +5,10 @@
 //! to files is in the library (`ops`, `places`, `drives`, `apps`), tested
 //! against a temporary folder; this file keeps the window up to date.
 
+// Icons drawn from their SVG at the exact size shown (generated).
+#[macro_use]
+#[path = "../../../ui/icons/icons.rs"]
+mod exact_icons;
 mod window;
 
 use std::{
@@ -72,6 +76,7 @@ fn main() -> Result<()> {
     let start = std::env::args().nth(1).map(|a| arg_path(&a));
     let platform = window::install()?;
     let ui = FilesWindow::new()?;
+    wx_exact_icons!(ui.global::<Icons>());
     let dark = dark_now();
     ui.set_dark(dark);
     ui.set_list_view(view_saved());
@@ -617,6 +622,7 @@ fn command(st: &Rc<RefCell<State>>, cmd: &str) {
             filter(st, Some(&e.name));
         }
         ("paste", _) => paste(st),
+        ("new-folder", _) => new_folder(st),
         ("undo", _) => undo(st),
         ("up", _) => {
             let at = st.borrow().at.clone();
@@ -708,6 +714,64 @@ fn menu(st: &Rc<RefCell<State>>, e: &Entry) -> Vec<MenuItem> {
             ..row("trash", "Move to Trash", i.get_trash(), "Del")
         },
     ]
+}
+
+/// The right-click menu for the folder itself, on empty space: Paste (what
+/// Copy or Cut picked up), New folder, then Open in Terminal. Recent isn't a
+/// folder, so it has none.
+fn folder_menu(st: &Rc<RefCell<State>>) -> Vec<MenuItem> {
+    let mut s = st.borrow_mut();
+    let Some(ui) = s.ui.upgrade() else {
+        return Vec::new();
+    };
+    let At::Folder(dir) = s.at.clone() else {
+        return Vec::new();
+    };
+    let i = icons(&ui);
+    let row = |id: &str, label: &str, icon: Image, shortcut: &str| MenuItem {
+        kind: MenuKind::Action,
+        id: id.into(),
+        label: label.into(),
+        icon,
+        shortcut: shortcut.into(),
+        ..Default::default()
+    };
+    let mut items = vec![
+        MenuItem {
+            disabled: s.clip.is_none(),
+            ..row("paste", "Paste", i.get_clipboard_text(), "Ctrl V")
+        },
+        row("new-folder", "New folder", i.get_folder_plus(), "Ctrl Shift N"),
+    ];
+    if on_path("foot") {
+        items.push(MenuItem {
+            kind: MenuKind::Separator,
+            ..Default::default()
+        });
+        items.push(row("with:terminal", "Open in Terminal", i.get_terminal_window(), ""));
+    }
+    s.menu_apps = Vec::new();
+    s.menu_for = Some(dir);
+    items
+}
+
+/// Makes "New folder" (or "New folder 2"…) here, selects it and starts
+/// renaming it.
+fn new_folder(st: &Rc<RefCell<State>>) {
+    let At::Folder(dir) = st.borrow().at.clone() else {
+        return;
+    };
+    let path = ops::free_name(&dir, "New folder");
+    match std::fs::create_dir(&path) {
+        Ok(()) => {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            load(st, name.as_deref());
+            if let Some(ui) = st.borrow().ui.upgrade() {
+                ui.set_renaming(ui.get_selected());
+            }
+        }
+        Err(e) => toast(st, &format!("Couldn't make a folder: {e}"), ToastAct::None),
+    }
 }
 
 fn on_path(cmd: &str) -> bool {
@@ -821,9 +885,17 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
     });
     let s = st.clone();
     ui.on_menu_requested(move |i, x, y| {
-        let e = s.borrow().shown.get(i as usize).cloned();
-        let Some(e) = e else { return };
-        let items = menu(&s, &e);
+        // Below zero: the folder itself (a right-click on empty space).
+        let items = if i < 0 {
+            folder_menu(&s)
+        } else {
+            let e = s.borrow().shown.get(i as usize).cloned();
+            let Some(e) = e else { return };
+            menu(&s, &e)
+        };
+        if items.is_empty() {
+            return;
+        }
         if let Some(ui) = s.borrow().ui.upgrade() {
             ui.set_menu(ModelRc::new(VecModel::from(items)));
             ui.invoke_show_menu(x, y);

@@ -28,7 +28,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 
 use crate::{
-    AskStep, VoicePhase, VoiceWindow,
+    AskStep, Icons, VoicePhase, VoiceWindow,
     request::{self, Job, JobView},
 };
 
@@ -539,6 +539,7 @@ fn show(
 ) -> crate::Result<()> {
     let window = crate::layer::install()?;
     let ui = VoiceWindow::new()?;
+    wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(crate::dark());
     draw(&ui, &voice.borrow());
 

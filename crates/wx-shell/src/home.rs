@@ -98,6 +98,7 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     let window = crate::layer::install()?;
     let ui = HomeWindow::new()?;
+    wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(crate::dark());
     ui.set_quick(quick);
     if let Some(x) = mark_x {

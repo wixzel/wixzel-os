@@ -139,8 +139,11 @@ pub fn has_udisks() -> bool {
     found("udisksctl")
 }
 
+/// What [`to_mount`] reads from lsblk, in this order.
+pub const LSBLK_COLUMNS: &str = "PATH,PKNAME,HOTPLUG,FSTYPE,MOUNTPOINT,RM,TRAN";
+
 /// The plugged-in filesystems that aren't mounted yet, from
-/// `lsblk -rnpo PATH,PKNAME,HOTPLUG,FSTYPE,MOUNTPOINT` (raw: one device a
+/// `lsblk -rnpo` with [`LSBLK_COLUMNS`] (raw: one device a
 /// line, fields split by single spaces, an empty field left empty). Swap
 /// and encrypted volumes are skipped: one isn't for files, the other needs
 /// a passphrase first. So is every partition of a disk the system runs
@@ -148,6 +151,13 @@ pub fn has_udisks() -> bool {
 /// mustn't turn up as a drive.
 pub fn to_mount(lsblk: &str) -> Vec<String> {
     let rows: Vec<Vec<&str>> = lsblk.lines().map(|l| l.split(' ').collect()).collect();
+    // Removable: hot-pluggable, marked removable, or on USB. HOTPLUG alone
+    // isn't enough: on the Pi 5 a USB stick reads HOTPLUG 0 and the SD card
+    // the system runs from reads 1 (2026-11-28). A partition's own row may
+    // leave TRAN empty, so its disk's row counts too (checked by the caller).
+    let is_removable = |f: &[&str]| {
+        f.get(2) == Some(&"1") || f.get(5) == Some(&"1") || f.get(6) == Some(&"usb")
+    };
     let system = |m: &str| {
         m == "/"
             || m == "[SWAP]"
@@ -163,17 +173,17 @@ pub fn to_mount(lsblk: &str) -> Vec<String> {
         .collect();
     rows.iter()
         .filter_map(|f| {
-            let (path, disk, hotplug, fstype, mountpoint) = (
+            let (path, disk, fstype, mountpoint) = (
                 f.first()?,
                 f.get(1)?,
-                f.get(2)?,
                 f.get(3)?,
                 f.get(4).unwrap_or(&""),
             );
             if system_disks.contains(path) || system_disks.contains(disk) {
                 return None;
             }
-            let wanted = *hotplug == "1"
+            let wanted = (is_removable(f.as_slice())
+                || rows.iter().any(|d| d[0] == *disk && is_removable(d.as_slice())))
                 && !fstype.is_empty()
                 && !matches!(*fstype, "swap" | "crypto_LUKS" | "BitLocker")
                 && mountpoint.is_empty()
@@ -198,7 +208,7 @@ pub fn automount() -> ! {
         if now != last {
             last = now;
             let out = std::process::Command::new("lsblk")
-                .args(["-rnpo", "PATH,PKNAME,HOTPLUG,FSTYPE,MOUNTPOINT"])
+                .args(["-rnpo", LSBLK_COLUMNS])
                 .output();
             if let Ok(out) = out {
                 let text = String::from_utf8_lossy(&out.stdout);

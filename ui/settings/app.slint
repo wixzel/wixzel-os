@@ -8,6 +8,8 @@ import {
     ContextMenu, MenuItem, MenuKind,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
+// For the host, which swaps each icon for its SVG (ui/icons/icons.rs).
+export { Icons }
 
 export struct WifiNet { name: string, strength: int, secure: bool, connected: bool }
 export struct AgentLine { name: string, about: string }
@@ -216,14 +218,14 @@ component AppearancePage inherits VerticalLayout {
                 alignment: start;
                 VerticalLayout {
                     alignment: center;
-                    ThemeCard { label: "Light"; chosen: !Theme.dark; TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.theme-chosen(false); } } }
+                    ThemeCard { label: "Light"; chosen: !Theme.dark; clicked => { root.theme-chosen(false); } }
                 }
                 VerticalLayout {
                     alignment: center;
-                    ThemeCard { label: "Dark"; dark: true; chosen: Theme.dark; TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.theme-chosen(true); } } }
+                    ThemeCard { label: "Dark"; dark: true; chosen: Theme.dark; clicked => { root.theme-chosen(true); } }
                 }
                 // Following the time of day isn't built yet.
-                VerticalLayout { alignment: center; opacity: 0.45; ThemeCard { label: "Automatic"; half: true; } }
+                VerticalLayout { alignment: center; opacity: 0.45; ThemeCard { label: "Automatic"; half: true; enabled: false; } }
             }
         }
     }

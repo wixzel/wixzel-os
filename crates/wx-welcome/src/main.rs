@@ -14,6 +14,10 @@
 //!   WX_WELCOME_ROOT=DIR     run the helper on DIR, without sudo (dev VM, tests)
 //!   WX_NMCLI=path           the nmcli to use (tests use a stand-in)
 
+// Icons drawn from their SVG at the exact size shown (generated).
+#[macro_use]
+#[path = "../../../ui/icons/icons.rs"]
+mod exact_icons;
 #[path = "../../wx-shell/src/layer.rs"]
 mod layer;
 
@@ -73,6 +77,7 @@ fn run() -> Result<()> {
 
     let window = layer::install()?;
     let ui = Welcome::new()?;
+    wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(std::env::var("WX_THEME").is_ok_and(|t| t == "dark"));
 
     ui.set_languages(ModelRc::new(VecModel::from(

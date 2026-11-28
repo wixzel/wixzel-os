@@ -453,6 +453,11 @@ export component ContextMenu inherits Rectangle {
 
     keys := FocusScope {
         enabled: root.open;
+        // A click on another window or surface never reaches the outside
+        // TouchArea below; it takes the keyboard away instead, so close then.
+        focus-lost(reason) => {
+            if reason == FocusReason.window-activation { root.close(); }
+        }
         key-pressed(e) => {
             if e.text == Key.Escape {
                 if root.sub-of >= 0 { root.close-sub(); } else { root.close(); }

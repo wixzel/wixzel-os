@@ -21,6 +21,9 @@ path = "src/main.rs"
 # Same renderer as wx-shell and wx-welcome: software only, images and glyphs
 # baked at build time (build.rs).
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+# Slint's svg feature (not offered by the slint crate itself), so icons are
+# drawn from their SVG at the exact size shown (ui/icons/size.sh).
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg"] }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 rustix.workspace = true
 

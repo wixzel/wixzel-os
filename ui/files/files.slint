@@ -364,7 +364,7 @@ export component FilesWindow inherits Window {
     callback view-changed(bool);
     callback rename-done(int, string);
     // Keys the host handles: "open", "trash", "rename", "copy", "cut",
-    // "paste", "up", "undo".
+    // "paste", "new-folder", "up", "undo".
     callback command(string);
     callback toast-acted();
     callback drive-eject();
@@ -409,6 +409,7 @@ export component FilesWindow inherits Window {
             if e.modifiers.control && (e.text == "c" || e.text == "C") { root.command("copy"); return accept; }
             if e.modifiers.control && (e.text == "x" || e.text == "X") { root.command("cut"); return accept; }
             if e.modifiers.control && (e.text == "v" || e.text == "V") { root.command("paste"); return accept; }
+            if e.modifiers.control && e.modifiers.shift && (e.text == "n" || e.text == "N") { root.command("new-folder"); return accept; }
             if e.modifiers.control && (e.text == "z" || e.text == "Z") { root.command("undo"); return accept; }
             if e.modifiers.control && (e.text == "f" || e.text == "F") { search-field.focus-input(); return accept; }
             if e.modifiers.alt && e.text == Key.LeftArrow { root.command("up"); return accept; }
@@ -563,11 +564,19 @@ export component FilesWindow inherits Window {
         content-height: (root.list-view ? 32px + root.items.length * Grid.row-h
             : ceil(root.items.length / root.cols) * (Grid.tile-h + Grid.gap)) + Grid.pad;
 
-        // A click on nothing clears the selection.
+        // A click on nothing clears the selection; a right-click there
+        // opens the folder's own menu (Paste, New folder…).
         TouchArea {
             width: flick.width;
             height: max(flick.height, flick.content-height);
             clicked => { root.selected = -1; root.renaming = -1; keys.focus(); }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    root.selected = -1;
+                    root.renaming = -1;
+                    root.menu-requested(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
         }
 
         if root.list-view: Rectangle {

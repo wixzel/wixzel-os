@@ -404,3 +404,21 @@ fn plugged_in_drives_to_mount() {
 ";
     assert_eq!(drives::to_mount(lsblk), vec!["/dev/sda1".to_string()]);
 }
+
+#[test]
+fn a_usb_stick_on_the_pi_is_mounted_though_it_reads_not_hot_plugged() {
+    // What the Pi 5 printed (2026-11-28), with RM and TRAN added: the USB
+    // stick reads HOTPLUG 0, the SD card the system runs from reads 1.
+    let lsblk = "\
+/dev/sda  0   0 usb
+/dev/sda1 /dev/sda 0 vfat  0 
+/dev/mmcblk0  1   0 
+/dev/mmcblk0p1 /dev/mmcblk0 1 vfat /boot/firmware 0 
+/dev/mmcblk0p2 /dev/mmcblk0 1 ext4 / 0 
+/dev/zram0  0 swap [SWAP] 0 
+/dev/sdb  0   0 sata
+/dev/sdb1 /dev/sdb 0 ext4  0 
+";
+    assert_eq!(drives::to_mount(lsblk), vec!["/dev/sda1".to_string()]);
+    assert_eq!(drives::LSBLK_COLUMNS, "PATH,PKNAME,HOTPLUG,FSTYPE,MOUNTPOINT,RM,TRAN");
+}

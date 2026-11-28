@@ -341,6 +341,7 @@ pub fn run() -> crate::Result<()> {
     use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
     let window = crate::layer::install()?;
     let ui = DesktopWindow::new()?;
+    wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(crate::dark());
     let _theme = crate::theme::follow(ui.as_weak(), |u, dark| u.set_dark(dark));
     let st = Rc::new(std::cell::RefCell::new(State {

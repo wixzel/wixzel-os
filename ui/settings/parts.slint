@@ -271,6 +271,9 @@ export component ThemeCard inherits VerticalLayout {
     in property <bool> dark;
     in property <bool> half;
     in property <bool> chosen;
+    // False for a choice that isn't built yet: no pointer, no click.
+    in property <bool> enabled: true;
+    callback clicked();
     spacing: 8px;
     Rectangle {
         width: 150px;
@@ -284,6 +287,10 @@ export component ThemeCard inherits VerticalLayout {
         // a tiny window and dock
         Rectangle { x: 16px; y: 14px; width: 118px; height: 54px; border-radius: 4px; background: root.dark ? #21201D : #FEFEFE; border-width: 1px; border-color: root.dark ? #2C2B27 : #DDDCD9; }
         Rectangle { x: 50px; y: 76px; width: 50px; height: 10px; border-radius: 4px; background: root.dark ? #21201D : #FEFEFE; border-width: 1px; border-color: root.dark ? #2C2B27 : #DDDCD9; }
+        // The click lives here, inside the picture: a TouchArea given to
+        // the card from outside became a third, zero-height row of this
+        // layout, so the cards did nothing on the Pi (2026-11-28).
+        if root.enabled: TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
     }
     HorizontalLayout {
         alignment: center;

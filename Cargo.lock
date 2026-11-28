@@ -5525,6 +5525,7 @@ dependencies = [
 name = "wx-files"
 version = "0.0.1"
 dependencies = [
+ "i-slint-core",
  "rustix 1.1.6",
  "slint",
  "slint-build",
@@ -5576,6 +5577,7 @@ dependencies = [
 name = "wx-settings"
 version = "0.0.1"
 dependencies = [
+ "i-slint-core",
  "rustix 1.1.6",
  "serde_json",
  "slint",
@@ -5588,6 +5590,7 @@ dependencies = [
 name = "wx-shell"
 version = "0.0.1"
 dependencies = [
+ "i-slint-core",
  "image",
  "rustix 1.1.6",
  "serde_json",
@@ -5622,6 +5625,7 @@ dependencies = [
 name = "wx-welcome"
 version = "0.0.1"
 dependencies = [
+ "i-slint-core",
  "rustix 1.1.6",
  "serde_json",
  "slint",

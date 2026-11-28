@@ -26,6 +26,10 @@ pub const STATE: &str = "var/lib/wixzel/welcome.json";
 pub const INSTALLERS: &str = "usr/libexec/wixzel/agent-install";
 /// One-boot autologin for the new user, so Ready goes straight to the desktop.
 pub const AUTOLOGIN: &str = "run/systemd/system/getty@tty1.service.d/wixzel-welcome.conf";
+/// The autologin's ticket: tty1's login takes it (removes it) the one time
+/// it logs the new user in. Without it, Log out ended the session and tty1
+/// logged the same user straight back in (on the Pi, 2026-11-28).
+pub const AUTOLOGIN_ONCE: &str = "run/wixzel/autologin-once";
 
 /// Languages on the first screen: (name, name in itself, locale).
 pub const LANGUAGES: &[(&str, &str, &str)] = &[
@@ -714,14 +718,24 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String]) -> Result<Value> {
         )?;
     }
 
-    // Ready → desktop: this boot only, tty1 logs the new user in.
-    let conf = format!(
-        "# Written by the welcome setup: this boot only (in /run), log {username} in on tty1.\n[Service]\nExecStart=\nExecStart=-/usr/sbin/agetty --autologin {username} --noclear - ${{TERM}}\n"
-    );
-    write_root_file(&sys.path(AUTOLOGIN), &conf)?;
+    // Ready → desktop: tty1 logs the new user in once, this boot only.
+    write_root_file(&sys.path(AUTOLOGIN_ONCE), "")?;
+    write_root_file(&sys.path(AUTOLOGIN), &autologin_conf(&username))?;
     sys.command("/usr/bin/systemctl", &["daemon-reload"], None)?;
     write_root_file(&sys.path(MARKER), "")?;
     Ok(record)
+}
+
+/// tty1's login for the boot setup finishes on: the new user, once (while
+/// the ticket is there), then the usual login.
+fn autologin_conf(username: &str) -> String {
+    let once = format!("/{AUTOLOGIN_ONCE}");
+    format!(
+        "# Written by the welcome setup: this boot only (in /run), log {username} in on tty1 once.\n\
+         [Service]\n\
+         ExecStart=\n\
+         ExecStart=-/usr/bin/sh -c 'if rm {once} 2>/dev/null; then exec /usr/sbin/agetty --autologin {username} --noclear - ${{TERM}}; fi; exec /usr/sbin/agetty --noclear - ${{TERM}}'\n"
+    )
 }
 
 #[cfg(test)]
@@ -974,6 +988,10 @@ mod tests {
         );
         let conf = std::fs::read_to_string(sys.root.join(AUTOLOGIN)).unwrap();
         assert!(conf.contains("--autologin alex "), "{conf}");
+        // Once: the login takes the ticket, and without it it's the usual one.
+        assert!(sys.root.join(AUTOLOGIN_ONCE).exists());
+        assert!(conf.contains("if rm /run/wixzel/autologin-once 2>/dev/null; then exec /usr/sbin/agetty --autologin alex "), "{conf}");
+        assert!(conf.contains("fi; exec /usr/sbin/agetty --noclear - ${TERM}'"), "{conf}");
         assert!(sys.done());
 
         // Once done, the helper (and so the sudo rule) does nothing.

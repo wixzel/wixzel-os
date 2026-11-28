@@ -553,6 +553,7 @@ fn quick_state(s: &Snap) -> QuickState {
 fn show(panel: i32) -> crate::Result<()> {
     let window = crate::layer::install()?;
     let ui = StatusWindow::new()?;
+    wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(crate::dark());
     let _theme = theme::follow(ui.as_weak(), |u, dark| u.set_dark(dark));
     ui.set_panel(panel);

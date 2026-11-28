@@ -67,6 +67,50 @@ hl.bind(mainMod .. " + SUPER_L", hl.dsp.exec_cmd("wx-shell home"), { release = t
 -- Super+H: show or hide minimised windows (the title bar's minimise moves a
 -- window to this hidden workspace). A stopgap until the ask bar lists them.
 hl.bind(mainMod .. " + H", hl.dsp.workspace.toggle_special("minimized"))
+-- Windows float and stack, as on any desktop, never tile (architecture
+-- §4.10: a tiling look is a Linux tell). The title bar's buttons assume it:
+-- maximise fills the screen above the dock, dragging the bar moves the
+-- window where it is (a tiled window jumped when dragged out of its tile,
+-- on the Pi, 2026-11-28), and the edges resize it.
+hl.config({
+    general = { resize_on_border = true, extend_border_grab_area = 12 },
+    -- Focus moves on a click (or Alt+Tab), never by just pointing at a
+    -- window (the example config's follow_mouse = 1 did, on the Pi).
+    input = { follow_mouse = 2 },
+})
+hl.window_rule({ name = "wixzel-float", match = { class = ".*" }, float = true, center = true })
+-- A minimised window (in special:minimized) comes back to the workspace
+-- you're on when it's brought forward, from the dock or anywhere else.
+-- Without this the dock showed it inside the hidden workspace, and
+-- minimising it again did nothing (it was already there).
+hl.on("window.active", function(w)
+    local ws = w and w.workspace
+    if ws and ws.special and string.find(ws.name or "", "minimized", 1, true) then
+        local here = hl.get_active_workspace()
+        if here then
+            hl.dispatch(hl.dsp.window.move({ window = w, workspace = here, follow = false }))
+            -- Bringing it forward opened the hidden workspace, showing every
+            -- minimised window (the dock restored all of them, on the Pi);
+            -- close it again so only this one comes back.
+            local shown = hl.get_active_special_workspace()
+            if shown and string.find(shown.name or "", "minimized", 1, true) then
+                hl.dispatch(hl.dsp.workspace.toggle_special("minimized"))
+            end
+            hl.dispatch(hl.dsp.focus({ window = w }))
+            hl.dispatch(hl.dsp.window.bring_to_top())
+        end
+    end
+end)
+-- Alt+Tab and Alt+Shift+Tab: the next or previous window, raised. A
+-- stopgap: a switcher that shows the windows needs a design first.
+local function cycle(next)
+    return function()
+        hl.dispatch(hl.dsp.window.cycle_next({ next = next }))
+        hl.dispatch(hl.dsp.window.bring_to_top())
+    end
+end
+hl.bind("ALT + Tab", cycle(true))
+hl.bind("ALT + SHIFT + Tab", cycle(false))
 -- Home and the ask bar animate themselves.
 hl.layer_rule({ name = "wixzel-home", match = { namespace = "^wx-home$" }, no_anim = true })
 hl.layer_rule({ name = "wixzel-ask", match = { namespace = "^wx-ask$" }, no_anim = true })

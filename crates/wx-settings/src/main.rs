@@ -16,6 +16,10 @@
 
 // Shared with the shell; Settings opens a window, not a layer surface, so
 // the layer half goes unused here.
+// Icons drawn from their SVG at the exact size shown (generated).
+#[macro_use]
+#[path = "../../../ui/icons/icons.rs"]
+mod exact_icons;
 #[path = "../../wx-shell/src/layer.rs"]
 #[allow(dead_code)]
 mod layer;
@@ -87,6 +91,7 @@ fn run() -> Result<()> {
 
     let window = layer::install()?;
     let ui = SettingsApp::new()?;
+    wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(theme::current().is_dark());
     let _follow = theme::follow(ui.as_weak(), |ui: &SettingsApp, dark| ui.set_dark(dark));
     ui.set_page(page);
@@ -112,6 +117,9 @@ fn run() -> Result<()> {
     ui.set_wallpaper(current_wallpaper());
     ui.on_theme_chosen(|dark| {
         let word = if dark { "dark" } else { "light" };
+        // A choice made here ends "Match the time of day" (quick settings),
+        // or the dock would switch it back on the next hour.
+        let _ = std::fs::remove_file(theme::config_dir().join("wixzel/theme-auto"));
         // `wx-shell theme` stores the choice and updates what's running;
         // this window follows the stored choice like the dock does.
         if let Err(e) = Command::new("wx-shell")

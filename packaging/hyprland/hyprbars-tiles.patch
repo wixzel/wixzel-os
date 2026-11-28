@@ -16,18 +16,19 @@ design: ui/shell/window-frame.slint, direction E).
 diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
 --- a/hyprbars/barDeco.cpp	2026-11-28 09:36:18
 +++ b/hyprbars/barDeco.cpp	2026-11-28 09:38:12
-@@ -24,7 +24,10 @@
+@@ -24,7 +24,11 @@
  #include <hyprland/src/layout/LayoutManager.hpp>
  #include <hyprland/src/render/OpenGL.hpp>
  #include <hyprland/src/state/MonitorState.hpp>
 +#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
++#include <hyprland/src/render/Context.hpp>
  
 +#include <cairo/cairo.h>
 +
  #include "globals.hpp"
  #include "BarPassElement.hpp"
  
-@@ -36,6 +39,44 @@
+@@ -36,6 +40,44 @@
      return CHyprColor{sc<uint64_t>(color)};
  }
  
@@ -72,7 +73,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
  CHyprBar::CHyprBar(PHLWINDOW pWindow) : IHyprWindowDecoration(pWindow) {
      m_pWindow = pWindow;
  
-@@ -152,6 +193,15 @@
+@@ -152,6 +194,15 @@
  }
  
  void CHyprBar::onMouseMove(Vector2D coords) {
@@ -88,7 +89,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
      // ensure proper redraws of button icons on hover when using hardware cursors
      if (g_pGlobalState->config.iconOnHover->value())
          damageOnButtonHover();
-@@ -290,7 +340,37 @@
+@@ -290,7 +341,37 @@
      return;
  }
  
@@ -126,7 +127,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
      //check if on a button
      float offset = barPadding;
  
-@@ -334,7 +414,8 @@
+@@ -334,7 +415,8 @@
          return;
      }
  
@@ -136,7 +137,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
      m_pTextTex             = g_pHyprRenderer->renderText(m_szLastTitle, COLOR, scaledSize, false, FONT, maxWidth, WEIGHT.m_value);
  }
  
-@@ -393,6 +474,77 @@
+@@ -393,6 +475,81 @@
      }
  }
  
@@ -164,10 +165,14 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
 +        if (i == 0 && R > 0) {
 +            // A rect wider on the inner side and taller than the tile, clipped
 +            // to it: only its outer top corner shows, rounded like the bar.
-+            CBox big = {BUTTONSRIGHT ? box.x - 2 * R : box.x, box.y, box.w + 2 * R, box.h + 2 * R};
-+            g_pHyprOpenGL->scissor(ctx, box);
-+            g_pHyprOpenGL->renderRect(ctx, big, color, {.round = R, .roundingPower = m_fTileRoundingP});
-+            g_pHyprOpenGL->scissor(ctx, nullptr);
++            // renderRect scissors to each rect of its damage itself (a
++            // scissor set here is replaced), so clip through the damage: the
++            // frame's damage, inside this tile.
++            CBox    big = {BUTTONSRIGHT ? box.x - 2 * R : box.x, box.y, box.w + 2 * R, box.h + 2 * R};
++            CRegion clip{ctx.m_data.damage};
++            clip.intersect(box);
++            if (!clip.empty())
++                g_pHyprOpenGL->renderRect(ctx, big, color, {.damage = &clip, .round = R, .roundingPower = m_fTileRoundingP});
 +        } else
 +            g_pHyprOpenGL->renderRect(ctx, box, color, {});
 +    }
@@ -214,7 +219,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
  void CHyprBar::renderBarButtonsText(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a) {
      if (g_pGlobalState->config.buttonsOnHover->value() && !m_bBarHovered)
          return;
-@@ -485,11 +637,14 @@
+@@ -485,11 +641,14 @@
      const auto  ENABLEBLUR        = g_pGlobalState->config.barBlur->value();
      const auto  INACTIVECOLOR     = g_pGlobalState->config.inactiveButtonColor->value();
  
@@ -230,7 +235,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
          }
      }
  
-@@ -608,12 +763,21 @@
+@@ -608,12 +767,21 @@
          g_pHyprOpenGL->renderTexture(ctx, m_pTextTex, titleBox, {.a = a});
      }
  
