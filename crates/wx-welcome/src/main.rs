@@ -3,7 +3,8 @@
 //! Shows the approved screens (ui/welcome/welcome.slint) full screen on a
 //! Wayland layer surface and does each step: the language and keyboard,
 //! Wi-Fi through NetworkManager, the account, the look (theme and
-//! wallpaper), the agents, then hands over
+//! wallpaper), where Wixzel thinks (this device, cloud keys, or both), the
+//! agents, then hands over
 //! to the desktop. It runs unprivileged; changes that need root go through
 //! `sudo -n wx-welcome-helper`, which checks them again.
 //!
@@ -35,7 +36,7 @@ use std::{
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
-use wx_welcome::{AGENTS, LANGUAGES, LAYOUTS, MARKER, WALLPAPERS, Wifi};
+use wx_welcome::{AGENTS, CLOUDS, LANGUAGES, LAYOUTS, MARKER, THINK, WALLPAPERS, Wifi};
 
 slint::include_modules!();
 
@@ -109,6 +110,55 @@ fn run() -> Result<()> {
             })
             .collect::<Vec<_>>(),
     )));
+
+    // Where Wixzel thinks: the cloud accounts, none added yet. A key that's
+    // added is kept here, in this process, until Ready hands it to the
+    // helper (on stdin), which writes it where wx-model reads it.
+    ui.set_clouds(ModelRc::new(VecModel::from(
+        CLOUDS
+            .iter()
+            .map(|c| CloudAccount {
+                id: c.id.into(),
+                name: c.name.into(),
+                line: c.line.into(),
+                added: false,
+            })
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_key_open(-1);
+    let keys: Rc<RefCell<Vec<Option<String>>>> = Rc::new(RefCell::new(vec![None; CLOUDS.len()]));
+    {
+        let w = ui.as_weak();
+        let keys = keys.clone();
+        ui.on_add_key(move |i, text| {
+            let Some(ui) = w.upgrade() else { return };
+            let Some(slot) = usize::try_from(i).ok().filter(|i| *i < CLOUDS.len()) else {
+                return;
+            };
+            match wx_welcome::check_key(&text) {
+                Ok(()) => {
+                    keys.borrow_mut()[slot] = Some(text.trim().to_owned());
+                    set_added(&ui, slot, true);
+                    ui.set_key_open(-1);
+                    ui.set_key_text("".into());
+                    ui.set_key_error("".into());
+                    ui.invoke_focus_keys();
+                }
+                Err(e) => ui.set_key_error(e.into()),
+            }
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let keys = keys.clone();
+        ui.on_remove_key(move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            if let Some(slot) = usize::try_from(i).ok().filter(|i| *i < CLOUDS.len()) {
+                keys.borrow_mut()[slot] = None;
+                set_added(&ui, slot, false);
+            }
+        });
+    }
 
     // Wi-Fi: on a cable the screen is passed over.
     let wired =
@@ -232,7 +282,27 @@ fn run() -> Result<()> {
                 .get(ui.get_wallpaper().max(0) as usize)
                 .copied()
                 .unwrap_or(WALLPAPERS[0]);
-            let input = json!({ "agents": picked, "theme": theme, "wallpaper": wallpaper });
+            // Where Wixzel thinks, and the keys added there (only when the
+            // cloud is in use; the helper drops them otherwise too).
+            let think = THINK
+                .get(ui.get_think().max(0) as usize)
+                .copied()
+                .unwrap_or("both");
+            let mut added = serde_json::Map::new();
+            if think != "device" {
+                for (c, k) in CLOUDS.iter().zip(keys.borrow().iter()) {
+                    if let Some(k) = k {
+                        added.insert(c.id.to_owned(), Value::String(k.clone()));
+                    }
+                }
+            }
+            let input = json!({
+                "agents": picked,
+                "theme": theme,
+                "wallpaper": wallpaper,
+                "think": think,
+                "keys": added,
+            });
             match helper(&root, "finish", &input) {
                 Ok(v) => println!("{v}"),
                 // Nothing else to do from here; the console login still works.
@@ -338,6 +408,15 @@ fn run() -> Result<()> {
         },
     )?;
     Ok(())
+}
+
+/// Marks a cloud account added (its key is in) or not.
+fn set_added(ui: &Welcome, slot: usize, added: bool) {
+    let clouds = ui.get_clouds();
+    if let Some(mut row) = clouds.row_data(slot) {
+        row.added = added;
+        clouds.set_row_data(slot, row);
+    }
 }
 
 fn show_networks(ui: &Welcome, networks: &Rc<RefCell<Vec<Wifi>>>, list: Vec<Wifi>) {

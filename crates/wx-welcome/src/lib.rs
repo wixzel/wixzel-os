@@ -275,6 +275,119 @@ pub fn is_agent(id: &str) -> bool {
     AGENTS.iter().any(|a| a.id == id)
 }
 
+// ---------------------------------------------------------------- models
+
+pub struct CloudInfo {
+    /// The key's file name in wx-model's keys folder (`~/.config/wixzel/keys`),
+    /// which a backend in `models.json` names as its `key_file`.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub line: &'static str,
+}
+
+/// The cloud accounts on "Where should Wixzel think?". wx-model speaks to
+/// each through an `openai` or `anthropic` backend (Gemini and OpenRouter
+/// through their OpenAI-compatible endpoints). Keys only: wx-model has no
+/// account sign-in.
+pub const CLOUDS: &[CloudInfo] = &[
+    CloudInfo {
+        id: "anthropic",
+        name: "Claude",
+        line: "Anthropic",
+    },
+    CloudInfo {
+        id: "openai",
+        name: "OpenAI",
+        line: "An OpenAI API key",
+    },
+    CloudInfo {
+        id: "gemini",
+        name: "Gemini",
+        line: "A Gemini API key",
+    },
+    CloudInfo {
+        id: "openrouter",
+        name: "OpenRouter",
+        line: "One key for many models",
+    },
+];
+
+/// wx-model's keys folder, inside the user's home. `~/.config/wixzel` is a
+/// protected location, hidden from every agent's sandbox.
+pub const KEYS_DIR: &str = "keys";
+
+/// Where Wixzel thinks, as picked in setup: "device", "cloud" or "both",
+/// in the order the cards are drawn.
+pub const THINK: &[&str] = &["device", "cloud", "both"];
+
+/// A pasted key, as wx-model sends it: printable ASCII with no spaces
+/// (wx-model trims the file, and a header can't carry anything else).
+/// The message is shown under the field; it never repeats the key.
+pub fn check_key(key: &str) -> Result<()> {
+    let k = key.trim();
+    if k.is_empty() {
+        return Err("Paste the key first.".into());
+    }
+    if k.len() < 8 || k.len() > 512 || !k.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("That doesn't look like a key. Copy it again and paste it here.".into());
+    }
+    Ok(())
+}
+
+/// The choice on "Where should Wixzel think?", and the keys added there.
+#[derive(Debug, PartialEq)]
+pub struct Models {
+    pub think: &'static str,
+    /// (cloud id, key), in [`CLOUDS`]' order. Empty for "device".
+    pub keys: Vec<(&'static str, String)>,
+}
+
+impl Models {
+    /// `think` one of [`THINK`] (left out: nothing recorded), `keys` an
+    /// object of [`CLOUDS`] ids to keys. Keys are kept only when the cloud
+    /// is in use; anything unknown or malformed is refused.
+    pub fn from_input(input: &Value) -> Result<Option<Models>> {
+        let think = match input.get("think") {
+            None | Some(Value::Null) => return Ok(None),
+            Some(v) => THINK
+                .iter()
+                .copied()
+                .find(|t| v.as_str() == Some(*t))
+                .ok_or("think must be device, cloud or both")?,
+        };
+        let given = match input.get("keys") {
+            None | Some(Value::Null) => serde_json::Map::new(),
+            Some(Value::Object(m)) => m.clone(),
+            Some(_) => return Err("keys must name cloud accounts".into()),
+        };
+        if given
+            .keys()
+            .any(|k| !CLOUDS.iter().any(|c| c.id == k.as_str()))
+        {
+            return Err("keys must name cloud accounts".into());
+        }
+        let mut keys = Vec::new();
+        for c in CLOUDS {
+            let Some(v) = given.get(c.id) else { continue };
+            let k = v.as_str().ok_or("keys must be text")?;
+            check_key(k).map_err(|_| format!("the {} key isn't one", c.name))?;
+            if think != "device" {
+                keys.push((c.id, k.trim().to_owned()));
+            }
+        }
+        Ok(Some(Models { think, keys }))
+    }
+
+    /// What setup's record says (never the keys themselves).
+    pub fn record(&self) -> Value {
+        json!({
+            "think": self.think,
+            "local": self.think != "cloud",
+            "cloud": self.keys.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        })
+    }
+}
+
 // ---------------------------------------------------------------- account
 
 /// The username the account screen suggests from a name, until the user
@@ -657,7 +770,14 @@ pub fn helper(sys: &Sys, action: &str, input: &Value) -> Result<Value> {
                 Ok(ids)
             };
             let look = Look::from_input(input)?;
-            finish(sys, &ids("agents")?, &ids("sign_in")?, &look)
+            let models = Models::from_input(input)?;
+            finish(
+                sys,
+                &ids("agents")?,
+                &ids("sign_in")?,
+                &look,
+                models.as_ref(),
+            )
         }
         other => Err(format!("{other:?} isn't a setup step")),
     }
@@ -865,13 +985,25 @@ fn put_user_file(
     name: &str,
     content: &str,
 ) -> Result<()> {
+    put_user_file_mode(sys, dir, user, name, content, 0o644)
+}
+
+/// [`put_user_file`] with the file's mode.
+fn put_user_file_mode(
+    sys: &Sys,
+    dir: &OwnedFd,
+    user: &PasswdEntry,
+    name: &str,
+    content: &str,
+    mode: u32,
+) -> Result<()> {
     let tmp = format!(".{name}.wx-new");
     let _ = rustix::fs::unlinkat(dir, tmp.as_str(), rustix::fs::AtFlags::empty());
     let fd = rustix::fs::openat(
         dir,
         tmp.as_str(),
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o644),
+        Mode::from_raw_mode(mode),
     )
     .map_err(|e| format!("{name}: {e}"))?;
     chown(sys, &fd, user)?;
@@ -916,7 +1048,36 @@ impl Look {
     }
 }
 
-fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Result<Value> {
+/// The keys added on "Where should Wixzel think?", where wx-model reads
+/// them: `~/.config/wixzel/keys/<id>`, the folder 0700 and each file 0600,
+/// both the user's (wx-model runs as the user). Opened one folder at a time,
+/// never through a symlink.
+fn save_keys(sys: &Sys, config: &OwnedFd, user: &PasswdEntry, models: &Models) -> Result<()> {
+    if models.keys.is_empty() {
+        return Ok(());
+    }
+    let flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match rustix::fs::mkdirat(config, KEYS_DIR, Mode::from_raw_mode(0o700)) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(e) => return Err(format!("{KEYS_DIR}: {e}")),
+    }
+    let dir = rustix::fs::openat(config, KEYS_DIR, flags, Mode::empty())
+        .map_err(|e| format!("{KEYS_DIR}: {e}"))?;
+    chown(sys, &dir, user)?;
+    rustix::fs::fchmod(&dir, Mode::from_raw_mode(0o700)).map_err(|e| format!("{KEYS_DIR}: {e}"))?;
+    for (id, key) in &models.keys {
+        put_user_file_mode(sys, &dir, user, id, &format!("{key}\n"), 0o600)?;
+    }
+    Ok(())
+}
+
+fn finish(
+    sys: &Sys,
+    agents: &[String],
+    sign_in: &[String],
+    look: &Look,
+    models: Option<&Models>,
+) -> Result<Value> {
     let username = sys.state()["user"]
         .as_str()
         .map(str::to_owned)
@@ -925,12 +1086,20 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
 
     // The picks, for Settings and for the first login (sign-ins). Every
     // pick is installed.
-    let record = json!({
+    // Where Wixzel thinks goes in too ("models": local, and the cloud
+    // accounts given a key), never the keys.
+    let mut record = json!({
         "picked": agents,
         "installing": agents,
         "sign_in": sign_in.iter().filter(|s| agents.contains(*s)).collect::<Vec<_>>(),
     });
+    if let Some(m) = models {
+        record["models"] = m.record();
+    }
     let dir = open_home_dir(sys, &user, ".config/wixzel", true)?;
+    if let Some(m) = models {
+        save_keys(sys, &dir, &user, m)?;
+    }
     put_user_file(sys, &dir, &user, "agents.json", &format!("{record:#}\n"))?;
 
     // The look, where Settings > Appearance keeps it: one word in each file,
@@ -1400,6 +1569,18 @@ mod tests {
                 a.id
             );
         }
+        // "Where should Wixzel think?": the accounts, in the screen's order.
+        let mut last = 0;
+        for c in CLOUDS {
+            let at = slint
+                .find(&format!(
+                    "id: \"{}\", name: \"{}\", line: \"{}\"",
+                    c.id, c.name, c.line
+                ))
+                .unwrap_or_else(|| panic!("{}", c.id));
+            assert!(at > last, "{}", c.id);
+            last = at;
+        }
     }
 
     #[test]
@@ -1501,6 +1682,97 @@ mod tests {
             hypr.ends_with("hl.config({ input = { kb_layout = \"us,in\", kb_variant = \",mal\", kb_options = \"grp:alt_space_toggle\" } })\n"),
             "{hypr}"
         );
+    }
+
+    #[test]
+    fn finish_records_where_wixzel_thinks_and_keeps_keys_from_agents() {
+        use std::os::unix::fs::PermissionsExt;
+        let sys = temp_root("models");
+        make(&sys, "alex", "pw").unwrap();
+        let key = "sk-or-v1-8f2c0000000000000000";
+        for bad in [
+            json!({ "agents": [], "think": "everywhere" }),
+            json!({ "agents": [], "think": 2 }),
+            json!({ "agents": [], "think": "both", "keys": ["openrouter"] }),
+            json!({ "agents": [], "think": "both", "keys": { "../../.ssh/id": key } }),
+            json!({ "agents": [], "think": "both", "keys": { "openrouter": "short" } }),
+            json!({ "agents": [], "think": "both", "keys": { "openrouter": "sk with spaces in it" } }),
+            json!({ "agents": [], "think": "both", "keys": { "openrouter": 42 } }),
+        ] {
+            let e = helper(&sys, "finish", &bad).unwrap_err();
+            assert!(!e.contains(key), "the key is never echoed: {e}");
+            assert!(!sys.done(), "{bad}");
+        }
+        let r = helper(
+            &sys,
+            "finish",
+            &json!({ "agents": [], "think": "both", "keys": { "openrouter": format!(" {key}\n") } }),
+        )
+        .unwrap();
+        assert_eq!(
+            r["models"],
+            json!({ "think": "both", "local": true, "cloud": ["openrouter"] })
+        );
+        assert!(!r.to_string().contains(key), "the record has no key: {r}");
+        let cfg = sys.root.join("home/alex/.config/wixzel");
+        let saved = std::fs::read_to_string(cfg.join("agents.json")).unwrap();
+        assert!(!saved.contains(key), "{saved}");
+        // Where wx-model reads it (config.rs keys_dir/key_file), 0600 in 0700.
+        let file = cfg.join("keys/openrouter");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{key}\n"));
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&file), 0o600);
+        assert_eq!(mode(&cfg.join("keys")), 0o700);
+        assert!(!log(&sys).contains(key), "never in a command line");
+
+        // On this device only: no keys written, local only.
+        let sys = temp_root("models-device");
+        make(&sys, "alex", "pw").unwrap();
+        let r = helper(
+            &sys,
+            "finish",
+            &json!({ "agents": [], "think": "device", "keys": { "openai": key } }),
+        )
+        .unwrap();
+        assert_eq!(
+            r["models"],
+            json!({ "think": "device", "local": true, "cloud": [] })
+        );
+        assert!(!sys.root.join("home/alex/.config/wixzel/keys").exists());
+
+        // Cloud only, no key yet: recorded, not local.
+        let m = Models::from_input(&json!({ "think": "cloud" }))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            m.record(),
+            json!({ "think": "cloud", "local": false, "cloud": [] })
+        );
+        // Left out (an older screen): nothing recorded.
+        assert_eq!(Models::from_input(&json!({})).unwrap(), None);
+        let sys = temp_root("models-none");
+        make(&sys, "alex", "pw").unwrap();
+        let r = helper(&sys, "finish", &json!({ "agents": [] })).unwrap();
+        assert!(r.get("models").is_none(), "{r}");
+    }
+
+    #[test]
+    fn keys_are_checked_without_being_repeated() {
+        check_key("sk-ant-api03-abcdefgh").unwrap();
+        check_key("  AIzaSyD-0123456789  ").unwrap();
+        for bad in [
+            "",
+            "   ",
+            "short",
+            "has a space in it",
+            "tab\there12345",
+            "ключ-ключ-ключ",
+            &"x".repeat(513),
+        ] {
+            let e = check_key(bad).unwrap_err();
+            assert!(bad.trim().is_empty() || !e.contains(bad.trim()), "{e}");
+        }
+        assert_eq!(THINK, ["device", "cloud", "both"], "the cards' order");
     }
 
     #[test]

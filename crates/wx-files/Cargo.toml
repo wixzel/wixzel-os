@@ -25,6 +25,7 @@ slint = { version = "1.19", default-features = false, features = ["std", "compat
 # drawn from their SVG at the exact size shown (ui/icons/size.sh).
 i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg"] }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+serde_json.workspace = true
 rustix.workspace = true
 
 [build-dependencies]

@@ -21,7 +21,7 @@ use std::{
 
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use wx_files::{
-    apps,
+    agent, apps,
     drives::{self, Drive},
     format,
     ops::{self, Entry, TrashItem, Trashed},
@@ -71,6 +71,10 @@ struct State {
     menu_apps: Vec<apps::App>,
     ejecting: Option<(String, Receiver<std::result::Result<(), String>>)>,
     dark: bool,
+    /// The default agent's title for "Open in <agent>" (None: no default,
+    /// or wx couldn't say), and the answer still on its way from wx.
+    agent: Option<String>,
+    agent_rx: Option<Receiver<Option<String>>>,
 }
 
 fn main() -> Result<()> {
@@ -103,7 +107,10 @@ fn main() -> Result<()> {
         menu_apps: Vec::new(),
         ejecting: None,
         dark,
+        agent: None,
+        agent_rx: None,
     }));
+    load_agent(&st);
 
     // Where to start: a folder, or a file's folder with the file selected.
     let mut select = None;
@@ -856,7 +863,13 @@ fn menu(st: &Rc<RefCell<State>>, e: &Entry) -> Vec<MenuItem> {
     }
     s.menu_apps = with;
     s.menu_for = Some(e.path.clone());
-    vec![
+    // A folder: the default agent first, in the menu's own-actions group.
+    let mut items = Vec::new();
+    if e.dir && on_path("wx") {
+        items.push(agent_row(&i, s.agent.as_deref()));
+        items.push(sep());
+    }
+    items.extend([
         row("open", "Open", i.get_arrow_square_out(), ""),
         MenuItem {
             kind: MenuKind::Submenu,
@@ -872,7 +885,36 @@ fn menu(st: &Rc<RefCell<State>>, e: &Entry) -> Vec<MenuItem> {
             destructive: true,
             ..row("trash", "Move to Trash", i.get_trash(), "Del")
         },
-    ]
+    ]);
+    items
+}
+
+/// "Open in <default agent>", with Super A's hint: one of Wixzel's own
+/// actions on what was right-clicked, so it's drawn with them (`ai`).
+fn agent_row(i: &Icons<'_>, title: Option<&str>) -> MenuItem {
+    MenuItem {
+        kind: MenuKind::Action,
+        id: agent::MENU_ID.into(),
+        label: agent::open_label(title).into(),
+        icon: i.get_robot(),
+        shortcut: agent::SHORTCUT.into(),
+        ai: true,
+        ..Default::default()
+    }
+}
+
+/// Asks wx for the default agent's name on a worker thread; the tick picks
+/// up the answer. At start, and again each time a menu opens, for the next
+/// one (the default can change in Settings or the picker meanwhile).
+fn load_agent(st: &Rc<RefCell<State>>) {
+    if st.borrow().agent_rx.is_some() || !on_path("wx") {
+        return;
+    }
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(agent::load_default_title());
+    });
+    st.borrow_mut().agent_rx = Some(rx);
 }
 
 /// The right-click menu for something in the Trash: Restore, Open, then
@@ -940,7 +982,15 @@ fn folder_menu(st: &Rc<RefCell<State>>) -> Vec<MenuItem> {
         shortcut: shortcut.into(),
         ..Default::default()
     };
-    let mut items = vec![
+    let mut items = Vec::new();
+    if on_path("wx") {
+        items.push(agent_row(&i, s.agent.as_deref()));
+        items.push(MenuItem {
+            kind: MenuKind::Separator,
+            ..Default::default()
+        });
+    }
+    items.extend([
         MenuItem {
             disabled: s.clip.is_none(),
             ..row("paste", "Paste", i.get_clipboard_text(), "Ctrl V")
@@ -951,7 +1001,7 @@ fn folder_menu(st: &Rc<RefCell<State>>) -> Vec<MenuItem> {
             i.get_folder_plus(),
             "Ctrl Shift N",
         ),
-    ];
+    ]);
     if on_path("foot") {
         items.push(MenuItem {
             kind: MenuKind::Separator,
@@ -995,6 +1045,14 @@ fn on_path(cmd: &str) -> bool {
 }
 
 fn menu_activated(st: &Rc<RefCell<State>>, id: &str) {
+    if id == agent::MENU_ID {
+        let target = st.borrow().menu_for.clone();
+        let Some(target) = target else { return };
+        if let Err(e) = apps::spawn(&agent::start_command(&target)) {
+            toast(st, &format!("The agent didn't start: {e}"), ToastAct::None);
+        }
+        return;
+    }
     if let Some(n) = id.strip_prefix("with:") {
         let (target, app) = {
             let s = st.borrow();
@@ -1109,6 +1167,7 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
             let Some(e) = e else { return };
             menu(&s, &e)
         };
+        load_agent(&s);
         if items.is_empty() {
             return;
         }
@@ -1160,6 +1219,21 @@ fn eject(st: &Rc<RefCell<State>>, d: Drive) {
 }
 
 fn tick(st: &Rc<RefCell<State>>) {
+    // The default agent's name, once wx has answered.
+    let answer = {
+        let s = st.borrow();
+        s.agent_rx.as_ref().map(|rx| rx.try_recv())
+    };
+    match answer {
+        Some(Ok(title)) => {
+            let mut s = st.borrow_mut();
+            s.agent = title;
+            s.agent_rx = None;
+        }
+        // The worker went away without an answer: ask again next time.
+        Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => st.borrow_mut().agent_rx = None,
+        _ => {}
+    }
     // The theme.
     let dark = dark_now();
     if dark != st.borrow().dark {
