@@ -1,0 +1,4 @@
+# wx-hyprland RPMs for the bootc image (image/Containerfile), put here by
+# CI from the hyprland workflow; never committed.
+*
+!.gitignore

@@ -1,0 +1,8 @@
+# Window buttons that GTK and Chromium draw in apps with their own title
+# bar: ours, in our order. Chromium reads this through the settings portal,
+# not gtk-decoration-layout in /etc/gtk-*/settings.ini; GNOME's default,
+# 'appmenu:close', gave it a lone close button (m4-pi-issues.md R2.8,
+# confirmed on the Pi 2026-11-28 with gsettings set). Compiled by
+# image/desktop-setup.sh.
+[org.gnome.desktop.wm.preferences]
+button-layout=':minimize,maximize,close'

@@ -1,12 +1,19 @@
 name: CI
 
+# Pushes to main and m4-desktop build every image (the desktop is in all
+# three, m4-pi-issues.md R2.18); pull requests only run the Rust job, so they
+# stay light (a push to m4-desktop, PR #2, gets both runs: Rust from the PR,
+# images from the push). workflow_dispatch builds everything on any branch.
 on:
   push:
-    branches: [main]
+    branches: [main, m4-desktop]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   rust:
+    # Not again on a push to a branch whose pull request already runs it.
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # Privileged so bubblewrap can create namespaces: the end-to-end tests and
     # the attack suite run real providers in real sandboxes. The tests' temp
@@ -42,22 +49,35 @@ jobs:
         env:
           WX_VOICE_REQUIRE_MODELS: "1"
 
-  # The bootc image (docs/milestones/m4-images.md), built on each
-  # architecture's own runner and checked without booting it. Only on main:
-  # branches build just the Pi image, the one that's tested now.
+  # The bootc images (docs/milestones/m4-images.md), with the same desktop
+  # as the Pi's, built on each architecture's own runner and checked without
+  # booting them. In parallel with the Pi image's job.
   image:
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: x86-64
             runner: ubuntu-24.04
+            hyprland: x86_64
           - arch: arm64-generic
             runner: ubuntu-24.04-arm
+            hyprland: aarch64
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
+      # The compositor for this architecture, from the same pinned
+      # hyprland-workflow run as the rpi5 job (keep the two run IDs equal).
+      - uses: actions/download-artifact@v4
+        with:
+          name: wx-hyprland-${{ matrix.hyprland }}
+          path: image/extra-rpms
+          run-id: 46139144648
+          github-token: ${{ github.token }}
       - name: Build the image
         run: podman build -f image/Containerfile -t localhost/wixzel-os:ci .
       - name: Check the image
@@ -68,6 +88,7 @@ jobs:
   # The Raspberry Pi 5 SD-card image (docs/milestones/m4-rpi5.md): mkosi on
   # Fedora 44 arm64, checked without the Pi, uploaded as an artifact.
   rpi5:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     container:
       image: fedora:44

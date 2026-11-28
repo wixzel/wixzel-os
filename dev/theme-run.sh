@@ -94,7 +94,7 @@ mkdir -p "$h/run" "$h/home/.config/wixzel" && chmod 700 "$h/run"
 hl() { env -i HOME="$h/home" XDG_RUNTIME_DIR="$h/run" /usr/lib/wixzel/hyprland/bin/Hyprland --verify-config -c "$1" 2>&1 | grep -A3 'parsing result' | tail -n +2 | tr -s '\n' ' '; }
 # Each choice loads; to show which theme file ran, the other one is missing.
 mkdir -p "$h/gen"
-sed "s|/usr/share/wixzel/theme/|$h/gen/|" "$here/image/rpi5/rootfs/usr/share/wixzel/hypr/theme.lua" > "$h/theme.lua"
+sed "s|/usr/share/wixzel/theme/|$h/gen/|" "$here/image/rootfs/usr/share/wixzel/hypr/theme.lua" > "$h/theme.lua"
 for choice in none light dark " dark " bogus; do
   for only in light dark; do
     rm -f "$h/gen/"*; cp "$here/design/generated/hyprland-theme-$only.lua" "$h/gen/"
@@ -113,8 +113,8 @@ set -eu
 here=$1 h=$2
 ex=/usr/lib/wixzel/hyprland/share/hypr/hyprland.lua
 { sed -e 's/^local terminal *= *"kitty"/local terminal    = "foot"/' "$ex"
-  cat "$here/image/rpi5/rootfs/usr/share/wixzel/hypr/desktop.lua"
-  sed "s|/usr/share/wixzel/theme/|$here/design/generated/|" "$here/image/rpi5/rootfs/usr/share/wixzel/hypr/theme.lua"
+  cat "$here/image/rootfs/usr/share/wixzel/hypr/desktop.lua"
+  sed "s|/usr/share/wixzel/theme/|$here/design/generated/|" "$here/image/rootfs/usr/share/wixzel/hypr/theme.lua"
 } > "$h/hyprland.lua"
 for choice in light dark; do
   echo "$choice" > "$h/home/.config/wixzel/theme"

@@ -79,6 +79,9 @@ hl.config({
     -- Focus moves on a click (or Alt+Tab), never by just pointing at a
     -- window (the example config's follow_mouse = 1 did, on the Pi).
     input = { follow_mouse = 2 },
+    -- Bringing a window forward from the dock or Alt+Tab leaves the pointer
+    -- where it is (it jumped to the window's middle, on the Pi, R2.4).
+    cursor = { no_warps = true },
 })
 hl.window_rule({ name = "wixzel-float", match = { class = ".*" }, float = true, center = true })
 -- A minimised window (in special:minimized) comes back to the workspace
@@ -103,6 +106,44 @@ hl.on("window.active", function(w)
         end
     end
 end)
+-- An app's own minimise button (Chromium's, an Electron app's) does what the
+-- title bar's does: the window goes to special:minimized (R2.11; needs
+-- wx-hyprland's hyprland-xdg-states.patch, which passes the request here).
+hl.on("window.minimize", function(w, minimized)
+    if minimized and w and w.mapped then
+        hl.dispatch(hl.dsp.window.move({ window = w, workspace = "special:minimized", follow = false }))
+    end
+end)
+-- A new window always fits the screen above the dock, its top on screen.
+-- Chromium opened as tall as the whole screen, and the centring rule put
+-- its tab strip above the top edge, out of reach (R2.12).
+hl.on("window.open", function(w)
+    if not w or not w.floating or (w.fullscreen or 0) ~= 0 then return end
+    local m, size, at = w.monitor, w.size, w.at
+    if not m or not size or not at or not m.scale or m.scale <= 0 then return end
+    local r, pos, gap = m.reserved or {}, m.position or { x = 0, y = 0 }, 16
+    local ax = pos.x + (r.left or 0) + gap
+    local ay = pos.y + (r.top or 0) + gap
+    local aw = math.floor(m.width / m.scale - (r.left or 0) - (r.right or 0) - 2 * gap)
+    local ah = math.floor(m.height / m.scale - (r.top or 0) - (r.bottom or 0) - 2 * gap)
+    if aw <= 0 or ah <= 0 then return end
+    local nw, nh = math.min(size.x, aw), math.min(size.y, ah)
+    local nx, ny
+    if nw ~= size.x or nh ~= size.y then
+        hl.dispatch(hl.dsp.window.resize({ x = nw, y = nh, window = w }))
+        nx, ny = ax + math.floor((aw - nw) / 2), ay + math.floor((ah - nh) / 2)
+    else
+        nx = math.max(ax, math.min(at.x, ax + aw - nw))
+        ny = math.max(ay, math.min(at.y, ay + ah - nh))
+    end
+    if nx ~= at.x or ny ~= at.y then
+        hl.dispatch(hl.dsp.window.move({ x = nx, y = ny, window = w }))
+    end
+end)
+-- Screenshots (R2.7): Print takes the screen, Super+Shift+S an area you
+-- drag out. Saved in Pictures/Screenshots, copied, and a notification says so.
+hl.bind("Print", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/screenshot.sh screen"))
+hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/screenshot.sh area"))
 -- Alt+Tab and Alt+Shift+Tab: the switcher (wx-shell switch), the last used
 -- window first. While it's open these keys still come here, and the new run
 -- moves the open switcher's pick; letting go of Alt brings it forward.

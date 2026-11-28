@@ -1,7 +1,9 @@
 #!/bin/sh
 # Checks a built image without booting it: run inside it, e.g.
 #   podman run --rm -v ./image/check.sh:/check.sh:ro localhost/wixzel-os /check.sh
-# Each line printed is one requirement from M4 §K or architecture §4.18.
+# Each line printed is one requirement from M4 §K or architecture §4.18,
+# or one of the desktop's (the same in every image; image/rpi5/boot-check.sh
+# runs this in the Pi image's root too).
 set -u
 fail=0
 ok() { echo "ok   $1"; }
@@ -25,16 +27,10 @@ for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voic
   case $code in 124|126|127) no "$b exits with $code" ;; *) [ $code -lt 128 ] && ok "$b starts" || no "$b died with $code" ;; esac
 done
 check "capd prints its version" /usr/bin/capd --version
-# The welcome setup is packaged everywhere and turned on only where there's
-# a desktop: the Pi image, whose preset enables it (image/rpi5/boot-check.sh
-# runs this file in that root too).
+# The welcome setup is in every image now (m4-pi-issues.md R2.18).
 check "the welcome setup is packaged" test -x /usr/libexec/wixzel/wx-welcome-helper
 check "its sudoers rule is valid" visudo -cf /etc/sudoers.d/wixzel-welcome
-if [ -f /usr/lib/systemd/system-preset/20-wixzel-rpi5.preset ]; then
-  check "the welcome setup is on (the Pi's desktop)" systemctl is-enabled --quiet wixzel-welcome.service
-else
-  check "the welcome setup is off (no desktop here)" sh -c '! systemctl is-enabled wixzel-welcome.service >/dev/null 2>&1'
-fi
+check "the welcome setup is on" systemctl is-enabled --quiet wixzel-welcome.service
 n=$(ls /usr/share/wixzel/manifests/*.json | wc -l)
 [ "$n" -ge 10 ] && ok "$n manifests installed" || no "only $n manifests"
 pinned=1
@@ -51,6 +47,167 @@ check "avahi is not enabled" sh -c '! systemctl is-enabled avahi-daemon.service 
 check "boot doesn't wait for the network" sh -c '! systemctl is-enabled NetworkManager-wait-online.service >/dev/null 2>&1'
 check "zram-generator is configured" grep -q '^\[zram0\]' /usr/lib/systemd/zram-generator.conf
 check "journald keeps logs in memory" grep -q '^Storage=volatile' /usr/lib/systemd/journald.conf.d/50-wixzel.conf
+# The desktop, the same in every image (m4-pi-issues.md R2.18): what
+# image/desktop-packages.txt, image/rootfs and image/desktop-setup.sh put
+# in. Paths are under $r, the root (/ here: this runs inside the image).
+r=
+for f in usr/bin/Hyprland usr/bin/start-hyprland usr/bin/foot usr/bin/wx-shell usr/bin/swaybg etc/profile.d/wixzel-desktop.sh; do
+  # Resolve links inside the image (wx-hyprland's /usr/bin entries are absolute links).
+  p=$r/$f
+  [ -L "$p" ] && { t=$(readlink "$p"); case $t in /*) p=$r$t ;; *) p=${p%/*}/$t ;; esac; }
+  # Programs must be executable; profile.d scripts are only read.
+  { [ -f "$p" ] && { [ -x "$p" ] || [ "${f#etc/}" != "$f" ]; }; } && ok "desktop: /$f" || no "desktop: /$f is missing"
+done
+grep -q '^local terminal *= *"foot"' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: new users get a Hyprland config with foot" || no "desktop: no default Hyprland config"
+grep -q 'disable_hyprland_guiutils_check *= *true' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: no Hyprland branding or nags" || no "desktop: Hyprland's branding and nags are on"
+ls "$r"/usr/share/fonts/google-noto*/ >/dev/null 2>&1 && ok "desktop: fonts" || no "desktop: no fonts"
+grep -q "wx-shell desktop" "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: the Wixzel shell starts with Hyprland" || no "desktop: the Wixzel shell doesn't start"
+for d in Desktop Documents Downloads Music Pictures Videos; do
+  [ -d "$r/etc/skel/$d" ] || no "home: no ~/$d in new homes"
+done
+grep -q XDG_DESKTOP_DIR "$r/etc/skel/.config/user-dirs.dirs" 2>/dev/null \
+  && ok "home: new homes get Desktop, Documents, Downloads, Music, Pictures, Videos" || no "home: no user-dirs.dirs in new homes"
+# The portals need a graphical session (m4-pi-issues.md §2l).
+[ -f "$r/usr/lib/systemd/user/wixzel-session.target" ] \
+  && grep -q "wixzel-session.target" "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: Hyprland starts the graphical session" || no "desktop: nothing starts the graphical session (no portals)"
+# Apps with their own title bar get our window buttons (m4-pi-issues.md §2k).
+[ -f "$r/usr/share/wixzel/theme/gtk-window-buttons-light.css" ] \
+  && grep -q "gtk-decoration-layout=:minimize,maximize,close" "$r/etc/gtk-3.0/settings.ini" 2>/dev/null \
+  && ok "desktop: apps' own window buttons are ours" || no "desktop: apps' own window buttons aren't set"
+[ -x "$r/usr/bin/xdg-open" ] && ok "links: xdg-open" || no "links: no xdg-open (apps can't open links or sign-in callbacks)"
+[ -x "$r/usr/bin/update-desktop-database" ] && ok "links: update-desktop-database" || no "links: no update-desktop-database"
+grep -q '^x-scheme-handler/https=chromium-browser.desktop' "$r/etc/xdg/mimeapps.list" 2>/dev/null \
+  && ok "links: web links default to Chromium" || no "links: no default browser in /etc/xdg/mimeapps.list"
+grep -q update-desktop-database "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
+  && ok "links: the user's own apps' URL handlers are registered at login" || no "links: user URL handlers aren't registered"
+# Desktop plumbing apps expect (m4-gui-checklist.md, "Desktop plumbing").
+for b in xdg-user-dirs-update wl-copy grim slurp bluetoothctl gnome-keyring-daemon; do
+  [ -x "$r/usr/bin/$b" ] && ok "plumbing: $b" || no "plumbing: no $b"
+done
+for x in xdg-desktop-portal xdg-desktop-portal-wlr; do
+  [ -x "$r/usr/libexec/$x" ] && ok "plumbing: $x" || no "plumbing: no $x (portals: OpenURI, screen sharing)"
+done
+grep -q '^default=wlr' "$r/usr/share/xdg-desktop-portal/hyprland-portals.conf" 2>/dev/null \
+  && ok "plumbing: Hyprland uses the wlr portal" || no "plumbing: no hyprland-portals.conf"
+grep -q pam_gnome_keyring "$r/etc/authselect/system-auth" 2>/dev/null \
+  && ok "plumbing: the login unlocks the keyring" || no "plumbing: gnome-keyring isn't in PAM (apps would ask for a keyring password)"
+for u in pipewire.socket pipewire-pulse.socket wireplumber.service gnome-keyring-daemon.socket; do
+  ls "$r"/etc/systemd/user/*.wants/"$u" >/dev/null 2>&1 && ok "plumbing: $u for every user" || no "plumbing: $u isn't enabled for users"
+done
+[ -e "$r/usr/share/glib-2.0/schemas/org.gnome.desktop.interface.gschema.xml" ] \
+  && ok "plumbing: GTK's settings schemas" || no "plumbing: no gsettings-desktop-schemas (GTK file choosers crash)"
+grep -q 'XCURSOR_THEME' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
+  && ok "plumbing: Hyprland uses the Wixzel pointer" || no "plumbing: no XCURSOR_THEME in desktop.lua"
+for f in icons/Wixzel/index.theme icons/Wixzel/cursors/default icons/Wixzel-Dark/index.theme \
+  backgrounds/wixzel/pastel-sea.jpg fonts/wixzel/JetBrainsMono-Regular.ttf wixzel/hypr/desktop.lua; do
+  [ -e "$r/usr/share/$f" ] && ok "desktop: /usr/share/$f" || no "desktop: /usr/share/$f is missing"
+done
+grep -q "Inherits=Wixzel" "$r/usr/share/icons/default/index.theme" 2>/dev/null \
+  && ok "desktop: Wixzel pointers by default" || no "desktop: not the Wixzel pointers"
+# Files (m4-gui-checklist.md §6): the app, its entry and icon, and the
+# default for folders, so xdg-open and the desktop open folders in it.
+[ -x "$r/usr/bin/wx-files" ] && ok "files: /usr/bin/wx-files" || no "files: /usr/bin/wx-files is missing"
+grep -qx 'Exec=wx-files %U' "$r/usr/share/applications/org.wixzel.Files.desktop" 2>/dev/null \
+  && grep -qx 'Icon=org.wixzel.Files' "$r/usr/share/applications/org.wixzel.Files.desktop" \
+  && ok "files: its app entry" || no "files: org.wixzel.Files.desktop is missing or wrong"
+[ -f "$r/usr/share/icons/Wixzel/scalable/apps/org.wixzel.Files.svg" ] \
+  && ok "files: its icon" || no "files: no org.wixzel.Files icon in the Wixzel theme"
+grep -qx 'inode/directory=org.wixzel.Files.desktop;' "$r/etc/xdg/mimeapps.list" 2>/dev/null \
+  && ok "files: the default for folders" || no "files: not the default for folders (/etc/xdg/mimeapps.list)"
+# Plugged-in drives: udisks2, and the user service that mounts them.
+[ -x "$r/usr/bin/udisksctl" ] && ok "files: udisks2 (udisksctl)" || no "files: udisks2 isn't installed, so drives don't mount"
+[ -f "$r/usr/lib/systemd/user/wixzel-automount.service" ] \
+  && [ -L "$r/etc/systemd/user/default.target.wants/wixzel-automount.service" ] \
+  && ok "files: drives mount when plugged in" || no "files: wixzel-automount.service missing or not enabled"
+# Light and dark (m4-toolkit.md): both themes installed, and new users'
+# Hyprland and foot configs read the stored choice.
+for f in hyprland-theme-light.lua hyprland-theme-dark.lua foot.ini; do
+  [ -f "$r/usr/share/wixzel/theme/$f" ] && ok "theme: /usr/share/wixzel/theme/$f" || no "theme: /usr/share/wixzel/theme/$f is missing"
+done
+grep -q '^\[colors-dark\]' "$r/usr/share/wixzel/theme/foot.ini" 2>/dev/null \
+  && grep -q '^\[colors-light\]' "$r/usr/share/wixzel/theme/foot.ini" \
+  && ok "theme: foot has both palettes" || no "theme: foot.ini lacks a palette"
+grep -q 'wixzel/theme"' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && grep -q 'hyprland-theme-' "$r/etc/skel/.config/hypr/hyprland.lua" \
+  && ok "theme: Hyprland reads the stored choice" || no "theme: Hyprland doesn't read the stored choice"
+grep -q 'wx-shell theme --apply' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "theme: applied at login" || no "theme: not applied at login"
+grep -qx 'include=/usr/share/wixzel/theme/foot.ini' "$r/etc/skel/.config/foot/foot.ini" 2>/dev/null \
+  && grep -qx 'include=~/.config/wixzel/foot-theme.ini' "$r/etc/skel/.config/foot/foot.ini" \
+  && grep -qx 'initial-color-theme=light' "$r/etc/skel/.config/wixzel/foot-theme.ini" \
+  && ok "theme: foot follows the choice, light by default" || no "theme: foot doesn't follow the choice"
+[ -e "$r/etc/skel/.config/wixzel/theme" ] && no "theme: a choice is baked into skel" || ok "theme: light until the user picks"
+# Title bars on every window (hyprbars with Wixzel's tile buttons).
+# A failure: an image built against an older wx-hyprland run boots without
+# them (the desktop config skips a missing plugin), as on 2026-11-28.
+[ -f "$r/usr/lib/wixzel/hyprland/lib/hyprbars.so" ] \
+  && ok "titlebar: hyprbars in wx-hyprland" || no "titlebar: no hyprbars.so in wx-hyprland (ci.yml pins a run before it)"
+for i in minus-bold square-bold copy-bold x-bold; do
+  [ -f "$r/usr/share/wixzel/titlebar/$i-14.png" ] && ok "titlebar: icon $i" || no "titlebar: icon $i is missing"
+done
+grep -q 'hl.plugin.load(so)' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && grep -q 'tile_buttons = true' "$r/usr/share/wixzel/theme/hyprland-theme-light.lua" \
+  && ok "titlebar: loaded and themed" || no "titlebar: not loaded or not themed"
+# Settings (m4-settings.md): the app, the saved display read at login and
+# on reload, the chosen wallpaper, and the network rule for wheel.
+[ -x "$r/usr/bin/wx-settings" ] && ok "settings: /usr/bin/wx-settings" || no "settings: /usr/bin/wx-settings is missing"
+grep -qx 'Exec=wx-settings' "$r/usr/share/applications/wixzel-settings.desktop" 2>/dev/null \
+  && ok "settings: listed as an app" || no "settings: no .desktop entry"
+grep -q 'wixzel/display' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && grep -q 'wixzel/wallpaper' "$r/etc/skel/.config/hypr/hyprland.lua" \
+  && ok "settings: display and wallpaper read at login" || no "settings: display or wallpaper not read at login"
+grep -q 'isInGroup("wheel")' "$r/usr/share/polkit-1/rules.d/50-wixzel-settings-network.rules" 2>/dev/null \
+  && ok "settings: network rule for wheel" || no "settings: no network rule"
+# The first-boot welcome setup (m4-gui-checklist.md §5).
+for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/libexec/wixzel/agent-install/claude-code \
+  usr/libexec/wixzel/agent-install/opencode usr/bin/curl usr/bin/bash; do
+  [ -x "$r/$f" ] && ok "welcome: /$f" || no "welcome: /$f is missing"
+done
+for f in usr/share/wixzel/welcome/hyprland.lua usr/lib/systemd/system/wixzel-welcome.service usr/lib/sysusers.d/wixzel-welcome.conf; do
+  [ -f "$r/$f" ] && ok "welcome: /$f" || no "welcome: /$f is missing"
+done
+[ "$(stat -c %a "$r/etc/sudoers.d/wixzel-welcome" 2>/dev/null)" = 440 ] \
+  && ok "welcome: its sudoers rule, mode 0440" || no "welcome: /etc/sudoers.d/wixzel-welcome is missing or not 0440"
+[ -L "$r/etc/systemd/system/multi-user.target.wants/wixzel-welcome.service" ] \
+  && ok "welcome: runs on first boot" || no "welcome: wixzel-welcome.service isn't enabled"
+[ "$(readlink "$r/etc/systemd/system/systemd-firstboot.service")" = /dev/null ] \
+  && ok "welcome: no systemd-firstboot questions before it" || no "welcome: systemd-firstboot isn't masked"
+[ ! -e "$r/var/lib/wixzel/welcome-done" ] && ok "welcome: not marked done in the image" || no "welcome: the image is marked done"
+for l in en es fr de pt it tr nl pl id vi ru ar hi bn ml ta te kn zh ja ko; do
+  ls -d "$r"/usr/lib/locale/${l}_*.utf8 >/dev/null 2>&1 \
+    && ok "welcome: locale $l" || no "welcome: no $l locale (glibc-langpack-$l)"
+done
+grep -q 'start-hyprland' "$r/usr/lib/systemd/system/wixzel-welcome.service" 2>/dev/null \
+  && ok "welcome: Hyprland starts through start-hyprland" || no "welcome: Hyprland isn't started through start-hyprland"
+grep -q 'hl.dsp.exit()' "$r/usr/share/wixzel/welcome/hyprland.lua" 2>/dev/null \
+  && ok "welcome: Hyprland exits when setup ends" || no "welcome: Hyprland's exit isn't the 0.57 dispatcher"
+# Wi-Fi in the welcome: NetworkManager drives iwd, and polkit lets the
+# welcome user scan and join.
+grep -qx 'wifi.backend=iwd' "$r/usr/lib/NetworkManager/conf.d/50-wixzel-iwd.conf" 2>/dev/null \
+  && ok "wifi: NetworkManager uses iwd" || no "wifi: NetworkManager isn't set to iwd"
+[ -L "$r/etc/systemd/system/multi-user.target.wants/iwd.service" ] \
+  && ok "wifi: iwd starts at boot" || no "wifi: iwd.service isn't enabled"
+[ -x "$r/usr/lib/polkit-1/polkitd" ] && ok "wifi: polkit" || no "wifi: polkit isn't installed"
+grep -q 'wifi.scan' "$r/usr/share/polkit-1/rules.d/50-wixzel-welcome-network.rules" 2>/dev/null \
+  && ok "wifi: the welcome may scan and join" || no "wifi: no polkit rule for the welcome user"
+# Screenshots (Print, Shift+Print): the desktop's script and what it runs.
+[ -f "$r/usr/share/wixzel/hypr/screenshot.sh" ] \
+  && ok "screenshots: /usr/share/wixzel/hypr/screenshot.sh" || no "screenshots: /usr/share/wixzel/hypr/screenshot.sh is missing"
+for b in grim slurp wl-copy gdbus xdg-user-dir; do
+  [ -x "$r/usr/bin/$b" ] && ok "screenshots: $b" || no "screenshots: no $b"
+done
+# Chromium's window buttons come from GSettings through the portal, not
+# gtk-*/settings.ini (m4-pi-issues.md R2.8): our default, compiled.
+[ -f "$r/usr/share/glib-2.0/schemas/90-wixzel.gschema.override" ] \
+  && [ "$(GSETTINGS_BACKEND=memory gsettings get org.gnome.desktop.wm.preferences button-layout 2>/dev/null)" = "':minimize,maximize,close'" ] \
+  && ok "desktop: GSettings' window buttons are ours (Chromium)" || no "desktop: button-layout's default isn't ':minimize,maximize,close' (90-wixzel.gschema.override not compiled?)"
+# The browser (R2.16): installed, and its entry is the one mimeapps.list names.
+[ -x "$r/usr/bin/chromium-browser" ] && [ -f "$r/usr/share/applications/chromium-browser.desktop" ] \
+  && ok "browser: Chromium" || no "browser: Chromium isn't installed"
 # bootc images carry their kernel arguments; the Pi's are in cmdline.txt.
 if [ -d /usr/lib/bootc ]; then
   check "quiet boot arguments" grep -q quiet /usr/lib/bootc/kargs.d/10-wixzel.toml

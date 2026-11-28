@@ -31,6 +31,10 @@ if [ -n "${WX_EXTRA_RPMS:-}" ] && ls "$WX_EXTRA_RPMS"/*.rpm >/dev/null 2>&1; the
   done
   echo "rpi5: also installing $*"
 fi
+# The desktop's packages, shared with the bootc image.
+for p in $(sed 's/#.*//' "$src/image/desktop-packages.txt"); do
+  set -- "$@" "--package=$p"
+done
 
 # 2. Raspberry Pi's kernel, modules, device trees and overlays, pinned.
 read -r name tag sha url <<PIN
@@ -59,11 +63,14 @@ uuid=$(sed -n 's/^UUID=//p' "$here/mkosi.repart/10-root.conf")
 echo "console=ttyAMA10,115200 console=tty1 root=PARTUUID=$uuid rootfstype=ext4 rootwait quiet loglevel=3 systemd.show_status=auto" \
   > "$tree/boot/firmware/cmdline.txt"
 
-# 3. The shared settings (image/rootfs), the Pi's own, and our name.
+# 3. The shared settings and desktop files (image/rootfs), the Pi's own,
+# and our name.
 cp -r "$src/image/rootfs/." "$tree/"
 rm -rf "$tree/usr/lib/bootc"
 cp -r "$here/rootfs/." "$tree/"
 cp "$src/image/os-release" "$tree/usr/share/wixzel/os-release"
+# The desktop's shared setup, run and removed by mkosi.postinst.chroot.
+install -Dm755 "$src/image/desktop-setup.sh" "$tree/usr/lib/wixzel-image/desktop-setup.sh"
 
 # 4. The disk image.
 mkosi --force --directory="$here" --output-directory="$out" \
