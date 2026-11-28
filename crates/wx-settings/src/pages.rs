@@ -11,7 +11,11 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     rc::Rc,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -20,13 +24,17 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, 
 use wx_settings::agents as ag;
 
 use crate::{
-    ActGroup, ActRow, AgAccount, AgBlock, AgInstalled, AgLimit, AgentsData, FactGroup, FactRow,
-    MenuItem, MenuKind, SeeChip, SeesRow, SettingsApp,
+    ActGroup, ActRow, AgAccount, AgBlock, AgInstalled, AgLimit, AgModel, AgentsData, FactGroup,
+    FactRow, MenuItem, MenuKind, SeeChip, SeesRow, SettingsApp,
 };
 
 pub const AGENTS_PAGE: i32 = 6;
 pub const ACTIVITY_PAGE: i32 = 8;
 pub const CONTEXT_PAGE: i32 = 9;
+
+/// An action's `busy` for the models on this device: its error shows under
+/// their group.
+const MODELS: &str = "models";
 
 /// Answers from work done off the UI thread.
 enum Msg {
@@ -36,6 +44,10 @@ enum Msg {
         folder: String,
     },
     Usage(Vec<ag::Usage>),
+    /// `wx model list --json`.
+    Models(Value),
+    /// `wx model latest --json`, or why it couldn't be read.
+    Latest(Result<Value, String>),
     Activity {
         agents: Vec<ag::Agent>,
         timeline: Value,
@@ -69,6 +81,9 @@ struct State {
     act_agent: Option<String>,
     act_yesterday: bool,
     walls: Vec<(String, String)>,
+    /// The models on this device, and Hugging Face's newest once asked for.
+    models: Vec<ag::LocalModel>,
+    latest: Option<Vec<ag::LocalModel>>,
 }
 
 /// What the callbacks share.
@@ -79,6 +94,8 @@ struct Ctx {
     tx: mpsc::Sender<Msg>,
     /// Seconds east of UTC, for clock times.
     offset: i64,
+    /// A thread is reading the model list again while a download runs.
+    watching: Arc<AtomicBool>,
 }
 
 /// Kept alive while the window is open.
@@ -102,6 +119,7 @@ impl Pages {
             state: Rc::default(),
             tx,
             offset,
+            watching: Arc::default(),
         };
         wire(ui, &ctx);
         let poll = Timer::default();
@@ -158,6 +176,24 @@ fn agent_list() -> Vec<ag::Agent> {
     ag::parse_agents(&wx(&["agent", "list", "--json"]).unwrap_or_default())
 }
 
+fn model_list() -> Value {
+    wx(&["model", "list", "--json"])
+        .ok()
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or(Value::Null)
+}
+
+fn ag_model(m: &ag::LocalModel) -> AgModel {
+    AgModel {
+        name: m.name.as_str().into(),
+        title: m.title.as_str().into(),
+        detail: m.detail.as_str().into(),
+        state: m.state.as_str().into(),
+        progress: m.progress,
+        get: m.get.as_str().into(),
+    }
+}
+
 fn now() -> (i64, u64) {
     let d = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -199,6 +235,7 @@ impl Ctx {
                         crash,
                         folder,
                     });
+                    let _ = tx.send(Msg::Models(model_list()));
                     // Can reach a vendor (at most every 15 minutes): last.
                     let usage =
                         ag::parse_usage(&wx(&["agent", "usage", "--json"]).unwrap_or_default());
@@ -250,6 +287,33 @@ impl Ctx {
         }
     }
 
+    /// Reads the model list every two seconds while a download runs (one
+    /// thread at a time), so its row shows how far it is.
+    fn watch_models(&self) {
+        if self.watching.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let tx = self.tx.clone();
+        let watching = self.watching.clone();
+        std::thread::spawn(move || {
+            // The download's lock may not be taken yet on the first read.
+            let mut quiet = 0;
+            while quiet < 3 {
+                std::thread::sleep(Duration::from_secs(2));
+                let v = model_list();
+                if ag::any_downloading(&ag::local_models(&v)) {
+                    quiet = 0;
+                } else {
+                    quiet += 1;
+                }
+                if tx.send(Msg::Models(v)).is_err() {
+                    break;
+                }
+            }
+            watching.store(false, Ordering::SeqCst);
+        });
+    }
+
     /// Runs an action off the UI thread; the page is read again after.
     fn act(&self, page: i32, busy: Option<String>, close: bool, args: Vec<String>) {
         let tx = self.tx.clone();
@@ -288,6 +352,24 @@ impl Ctx {
                     s.usage_read = true;
                 }
                 self.render_agents(&ui);
+            }
+            Msg::Models(v) => {
+                let models = ag::local_models(&v);
+                if ag::any_downloading(&models) {
+                    self.watch_models();
+                }
+                self.state.borrow_mut().models = models;
+                self.render_models(&ui);
+            }
+            Msg::Latest(r) => {
+                match r {
+                    Ok(v) => self.state.borrow_mut().latest = Some(ag::latest_models(&v, 8)),
+                    Err(e) => {
+                        d.set_latest_shown(false);
+                        d.set_models_error(e.into());
+                    }
+                }
+                self.render_models(&ui);
             }
             Msg::Activity { agents, timeline } => {
                 self.state.borrow_mut().agents = agents;
@@ -358,11 +440,13 @@ impl Ctx {
                 close,
                 error,
             } => {
+                let models = busy.as_deref() == Some(MODELS);
                 if let Some(b) = busy {
                     self.state.borrow_mut().busy.remove(&b);
                 }
                 let error: SharedString = error.unwrap_or_default().into();
                 match page {
+                    AGENTS_PAGE if models => d.set_models_error(error),
                     AGENTS_PAGE => {
                         if close && error.is_empty() {
                             d.set_editing("".into());
@@ -384,6 +468,31 @@ impl Ctx {
                 self.load(page);
             }
         }
+    }
+
+    fn render_models(&self, ui: &SettingsApp) {
+        let d = ui.global::<AgentsData>();
+        let s = self.state.borrow();
+        let installed: Vec<&ag::LocalModel> =
+            s.models.iter().filter(|m| m.state == "installed").collect();
+        d.set_models_ready(true);
+        d.set_local_count(installed.len() as i32);
+        d.set_local_model(
+            installed
+                .iter()
+                .find(|m| m.default)
+                .map_or("", |m| m.title.as_str())
+                .into(),
+        );
+        d.set_models(model(
+            s.models
+                .iter()
+                .filter(|m| m.state != "installed")
+                .map(ag_model)
+                .collect(),
+        ));
+        d.set_latest_ready(s.latest.is_some());
+        d.set_latest(model(s.latest.iter().flatten().map(ag_model).collect()));
     }
 
     fn render_agents(&self, ui: &SettingsApp) {
@@ -726,6 +835,63 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
         });
     });
 
+    // Agents: on this device.
+    {
+        let c = ctx.clone();
+        d.on_get_model(move |what| {
+            if let Some(ui) = c.ui.upgrade() {
+                ui.global::<AgentsData>().set_models_error("".into());
+            }
+            // The download runs on in `wx` if Settings closes.
+            c.act(
+                AGENTS_PAGE,
+                Some(MODELS.into()),
+                false,
+                args(&["model", "get", what.as_str()]),
+            );
+            c.watch_models();
+        });
+    }
+    {
+        let c = ctx.clone();
+        d.on_show_latest(move || {
+            if let Some(ui) = c.ui.upgrade() {
+                let d = ui.global::<AgentsData>();
+                d.set_models_error("".into());
+                d.set_latest_shown(true);
+            }
+            let tx = c.tx.clone();
+            std::thread::spawn(move || {
+                let r = wx(&["model", "latest", "--json"]).and_then(|j| {
+                    serde_json::from_str(&j)
+                        .map_err(|_| "Hugging Face's list didn't make sense.".into())
+                });
+                let _ = tx.send(Msg::Latest(r));
+            });
+        });
+    }
+    {
+        let c = ctx.clone();
+        d.on_add_model(move |typed| {
+            let Some(ui) = c.ui.upgrade() else { return };
+            let d = ui.global::<AgentsData>();
+            match ag::model_source(&typed, &home_dir()) {
+                Ok(src) => {
+                    d.set_models_error("".into());
+                    d.set_editing("".into());
+                    c.act(
+                        AGENTS_PAGE,
+                        Some(MODELS.into()),
+                        false,
+                        args(&["model", "add", &src]),
+                    );
+                    c.watch_models();
+                }
+                Err(e) => d.set_models_error(e.into()),
+            }
+        });
+    }
+
     // Agents: crash help.
     {
         let c = ctx.clone();
@@ -840,6 +1006,12 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                     .iter()
                     .map(|a| radio(format!("default:{}", a.id), &a.title, a.default))
                     .collect(),
+                "model" => s
+                    .models
+                    .iter()
+                    .filter(|m| m.state == "installed")
+                    .map(|m| radio(format!("model:{}", m.name), &m.title, m.default))
+                    .collect(),
                 "folder" => {
                     let home = home_dir();
                     ag::folder_choices(std::path::Path::new(&home), &s.folder)
@@ -919,6 +1091,20 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                         None,
                         false,
                         args(&["agent", "folder", path.as_str()]),
+                    );
+                }
+                "model" => {
+                    for m in c.state.borrow_mut().models.iter_mut() {
+                        m.default = m.name == rest;
+                    }
+                    if let Some(ui) = c.ui.upgrade() {
+                        c.render_models(&ui);
+                    }
+                    c.act(
+                        AGENTS_PAGE,
+                        Some(MODELS.into()),
+                        false,
+                        args(&["model", "use", rest]),
                     );
                 }
                 "act-agent" => {

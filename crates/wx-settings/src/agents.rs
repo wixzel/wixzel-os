@@ -882,6 +882,154 @@ pub fn folder_choices(home: &std::path::Path, current: &str) -> Vec<String> {
     v
 }
 
+// ---------------------------------------------------------------- models
+
+/// A model row on Agents' "On this device" group, from `wx model list
+/// --json` or `wx model latest --json`. state: "installed", "downloading",
+/// "failed", "available". get: what `wx model get` takes ("" when it can't
+/// be fetched again from here).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LocalModel {
+    pub name: String,
+    pub title: String,
+    pub detail: String,
+    pub state: String,
+    pub progress: f32,
+    pub get: String,
+    pub default: bool,
+}
+
+/// "2.6 GB", "840 MB".
+pub fn size_text(bytes: u64) -> String {
+    let mb = bytes as f64 / (1u64 << 20) as f64;
+    if mb >= 1000.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{} MB", mb.round().max(1.0) as u64)
+    }
+}
+
+/// `wx model list --json`'s rows, in its order.
+pub fn local_models(v: &Value) -> Vec<LocalModel> {
+    let s = |x: &Value| x.as_str().unwrap_or("").to_owned();
+    v["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let state = s(&m["state"]);
+            let size = m["size"].as_u64();
+            let got = m["received"].as_u64().unwrap_or(0);
+            let about = s(&m["about"]);
+            let detail = match state.as_str() {
+                "downloading" => match size {
+                    Some(t) if t > 0 => {
+                        let shown = size_text(t);
+                        // "1.2 of 2.6 GB": one unit, the total's.
+                        let unit = shown.rsplit(' ').next().unwrap_or("");
+                        let part = size_text(got.max(1));
+                        let part = if part.ends_with(unit) {
+                            part.rsplit_once(' ')
+                                .map_or(part.clone(), |(n, _)| n.to_owned())
+                        } else {
+                            part
+                        };
+                        format!("Downloading, {part} of {shown}")
+                    }
+                    _ => format!("Downloading, {} so far", size_text(got.max(1))),
+                },
+                "failed" => sentence(s(&m["error"]).lines().next().unwrap_or("Didn't download")),
+                "available" => [about.clone(), size.map(size_text).unwrap_or_default()]
+                    .into_iter()
+                    .filter(|x| !x.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                _ => about,
+            };
+            let progress = match size {
+                Some(t) if t > 0 && state == "downloading" => {
+                    (got as f64 / t as f64).min(1.0) as f32
+                }
+                _ => 0.0,
+            };
+            let name = s(&m["name"]);
+            LocalModel {
+                title: if m["title"].as_str().is_some_and(|t| !t.is_empty()) {
+                    s(&m["title"])
+                } else {
+                    name.clone()
+                },
+                name,
+                detail,
+                state,
+                progress,
+                get: s(&m["id"]),
+                default: m["default"] == true,
+            }
+        })
+        .collect()
+}
+
+/// Whether a download is under way (the page reads the list again).
+pub fn any_downloading(models: &[LocalModel]) -> bool {
+    models.iter().any(|m| m.state == "downloading")
+}
+
+/// `wx model latest --json`: newest first, at most `n`, with the date it
+/// was published.
+pub fn latest_models(v: &Value, n: usize) -> Vec<LocalModel> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let repo = m["repo"].as_str()?;
+            let day = m["created"].as_str().unwrap_or("").get(..10).unwrap_or("");
+            Some(LocalModel {
+                name: repo.to_owned(),
+                title: m["title"].as_str().unwrap_or(repo).to_owned(),
+                detail: if day.is_empty() {
+                    repo.to_owned()
+                } else {
+                    format!("{repo} · {day}")
+                },
+                state: "available".into(),
+                get: format!("hf:{repo}"),
+                ..Default::default()
+            })
+        })
+        .take(n)
+        .collect()
+}
+
+/// What's typed in "Your own model", for `wx model add`: an https link, or
+/// a .gguf path (with ~ for the home folder).
+pub fn model_source(typed: &str, home: &str) -> Result<String, String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return Err("Type where the model is: a .gguf file or an https link.".into());
+    }
+    if t.starts_with("https://") {
+        if t.contains(char::is_whitespace) {
+            return Err("That link has a space in it.".into());
+        }
+        return Ok(t.to_owned());
+    }
+    if t.contains("://") {
+        return Err("Models are only downloaded over https.".into());
+    }
+    let path = match t.strip_prefix("~/") {
+        Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
+        None => t.to_owned(),
+    };
+    if !path.starts_with('/') {
+        return Err("Give the whole path, like ~/Models/model.gguf.".into());
+    }
+    if !path.to_lowercase().ends_with(".gguf") {
+        return Err("A model file ends in .gguf.".into());
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1296,5 +1444,58 @@ mod tests {
         assert_eq!(s[2].walled, vec!["codex".to_owned()]);
         assert!(who_sees(&agents[..1], &[]).is_empty());
         assert!(parse_walls("usage").is_empty());
+    }
+
+    #[test]
+    fn model_rows_show_how_far_a_download_is() {
+        let v = serde_json::json!({ "default": "gemma-4-e2b", "models": [
+            { "name": "gemma-4-e2b", "title": "Gemma 4 E2B", "state": "installed", "default": true, "id": "gemma" },
+            { "name": "qwen3-4b", "title": "Qwen3 4B", "state": "downloading",
+              "size": 2_497_000_000u64, "received": 1_250_000_000u64, "id": "qwen3-4b" },
+            { "name": "mine", "state": "failed", "error": "couldn't download mine (offline?)" },
+            { "name": "qwen3-1.7b", "title": "Qwen3 1.7B", "about": "Small and quick", "state": "available",
+              "size": 1_282_408_448u64, "id": "qwen3-1.7b" }
+        ]});
+        let m = local_models(&v);
+        assert!(m[0].default && m[0].state == "installed" && m[0].get == "gemma");
+        assert_eq!(m[1].detail, "Downloading, 1.2 of 2.3 GB");
+        assert!((m[1].progress - 0.5).abs() < 0.01);
+        assert!(any_downloading(&m));
+        assert_eq!(m[2].title, "mine");
+        assert_eq!(m[2].detail, "Couldn't download mine (offline?)");
+        assert_eq!(m[2].get, "");
+        assert_eq!(m[3].detail, "Small and quick · 1.2 GB");
+        assert_eq!(size_text(5 << 20), "5 MB");
+        assert!(!any_downloading(&m[..1]));
+    }
+
+    #[test]
+    fn the_latest_models_are_offered_by_repository() {
+        let v = serde_json::json!([
+            { "repo": "ggml-org/Qwen3-4B-GGUF", "title": "Qwen3 4B", "created": "2026-11-01T10:00:00.000Z" },
+            { "repo": "ggml-org/x-GGUF", "title": "x" },
+            { "title": "no repo" }
+        ]);
+        let l = latest_models(&v, 1);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].get, "hf:ggml-org/Qwen3-4B-GGUF");
+        assert_eq!(l[0].detail, "ggml-org/Qwen3-4B-GGUF · 2026-11-01");
+        assert_eq!(latest_models(&v, 9).len(), 2);
+    }
+
+    #[test]
+    fn your_own_model_is_a_gguf_path_or_an_https_link() {
+        assert_eq!(
+            model_source(" ~/M/a.gguf ", "/home/a/").unwrap(),
+            "/home/a/M/a.gguf"
+        );
+        assert_eq!(
+            model_source("https://x/a.gguf", "/h").unwrap(),
+            "https://x/a.gguf"
+        );
+        assert!(model_source("http://x/a.gguf", "/h").is_err());
+        assert!(model_source("M/a.gguf", "/h").is_err());
+        assert!(model_source("/m/a.bin", "/h").is_err());
+        assert!(model_source("", "/h").is_err());
     }
 }

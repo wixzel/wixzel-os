@@ -54,7 +54,7 @@ fn plain(s: &str) -> bool {
         && !s.starts_with(['-', '.'])
 }
 
-fn hex64(s: &str) -> bool {
+pub(crate) fn hex64(s: &str) -> bool {
     s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -103,11 +103,11 @@ pub fn parse(text: &str) -> Vec<Offer> {
         .collect()
 }
 
-fn models_json(home: &Path) -> PathBuf {
+pub(crate) fn models_json(home: &Path) -> PathBuf {
     home.join(".config/wixzel/models.json")
 }
 
-fn models_dir(home: &Path) -> PathBuf {
+pub(crate) fn models_dir(home: &Path) -> PathBuf {
     home.join(".local/share/wixzel/models")
 }
 
@@ -187,7 +187,7 @@ pub fn with_model(
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
 
-fn sha256_of(file: &Path) -> Result<String> {
+pub(crate) fn sha256_of(file: &Path) -> Result<String> {
     let out = Command::new("sha256sum")
         .arg(file)
         .output()
@@ -199,7 +199,7 @@ fn sha256_of(file: &Path) -> Result<String> {
         .ok_or_else(|| "sha256sum said nothing".into())
 }
 
-fn install(home: &Path, o: &Offer) -> Result<()> {
+pub(crate) fn install(home: &Path, o: &Offer) -> Result<()> {
     match &o.how {
         How::Flatpak(id) => {
             if !has_flatpak() {
@@ -225,58 +225,36 @@ fn install(home: &Path, o: &Offer) -> Result<()> {
             if !hex64(sha256) {
                 return Err(format!("{}'s file isn't checked yet", o.title));
             }
-            let dir = models_dir(home);
-            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let file = dir.join(format!("{name}.gguf"));
-            let part = dir.join(format!("{name}.gguf.part"));
-            let ok = Command::new("curl")
-                .args(["-fL", "--proto", "=https", "--retry", "3", "-C", "-", "-o"])
-                .arg(&part)
-                .arg(url)
-                .status()
-                .map_err(|e| format!("curl: {e}"))?
-                .success();
-            if !ok {
-                return Err(format!("couldn't download {} (offline?)", o.title));
-            }
-            if sha256_of(&part)? != *sha256 {
-                let _ = std::fs::remove_file(&part);
-                return Err(format!(
-                    "{}: the file isn't the one expected, so it's refused",
-                    o.title
-                ));
-            }
-            std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
-            let cfg = models_json(home);
-            let text = std::fs::read_to_string(&cfg).unwrap_or_default();
-            let out = with_model(&text, name, &file, sha256, *context)?;
-            if let Some(d) = cfg.parent() {
-                std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-            }
-            let tmp = cfg.with_extension("json.tmp");
-            std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, &cfg).map_err(|e| e.to_string())?;
-            // The model service reads models.json when it starts.
-            let _ = Command::new("systemctl")
-                .args(["--user", "try-restart", "wixzel-model.service"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            Ok(())
+            // Through `wx model`'s download, so Settings sees how far it is.
+            crate::models::download(
+                home,
+                name,
+                &o.title,
+                url,
+                Some(sha256),
+                o.size_mb.map(|m| m << 20),
+                *context,
+            )
         }
     }
+}
+
+/// The shipped catalogue (`WX_GET_CATALOGUE` for a test).
+pub fn offers() -> Vec<Offer> {
+    parse(
+        &std::fs::read_to_string(
+            std::env::var_os("WX_GET_CATALOGUE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(CATALOGUE)),
+        )
+        .unwrap_or_default(),
+    )
 }
 
 /// `wx get list [--json] | install ID`.
 pub fn cli(args: &[String]) -> Result<i32> {
     let home = crate::home()?;
-    let text = std::fs::read_to_string(
-        std::env::var_os("WX_GET_CATALOGUE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(CATALOGUE)),
-    )
-    .unwrap_or_default();
-    let offers = parse(&text);
+    let offers = offers();
     match args {
         [c, rest @ ..] if c == "list" && rest.len() <= 1 => {
             let flatpak = has_flatpak();

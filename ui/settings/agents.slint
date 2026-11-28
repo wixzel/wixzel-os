@@ -5,7 +5,7 @@
 // No confirm steps: Remove, Delete and Undo act at once.
 import {
     Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Button, ButtonKind, Switch, Badge, Tone,
-    Spinner, TextField, MenuItem,
+    Spinner, TextField, MenuItem, ProgressBar,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Heading } from "parts.slint";
 
@@ -28,6 +28,9 @@ export struct AgBlock {
 }
 // busy: "Updating", "Removing", or "".
 export struct AgInstalled { id: string, name: string, detail: string, updatable: bool, busy: string }
+// A model for this device. state: "installed", "downloading", "failed",
+// "available"; progress 0..1 while downloading; get: what Get fetches.
+export struct AgModel { name: string, title: string, detail: string, state: string, progress: float, get: string }
 // kind: 0 done, 1 stopped by Wixzel, 2 waiting on you, 3 anything else.
 export struct ActRow { kind: int, title: string, subtitle: string, undo: string }
 export struct ActGroup { title: string, note: string, rows: [ActRow] }
@@ -67,6 +70,19 @@ export global AgentsData {
     callback more-agents();
     callback crash-toggled(bool);
     callback unmute(string);
+    // On this device: the default model's title, the rows to get or being
+    // got, and Hugging Face's newest once asked for.
+    in property <bool> models-ready;
+    in property <string> local-model;
+    in property <int> local-count;
+    in property <[AgModel]> models;
+    in property <bool> latest-shown;
+    in property <bool> latest-ready;
+    in property <[AgModel]> latest;
+    in-out property <string> models-error;
+    callback get-model(string);
+    callback show-latest();
+    callback add-model(string);
 
     // Activity
     in property <bool> activity-ready;
@@ -308,6 +324,20 @@ component UsageBlock inherits VerticalLayout {
     if !root.last: Rectangle { height: 1px; background: Theme.border; }
 }
 
+// A model to get, being got, or that didn't arrive.
+component ModelRow inherits Row {
+    in property <AgModel> model;
+    icon: Icons.hard-drive;
+    title: model.title;
+    subtitle: model.detail;
+    if root.model.state == "downloading": VerticalLayout {
+        alignment: center;
+        ProgressBar { value: root.model.progress; width: 120px; tint: Theme.fg; }
+    }
+    if root.model.state == "failed" && root.model.get != "": Button { text: "Try again"; kind: ButtonKind.secondary; size: Control.sm; clicked => { AgentsData.get-model(root.model.get); } }
+    if root.model.state == "available": Button { text: "Get"; kind: ButtonKind.secondary; size: Control.sm; icon: Icons.download-simple; clicked => { AgentsData.get-model(root.model.get); } }
+}
+
 // ---------- Agents ----------
 
 export component AgentsPage inherits VerticalLayout {
@@ -386,6 +416,67 @@ export component AgentsPage inherits VerticalLayout {
         soon: true;
         Row { title: "For your requests"; subtitle: "Ask bar, voice and the terminal's help"; last: true; Segmented { options: ["On this device", "Cloud", "Both"]; selected: -1; enabled: false; } }
     }
+
+    Group {
+        title: "On this device";
+        note: "Each file is checked against its SHA-256";
+        Row {
+            icon: Icons.cpu;
+            title: "Model";
+            subtitle: AgentsData.local-count > 0 ? "The ask bar plans with it here" : "Get one below to plan requests here";
+            if !AgentsData.models-ready: Spinner { size: 16px; }
+            if AgentsData.models-ready: Select {
+                value: AgentsData.local-model != "" ? AgentsData.local-model : "None yet";
+                enabled: AgentsData.local-count > 0;
+                w: 200px;
+                clicked => { root.pick("model", self.absolute-position.x, self.absolute-position.y); }
+            }
+        }
+        for m in AgentsData.models: ModelRow { model: m; }
+        Row {
+            icon: Icons.globe;
+            title: "Newest from Hugging Face";
+            subtitle: "From ggml-org, made by llama.cpp's own team";
+            if !AgentsData.latest-shown: Button { text: "Show"; kind: ButtonKind.secondary; size: Control.sm; clicked => { AgentsData.show-latest(); } }
+            if AgentsData.latest-shown && !AgentsData.latest-ready: Spinner { size: 16px; }
+        }
+        if AgentsData.latest-shown && AgentsData.latest-ready: VerticalLayout {
+            for m in AgentsData.latest: ModelRow { model: m; }
+        }
+        if AgentsData.editing != "model/+": Row {
+            icon: Icons.plus;
+            title: "Your own model";
+            subtitle: "A .gguf file here, or an https link";
+            last: true;
+            Button {
+                text: "Add";
+                kind: ButtonKind.secondary;
+                size: Control.sm;
+                clicked => {
+                    AgentsData.models-error = "";
+                    AgentsData.draft = "";
+                    AgentsData.editing = "model/+";
+                }
+            }
+        }
+        if AgentsData.editing == "model/+": Row {
+            icon: Icons.plus;
+            last: true;
+            HorizontalLayout {
+                spacing: 8px;
+                TextField {
+                    size: Control.sm;
+                    placeholder: "~/Models/model.gguf or https://…";
+                    text <=> AgentsData.draft;
+                    init => { self.focus-input(); }
+                    accepted => { AgentsData.add-model(AgentsData.draft); }
+                }
+                Button { text: "Add"; size: Control.sm; clicked => { AgentsData.add-model(AgentsData.draft); } }
+                Ghost { text: "Cancel"; clicked => { AgentsData.editing = ""; } }
+            }
+        }
+    }
+    if AgentsData.models-error != "": Label { text: AgentsData.models-error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
 
     Group {
         title: "When an app crashes";
