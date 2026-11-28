@@ -41,6 +41,20 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
   - `wx agent start [<id>] [--in <folder>] [--prompt "…"]`, used by all of the above. Agents that take no starting prompt get it on the clipboard, with a toast saying so.
 - **Done when:** Super+A, the Files item and Home each start the default agent in the right folder on the Pi.
 
+### How M1 and M2 are built (2026-11-28)
+
+- **The catalogue is the profiles.** Each `profiles/<id>.json` gains `maker`, `about`, `aliases` (setup's ids, such as `claude-code` for `claude`), `prompt` (`arg` when the agent takes a starting task as its first argument, else `none`) and `install`:
+  - `{"kind": "script", "url": "https://…", "shell": "sh"|"bash", "bin": ".local/bin/claude", "paths": [...]}`: the vendor's own installer, downloaded over HTTPS to a temporary file and run as the user. `bin` is where it puts the program (in the home); `paths` is what `remove` deletes.
+  - `{"kind": "npm", "package": "@google/gemini-cli", "bin": "gemini"}`: installed with a Node that `wx` fetches once into `~/.local/share/wixzel/node/<version>` (a pinned version, its SHA-256 checked before it's unpacked), into `~/.local/share/wixzel/agents/<id>/<stamp>`. A small launcher puts that Node first on PATH. `current` points at the working copy and moves only after an install succeeds, so a failed update keeps the old one.
+- **Commands:** `wx agent list | install ID | update [ID] | remove ID | default [ID] | start [ID] [--in DIR] [--prompt TEXT] | launch ID [-- ARGS]`.
+  - `launch` is what the terminal runs: it finds the program (PATH, then where it was installed), installs it first if it's missing (the progress shows in that terminal), notes the folder as the last project, then runs `wx run ID DIR -- PROGRAM ARGS`.
+  - `start` opens a new Terminal (foot) in the folder (`--in`, else the last project, else Home) running `launch`, with the task as the first argument where the agent takes one; otherwise the task goes on the clipboard and a notification says so.
+  - The `wx install-wrappers` shims now run `wx agent launch`, so typing `gemini` installs Gemini CLI on first use too.
+- **The default agent** is `~/.config/wixzel/default-agent` (one id). Without it, the first agent picked in setup (`~/.config/wixzel/agents.json`); without that, the only installed one. With none of those, `start` opens the Terminal on a numbered pick list (`wx agent pick`) until the picker screen is designed.
+- **Updates:** a user timer, `wixzel-agent-update.timer`, runs `wx agent update` once a day (and 10 minutes after boot if a day was missed). Agents' own updaters are turned off through each profile's `env` where the agent has a switch.
+- **Super+A** runs `wx agent start`.
+- **Not in this step:** the picker screen, Settings > AI & agents choosing the default, Files' "Open in …" item and Home's pin (each needs a preview or the Settings page turned on); setup still uses its own two installers.
+
 ### M3. Usage and limits
 
 - **Omarchy:** a panel in the top bar with each subscription's plan and meters for the 5-hour and weekly limits, time to reset, prepaid balances, a rotating usage line, and local models.
@@ -89,13 +103,20 @@ After Part 1. Each is something Omarchy doesn't do at all.
 6. **See what they did, and undo it.** Settings > Activity and the Agents popover show each agent's day in plain words (files changed, commands run, sites reached), from capd's timeline, with Undo per change.
 7. **Everything without the terminal.** Picking, signing in, switching accounts, limits, stopping and history are all in setup, the dock and Settings. Nothing in Part 1 or 2 is terminal-only.
 8. **Agents in the dock, live.** The Ask pill already shows what an agent is doing; add a count badge for agents waiting on you and a click-through to that agent's window.
+9. **What one agent learns, the others know** (Aqeel, 2026-11-28). Built on the context store (M3 §A, §B, [m3-context.md](m3-context.md); built and tested in the VM, never on the Pi). Today a fact an agent offers (`context_propose`) is readable only by that agent and the orchestrator. The change:
+   - A fact an agent learns about a project (its stack, how to run its tests, decisions made, what's left to do) is readable by every agent the user lets into that project. Open Codex where Claude Code worked yesterday, and Codex starts knowing what Claude Code learned. Facts about the user themself (profile, people) still go only to the agents the user picks.
+   - Facts keep their source: who offered them, from what, and whether the user entered them or an agent guessed. A guess from a web page or a file is never handed on as if the user said it (the memory-poisoning rule in architecture §4.7).
+   - Each agent's day in Settings > Activity shows what it shared and what it read, and the user can delete or correct any fact, or stop one agent seeing another's. Settings > Context (designed, not built) lists them all.
+   - Agents get the project's facts when they start (os-mcp resources, plus a short summary in the Wixzel skill from item 4), so nothing has to be pasted.
+   - Neither Omarchy nor T3 Code has this (checked 2026-11-28): Omarchy shares one skill between agents, and T3 Code moves a conversation from one agent to another within a thread; neither keeps facts that every agent reads.
+   - Needs a design change first: the readers rule for agent-offered facts in ADR-0013 (proposed), then a preview of the Activity and Context screens.
 
 ## Order of work
 
 1. Part 1, M1 and M2 (the catalogue, installs, default agent, Super+A): no new screens beyond the picker, which reuses setup's agent cards.
 2. Previews for M3 and M4 (the Agents popover, Settings > AI & agents), approved, then built.
 3. M5, M6, M7 and the screen-text key.
-4. Part 2, item 1 (local model and the "Your AI" step, preview first), then 2 and 3, then 4 to 8.
+4. Part 2, item 1 (local model and the "Your AI" step, preview first), then 2 and 3, then 4 to 9 (9 with 4, since both are what agents get through os-mcp).
 
 Part 1 needs the round-2 fixes (m4-pi-issues.md) in the image first, so each step is tried on the Pi with the desktop working.
 
