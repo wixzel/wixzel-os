@@ -501,6 +501,10 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// One agent's day while it's gathered: its latest time and state, and its
+/// lines with their times.
+type AgentDay = (u64, String, Vec<(u64, ActLine)>);
+
 /// `wx timeline --json` as one group per agent, newest first, plus "You";
 /// None when the log was tampered with (then nothing of it is shown).
 pub fn activity(v: &Value, agents: &[Agent], offset: i64) -> Option<Vec<ActGroup>> {
@@ -508,7 +512,7 @@ pub fn activity(v: &Value, agents: &[Agent], offset: i64) -> Option<Vec<ActGroup
         return None;
     }
     // agent → (latest state, its lines with their times)
-    let mut by: BTreeMap<String, (u64, String, Vec<(u64, ActLine)>)> = BTreeMap::new();
+    let mut by: BTreeMap<String, AgentDay> = BTreeMap::new();
     for t in v["tasks"].as_array().into_iter().flatten() {
         let agent = t["agent"].as_str().unwrap_or("").to_owned();
         let project = t["project"].as_str().unwrap_or("");
