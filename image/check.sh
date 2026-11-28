@@ -26,10 +26,15 @@ for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voic
 done
 check "capd prints its version" /usr/bin/capd --version
 # The welcome setup is packaged everywhere and turned on only where there's
-# a desktop (the Pi image's preset): not here yet.
+# a desktop: the Pi image, whose preset enables it (image/rpi5/boot-check.sh
+# runs this file in that root too).
 check "the welcome setup is packaged" test -x /usr/libexec/wixzel/wx-welcome-helper
 check "its sudoers rule is valid" visudo -cf /etc/sudoers.d/wixzel-welcome
-check "the welcome setup is off (no desktop here)" sh -c '! systemctl is-enabled wixzel-welcome.service >/dev/null 2>&1'
+if [ -f /usr/lib/systemd/system-preset/20-wixzel-rpi5.preset ]; then
+  check "the welcome setup is on (the Pi's desktop)" systemctl is-enabled --quiet wixzel-welcome.service
+else
+  check "the welcome setup is off (no desktop here)" sh -c '! systemctl is-enabled wixzel-welcome.service >/dev/null 2>&1'
+fi
 n=$(ls /usr/share/wixzel/manifests/*.json | wc -l)
 [ "$n" -ge 10 ] && ok "$n manifests installed" || no "only $n manifests"
 pinned=1
