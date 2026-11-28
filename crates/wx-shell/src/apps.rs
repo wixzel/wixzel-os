@@ -280,15 +280,15 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>, depth: u32) {
     for p in entries {
         if p.is_dir() {
             walk(root, &p, out, depth + 1);
-        } else if p.extension().is_some_and(|e| e == "desktop") {
-            if let Ok(rel) = p.strip_prefix(root) {
-                let id = rel
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("-");
-                out.push((id, p));
-            }
+        } else if p.extension().is_some_and(|e| e == "desktop")
+            && let Ok(rel) = p.strip_prefix(root)
+        {
+            let id = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("-");
+            out.push((id, p));
         }
     }
 }
@@ -325,15 +325,15 @@ pub(crate) fn parse(text: &str, id: &str, lang: &str, desktops: &[String]) -> Op
                 .collect()
         })
     };
-    if let Some(only) = list("OnlyShowIn") {
-        if !only.iter().any(|d| desktops.contains(d)) {
-            return None;
-        }
+    if let Some(only) = list("OnlyShowIn")
+        && !only.iter().any(|d| desktops.contains(d))
+    {
+        return None;
     }
-    if let Some(not) = list("NotShowIn") {
-        if not.iter().any(|d| desktops.contains(d)) {
-            return None;
-        }
+    if let Some(not) = list("NotShowIn")
+        && not.iter().any(|d| desktops.contains(d))
+    {
+        return None;
     }
     let name = localized(&keys, "Name", lang).map(unescape)?;
     if name.trim().is_empty() {
@@ -420,14 +420,13 @@ pub(crate) fn split_exec(exec: &str) -> Vec<String> {
                     has = false;
                 }
             }
-            '%' => match it.next() {
-                Some('%') => {
+            // "%%" is a percent sign; any other field code is dropped.
+            '%' => {
+                if it.next() == Some('%') {
                     cur.push('%');
                     has = true;
                 }
-                // A field code: drop it.
-                Some(_) | None => {}
-            },
+            }
             _ => {
                 cur.push(c);
                 has = true;

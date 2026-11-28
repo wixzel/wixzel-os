@@ -146,6 +146,9 @@ struct Surface {
     closed: bool,
 }
 
+// Windows are for wx-settings, wx-files and wx-welcome, which include this
+// file with #[path]; wx-shell itself opens only layer surfaces.
+#[allow(dead_code)]
 /// A normal app window: its title, app id and starting size in logical
 /// pixels. The compositor may give it another size (Hyprland tiles it).
 pub struct WindowSpec {
@@ -161,6 +164,7 @@ pub struct WindowSpec {
 enum Role {
     Layer(LayerSurface),
     /// The window, and the size to use when the compositor leaves it to us.
+    #[allow(dead_code)]
     Window(XdgWindow, (u32, u32)),
 }
 
@@ -220,6 +224,7 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
 
 /// Open a normal window and run until it's closed (its close button, or
 /// [`quit`]).
+#[allow(dead_code)]
 pub fn run_window(
     window: Rc<MinimalSoftwareWindow>,
     spec: WindowSpec,

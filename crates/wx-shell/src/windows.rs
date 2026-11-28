@@ -203,8 +203,10 @@ impl Dispatch<Handle, ()> for State {
 /// The state array is native-endian u32s; 2 is "activated".
 fn activated(bytes: &[u8]) -> bool {
     bytes
-        .chunks_exact(4)
-        .any(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]) == handle::State::Activated as u32)
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|c| u32::from_ne_bytes(*c) == handle::State::Activated as u32)
 }
 
 #[cfg(test)]

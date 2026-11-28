@@ -246,7 +246,7 @@ fn parse_devices(paired: &str, connected: &str) -> Vec<Device> {
             name,
         })
         .collect();
-    devs.sort_by(|a, b| b.connected.cmp(&a.connected));
+    devs.sort_by_key(|d| std::cmp::Reverse(d.connected));
     devs
 }
 
@@ -881,7 +881,7 @@ fn month_grid(y: i32, m: u32, today: u32) -> Vec<(u32, bool, bool)> {
         .collect();
     out.extend((1..=days_in(y, m)).map(|d| (d, false, d == today)));
     let mut next = 1;
-    while out.len() % 7 != 0 {
+    while !out.len().is_multiple_of(7) {
         out.push((next, true, false));
         next += 1;
     }
