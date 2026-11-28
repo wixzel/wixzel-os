@@ -101,6 +101,11 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 - **Omarchy:** several accounts for Claude, Codex and Grok; switch from the panel or a command; auto-switch near a limit (notify at 95%, a click switches to the one with the most room); copy logins to another machine over SSH.
 - **Wixzel:** accounts per agent in the Agents popover and Settings: Add account (signs in through a private browser window so the wrong one isn't picked up), Use, Rename, Remove, and **Switch automatically near the limit** (a notification with Switch, as Omarchy). Done by giving each account its own config folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`) and starting new sessions with the active one; running sessions keep theirs. Copying logins to another machine waits until Wixzel runs on two machines.
 - **Needs a preview.**
+- **Built so far (2026-11-28; CI builds it, not tried on the Pi):** the accounts themselves, without the screens.
+  - A profile's `accounts` names the agent's documented config-folder variable and the folder it replaces: Claude Code `CLAUDE_CONFIG_DIR` (`.claude`), Codex `CODEX_HOME`, Grok `GROK_HOME`, Copilot `COPILOT_HOME`, Kimi Code `KIMI_CODE_HOME`, Kiro `KIRO_HOME`, Pi `PI_CODING_AGENT_DIR` (`.pi/agent`), and Gemini CLI `GEMINI_CLI_HOME`, a root its `.gemini` goes under. That Kiro's variable replaces `~/.kiro` as a whole is **unverified**.
+  - Each account is a folder in the agent's own layer (`~/.agent-accounts/NAME` as the agent sees it), so no other agent sees it and nothing lands in the real home. `wx run` sets the variable for the account in use (`~/.config/wixzel/accounts/<agent>`) and moves os-mcp's entry, the theme and the guide into that folder, so every account gets them. Running sessions keep theirs.
+  - `wx agent account ID [add NAME | use NAME | usual | rename OLD NEW | remove NAME]`. Signing in is the agent's own, the first time it starts with a new account; the private browser window for it comes with the screens.
+  - **Not yet:** switching automatically near a limit (needs M3's numbers), and the screens (preview first).
 
 ### M5. Crash help
 

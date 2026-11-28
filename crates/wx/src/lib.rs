@@ -7,6 +7,7 @@
 //! `capd`, inside a systemd user scope that caps its memory, CPU and
 //! processes.
 
+mod accounts;
 mod agent;
 mod crash;
 mod guide;
@@ -230,6 +231,8 @@ pub struct Profile {
     pub theme: Option<theme::ThemeSetting>,
     /// Where the agent reads the Wixzel guide (Part 2 item 4).
     pub guide: Option<guide::Guide>,
+    /// How the agent keeps accounts apart (M4).
+    pub accounts: Option<accounts::Accounts>,
 }
 
 impl Profile {
@@ -333,6 +336,7 @@ impl Profile {
             task_limits,
             theme: theme::ThemeSetting::parse(&v["theme"])?,
             guide: guide::Guide::parse(&v["guide"])?,
+            accounts: accounts::Accounts::parse(&v["accounts"])?,
             name: v["name"].as_str().ok_or("name is missing")?.to_owned(),
             dev_container: v["dev_container"].as_bool().unwrap_or(false),
             level,
@@ -361,6 +365,7 @@ impl Profile {
             task_limits: serde_json::Map::new(),
             theme: None,
             guide: None,
+            accounts: None,
         }
     }
 }
@@ -512,7 +517,7 @@ fn run(args: &[String]) -> Result<i32> {
         [agent, project] => (agent.clone(), PathBuf::from(project)),
         _ => return Err(USAGE.into()),
     };
-    let profile = match load_profile(&profile_dirs, &agent)? {
+    let mut profile = match load_profile(&profile_dirs, &agent)? {
         Some(p) => p,
         None if !command.is_empty() => Profile::strict(&agent),
         None => return Err(format!("no profile for {agent}; give the command after --")),
@@ -592,6 +597,11 @@ fn run(args: &[String]) -> Result<i32> {
     }
     .check()?;
     config.extra_env.push(("WX_TASK".into(), task.clone()));
+    // The account in use, if the user keeps more than one (M4): its folder
+    // in place of the agent's own, for this session.
+    if let Some(var) = accounts::apply(&home, &agent, &mut profile) {
+        config.extra_env.push(var);
+    }
     if let Some(bin) = orchestrator_bin {
         config.binds.push((bin, INSIDE_ORCHESTRATOR.into()));
     }

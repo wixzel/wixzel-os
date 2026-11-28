@@ -722,6 +722,45 @@ fn the_wixzel_guide_reaches_the_agent_but_not_the_real_home() {
 }
 
 #[test]
+fn an_account_is_its_own_folder_and_other_agents_dont_see_it() {
+    let s = Setup::new();
+    std::fs::write(
+        s.profiles.join("multi.json"),
+        r#"{"name":"multi","accounts":{"env":"MULTI_HOME","dir":".multi"},
+            "theme":{"kind":"json","file":".multi/settings.json","key":["theme"],"light":"l","dark":"d"},
+            "limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let layer = s.home.join(".local/share/wixzel/agents/multi/home");
+    std::fs::create_dir_all(layer.join(".agent-accounts/work")).unwrap();
+    std::fs::create_dir_all(s.home.join(".config/wixzel/accounts")).unwrap();
+    std::fs::write(s.home.join(".config/wixzel/accounts/multi"), "work\n").unwrap();
+    let out = s.run(
+        "multi",
+        &[
+            "/bin/sh",
+            "-c",
+            "echo \"at $MULTI_HOME\"; cat \"$MULTI_HOME/settings.json\"",
+        ],
+    );
+    let said = text(&out);
+    let inside = s.home.join(".agent-accounts/work");
+    assert!(said.contains(&format!("at {}", inside.display())), "{said}");
+    assert!(said.contains("\"theme\": \"l\""), "{said}");
+    assert!(
+        !s.home.join(".agent-accounts").exists(),
+        "it reached the real home"
+    );
+    assert!(!s.home.join(".multi").exists());
+    // Another agent's sandbox has no such folder.
+    let out = s.run(
+        "demo",
+        &["/bin/sh", "-c", "ls ~/.agent-accounts 2>&1 || true"],
+    );
+    assert!(!text(&out).contains("work"), "{}", text(&out));
+}
+
+#[test]
 fn a_json_settings_path_outside_the_home_is_refused() {
     let s = Setup::new();
     let outside = s.home.parent().unwrap().join("escape.json");

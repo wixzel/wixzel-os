@@ -24,6 +24,10 @@
     "platform.kimi.com",
     "platform.kimi.ai"
   ],
+  "accounts": {
+    "env": "KIMI_CODE_HOME",
+    "dir": ".kimi-code"
+  },
   "theme": {
     "kind": "toml",
     "file": ".kimi-code/tui.toml",

@@ -29,6 +29,10 @@
     "chatgpt.com",
     "auth.openai.com"
   ],
+  "accounts": {
+    "env": "CODEX_HOME",
+    "dir": ".codex"
+  },
   "guide": {
     "kind": "section",
     "file": ".codex/AGENTS.md"

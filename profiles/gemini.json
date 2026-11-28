@@ -27,6 +27,10 @@
     "oauth2.googleapis.com",
     "accounts.google.com"
   ],
+  "accounts": {
+    "env": "GEMINI_CLI_HOME",
+    "dir": ""
+  },
   "guide": {
     "kind": "section",
     "file": ".gemini/GEMINI.md"

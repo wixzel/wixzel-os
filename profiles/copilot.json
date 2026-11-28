@@ -27,6 +27,10 @@
     "api.github.com",
     "api.githubcopilot.com"
   ],
+  "accounts": {
+    "env": "COPILOT_HOME",
+    "dir": ".copilot"
+  },
   "mcp": {
     "kind": "json",
     "file": ".copilot/mcp-config.json",

@@ -26,6 +26,9 @@ usage: wx agent COMMAND
                        project, else your home), installing it first
   launch ID [-- ARGS]  run it here through wx run, installing it first
   pick                 choose the default from a list, then start it
+  account ID [add NAME | use NAME | usual | rename OLD NEW | remove NAME]
+                       more than one account: each its own sign-in, and
+                       new sessions start with the one in use
   theme [light|dark]   put agents in Wixzel's light or dark (default: the
                        stored choice); `wx-shell theme` runs it";
 
@@ -85,6 +88,8 @@ pub struct Entry {
     /// by `launch`: the sandbox is what keeps it in bounds, so the agent
     /// doesn't stop to ask (Part 2 item 5).
     pub free: Vec<String>,
+    /// Whether it can keep accounts apart (a profile's `accounts`, M4).
+    pub accounts: bool,
 }
 
 /// A path inside the home: relative, with no `..`.
@@ -237,6 +242,7 @@ impl Entry {
             command_args: profile.command[1..].to_vec(),
             install,
             prompt,
+            accounts: profile.accounts.is_some(),
             theme: profile.theme,
             free,
         })
@@ -934,6 +940,10 @@ pub fn cli(args: &[String]) -> Result<i32> {
     let cat = catalogue(&profile_dirs());
     match args {
         [c] if c == "list" => Ok(list(&cat, &at)),
+        [c, id, rest @ ..] if c == "account" => {
+            let e = find(&cat, id)?;
+            crate::accounts::cli(&at.home, &e.id, e.accounts, rest)
+        }
         [c, rest @ ..] if c == "theme" && rest.len() <= 1 => {
             let dark = match rest.first().map(String::as_str) {
                 None => crate::theme::dark_now(&at.home),
@@ -1148,6 +1158,7 @@ mod tests {
             prompt: vec![],
             theme: None,
             free: vec![],
+            accounts: false,
         };
         let cat = vec![
             script("claude", "claude-code"),

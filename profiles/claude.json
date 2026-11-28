@@ -32,6 +32,10 @@
     "statsig.anthropic.com",
     "sentry.io"
   ],
+  "accounts": {
+    "env": "CLAUDE_CONFIG_DIR",
+    "dir": ".claude"
+  },
   "guide": {
     "kind": "skill",
     "file": ".claude/skills/wixzel/SKILL.md"

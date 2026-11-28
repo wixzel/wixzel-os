@@ -15,6 +15,10 @@
     "bin": "pi"
   },
   "hosts": [],
+  "accounts": {
+    "env": "PI_CODING_AGENT_DIR",
+    "dir": ".pi/agent"
+  },
   "dev_container": true,
   "env": {},
   "limits": {
