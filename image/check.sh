@@ -25,6 +25,11 @@ for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voic
   case $code in 124|126|127) no "$b exits with $code" ;; *) [ $code -lt 128 ] && ok "$b starts" || no "$b died with $code" ;; esac
 done
 check "capd prints its version" /usr/bin/capd --version
+# The welcome setup is packaged everywhere and turned on only where there's
+# a desktop (the Pi image's preset): not here yet.
+check "the welcome setup is packaged" test -x /usr/libexec/wixzel/wx-welcome-helper
+check "its sudoers rule is valid" visudo -cf /etc/sudoers.d/wixzel-welcome
+check "the welcome setup is off (no desktop here)" sh -c '! systemctl is-enabled wixzel-welcome.service >/dev/null 2>&1'
 n=$(ls /usr/share/wixzel/manifests/*.json | wc -l)
 [ "$n" -ge 10 ] && ok "$n manifests installed" || no "only $n manifests"
 pinned=1

@@ -111,6 +111,25 @@ for f in icons/Wixzel/index.theme icons/Wixzel/cursors/default icons/Wixzel-Dark
 done
 grep -q "Inherits=Wixzel" "$r/usr/share/icons/default/index.theme" 2>/dev/null \
   && ok "desktop: Wixzel pointers by default" || no "desktop: not the Wixzel pointers"
+# The first-boot welcome setup (m4-gui-checklist.md §5).
+for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/libexec/wixzel/agent-install/claude-code \
+  usr/libexec/wixzel/agent-install/opencode usr/bin/curl usr/bin/bash; do
+  [ -x "$r/$f" ] && ok "welcome: /$f" || no "welcome: /$f is missing"
+done
+for f in usr/share/wixzel/welcome/hyprland.lua usr/lib/systemd/system/wixzel-welcome.service usr/lib/sysusers.d/wixzel-welcome.conf; do
+  [ -f "$r/$f" ] && ok "welcome: /$f" || no "welcome: /$f is missing"
+done
+[ "$(stat -c %a "$r/etc/sudoers.d/wixzel-welcome" 2>/dev/null)" = 440 ] \
+  && ok "welcome: its sudoers rule, mode 0440" || no "welcome: /etc/sudoers.d/wixzel-welcome is missing or not 0440"
+[ -L "$r/etc/systemd/system/multi-user.target.wants/wixzel-welcome.service" ] \
+  && ok "welcome: runs on first boot" || no "welcome: wixzel-welcome.service isn't enabled"
+[ "$(readlink "$r/etc/systemd/system/systemd-firstboot.service")" = /dev/null ] \
+  && ok "welcome: no systemd-firstboot questions before it" || no "welcome: systemd-firstboot isn't masked"
+[ ! -e "$r/var/lib/wixzel/welcome-done" ] && ok "welcome: not marked done in the image" || no "welcome: the image is marked done"
+for l in en es fr de pt it tr; do
+  ls -d "$r"/usr/lib/locale/${l}_*.utf8 >/dev/null 2>&1 \
+    && ok "welcome: locale $l" || no "welcome: no $l locale (glibc-langpack-$l)"
+done
 for c in clear reset awk which tar nano less sudo wixzel-selftest; do
   [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
 done

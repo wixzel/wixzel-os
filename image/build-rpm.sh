@@ -13,7 +13,7 @@ dev/fetch-sherpa-onnx.sh
 [ -z "${JOBS:-}" ] || export CARGO_BUILD_JOBS="$JOBS"
 cargo build --release --locked \
   -p capd -p wxctl -p os-mcp -p wx -p wx-sys -p wx-sandbox -p orchestrator \
-  -p wx-model -p wx-voice -p wx-providers -p wx-shell --bins
+  -p wx-model -p wx-voice -p wx-providers -p wx-shell -p wx-welcome --bins
 target=${CARGO_TARGET_DIR:-$src/target}
 mkdir -p "$out/bin" "$out/rpms"
 find "$target/release" -maxdepth 1 -type f -perm -u+x -exec cp {} "$out/bin/" \;

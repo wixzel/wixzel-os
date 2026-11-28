@@ -13,7 +13,7 @@ The same settings as the `bootc` image ([m4-images.md](m4-images.md)), from `ima
 
 **Unit defaults** are systemd preset files (`image/rootfs/usr/lib/systemd/*-preset/`, `image/rpi5/rootfs/…/20-wixzel-rpi5.preset`), since `mkosi` applies presets last. **Logins** use Fedora's `authselect` "local" profile with `pam_systemd`.
 
-**First boot:** the root partition grows to fill the card (`systemd-repart`, `/usr/lib/repart.d/10-root.conf`); `systemd-firstboot` asks for the locale and time zone; `wixzel-firstboot-user` asks on the screen for the first user's name and password and makes them an administrator (`sudo`). No password or SSH key is in the image; root is locked.
+**First boot:** the root partition grows to fill the card (`systemd-repart`, `/usr/lib/repart.d/10-root.conf`); the welcome setup (`wixzel-welcome.service`, [m4-gui-checklist.md §5](m4-gui-checklist.md)) runs full screen on tty1 and sets the language, keyboard, Wi-Fi and the first user, an administrator (`sudo`); if it can't start, `wixzel-firstboot-user` asks on the screen for the first user's name and password instead. `systemd-firstboot` is masked, so nothing asks on the console first; the time zone stays UTC until Settings sets it. No password or SSH key is in the image; root is locked.
 
 **Hook for the compositor:** `image/rpi5/build.sh` installs every RPM in `$WX_EXTRA_RPMS` too, so the `wx-hyprland` RPM from `.github/workflows/hyprland.yml` goes in by pointing that variable at its artifact once that workflow is on `main`.
 

@@ -18,12 +18,13 @@ Requires:       bubblewrap
 capd, the capability broker, with its providers and their manifests; os-mcp,
 the MCP bridge for agents; wx and wxctl; wx-sandbox; wx-sys; the orchestrator,
 the AI model service and the voice engine; wx-shell, the desktop, with its
-icon and pointer themes, wallpapers and generated themes.
+icon and pointer themes, wallpapers and generated themes; wx-welcome, the
+first-boot welcome setup, with its root helper (turned on per image, by preset).
 
 %install
 # Every program in one folder: wx finds wx-orchestrator, wx-sys and os-mcp
 # beside itself.
-for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice wx-shell; do
+for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice wx-shell wx-welcome; do
   install -Dm755 %{wx_bin}/$b %{buildroot}%{_bindir}/$b
 done
 mkdir -p %{buildroot}%{_libexecdir}/wixzel/providers %{buildroot}%{_datadir}/wixzel/manifests
@@ -44,10 +45,6 @@ for m in %{wx_src}/providers/manifests/*.json; do
 done
 for m in %{wx_src}/crates/wx-sys/manifests/*.json; do pin "$m" %{_bindir}; done
 install -Dm644 %{wx_src}/image/wixzel-capd.service %{buildroot}%{_userunitdir}/wixzel-capd.service
-%{_datadir}/icons/Wixzel
-%{_datadir}/icons/Wixzel-Dark
-%{_datadir}/backgrounds/wixzel
-%{_datadir}/fonts/wixzel
 install -Dm644 %{wx_src}/image/policy.json %{buildroot}%{_datadir}/wixzel/policy.json
 install -Dm644 %{wx_src}/LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 # The desktop's look (m4-gui-checklist.md): the pointer theme with the icon
@@ -62,6 +59,19 @@ cp -r %{wx_src}/design/wallpapers/thumbs %{buildroot}%{_datadir}/backgrounds/wix
 cp %{wx_src}/design/generated/* %{buildroot}%{_datadir}/wixzel/theme/
 install -Dm644 %{wx_src}/design/fonts/JetBrainsMono-Regular.ttf %{buildroot}%{_datadir}/fonts/wixzel/JetBrainsMono-Regular.ttf
 install -Dm644 %{wx_src}/design/fonts/OFL-JetBrainsMono.txt %{buildroot}%{_datadir}/fonts/wixzel/OFL-JetBrainsMono.txt
+# The first-boot welcome setup (m4-gui-checklist.md §5): its root helper
+# (the sudoers rule names this path), the agent installers, its own Hyprland
+# session, the unit (off unless an image's preset turns it on), the sudoers
+# rule and its user.
+w=%{wx_src}/crates/wx-welcome
+install -Dm755 %{wx_bin}/wx-welcome-helper %{buildroot}%{_libexecdir}/wixzel/wx-welcome-helper
+for f in $w/installers/*; do
+  install -Dm755 "$f" %{buildroot}%{_libexecdir}/wixzel/agent-install/$(basename "$f")
+done
+install -Dm644 $w/dist/hyprland.lua %{buildroot}%{_datadir}/wixzel/welcome/hyprland.lua
+install -Dm644 $w/dist/wixzel-welcome.service %{buildroot}%{_unitdir}/wixzel-welcome.service
+install -Dm440 $w/dist/sudoers %{buildroot}%{_sysconfdir}/sudoers.d/wixzel-welcome
+install -Dm644 $w/dist/sysusers.conf %{buildroot}%{_sysusersdir}/wixzel-welcome.conf
 mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
 cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 
@@ -71,6 +81,9 @@ cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 %{_libexecdir}/wixzel
 %{_datadir}/wixzel
 %{_userunitdir}/wixzel-capd.service
+%{_unitdir}/wixzel-welcome.service
+%attr(0440,root,root) %config(noreplace) %{_sysconfdir}/sudoers.d/wixzel-welcome
+%{_sysusersdir}/wixzel-welcome.conf
 %{_datadir}/icons/Wixzel
 %{_datadir}/icons/Wixzel-Dark
 %{_datadir}/backgrounds/wixzel

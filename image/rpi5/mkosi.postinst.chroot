@@ -15,7 +15,11 @@ mkdir -p /etc/nftables/wixzel.d
 systemctl enable nftables.service NetworkManager.service systemd-resolved.service chronyd.service
 systemctl disable sshd.service avahi-daemon.service avahi-daemon.socket NetworkManager-wait-online.service 2>/dev/null || true
 systemctl --global enable wixzel-capd.service
-systemctl enable wixzel-firstboot-user.service systemd-repart.service
+systemctl enable wixzel-welcome.service wixzel-firstboot-user.service systemd-repart.service
+# The welcome setup sets the language and keyboard, and root stays locked:
+# no systemd-firstboot questions on the console before it.
+systemctl mask systemd-firstboot.service
+visudo -cf /etc/sudoers.d/wixzel-welcome
 # Raspberry Pi's kernel modules (copied in by build.sh).
 for k in /usr/lib/modules/*; do depmod -a "$(basename "$k")"; done
 cp /usr/share/wixzel/os-release /usr/lib/os-release

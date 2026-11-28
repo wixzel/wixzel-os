@@ -114,7 +114,7 @@ A full-screen Wixzel flow that runs once, right after the boot screen. It replac
 
 ### How it works (wx-welcome)
 
-Status: built and run on headless Sway in the dev VM (2026-11-28). Not yet run on the Pi; the image wiring is a hand-over to the image branch (m4-images).
+Status: built and run on headless Sway in the dev VM (2026-11-28), and packaged in the `wixzel-os` RPM and turned on in the Pi image. Not yet run on the Pi.
 
 **Two programs, one crate (`crates/wx-welcome`).** Only the small helper runs as root; the screens never do.
 
@@ -122,6 +122,11 @@ Status: built and run on headless Sway in the dev VM (2026-11-28). Not yet run o
 - **`wx-welcome-helper`** does the four changes that need root, the same way `wx-sys` applies approved system changes: one action per run, JSON on stdin, every field checked again, fixed programs (`localectl`, `useradd`, `chpasswd`, `usermod`, `runuser`, `systemctl`) with a clean environment, never a shell. `wx-welcome` calls it through `sudo -n`; a sudoers rule lets the `wx-welcome` user run exactly that one program. Once setup is done the helper refuses everything, so the rule is dead after first boot.
 
 **Runs once.** The marker is `/var/lib/wixzel/welcome-done`. The helper writes it as the last step; the systemd unit has `ConditionPathExists=!/var/lib/wixzel/welcome-done`, and `wx-welcome` itself exits at once if the marker is there. If the screens can't start at all (no display, a crash), the console account prompt runs after them as today, and it already does nothing once a user exists.
+
+**In the images.** Both images install the one `wixzel-os` RPM, which carries both programs, the agent installers (`/usr/libexec/wixzel/agent-install/`), the setup session's Hyprland config, `wixzel-welcome.service`, the sudoers rule (`/etc/sudoers.d/wixzel-welcome`) and the `wx-welcome` user (sysusers). Only the Pi image turns it on (`20-wixzel-rpi5.preset`), since the `bootc` image has no Hyprland yet; when it gets the desktop, it needs the same preset line. On the Pi:
+
+- **First-boot order:** logins open (`systemd-user-sessions`), then the welcome setup runs on tty1, then the console account prompt (`wixzel-firstboot-user`, the fallback, which does nothing once a user exists), then tty1's login. The console prompt used to run before logins opened; it now runs after the welcome, since the welcome's own session needs logins open (`pam_nologin`). No one can log in in that gap: no user exists, root is locked and SSH is off.
+- **No console prompts before the welcome:** `systemd-firstboot` is masked in the Pi image. It used to ask on the console for the locale, keyboard, time zone and root password; the welcome now sets the language and keyboard, and root stays locked. The time zone stays UTC until it's set in Settings (the welcome has no time zone step yet).
 
 **Each step, for real:**
 
@@ -138,7 +143,7 @@ Proven in the VM (`dev/welcome-run.sh`, screenshots `ui/previews/screens/25-welc
 Fixed on the way, with no visible change: the screens now take keys from the first frame (`forward-focus`), and Enter works again after joining a network (the focused password field had gone). The shell's layer backend no longer crashes when a keyboard goes away (unplugged, or each `wtype` in tests); this was in the dock and ask bar too.
 
 Known limits in v0:
-- The interface is English whichever language is picked. The language sets the system locale, and the image ships only English langpacks until the image adds more.
+- The interface is English whichever language is picked. The language sets the system locale; the Pi image ships the langpacks for every language offered.
 - The account is made when you press "Create account", so the button doesn't show its spinner (it takes well under a second).
 - The hello screen redraws the whole screen every frame in software while its words animate.
 - Networks, languages and agents can only be picked with the pointer: list rows and agent cards don't take keyboard focus.
