@@ -235,7 +235,7 @@ impl Entry {
 }
 
 /// Every profile directory, the user's first (`WX_PROFILES`).
-fn profile_dirs() -> Vec<PathBuf> {
+pub(crate) fn profile_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![PathBuf::from(PROFILES)];
     if let Some(extra) = std::env::var_os("WX_PROFILES") {
         dirs.insert(0, extra.into());
@@ -763,7 +763,7 @@ fn wx_path() -> Result<PathBuf> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 
-fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
+pub(crate) fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
     let mut id = None;
     let mut dir = None;
     let mut prompt = None;

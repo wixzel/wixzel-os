@@ -128,6 +128,8 @@ grep -qx 'inode/directory=org.wixzel.Files.desktop;' "$r/etc/xdg/mimeapps.list" 
   && ok "agents: the catalogue's profiles" || no "agents: no profiles in /usr/share/wixzel/profiles"
 [ -L "$r/etc/systemd/user/timers.target.wants/wixzel-agent-update.timer" ] \
   && ok "agents: updated daily" || no "agents: wixzel-agent-update.timer isn't enabled"
+[ -L "$r/etc/systemd/user/graphical-session.target.wants/wixzel-crash-help.service" ] \
+  && ok "agents: crash help watches for crashes" || no "agents: wixzel-crash-help.service isn't enabled"
 grep -q 'wx agent start' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
   && ok "agents: Super+A opens the default agent" || no "agents: no Super+A in desktop.lua"
 # Light and dark (m4-toolkit.md): both themes installed, and new users'

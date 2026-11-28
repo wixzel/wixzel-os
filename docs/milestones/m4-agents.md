@@ -107,6 +107,12 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 - **Omarchy:** watches systemd-coredump; a crash notification hands it to the default agent with a diagnose skill; mute per program; a toggle.
 - **Wixzel:** the shell's notification service gets a "*App* quit unexpectedly" notification with **Ask Claude Code** (the default agent's name). It starts the agent in a new Terminal with the core dump's summary (`coredumpctl info`) and a diagnose skill, read-only (the agent can read the dump and logs, not change the system). Mute per app from the notification; a switch in Settings.
 - **Done when:** a test crash on the Pi shows the notification and the agent gets the dump.
+- **Built so far (2026-11-28; CI builds it, not tried on the Pi):**
+  - `wx crash watch`, the user unit `wixzel-crash-help.service` (on by preset, with the graphical session), follows the journal for systemd-coredump's reports (`MESSAGE_ID=fc2e22bc…`) of this user's programs and posts "*App* quit unexpectedly" with the actions **Ask** *the default agent* and **Mute**. A crash loop is one notification a minute. Reading coredump entries needs the journal: the first user is in `wheel`, which Fedora lets read it; for other users this is **unverified**.
+  - `wx crash help PID` puts `coredumpctl info` in `~/.cache/wixzel/crashes/<app>-<pid>/crash.txt`, trusts that folder for the default agent (Wixzel made it, so there's no question), and starts the agent there with a task to explain the crash in plain words and change nothing outside the folder. The agent is in its usual sandbox, so "read-only" is the sandbox's walls plus that folder; it doesn't read the journal itself.
+  - `wx crash mute NAME | unmute NAME | on | off | status`, kept in `~/.config/wixzel/crash-help.json`, for the notification's Mute and the Settings switch.
+  - The notification service now keeps a notification's actions (and says it supports them).
+- **Waiting on a preview:** the buttons on a notification in the clock's panel (Ask, Mute), which then invoke the action, and the Settings switch. Until then a crash posts the notification and `wx crash help PID` is how to ask.
 
 ### M6. Our look in the agents
 

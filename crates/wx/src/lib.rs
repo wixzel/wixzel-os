@@ -8,6 +8,7 @@
 //! processes.
 
 mod agent;
+mod crash;
 mod theme;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -47,6 +48,9 @@ commands:
   agent list|install|update|remove|default|start|launch
         the agent catalogue: install into your home on first use, the
         default agent (Super+A), and opening one in a Terminal (wx agent)
+  crash watch|help PID|mute NAME|unmute NAME|on|off|status
+        crash help: a notification when a program crashes, and the
+        default agent asked what happened (wx crash)
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
@@ -103,6 +107,7 @@ pub fn cli_main() -> ExitCode {
         Some("ps") => ps(),
         Some("install-wrappers") => install_wrappers(&args[1..]),
         Some("agent") => agent::cli(&args[1..]),
+        Some("crash") => crash::cli(&args[1..]),
         Some("stop") => stop(&args[1..]),
         Some("requests") => requests(&args[1..]),
         Some("allow") => answer(&args[1..], true),

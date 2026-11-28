@@ -20,6 +20,10 @@ pub struct Note {
     pub body: String,
     /// Seconds since 1970.
     pub time: u64,
+    /// The sender's actions, (key, label) as the spec pairs them. Kept so
+    /// the panel can offer them; its buttons wait on a preview (crash help,
+    /// m4-agents.md M5), so nothing invokes them yet.
+    pub actions: Vec<(String, String)>,
 }
 
 /// The most the list keeps; older ones fall off.
@@ -53,6 +57,19 @@ fn parse(text: &str) -> Vec<Note> {
                         summary: n["summary"].as_str().unwrap_or_default().to_string(),
                         body: n["body"].as_str().unwrap_or_default().to_string(),
                         time: n["time"].as_u64().unwrap_or(0),
+                        actions: n["actions"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|p| {
+                                        Some((
+                                            p[0].as_str()?.to_string(),
+                                            p[1].as_str()?.to_string(),
+                                        ))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
                     })
                 })
                 .collect()
@@ -63,7 +80,7 @@ fn parse(text: &str) -> Vec<Note> {
 fn render(notes: &[Note]) -> String {
     let a: Vec<Value> = notes
         .iter()
-        .map(|n| json!({"id": n.id, "app": n.app, "summary": n.summary, "body": n.body, "time": n.time}))
+        .map(|n| json!({"id": n.id, "app": n.app, "summary": n.summary, "body": n.body, "time": n.time, "actions": n.actions}))
         .collect();
     Value::Array(a).to_string()
 }
@@ -100,6 +117,16 @@ fn add(notes: &mut Vec<Note>, replaces: u32, mut n: Note) -> u32 {
     id
 }
 
+/// The spec's flat action list, key then label, as pairs; an odd one out
+/// is dropped, and so is "default" (the click on the notification itself).
+fn pairs(flat: &[String]) -> Vec<(String, String)> {
+    flat.chunks_exact(2)
+        .filter(|p| p[0] != "default")
+        .map(|p| (p[0].clone(), p[1].clone()))
+        .take(3)
+        .collect()
+}
+
 /// How many notifications each app has waiting, by app name, lower case.
 pub fn counts(notes: &[Note]) -> HashMap<String, i32> {
     let mut out = HashMap::new();
@@ -126,7 +153,7 @@ struct Server;
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Server {
     fn get_capabilities(&self) -> Vec<String> {
-        vec!["body".into()]
+        vec!["body".into(), "actions".into()]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -137,7 +164,7 @@ impl Server {
         _app_icon: String,
         summary: String,
         body: String,
-        _actions: Vec<String>,
+        actions: Vec<String>,
         _hints: HashMap<String, zbus::zvariant::OwnedValue>,
         _expire_timeout: i32,
     ) -> u32 {
@@ -151,6 +178,7 @@ impl Server {
                 summary,
                 body,
                 time: now(),
+                actions: pairs(&actions),
             },
         );
         save(&notes);
@@ -204,6 +232,7 @@ mod tests {
             summary: "s".into(),
             body: "b".into(),
             time: 5,
+            actions: vec![],
         }
     }
 
@@ -220,6 +249,15 @@ mod tests {
         assert_eq!(parse(&render(&notes)), notes);
         assert_eq!(parse("not json"), Vec::new());
         assert_eq!(counts(&notes).get("claude"), Some(&1));
+        let mut with = note("Wixzel");
+        with.actions = pairs(&["ask".into(), "Ask Claude Code".into(), "odd".into()]);
+        assert_eq!(
+            with.actions,
+            [("ask".to_string(), "Ask Claude Code".to_string())]
+        );
+        add(&mut notes, 0, with);
+        assert_eq!(parse(&render(&notes)), notes);
+        assert_eq!(pairs(&["default".into(), "Open".into()]), vec![]);
     }
 
     #[test]

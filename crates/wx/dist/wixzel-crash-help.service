@@ -1,0 +1,16 @@
+# Crash help (docs/milestones/m4-agents.md, M5): a notification when one of
+# the user's programs crashes, from systemd-coredump's journal entries.
+# `wx crash off` turns the notifications off; the watcher stays cheap.
+[Unit]
+Description=Notice when an app crashes
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/wx crash watch
+Restart=on-failure
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=graphical-session.target
