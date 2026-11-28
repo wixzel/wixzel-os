@@ -426,7 +426,7 @@ pub fn view(
     }
     for (o, n) in &catalogue {
         push(
-            *n,
+            n,
             json!({
                 "name": n, "title": o.title, "about": o.about, "state": "available",
                 "size": o.size_mb.map(|m| m << 20), "id": o.id,
