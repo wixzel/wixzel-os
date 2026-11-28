@@ -12,6 +12,7 @@
 -->
 <script src="icons.js"></script>
 <script src="app-icons.js"></script>
+<script src="frost-screens.js"></script>
 <style>
 @font-face { font-family: "Manrope"; src: url("../fonts/Manrope-Variable.ttf"); font-weight: 200 800; }
 @font-face { font-family: "JetBrains Mono"; src: url("../fonts/JetBrainsMono-Regular.ttf"); }
@@ -777,7 +778,7 @@ if (S === "icons") {
   st.innerHTML = `<div class="sheet">${h}</div>`;
 } else {
   st.className = "dir-" + D + " is-" + IS + (S === "files" ? " only-files" : "");
-  st.innerHTML = S === "files" ? `<div class="wall"></div>${files}${bar}` : `<div class="wall"></div>${files}${settings}${S === "ask" ? ask : ""}${bar}`;
+  st.innerHTML = window.FROST && FROST[S] ? FROST[S]() : S === "files" ? `<div class="wall"></div>${files}${bar}` : `<div class="wall"></div>${files}${settings}${S === "ask" ? ask : ""}${bar}`;
 }
 if (DRAWN) for (const w of st.querySelectorAll(".window")) {
   const m = document.createElement("div"); m.className = "mica";

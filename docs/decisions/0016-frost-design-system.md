@@ -13,7 +13,7 @@ We mocked up seven directions (A–G) as HTML and rendered them headless at the 
 ## Decision
 Wixzel OS uses the **Frost** design system. The previews are the reference:
 
-- `design/directions/final/frost-{light,dark}-{desktop,ask,files}.jpg`
+- `design/directions/final/frost-{light,dark}-{desktop,ask,files,approval,controls,lock,terminal,agents,launcher}.jpg`
 - `design/directions/final/app-icons.jpg`
 - Live mockup source: `design/directions/directions.html?d=h` (light) and `?d=i` (dark), with `app-icons.js`.
 
