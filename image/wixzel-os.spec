@@ -5,6 +5,10 @@
 # No post-install rewriting (stripping, build-id fixes): the manifests pin
 # each provider's SHA-256 as installed, and cargo already stripped them.
 %global __os_install_post %{nil}
+# The engine's own libraries come with it: no requirements or provides
+# derived from them (it runs on Fedora as is; check.sh runs it).
+%global __requires_exclude_from ^%{_libexecdir}/wixzel/llama/.*$
+%global __provides_exclude_from ^%{_libexecdir}/wixzel/llama/.*$
 
 Name:           wixzel-os
 Version:        %{wx_version}
@@ -85,6 +89,12 @@ install -Dm644 %{wx_src}/crates/wx-files/dist/wixzel-automount.service %{buildro
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-update.service %{buildroot}%{_userunitdir}/wixzel-agent-update.service
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-update.timer %{buildroot}%{_userunitdir}/wixzel-agent-update.timer
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-crash-help.service %{buildroot}%{_userunitdir}/wixzel-crash-help.service
+# The model service's engine: llama.cpp's pinned release (dev/fetch-llama.sh),
+# its libraries beside the one program, where wx-model looks for it.
+mkdir -p %{buildroot}%{_libexecdir}/wixzel/llama
+cp -a %{wx_src}/.cache/llama/engine/. %{buildroot}%{_libexecdir}/wixzel/llama/
+rm -f %{buildroot}%{_libexecdir}/wixzel/llama/.from-*
+install -Dm644 %{wx_src}/crates/wx-model/dist/wixzel-model.service %{buildroot}%{_userunitdir}/wixzel-model.service
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-usage.service %{buildroot}%{_userunitdir}/wixzel-agent-usage.service
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-usage.timer %{buildroot}%{_userunitdir}/wixzel-agent-usage.timer
 mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
@@ -103,6 +113,7 @@ cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 %{_userunitdir}/wixzel-crash-help.service
 %{_userunitdir}/wixzel-agent-usage.service
 %{_userunitdir}/wixzel-agent-usage.timer
+%{_userunitdir}/wixzel-model.service
 %{_unitdir}/wixzel-welcome.service
 %attr(0440,root,root) %config(noreplace) %{_sysconfdir}/sudoers.d/wixzel-welcome
 %{_sysusersdir}/wixzel-welcome.conf

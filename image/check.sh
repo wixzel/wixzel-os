@@ -46,6 +46,8 @@ check "capd is enabled for user sessions" systemctl --global is-enabled wixzel-c
 check "capd's default policy grants only the user" sh -c \
   'grep -o "\"subject\": *\"[^\"]*\"" /usr/share/wixzel/policy.json | sort -u | grep -qx "\"subject\": \"uid/@UID@\"" && ! grep -o "\"subject\": *\"[^\"]*\"" /usr/share/wixzel/policy.json | grep -vq "uid/@UID@"'
 check "capd's policy is written on first start" test -x /usr/libexec/wixzel/capd-policy.sh
+check "the model service's engine runs" /usr/libexec/wixzel/llama/llama --version
+check "the model service is on for user sessions" systemctl --global is-enabled wixzel-model.service
 check "sshd is not enabled" sh -c '! systemctl is-enabled sshd.service'
 check "avahi is not enabled" sh -c '! systemctl is-enabled avahi-daemon.service >/dev/null 2>&1'
 check "boot doesn't wait for the network" sh -c '! systemctl is-enabled NetworkManager-wait-online.service >/dev/null 2>&1'

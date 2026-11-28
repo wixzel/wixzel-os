@@ -144,7 +144,13 @@ fn state(home: &Path, o: &Offer, flatpak: bool) -> (bool, bool, &'static str) {
     }
 }
 
-/// `models.json` with `name` added (everything else kept).
+/// The system's own jobs that may use a local model once one is installed:
+/// the ask bar's planner (`wx do`).
+const LOCAL_USERS: &[&str] = &["orchestrator"];
+
+/// `models.json` with `name` added (everything else kept). With no default
+/// yet, `name` becomes it, and the system's own jobs ([`LOCAL_USERS`]) that
+/// aren't listed may use it; a choice already there is left alone.
 pub fn with_model(
     text: &str,
     name: &str,
@@ -168,6 +174,16 @@ pub fn with_model(
         name.to_owned(),
         json!({ "file": file, "sha256": sha256, "context": context }),
     );
+    if top.get("default").is_none_or(Value::is_null) {
+        top.insert("default".into(), name.into());
+    }
+    let agents = top.entry("agents").or_insert_with(|| json!({}));
+    let Value::Object(a) = agents else {
+        return Err("models.json: agents isn't an object".into());
+    };
+    for who in LOCAL_USERS {
+        a.entry(*who).or_insert_with(|| json!({ "local": true }));
+    }
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
 
@@ -239,7 +255,14 @@ fn install(home: &Path, o: &Offer) -> Result<()> {
             }
             let tmp = cfg.with_extension("json.tmp");
             std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, &cfg).map_err(|e| e.to_string())
+            std::fs::rename(&tmp, &cfg).map_err(|e| e.to_string())?;
+            // The model service reads models.json when it starts.
+            let _ = Command::new("systemctl")
+                .args(["--user", "try-restart", "wixzel-model.service"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            Ok(())
         }
     }
 }
@@ -307,6 +330,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_shipped_catalogue_is_pinned() {
+        let o = parse(include_str!("../get-more.json"));
+        assert!(!o.is_empty());
+        for e in &o {
+            if let How::Model { sha256, url, .. } = &e.how {
+                assert!(hex64(sha256), "{}", e.id);
+                // Pinned to a revision, not a moving branch.
+                assert!(!url.contains("/resolve/main/"), "{}", e.id);
+            }
+        }
+    }
+
+    #[test]
     fn the_catalogue_keeps_only_safe_entries() {
         let text = r#"[
           {"id": "gemma", "title": "Gemma", "install": {"model": {"name": "gemma-4-e2b",
@@ -344,7 +380,21 @@ mod tests {
             v["models"]["gemma"],
             json!({"file": "/m/gemma.gguf", "sha256": "ab", "context": 8192})
         );
-        assert!(with_model("", "g", Path::new("/g"), "ab", 1).is_ok());
+        // The planner isn't listed there: it may now use local models.
+        assert_eq!(v["agents"]["orchestrator"], json!({ "local": true }));
+        let fresh: Value =
+            serde_json::from_str(&with_model("", "g", Path::new("/g"), "ab", 1).unwrap()).unwrap();
+        assert_eq!(fresh["default"], "g");
+        assert_eq!(fresh["agents"]["orchestrator"]["local"], true);
+        // A planner set to cloud only stays that way.
+        let cloud = r#"{"agents": {"orchestrator": {"cloud": ["anthropic"]}}}"#;
+        let out: Value =
+            serde_json::from_str(&with_model(cloud, "g", Path::new("/g"), "ab", 1).unwrap())
+                .unwrap();
+        assert_eq!(
+            out["agents"]["orchestrator"],
+            json!({ "cloud": ["anthropic"] })
+        );
         assert!(with_model("[]", "g", Path::new("/g"), "ab", 1).is_err());
     }
 }

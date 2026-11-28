@@ -1117,7 +1117,11 @@ fn finish(
     // for the network first, then `wx agent install` does the rest (the
     // vendor's installer, or Node and npm, into the home). One that fails is
     // installed on first launch instead.
-    if !agents.is_empty() {
+    // "On this device" (or both) also gets the local model, the same way:
+    // `wx get install` downloads it, checks its pinned SHA-256 and adds it
+    // to models.json (crates/wx/get-more.json).
+    let local_model = models.is_some_and(|m| m.think != "cloud");
+    if !agents.is_empty() || local_model {
         let cache = open_home_dir(sys, &user, ".cache/wixzel", true)?;
         put_user_file(sys, &cache, &user, "agent-install.log", "")?;
     }
@@ -1153,6 +1157,30 @@ fn finish(
         )?;
     }
 
+    if local_model {
+        sys.command(
+            "/usr/bin/systemd-run",
+            &[
+                "--no-block",
+                "--collect",
+                "--unit=wixzel-model-install",
+                &format!("--uid={}", user.uid),
+                &format!("--gid={}", user.gid),
+                &format!("--setenv=HOME={}", user.home),
+                &format!("--setenv=USER={username}"),
+                "--setenv=PATH=/usr/local/bin:/usr/bin",
+                &format!("--property=StandardOutput=append:{log}"),
+                &format!("--property=StandardError=append:{log}"),
+                "/bin/sh",
+                "-c",
+                INSTALL_MODEL,
+                "sh",
+                LOCAL_MODEL,
+            ],
+            None,
+        )?;
+    }
+
     // Ready → desktop: tty1 logs the new user in once, this boot only.
     write_root_file(&sys.path(AUTOLOGIN_ONCE), "")?;
     write_root_file(&sys.path(AUTOLOGIN), &autologin_conf(&username))?;
@@ -1160,6 +1188,15 @@ fn finish(
     write_root_file(&sys.path(MARKER), "")?;
     Ok(record)
 }
+
+/// The local model setup installs for "On this device": its id in Home's
+/// Get more catalogue.
+pub const LOCAL_MODEL: &str = "gemma";
+
+/// The model install unit's script: `$1` is the catalogue id.
+const INSTALL_MODEL: &str = "/usr/bin/nm-online -q -t 600 || true; \
+     echo \"$(date -Is) $1: installing\"; \
+     exec /usr/bin/wx get install \"$1\"";
 
 /// The install unit's script: `$1` is the agent's setup id.
 const INSTALL: &str = "/usr/bin/nm-online -q -t 600 || true; \
@@ -1180,6 +1217,12 @@ fn autologin_conf(username: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Whether Home's Get more catalogue has `id` (setup installs it by id).
+    pub(crate) fn shipped_catalogue_has(id: &str) -> bool {
+        let v: Value = serde_json::from_str(include_str!("../../wx/get-more.json")).unwrap();
+        v.as_array().unwrap().iter().any(|e| e["id"] == id)
+    }
+
     use super::*;
 
     fn temp_root(label: &str) -> Sys {
@@ -1739,6 +1782,23 @@ mod tests {
             json!({ "think": "device", "local": true, "cloud": [] })
         );
         assert!(!sys.root.join("home/alex/.config/wixzel/keys").exists());
+        // ...and the local model, installed in the background as the user.
+        let l = log(&sys);
+        assert!(
+            l.contains(
+                "--unit=wixzel-model-install --uid=1000 --gid=1000 --setenv=HOME=/home/alex"
+            ),
+            "{l}"
+        );
+        assert!(
+            l.contains(&format!("/bin/sh -c {INSTALL_MODEL} sh {LOCAL_MODEL}\n")),
+            "{l}"
+        );
+        assert!(INSTALL_MODEL.contains("exec /usr/bin/wx get install \"$1\""));
+        assert!(
+            crate::tests::shipped_catalogue_has(LOCAL_MODEL),
+            "{LOCAL_MODEL} isn't in crates/wx/get-more.json"
+        );
 
         // Cloud only, no key yet: recorded, not local.
         let m = Models::from_input(&json!({ "think": "cloud" }))
