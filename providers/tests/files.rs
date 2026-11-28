@@ -409,6 +409,7 @@ fn reports_system_information() {
     assert!(out["cpu_count"].as_u64().unwrap() >= 1);
     assert!(out["memory_total_mb"].as_u64().unwrap() > 0);
     assert!(out["disk_total_gb"].as_f64().unwrap() > 0.0);
+    assert!(out["summary"].as_str().unwrap().starts_with("System: "));
 }
 
 // --- Discovery ---------------------------------------------------------------------------------

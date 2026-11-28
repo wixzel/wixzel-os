@@ -2,7 +2,7 @@
   "id": "os.system.info",
   "version": "0.1.0",
   "name": "System information",
-  "description": "The computer's OS name, CPU count, memory, disk space, uptime, load and battery level (when it has a battery). Reads system state only.",
+  "description": "The computer's OS name, CPU count, memory, disk space, uptime, load and battery level (when it has a battery), and all of it as plain text in summary. Reads system state only.",
   "provider": {
     "exec": "os-system-info",
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -53,6 +53,10 @@
       },
       "battery_status": {
         "type": "string"
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 1024
       }
     },
     "required": [
@@ -63,7 +67,8 @@
       "disk_total_gb",
       "disk_free_gb",
       "uptime_seconds",
-      "load_1m"
+      "load_1m",
+      "summary"
     ]
   },
   "resources": [

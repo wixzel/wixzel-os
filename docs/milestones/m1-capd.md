@@ -98,7 +98,7 @@ Locations are `desktop`, `documents` and `downloads`. Where a capability takes a
 | `fs.create_text_file` | local_write | Write a new text file in a location | 16,384 characters; never replaces |
 | `fs.rename` | local_write | Rename something inside a location or folder | Never replaces; doesn't move between folders |
 | `fs.copy_into` | local_write | Copy a file handle into a location | 512 MiB; never replaces; a partial copy is removed |
-| `os.system.info` | read | OS name, CPU count, memory, disk, uptime, load, battery | |
+| `os.system.info` | read | OS name, CPU count, memory, disk, uptime, load, battery, and all of it as plain text (`summary`) | |
 
 Deleting, moving to the trash and overwriting are left out on purpose: they need the undo snapshots from the guardrails (architecture §4.15) first.
 
