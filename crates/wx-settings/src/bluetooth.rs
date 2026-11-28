@@ -234,7 +234,7 @@ impl Session {
         let Some(mut child) = self.child.take() else {
             return;
         };
-        let finish = move || {
+        let mut finish = move || {
             for _ in 0..10 {
                 if matches!(child.try_wait(), Ok(Some(_))) {
                     return;

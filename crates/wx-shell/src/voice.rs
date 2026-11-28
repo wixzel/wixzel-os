@@ -572,6 +572,7 @@ fn show(
     wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(crate::dark());
     draw(&ui, &voice.borrow());
+    let typing = voice.borrow().typing;
 
     let queue: Rc<RefCell<VecDeque<Input>>> = Rc::default();
     let job = Job::new(Pill(queue.clone()));
