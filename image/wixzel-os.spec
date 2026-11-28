@@ -84,8 +84,6 @@ install -Dm644 %{wx_src}/crates/wx-files/dist/wixzel-automount.service %{buildro
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-update.service %{buildroot}%{_userunitdir}/wixzel-agent-update.service
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-update.timer %{buildroot}%{_userunitdir}/wixzel-agent-update.timer
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-crash-help.service %{buildroot}%{_userunitdir}/wixzel-crash-help.service
-%{_userunitdir}/wixzel-agent-usage.service
-%{_userunitdir}/wixzel-agent-usage.timer
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-usage.service %{buildroot}%{_userunitdir}/wixzel-agent-usage.service
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-usage.timer %{buildroot}%{_userunitdir}/wixzel-agent-usage.timer
 mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
@@ -102,6 +100,8 @@ cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 %{_userunitdir}/wixzel-agent-update.service
 %{_userunitdir}/wixzel-agent-update.timer
 %{_userunitdir}/wixzel-crash-help.service
+%{_userunitdir}/wixzel-agent-usage.service
+%{_userunitdir}/wixzel-agent-usage.timer
 %{_unitdir}/wixzel-welcome.service
 %attr(0440,root,root) %config(noreplace) %{_sysconfdir}/sudoers.d/wixzel-welcome
 %{_sysusersdir}/wixzel-welcome.conf
