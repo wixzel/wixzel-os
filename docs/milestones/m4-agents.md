@@ -125,6 +125,7 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 ### Also from Omarchy, small
 
 - Screen text to the clipboard: **Super+Shift+T**, pick an area, Tesseract (local) puts the text on the clipboard with a toast. With R2.7's screenshot keys.
+  - **Built (2026-11-28; not tried on the Pi):** `image/rootfs/usr/share/wixzel/hypr/screen-text.sh` (slurp, grim, `tesseract`, wl-copy, a notification), bound in `desktop.lua`; `tesseract` and its English data are in the desktop packages, and `image/check.sh` looks for both. English only for now: other setup languages need their `tesseract-langpack-*` and a way to pick them.
 
 ## Part 2: beat Omarchy
 

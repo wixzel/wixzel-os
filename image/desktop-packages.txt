@@ -104,6 +104,9 @@ google-noto-color-emoji-fonts
 bluez
 grim
 slurp
+# Screen text to the clipboard (Super+Shift+T): local OCR, English.
+tesseract
+tesseract-langpack-eng
 fontconfig
 google-noto-sans-fonts
 google-noto-sans-mono-fonts

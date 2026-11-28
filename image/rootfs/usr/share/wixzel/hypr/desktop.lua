@@ -153,6 +153,9 @@ end)
 -- drag out. Saved in Pictures/Screenshots, copied, and a notification says so.
 hl.bind("Print", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/screenshot.sh screen"))
 hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/screenshot.sh area"))
+-- Super+Shift+T: text in a dragged-out area to the clipboard, read on this
+-- device by Tesseract (m4-agents.md, "Also from Omarchy").
+hl.bind(mainMod .. " + SHIFT + T", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/screen-text.sh"))
 -- Alt+Tab and Alt+Shift+Tab: the switcher (wx-shell switch), the last used
 -- window first. While it's open these keys still come here, and the new run
 -- moves the open switcher's pick; letting go of Alt brings it forward.
