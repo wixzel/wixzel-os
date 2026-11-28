@@ -338,23 +338,37 @@ Not done yet:
     emptying works (no confirm step, per Aqeel's no-friction rule, so likely
     an undo toast or a short delay).
 
-## 2k. Chromium and Claude show a second close button
+## 2k. Chromium and Claude: two title bars, and a lone round close button
 
 - **What's seen:** in Chromium and the Claude app, our title bar (title,
-  minimise, maximise, close) has a second, round close button under it, at the
-  right of the app's own tab strip or toolbar. No minimise or maximise there
-  (Pi screenshot, 2026-11-28).
-- **Cause:** Chromium and Electron apps draw their own window buttons too, in
-  the order and set GTK's `gtk-decoration-layout` gives. Unset, GTK's default
-  is `menu:close`, so they drew a close button only, in their own style.
-- **Fixed in code:** `gtk-decoration-layout=:` (no buttons on either side) in
-  `/etc/gtk-*/settings.ini` and in the per-user files `wx-shell theme --apply`
-  writes at each login, so an existing user gets it on the next login. Our
-  title bar stays the only set of window buttons.
-- **To check:** no second close button in Chromium or Claude after a new login.
-  If one stays, the app ignores the setting, and the fallback is to hide our
-  bar on windows that ask to draw their own frame (hyprbars and Hyprland's
-  xdg-decoration state; looked at, not built).
+  minimise, maximise, close) sits above the app's own tab strip or toolbar,
+  which has a second, round close button and no minimise or maximise (Pi
+  screenshot, 2026-11-28).
+- **Cause:** Chromium and Electron apps draw their own title bar and window
+  buttons. Which buttons they draw comes from GTK's `gtk-decoration-layout`
+  (unset, GTK's default is `menu:close`); how they look comes from GTK's
+  `titlebutton` style (GTK's built-in look: round) and the icon theme's
+  `window-*-symbolic` icons. hyprbars added our bar above theirs.
+- **Aqeel's direction (2026-11-28):** like macOS, where such apps draw no
+  system title bar but keep the system's buttons: hide our bar on these
+  windows and have their buttons be ours.
+- **Fixed in code:**
+  - **Our bar hides** on a window that draws its own title bar: one that asked
+    xdg-decoration for client-side decorations, or an X11 window that asked
+    for no frame (`hyprbars-tiles.patch`). The `hyprbars:no_bar` rule still
+    wins when set.
+  - **Their buttons are ours:** `gtk-decoration-layout=:minimize,maximize,close`
+    (`/etc/gtk-*/settings.ini`, and the per-user files `wx-shell theme`
+    writes at each login); our tile style, generated from the tokens
+    (`design/generated/gtk-window-buttons-{light,dark}.css`, loaded from
+    `~/.config/gtk-3.0/gtk.css`, which `wx-shell theme` points at the current
+    theme and which keeps anything else the user wrote there); and the icon
+    theme's window icons are now the tiles' Phosphor bold ones.
+- **To check:** a new login, then Chromium and Claude: no bar of ours, and
+  their own minimise, maximise and close as square tiles with our icons,
+  close red on hover. Not yet known: whether Chromium and Claude ask for
+  client-side decorations (if not, our bar stays), and whether Chromium's
+  "Classic" theme uses GTK's style for these buttons (its "GTK" theme does).
 
 ## 3. Phosphor icons look jagged (welcome screen, dock, quick settings)
 

@@ -12,23 +12,75 @@ design: ui/shell/window-frame.slint, direction E).
   hyprbars' own Lua functions (add_button, set_title) are compiled out
   unless HYPRBARS_LUA is defined. A do-nothing hl.plugin.hyprbars.loaded
   lets a config check the plugin is loaded before setting its options.
+- No bar on a window that draws its own title bar: a Wayland window that
+  asked xdg-decoration for client-side decorations (Chromium, Electron apps
+  such as Claude), or an X11 window that asked for no frame. Their buttons
+  follow GTK's decoration layout and Wixzel's window-button style instead
+  (crates/design, gtk-window-buttons-*.css), as such apps keep the system's
+  buttons on macOS. The hyprbars:no_bar rule, when set, still decides.
 
-diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
---- a/hyprbars/barDeco.cpp	2026-11-28 09:36:18
-+++ b/hyprbars/barDeco.cpp	2026-11-28 09:38:12
-@@ -24,7 +24,11 @@
+--- a/hyprbars/barDeco.cpp
++++ b/hyprbars/barDeco.cpp
+@@ -24,6 +24,13 @@
  #include <hyprland/src/layout/LayoutManager.hpp>
  #include <hyprland/src/render/OpenGL.hpp>
  #include <hyprland/src/state/MonitorState.hpp>
 +#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 +#include <hyprland/src/render/Context.hpp>
- 
-+#include <cairo/cairo.h>
++#include <hyprland/src/protocols/XDGDecoration.hpp>
++#include <hyprland/src/protocols/XDGShell.hpp>
++#include <hyprland/src/desktop/view/window/WindowBackend.hpp>
 +
++#include <cairo/cairo.h>
+ 
  #include "globals.hpp"
  #include "BarPassElement.hpp"
+@@ -32,10 +39,89 @@
  
-@@ -36,6 +40,44 @@
+ using namespace Render::GL;
+ 
++// Wixzel: windows that draw their own title bar get none of ours. Their own
++// buttons are told to be ours (GTK's decoration layout and Wixzel's window
++// button style), as on macOS, where such apps keep the system's buttons.
++// Hyprland keeps what each window asked for in xdg-decoration but has no
++// accessor for it, so the map is read through the explicit-instantiation
++// rule (naming a private member there is allowed).
++namespace {
++    using DecoMap = std::unordered_map<wl_resource*, UP<CXDGDecoration>>;
++    struct SDecoMapTag {
++        using type = DecoMap CXDGDecorationProtocol::*;
++    };
++    template <typename Tag, typename Tag::type M>
++    struct SRob {
++        friend typename Tag::type robbed(Tag) {
++            return M;
++        }
++    };
++    SDecoMapTag::type robbed(SDecoMapTag);
++    template struct SRob<SDecoMapTag, &CXDGDecorationProtocol::m_decorations>;
++}
++
++// Whether the window draws its own title bar: a Wayland window that asked
++// for client-side decorations (Chromium, Electron apps such as Claude), or an
++// X11 window that asked for no frame.
++static bool drawsOwnTitleBar(const PHLWINDOW& w) {
++    if (!w)
++        return false;
++    if (w->backend().type() == Desktop::View::eBackendType::WINDOW_BACKEND_X11)
++        return w->backend().traits().suggestsNoBorder;
++    if (!PROTO::xdgDecoration)
++        return false;
++    for (const auto& [res, deco] : (*PROTO::xdgDecoration).*robbed(SDecoMapTag{})) {
++        if (!res || !deco)
++            continue;
++        const auto TOPLEVEL = CXDGToplevelResource::fromResource(res);
++        if (TOPLEVEL && TOPLEVEL->m_window.lock() == w)
++            return deco->mostRecentlyRequested == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
++    }
++    return false;
++}
++
+ static CHyprColor configColor(Config::INTEGER color) {
      return CHyprColor{sc<uint64_t>(color)};
  }
  
@@ -73,7 +125,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
  CHyprBar::CHyprBar(PHLWINDOW pWindow) : IHyprWindowDecoration(pWindow) {
      m_pWindow = pWindow;
  
-@@ -152,6 +194,15 @@
+@@ -152,6 +238,15 @@
  }
  
  void CHyprBar::onMouseMove(Vector2D coords) {
@@ -89,7 +141,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
      // ensure proper redraws of button icons on hover when using hardware cursors
      if (g_pGlobalState->config.iconOnHover->value())
          damageOnButtonHover();
-@@ -290,7 +341,37 @@
+@@ -290,7 +385,37 @@
      return;
  }
  
@@ -127,7 +179,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
      //check if on a button
      float offset = barPadding;
  
-@@ -334,7 +415,8 @@
+@@ -334,7 +459,8 @@
          return;
      }
  
@@ -137,7 +189,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
      m_pTextTex             = g_pHyprRenderer->renderText(m_szLastTitle, COLOR, scaledSize, false, FONT, maxWidth, WEIGHT.m_value);
  }
  
-@@ -393,6 +475,81 @@
+@@ -393,6 +519,81 @@
      }
  }
  
@@ -219,7 +271,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
  void CHyprBar::renderBarButtonsText(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a) {
      if (g_pGlobalState->config.buttonsOnHover->value() && !m_bBarHovered)
          return;
-@@ -485,11 +641,14 @@
+@@ -485,11 +686,14 @@
      const auto  ENABLEBLUR        = g_pGlobalState->config.barBlur->value();
      const auto  INACTIVECOLOR     = g_pGlobalState->config.inactiveButtonColor->value();
  
@@ -235,7 +287,7 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
          }
      }
  
-@@ -608,12 +767,21 @@
+@@ -608,12 +812,21 @@
          g_pHyprOpenGL->renderTexture(ctx, m_pTextTex, titleBox, {.a = a});
      }
  
@@ -259,9 +311,17 @@ diff -ruN a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
  
      m_bWindowSizeChanged = false;
      m_bTitleColorChanged = false;
-diff -ruN a/hyprbars/barDeco.hpp b/hyprbars/barDeco.hpp
---- a/hyprbars/barDeco.hpp	2026-11-28 09:36:18
-+++ b/hyprbars/barDeco.hpp	2026-11-28 09:37:15
+@@ -691,6 +904,8 @@
+ 
+     if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pGlobalState->nobarRuleIdx))
+         m_hidden = truthy(PWINDOW->m_ruleApplicator->m_otherProps.props.at(g_pGlobalState->nobarRuleIdx)->effect);
++    else
++        m_hidden = drawsOwnTitleBar(PWINDOW);
+     if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pGlobalState->barColorRuleIdx))
+         m_bForcedBarColor = CHyprColor(Config::ParserUtils::parseColor(PWINDOW->m_ruleApplicator->m_otherProps.props.at(g_pGlobalState->barColorRuleIdx)->effect).value_or(0));
+     if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pGlobalState->titleColorRuleIdx))
+--- a/hyprbars/barDeco.hpp
++++ b/hyprbars/barDeco.hpp
 @@ -116,6 +116,15 @@
      bool                m_bCancelledDown = false;
      int                 m_touchId        = 0;
@@ -278,9 +338,8 @@ diff -ruN a/hyprbars/barDeco.hpp b/hyprbars/barDeco.hpp
      // store hover state for buttons as a bitfield
      unsigned int m_iButtonHoverState = 0;
  
-diff -ruN a/hyprbars/globals.hpp b/hyprbars/globals.hpp
---- a/hyprbars/globals.hpp	2026-11-28 09:36:18
-+++ b/hyprbars/globals.hpp	2026-11-28 09:39:52
+--- a/hyprbars/globals.hpp
++++ b/hyprbars/globals.hpp
 @@ -21,6 +21,16 @@
      std::string          icon    = "";
      SP<Render::ITexture> iconTex;
@@ -318,9 +377,8 @@ diff -ruN a/hyprbars/globals.hpp b/hyprbars/globals.hpp
          SP<Config::Values::CStringValue>     barTextFont, barTextAlign, barButtonsAlignment, onDoubleClick;
      } config;
  };
-diff -ruN a/hyprbars/main.cpp b/hyprbars/main.cpp
---- a/hyprbars/main.cpp	2026-11-28 09:36:18
-+++ b/hyprbars/main.cpp	2026-11-28 09:40:33
+--- a/hyprbars/main.cpp
++++ b/hyprbars/main.cpp
 @@ -11,8 +11,10 @@
  #include <hyprland/src/render/Renderer.hpp>
  #include <hyprland/src/event/EventBus.hpp>
@@ -349,7 +407,18 @@ diff -ruN a/hyprbars/main.cpp b/hyprbars/main.cpp
  
  // Do NOT change this function.
  APICALL EXPORT std::string PLUGIN_API_VERSION() {
-@@ -46,7 +54,46 @@
+@@ -38,7 +46,10 @@
+         auto bar = Hyprutils::Memory::makeShared<CHyprBar>(window);
+         g_pGlobalState->bars.emplace_back(bar);
+         bar->m_self = bar;
++        // Wixzel: hidden from the start on a window that draws its own.
++        auto* const RAW = bar.get();
+         HyprlandAPI::addWindowDecoration(PHANDLE, window, std::move(bar));
++        RAW->updateRules();
+     }
+ }
+ 
+@@ -46,7 +57,46 @@
      g_pGlobalState->buttons.clear();
  }
  
@@ -396,7 +465,7 @@ diff -ruN a/hyprbars/main.cpp b/hyprbars/main.cpp
      for (auto& b : g_pGlobalState->bars) {
          if (!b)
              continue;
-@@ -65,6 +112,7 @@
+@@ -65,6 +115,7 @@
      window->updateWindowData();
  }
  
@@ -404,7 +473,7 @@ diff -ruN a/hyprbars/main.cpp b/hyprbars/main.cpp
  int newLuaButton(lua_State* L) {
      if (!lua_istable(L, 1))
          return Config::Lua::Bindings::Internal::configError(L, "add_button: expected a table { bg_color, fg_color, size, icon, action }");
-@@ -152,6 +200,7 @@
+@@ -152,6 +203,7 @@
      (*BARIT)->setTitle(lua_isnoneornil(L, 2) ? std::nullopt : std::optional<std::string>{luaL_checkstring(L, 2)});
      return 0;
  }
@@ -412,7 +481,7 @@ diff -ruN a/hyprbars/main.cpp b/hyprbars/main.cpp
  
  APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
      PHANDLE = handle;
-@@ -197,6 +246,23 @@
+@@ -197,6 +249,23 @@
          "plugin:hyprbars:buttons_on_hover", "Whether the buttons are only drawn while the cursor is over the bar", false);
      g_pGlobalState->config.onDoubleClick       = makeShared<Config::Values::CStringValue>("plugin:hyprbars:on_double_click", "Action to execute on double click of the bar", "");
  
@@ -436,15 +505,16 @@ diff -ruN a/hyprbars/main.cpp b/hyprbars/main.cpp
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.barColor);
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.textColor);
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.inactiveButtonColor);
-@@ -216,9 +282,19 @@
+@@ -216,9 +285,19 @@
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.iconOnHover);
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.buttonsOnHover);
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.onDoubleClick);
+-
 +    for (const auto& v : std::initializer_list<SP<Config::Values::IValue>>{C.tileButtons, C.tileWidth, C.tileIconSize, C.tileIconDir, C.tileCloseCmd, C.tileMaximiseCmd,
 +                                                                         C.tileMinimiseCmd, C.tileIcon, C.tileIconHover, C.tileIconInactive, C.tileHover, C.tileCloseHover,
 +                                                                         C.tileCloseIconHover, C.textColorInactive})
 +        HyprlandAPI::addConfigValueV2(PHANDLE, v);
- 
++
 +    // Wixzel: a marker, so a config can check hl.plugin.hyprbars before it
 +    // sets plugin settings (Hyprland rejects them until the plugin is loaded).
 +    // It calls no Lua function, so it needs none of Lua's symbols.

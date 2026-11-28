@@ -45,6 +45,14 @@ pub fn generate(t: &Value) -> Result<Vec<Output>, String> {
             path: "design/generated/foot.ini",
             text: foot(t)?,
         },
+        Output {
+            path: "design/generated/gtk-window-buttons-dark.css",
+            text: gtk_window_buttons(t, "dark")?,
+        },
+        Output {
+            path: "design/generated/gtk-window-buttons-light.css",
+            text: gtk_window_buttons(t, "light")?,
+        },
     ])
 }
 
@@ -446,6 +454,71 @@ fn titlebar(
     Ok(())
 }
 
+/// A CSS colour GTK 3 reads: `#rrggbb`, or `rgba()` when there's alpha.
+fn css_color(v: &Value, what: &str) -> Result<String, String> {
+    let h = hex(v, what)?.to_lowercase();
+    if h.len() == 6 {
+        return Ok(format!("#{h}"));
+    }
+    let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap();
+    Ok(format!(
+        "rgba({}, {}, {}, {})",
+        b(0),
+        b(2),
+        b(4),
+        fmt_num((f64::from(b(6)) / 255.0 * 1000.0).round() / 1000.0)
+    ))
+}
+
+/// The window buttons of apps that draw their own title bar (Chromium and
+/// Electron apps such as Claude), styled like the title bar's tiles: GTK 3
+/// draws them for those apps, from its `titlebutton` style and the icon
+/// theme's `window-*-symbolic` icons (Phosphor bold, as on the tiles). Loaded
+/// from the user's `gtk.css`, which `wx-shell theme` points at the light or
+/// dark file. Which buttons, in which order, is `gtk-decoration-layout`.
+fn gtk_window_buttons(t: &Value, mode: &str) -> Result<String, String> {
+    let c = obj(t, &format!("color.{mode}"))?;
+    let col = |k: &str| {
+        c.get(k)
+            .ok_or_else(|| format!("tokens: color.{mode}.{k}"))
+            .and_then(|v| css_color(v, k))
+    };
+    let d = |k: &str| num(t, &format!("desktop.{k}")).map(fmt_num);
+    let fast = fmt_num(num(t, "motion.duration.fast")?);
+    let mut s = String::new();
+    writeln!(s, "/* {HEADER} */").unwrap();
+    writeln!(
+        s,
+        "/* Wixzel window buttons ({mode}) for apps that draw their own title bar. */"
+    )
+    .unwrap();
+    let b = ".titlebar button.titlebutton";
+    writeln!(
+        s,
+        "{b},\n{b}:backdrop {{\n    min-width: {w}px;\n    min-height: {h}px;\n    padding: 0;\n    margin: 0;\n    border: none;\n    border-radius: 0;\n    box-shadow: none;\n    background: none;\n    -gtk-icon-shadow: none;\n    -gtk-icon-transform: none;\n    color: {icon};\n    transition: background-color {fast}ms, color {fast}ms;\n}}",
+        w = d("titlebar-button")?,
+        h = d("titlebar-height")?,
+        icon = col("fg-muted")?,
+    )
+    .unwrap();
+    writeln!(s, "{b}:backdrop {{\n    color: {};\n}}", col("fg-subtle")?).unwrap();
+    writeln!(
+        s,
+        "{b}:hover {{\n    background-color: {};\n    color: {};\n}}",
+        col("bg-muted")?,
+        col("fg")?
+    )
+    .unwrap();
+    writeln!(
+        s,
+        ".titlebar button.titlebutton.close:hover,\n.titlebar button.titlebutton.close:active {{\n    background-color: {};\n    color: {};\n}}",
+        col("danger")?,
+        col("danger-fg")?
+    )
+    .unwrap();
+    Ok(s)
+}
+
 /// foot's config: the font and both palettes, as foot 1.27's `[colors-light]`
 /// and `[colors-dark]`. Which one a terminal starts in, and switching while it
 /// runs, is the stored theme choice's job (m4-toolkit.md, "Light and dark").
@@ -553,6 +626,26 @@ mod tests {
         assert!(!foot.contains("[colors]"));
         // Which palette starts is the user's choice, never this file's.
         assert!(!foot.contains("initial-color-theme"));
+    }
+
+    #[test]
+    fn apps_window_buttons_look_like_the_tiles() {
+        let t = load(&repo_root()).unwrap();
+        let out = generate(&t).unwrap();
+        let css = &out
+            .iter()
+            .find(|o| o.path.ends_with("gtk-window-buttons-light.css"))
+            .unwrap()
+            .text;
+        // Square, full-height tiles; red only for close, on hover.
+        assert!(css.contains("border-radius: 0;"));
+        assert!(css.contains("min-height: 40px;"));
+        assert!(css.contains(".titlebutton.close:hover"));
+        assert!(css.contains("background-color: #d92d20;"));
+        assert_eq!(
+            css_color(&Value::from("#00000080"), "x").unwrap(),
+            "rgba(0, 0, 0, 0.502)"
+        );
     }
 
     #[test]

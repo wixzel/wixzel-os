@@ -175,7 +175,9 @@ impl Monitor {
 
     /// Whether the monitor itself offered this size at this rate.
     pub fn offers_rate(&self, w: u32, h: u32, hz: u32) -> bool {
-        self.modes.iter().any(|m| m.w == w && m.h == h && m.hz == hz)
+        self.modes
+            .iter()
+            .any(|m| m.w == w && m.h == h && m.hz == hz)
     }
 
     /// The rate to start a size at: its best offered one, or 60 Hz for a

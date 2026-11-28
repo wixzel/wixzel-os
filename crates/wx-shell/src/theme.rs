@@ -188,12 +188,11 @@ pub fn write_files(cfg: &Path, t: Theme) -> io::Result<Vec<PathBuf>> {
                 ("gtk-icon-theme-name", t.icons()),
                 ("gtk-cursor-theme-name", "Wixzel"),
                 ("gtk-application-prefer-dark-theme", dark),
-                // No window buttons drawn by apps themselves: every window
-                // has ours, in the title bar (hyprbars). Chromium and
-                // Electron apps (Claude) read this, and with GTK's default
-                // ("menu:close") drew a second, round close button under
-                // ours (on the Pi, 2026-11-28).
-                ("gtk-decoration-layout", ":"),
+                // Apps that draw their own title bar (Chromium, Electron
+                // apps such as Claude) take their window buttons from this:
+                // ours, in our order. GTK's default ("menu:close") gave them
+                // a lone round close button (on the Pi, 2026-11-28).
+                ("gtk-decoration-layout", DECORATION_LAYOUT),
             ],
         );
         if new != old {
@@ -201,7 +200,41 @@ pub fn write_files(cfg: &Path, t: Theme) -> io::Result<Vec<PathBuf>> {
             wrote.push(p);
         }
     }
+    // Those buttons styled like the title bar's tiles, in this theme.
+    let p = cfg.join("gtk-3.0/gtk.css");
+    let old = std::fs::read_to_string(&p).unwrap_or_default();
+    let new = set_import(&old, &window_buttons_import(t));
+    if new != old {
+        write_whole(&p, &new)?;
+        wrote.push(p);
+    }
     Ok(wrote)
+}
+
+/// Window buttons, left of the colon and right of it, as GTK names them.
+pub const DECORATION_LAYOUT: &str = ":minimize,maximize,close";
+
+/// Where the generated window-button styles are (design/generated, see
+/// crates/design).
+const WINDOW_BUTTONS_CSS: &str = "/usr/share/wixzel/theme/gtk-window-buttons-";
+
+fn window_buttons_import(t: Theme) -> String {
+    let mode = if t.is_dark() { "dark" } else { "light" };
+    format!("@import url(\"file://{WINDOW_BUTTONS_CSS}{mode}.css\");")
+}
+
+/// `css` with our import as its first line, replacing an earlier one of ours
+/// and keeping everything the user wrote.
+fn set_import(css: &str, import: &str) -> String {
+    let mut out = vec![import.to_string()];
+    out.extend(
+        css.lines()
+            .filter(|l| !l.contains(WINDOW_BUTTONS_CSS))
+            .map(str::to_string),
+    );
+    let mut s = out.join("\n");
+    s.push('\n');
+    s
 }
 
 /// This user's foot processes, from /proc.
@@ -359,7 +392,8 @@ mod tests {
             assert_eq!(
                 g,
                 "[Settings]\ngtk-icon-theme-name=Wixzel-Dark\ngtk-cursor-theme-name=Wixzel\n\
-                 gtk-application-prefer-dark-theme=true\ngtk-decoration-layout=:\n"
+                 gtk-application-prefer-dark-theme=true\n\
+                 gtk-decoration-layout=:minimize,maximize,close\n"
             );
         }
         write_files(&cfg, Theme::Light).unwrap();
@@ -368,6 +402,24 @@ mod tests {
         let g = std::fs::read_to_string(cfg.join("gtk-4.0/settings.ini")).unwrap();
         assert!(g.contains("gtk-icon-theme-name=Wixzel\n"));
         assert!(g.contains("gtk-application-prefer-dark-theme=false\n"));
+        let css = std::fs::read_to_string(cfg.join("gtk-3.0/gtk.css")).unwrap();
+        assert_eq!(
+            css,
+            "@import url(\"file:///usr/share/wixzel/theme/gtk-window-buttons-light.css\");\n"
+        );
+    }
+
+    #[test]
+    fn keeps_the_users_own_gtk_css() {
+        let old = "@import url(\"file:///usr/share/wixzel/theme/gtk-window-buttons-light.css\");\n\
+                   window { font-size: 12px; }\n";
+        let new = set_import(old, &window_buttons_import(Theme::Dark));
+        assert_eq!(
+            new,
+            "@import url(\"file:///usr/share/wixzel/theme/gtk-window-buttons-dark.css\");\n\
+             window { font-size: 12px; }\n"
+        );
+        assert_eq!(set_import(&new, &window_buttons_import(Theme::Dark)), new);
     }
 
     #[test]

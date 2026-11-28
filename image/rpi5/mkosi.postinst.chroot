@@ -94,9 +94,10 @@ mkdir -p /usr/share/icons/default
 printf '[Icon Theme]\nInherits=Wixzel\n' > /usr/share/icons/default/index.theme
 for v in 3.0 4.0; do
   mkdir -p /etc/gtk-$v
-  # gtk-decoration-layout ":": apps draw no window buttons of their own
-  # (Chromium and Electron read it); the title bar has ours.
-  printf '[Settings]\ngtk-icon-theme-name=Wixzel\ngtk-cursor-theme-name=Wixzel\ngtk-decoration-layout=:\n' > /etc/gtk-$v/settings.ini
+  # gtk-decoration-layout: the window buttons apps with their own title bar
+  # (Chromium, Electron) draw, ours and in our order; `wx-shell theme`
+  # styles them like the title bar's tiles (~/.config/gtk-3.0/gtk.css).
+  printf '[Settings]\ngtk-icon-theme-name=Wixzel\ngtk-cursor-theme-name=Wixzel\ngtk-decoration-layout=:minimize,maximize,close\n' > /etc/gtk-$v/settings.ini
 done
 # foot: both palettes from the shared file, then the user's start theme
 # (foot refuses a missing include, so skel ships the light one).

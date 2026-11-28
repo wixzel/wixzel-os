@@ -172,6 +172,13 @@ build() {
             printf '\n[scalable/%s]\nSize=48\nMinSize=8\nMaxSize=512\nType=Scalable\nContext=%s\n' "$ctx" "$c"
         done
     } > "$out/index.theme"
+    # Window buttons, which GTK draws for apps with their own title bar
+    # (Chromium, Electron): Phosphor bold, as on the title bar's tiles.
+    for pair in window-minimize:minus-bold window-maximize:square-bold \
+        window-restore:copy-bold window-close:x-bold; do
+        sed -e 's/ width="24" height="24"//' -e "s/currentColor/$ink/" \
+            "$here/../../ui/icons/${pair#*:}.svg" > "$out/scalable/actions/${pair%%:*}-symbolic.svg"
+    done
     echo "built $out ($(find "$out" -name '*.svg' | wc -l | tr -d ' ') icons)"
 }
 
