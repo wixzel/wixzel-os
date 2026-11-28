@@ -149,6 +149,15 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 
 - **Omarchy:** an Install > AI menu (ChatGPT, Claude desktop, Perplexity, Hermes, OpenClaw, T3 Code) and LM Studio or Ollama for local models, shown in the panel.
 - **Wixzel:** an **AI** section in Home's All apps ("Get more"), installing desktop AI apps as Flatpaks or their own packages, and Ollama for extra local models (models it serves appear in wx-model's list and the Agents popover). Waits on how Wixzel installs apps (the Store, M4 §F); until then, the few with an arm64 Linux build get a one-click install from Home.
+- **Built (2026-11-28; CI builds it, not tried on the Pi):** `wx get list [--json] | install ID` reads `/usr/share/wixzel/get-more.json`, the backend for Home's approved "Get more" section. An entry installs one of two ways:
+  - A Flatpak from Flathub. It's offered only where Flatpak is installed, which comes with the Store.
+  - A model for the model service. The file is downloaded over HTTPS, checked against its pinned SHA-256 (refused on a mismatch) and added to `models.json`. An entry without a pinned hash isn't offered.
+
+  Unit tests cover the catalogue's checks and the `models.json` edit.
+- **Empty for now, on purpose:**
+  - No assistant app's arm64 Linux build is confirmed (Claude's and ChatGPT's desktop apps have no official Linux build that we know of), and Flatpak isn't in the image yet.
+  - Every model needs its file and SHA-256 chosen, and that means downloading it, which is Aqeel's call (item 1).
+  - Ollama itself waits on the Store too.
 
 ### Also from Omarchy, small
 

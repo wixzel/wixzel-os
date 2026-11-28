@@ -10,6 +10,7 @@
 mod accounts;
 mod agent;
 mod crash;
+mod get;
 mod guide;
 pub mod session;
 mod theme;
@@ -58,6 +59,9 @@ commands:
   session list [--json] | show NAME | close NAME | open NAME [-- COMMAND...]
         agent sessions that keep running when their window closes, and
         whether each is working, waiting on you or done (wx session)
+  get list [--json] | install ID
+        Home's Get more: assistant apps and models for this device, from
+        /usr/share/wixzel/get-more.json; a model's file is checked by hash
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
@@ -116,6 +120,7 @@ pub fn cli_main() -> ExitCode {
         Some("agent") => agent::cli(&args[1..]),
         Some("crash") => crash::cli(&args[1..]),
         Some("session") => session::cli(&args[1..]),
+        Some("get") => get::cli(&args[1..]),
         Some("stop") => stop(&args[1..]),
         Some("requests") => requests(&args[1..]),
         Some("allow") => answer(&args[1..], true),

@@ -89,6 +89,7 @@ install -Dm644 %{wx_src}/crates/wx/dist/wixzel-crash-help.service %{buildroot}%{
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-usage.service %{buildroot}%{_userunitdir}/wixzel-agent-usage.service
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-usage.timer %{buildroot}%{_userunitdir}/wixzel-agent-usage.timer
 mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
+install -Dm644 %{wx_src}/crates/wx/get-more.json %{buildroot}%{_datadir}/wixzel/get-more.json
 cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 
 %files
