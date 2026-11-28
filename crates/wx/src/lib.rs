@@ -13,6 +13,7 @@ mod crash;
 mod guide;
 pub mod session;
 mod theme;
+mod usage;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};

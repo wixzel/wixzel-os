@@ -135,7 +135,7 @@ pub fn list(home: &Path, agent: &str) -> Vec<String> {
     out
 }
 
-fn set_active(home: &Path, agent: &str, name: Option<&str>) -> Result<()> {
+pub(crate) fn set_active(home: &Path, agent: &str, name: Option<&str>) -> Result<()> {
     let f = active_file(home, agent);
     match name {
         None => match std::fs::remove_file(&f) {

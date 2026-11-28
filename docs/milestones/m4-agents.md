@@ -94,7 +94,23 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
   - "Running now" (from `wx ps`) with Stop.
   - Refreshed every 15 minutes, and when an agent ends.
 - **Risk to check first:** limits come from each provider's own usage endpoint or the CLI's local files; some aren't documented and may change. Per agent, write down where the number comes from; an agent whose limits can't be read shows sessions and tokens only.
-- **Needs a preview** (the popover, the Settings card) before it's built.
+- **Needs a preview** (the popover, the Settings card) before it's built. Approved 2026-11-28 (screens 2 and 3).
+- **Where the numbers come from (researched 2026-11-28, from Omarchy's collectors, the agents' open-source code and their docs; none tried on the Pi).**
+  - **Claude Code:** the endpoint behind its `/usage` command, `api.anthropic.com/api/oauth/usage`, with the sign-in in its folder (`.credentials.json`). It isn't documented and refuses frequent calls. The status-line JSON is documented but only exists while a session runs.
+  - **Codex:** the `rate_limits` it writes into its session logs (`sessions/**/rollout-*.jsonl`), no network. The fields match its open-source protocol; the line's outer shape is **unverified**, so the reader looks for `rate_limits` anywhere in a line. They are only as fresh as its last answer. `codex app-server`'s documented `account/rateLimits/read` would mean running the agent outside its sandbox, so it isn't used.
+  - **Not read yet:**
+    - Gemini CLI, Copilot, Cursor, Grok, OpenCode, Amp and Kiro have only undocumented endpoints.
+    - Kimi Code has an endpoint known only from its open-source client, and Devin's comes from a cache file.
+    - Ori's sign-in may not be a key OpenRouter's documented `/api/v1/key` takes.
+    - Qwen Code has no quota anywhere but its web console.
+    - Sessions and tokens counted on the device aren't done either.
+  - The full notes, with sources, are in the session notes, not the repo, because they cite reverse-engineered endpoints.
+- **Built (2026-11-28; CI builds it, not tried on the Pi):** `wx agent usage [--json] [--refresh]` reads Claude Code and Codex for every account and keeps one record per agent in `~/.local/state/wixzel/usage/`. The records hold the plan, a meter per limit with its reset, or a balance, plus when the numbers are from, whether they're stale, and whether the source is documented. The other agents' records say their limits can't be read yet.
+  - A failed check keeps the last numbers, marked stale, and a window past its reset shows 0%. Anthropic is asked at most once a minute, even on refresh.
+  - The token is read in place and handed to curl on stdin, never on its command line. It's never refreshed or written anywhere.
+  - The user timer `wixzel-agent-usage.timer` runs it every 15 minutes.
+  - Unit tests: Codex's snapshot, Claude's answer, a token that would break curl's config being refused, resets, and the switch's choice.
+  - **Unverified:** whether Claude's `utilization` is a percent (0–100), as Omarchy reads it, or a fraction.
 
 ### M4. More than one account
 
@@ -105,7 +121,8 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
   - A profile's `accounts` names the agent's documented config-folder variable and the folder it replaces: Claude Code `CLAUDE_CONFIG_DIR` (`.claude`), Codex `CODEX_HOME`, Grok `GROK_HOME`, Copilot `COPILOT_HOME`, Kimi Code `KIMI_CODE_HOME`, Kiro `KIRO_HOME`, Pi `PI_CODING_AGENT_DIR` (`.pi/agent`), and Gemini CLI `GEMINI_CLI_HOME`, a root its `.gemini` goes under. That Kiro's variable replaces `~/.kiro` as a whole is **unverified**.
   - Each account is a folder in the agent's own layer (`~/.agent-accounts/NAME` as the agent sees it), so no other agent sees it and nothing lands in the real home. `wx run` sets the variable for the account in use (`~/.config/wixzel/accounts/<agent>`) and moves os-mcp's entry, the theme and the guide into that folder, so every account gets them. Running sessions keep theirs.
   - `wx agent account ID [add NAME | use NAME | usual | rename OLD NEW | remove NAME]`. Signing in is the agent's own, the first time it starts with a new account; the private browser window for it comes with the screens.
-  - **Not yet:** switching automatically near a limit (needs M3's numbers), and the screens (preview first).
+  - **Switching near a limit (2026-11-28):** with `wx agent usage auto ID on` (Settings' per-agent switch), when the account in use reaches 95% of any limit, new sessions move to the account with the most room that's below 95%. A notification says so. It switches rather than asking, because the switch is the user's own choice and there's no confirm step. Running sessions keep their account.
+  - **Not yet:** the private browser window for signing in to a new account.
 
 ### M5. Crash help
 

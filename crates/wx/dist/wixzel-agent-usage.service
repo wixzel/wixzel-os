@@ -1,0 +1,10 @@
+# Agents' limits (docs/milestones/m4-agents.md, M3): reads each signed-in
+# agent's usage into ~/.local/state/wixzel/usage, and switches accounts near
+# a limit where the user turned that on. The screens only read the records.
+[Unit]
+Description=Check agents' limits
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wx agent usage --refresh
+Nice=10

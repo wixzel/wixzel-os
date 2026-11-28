@@ -821,8 +821,11 @@ pub(crate) fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> 
     let wx = wx_path()?;
     let id = id.or_else(|| default_agent(cat, at));
     let Some(id) = id else {
-        // No default yet: a pick list in the Terminal, until the picker
-        // screen exists.
+        // No default yet: the picker (wx-shell pick-agent), or a pick list
+        // in the Terminal where the shell isn't there.
+        if Command::new("wx-shell").arg("pick-agent").spawn().is_ok() {
+            return Ok(0);
+        }
         Command::new("foot")
             .arg(format!("--working-directory={}", at.home.display()))
             .arg("--title=Pick an agent")
@@ -1066,6 +1069,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
             println!("Super+A opens {}", e.title);
             Ok(0)
         }
+        [c, rest @ ..] if c == "usage" => crate::usage::cli(&cat, &at, rest),
         [c, rest @ ..] if c == "start" => start(&cat, &at, rest),
         [c, rest @ ..] if c == "launch" => launch(&cat, &at, rest),
         [c] if c == "pick" => pick(&cat, &at),
