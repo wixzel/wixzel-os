@@ -178,7 +178,7 @@ const fn kb(name: &'static str, layout: &'static str, variant: &'static str) -> 
 }
 
 /// Keyboard layouts, as xkeyboard-config names them (`evdev.lst`).
-pub const LAYOUTS: &[LayoutInfo] = &[
+pub static LAYOUTS: &[LayoutInfo] = &[
     kb("US", "us", ""),
     kb("UK", "gb", ""),
     kb("Spanish", "es", ""),
