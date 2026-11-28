@@ -81,7 +81,7 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 
 After Part 1. Each is something Omarchy doesn't do at all.
 
-1. **AI that works on first boot, offline.** A small local model in the image (Gemma 4 E2B proposed, 2026-11-27; measured on the Pi for speed and RAM before it's final) behind wx-model, and a **"Your AI" step in setup**: Use on this device, Add a cloud account (Claude, OpenAI, Gemini, OpenRouter, by signing in or a key), or both. Omarchy leaves local models to LM Studio or Ollama and its default dictation is cloud.
+1. **AI that works on first boot, offline.** A small local model in the image (**Gemma 4 E2B, Aqeel 2026-11-28**; its speed, memory and size are measured on the Pi first, and if the Pi can't run it comfortably the alternatives come back to Aqeel) behind wx-model, and a **"Your AI" step in setup**: Use on this device, Add a cloud account (Claude, OpenAI, Gemini, OpenRouter, by signing in or a key), or both. Omarchy leaves local models to LM Studio or Ollama and its default dictation is cloud.
 2. **Ask for anything, and it gets done.** Super+Space (and voice) runs through `wx do`: apps, settings, files, the web, other agents. Simple things happen at once; a plan is shown only for several steps; a tap only for what can't be undone. Omarchy's Super+Space is a menu.
 3. **Voice that acts.** Hold a key: in a text field it types clean text (fillers out, names right, in every setup language); with nothing focused it's a request to `wx do`. Local by default.
 4. **Agents that use the OS properly.** Every agent gets os-mcp: real actions (change a setting, open or arrange apps, files, notifications, the clipboard, the calendar) with undo, instead of editing config files (Omarchy's own skill says to be ready to roll back). A "Wixzel" skill in each agent's skills folder describes them.
@@ -101,4 +101,4 @@ Part 1 needs the round-2 fixes (m4-pi-issues.md) in the image first, so each ste
 
 ## Open questions for Aqeel
 
-- The local model: Gemma 4 E2B as proposed, once measured on the Pi?
+None right now (hotkey, catalogue and local model settled 2026-11-28).
