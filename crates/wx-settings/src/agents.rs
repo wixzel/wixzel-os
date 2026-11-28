@@ -1,0 +1,1239 @@
+//! What the Agents, Activity and Context pages read from `wx`, and the words
+//! and numbers they show (docs/milestones/m4-agents.md; the approved
+//! previews in docs/previews/agents/02, 05 and 08). Pure: the window runs
+//! `wx` and hands its output here.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+// ---------------------------------------------------------------- wx
+
+/// What went wrong, from `wx`'s error output, as a sentence for the page:
+/// "wx: no agent pi" → "No agent pi.".
+pub fn wx_error(stderr: &str) -> String {
+    let line = stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let line = line.strip_prefix("wx: ").unwrap_or(line);
+    if line.is_empty() {
+        return "That didn't work.".into();
+    }
+    let mut s = sentence(line);
+    if !s.ends_with(['.', '!', '?']) {
+        s.push('.');
+    }
+    s
+}
+
+/// `wx timeline --json`'s answer. A tampered log makes wx fail with an
+/// error naming it, and then nothing is shown; any other failure is an
+/// empty day.
+pub fn timeline_value(ok: bool, stdout: &str, stderr: &str) -> Value {
+    if ok {
+        return serde_json::from_str(stdout).unwrap_or(Value::Null);
+    }
+    if stderr.contains("tampered") {
+        return serde_json::json!({ "tampered": true });
+    }
+    Value::Null
+}
+
+// ---------------------------------------------------------------- agents
+
+/// One catalogue agent, from `wx agent list --json`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Agent {
+    pub id: String,
+    pub title: String,
+    pub maker: String,
+    pub about: String,
+    pub installed: bool,
+    pub installs_on_first_use: bool,
+    pub default: bool,
+    pub accounts_supported: bool,
+    /// The accounts made for it, besides its usual one.
+    pub accounts: Vec<String>,
+    /// The one in use; None is its usual account.
+    pub account: Option<String>,
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or("").to_owned()
+}
+
+/// `wx agent list --json`; anything else is no agents.
+pub fn parse_agents(json: &str) -> Vec<Agent> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let id = a["id"].as_str()?.to_owned();
+            if id.is_empty() {
+                return None;
+            }
+            Some(Agent {
+                title: a["title"].as_str().unwrap_or(&id).to_owned(),
+                id,
+                maker: text(&a["maker"]),
+                about: text(&a["about"]),
+                installed: a["installed"].as_bool() == Some(true),
+                installs_on_first_use: a["installs_on_first_use"].as_bool() == Some(true),
+                default: a["default"].as_bool() == Some(true),
+                accounts_supported: a["accounts_supported"].as_bool() == Some(true),
+                accounts: a["accounts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_str().map(str::to_owned))
+                    .collect(),
+                account: a["account"].as_str().map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+/// An agent's name as people know it: its title, or the id when it isn't
+/// in the catalogue.
+pub fn title_of<'a>(agents: &'a [Agent], id: &'a str) -> &'a str {
+    agents
+        .iter()
+        .find(|a| a.id == id)
+        .map_or(id, |a| a.title.as_str())
+}
+
+/// "12 more: GitHub Copilot CLI, Cursor CLI, Amp…", for the agents not
+/// installed; empty when every one is.
+pub fn more_line(agents: &[Agent]) -> String {
+    let rest: Vec<&str> = agents
+        .iter()
+        .filter(|a| !a.installed)
+        .map(|a| a.title.as_str())
+        .collect();
+    if rest.is_empty() {
+        return String::new();
+    }
+    let shown = rest.iter().take(4).copied().collect::<Vec<_>>().join(", ");
+    let tail = if rest.len() > 4 { "…" } else { "" };
+    format!("{} more: {shown}{tail}", rest.len())
+}
+
+// ---------------------------------------------------------------- accounts
+
+/// How an account is named on screen: "Usual" for the agent's own folder,
+/// otherwise its name with a capital ("work-2" → "Work-2").
+pub fn account_label(name: Option<&str>) -> String {
+    match name {
+        None | Some("") => "Usual".into(),
+        Some(n) => {
+            let mut c = n.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().chain(c).collect(),
+                None => String::new(),
+            }
+        }
+    }
+}
+
+/// What was typed as an account name, made into one `wx` takes
+/// (lower-case letters, digits and dashes, at most 32): "Work 2" → "work-2".
+pub fn account_name(typed: &str) -> Result<String, String> {
+    let name: String = typed
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_whitespace() || c == '_' {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let ok = !name.is_empty()
+        && name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if ok {
+        Ok(name)
+    } else if name.is_empty() {
+        Err("Type a name for the account.".into())
+    } else {
+        Err("Use letters, digits and dashes for an account name.".into())
+    }
+}
+
+// ---------------------------------------------------------------- limits
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limit {
+    pub label: String,
+    /// 0 to 100.
+    pub percent: f64,
+    /// Unix seconds.
+    pub resets_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Balance {
+    pub left: String,
+    pub of: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageAccount {
+    /// None: the agent's usual account.
+    pub account: Option<String>,
+    pub in_use: bool,
+    pub plan: Option<String>,
+    pub limits: Vec<Limit>,
+    pub balance: Option<Balance>,
+    pub stale: bool,
+}
+
+/// One agent's record from `wx agent usage --json`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Usage {
+    pub agent: String,
+    /// Milliseconds since 1970.
+    pub fetched_at: u64,
+    pub stale: bool,
+    pub documented: bool,
+    pub note: String,
+    pub auto_switch: bool,
+    pub accounts: Vec<UsageAccount>,
+}
+
+/// `wx agent usage --json`; anything else is no records.
+pub fn parse_usage(json: &str) -> Vec<Usage> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let agent = r["agent"].as_str()?.to_owned();
+            let accounts = r["accounts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|a| UsageAccount {
+                    account: a["account"].as_str().map(str::to_owned),
+                    in_use: a["in_use"].as_bool() == Some(true),
+                    plan: a["plan"]
+                        .as_str()
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_owned),
+                    limits: a["limits"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|l| {
+                            Some(Limit {
+                                label: l["label"].as_str()?.to_owned(),
+                                percent: l["percent"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0),
+                                resets_at: l["resets_at"].as_i64(),
+                            })
+                        })
+                        .collect(),
+                    balance: a["balance"]["left"].as_str().map(|left| Balance {
+                        left: left.to_owned(),
+                        of: a["balance"]["of"].as_str().map(str::to_owned),
+                    }),
+                    stale: a["stale"].as_bool() == Some(true),
+                })
+                .collect();
+            Some(Usage {
+                agent,
+                fetched_at: r["fetched_at"].as_u64().unwrap_or(0),
+                stale: r["stale"].as_bool() == Some(true),
+                documented: r["documented"].as_bool() == Some(true),
+                note: text(&r["note"]),
+                auto_switch: r["auto_switch"].as_bool() == Some(true),
+                accounts,
+            })
+        })
+        .collect()
+}
+
+/// A meter's colour: 0 ink, 1 amber from 80%, 2 red from 95%.
+pub fn meter_tone(percent: f64) -> i32 {
+    if percent >= 95.0 {
+        2
+    } else if percent >= 80.0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// "64% used".
+pub fn used_text(percent: f64) -> String {
+    format!("{}% used", percent.round() as i64)
+}
+
+const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+
+/// "09:05" for Unix seconds, `offset` seconds east of UTC.
+pub fn clock(ts: i64, offset: i64) -> String {
+    let s = (ts + offset).rem_euclid(86_400);
+    format!("{:02}:{:02}", s / 3600, (s / 60) % 60)
+}
+
+/// "Tue 09:00" for Unix seconds, `offset` seconds east of UTC.
+pub fn weekday_clock(ts: i64, offset: i64) -> String {
+    let day = (ts + offset).div_euclid(86_400);
+    format!(
+        "{} {}",
+        WEEKDAYS[day.rem_euclid(7) as usize],
+        clock(ts, offset)
+    )
+}
+
+/// When a limit resets: "resets in 1 h 12 min" within a day, "resets Tue
+/// 09:00" after; empty when it didn't say.
+pub fn resets_text(now: i64, at: Option<i64>, offset: i64) -> String {
+    let Some(at) = at else {
+        return String::new();
+    };
+    let left = at - now;
+    if left <= 0 {
+        return "resets now".into();
+    }
+    if left >= 86_400 {
+        return format!("resets {}", weekday_clock(at, offset));
+    }
+    let mins = (left + 59) / 60;
+    let (h, m) = (mins / 60, mins % 60);
+    match (h, m) {
+        (0, m) => format!("resets in {m} min"),
+        (h, 0) => format!("resets in {h} h"),
+        (h, m) => format!("resets in {h} h {m} min"),
+    }
+}
+
+/// "4 min ago", "just now", "2 h ago", "3 days ago".
+pub fn ago(secs: u64) -> String {
+    match secs {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", secs / 60),
+        3600..86_400 => format!("{} h ago", secs / 3600),
+        _ if secs < 2 * 86_400 => "a day ago".into(),
+        _ => format!("{} days ago", secs / 86_400),
+    }
+}
+
+/// The Limits group's note: when the numbers were read; stale ones say
+/// they're from then.
+pub fn limits_note(now_ms: u64, records: &[Usage]) -> String {
+    let read: Vec<&Usage> = records.iter().filter(|r| r.fetched_at > 0).collect();
+    let Some(oldest) = read.iter().map(|r| r.fetched_at).min() else {
+        return String::new();
+    };
+    let when = ago(now_ms.saturating_sub(oldest) / 1000);
+    if read.iter().any(|r| r.stale) {
+        if when == "just now" {
+            "Couldn't check again just now".into()
+        } else {
+            format!("These numbers are from {when}")
+        }
+    } else if when == "just now" {
+        "Updated just now".into()
+    } else {
+        format!("Updated {when}")
+    }
+}
+
+/// How full a balance is (0 to 1), when both sides are amounts:
+/// "$14.20" of "$20.00" is 0.29 used.
+pub fn balance_used(b: &Balance) -> Option<f32> {
+    let num = |s: &str| -> Option<f64> {
+        let n: String = s
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+            .filter(|c| *c != ',')
+            .collect();
+        n.parse().ok()
+    };
+    let (left, of) = (num(&b.left)?, num(b.of.as_deref()?)?);
+    if of <= 0.0 || left < 0.0 || left > of {
+        return None;
+    }
+    Some((1.0 - left / of) as f32)
+}
+
+/// "$14.20 left of $20.00", or "1,200 credits left".
+pub fn balance_text(b: &Balance) -> String {
+    match &b.of {
+        Some(of) => format!("{} left of {of}", b.left),
+        None => format!("{} left", b.left),
+    }
+}
+
+/// An account that isn't in use, in one line: "5-hour 12% used · This
+/// week 20% used", or its balance.
+pub fn room_text(a: &UsageAccount) -> String {
+    if a.limits.is_empty() {
+        return a.balance.as_ref().map(balance_text).unwrap_or_default();
+    }
+    a.limits
+        .iter()
+        .map(|l| format!("{} {}", l.label, used_text(l.percent)))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// The block's line under the agent's name: "Max plan · Usual account".
+pub fn plan_line(plan: Option<&str>, account: Option<&str>, has_accounts: bool) -> String {
+    let who = has_accounts.then(|| format!("{} account", account_label(account)));
+    match (plan, who) {
+        (Some(p), Some(w)) => format!("{p} · {w}"),
+        (Some(p), None) => p.to_owned(),
+        (None, Some(w)) => w,
+        (None, None) => String::new(),
+    }
+}
+
+/// `date +%z`: "+0530" → 19800 seconds east of UTC.
+pub fn parse_offset(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let (sign, rest) = match s.as_bytes().first()? {
+        b'+' => (1, &s[1..]),
+        b'-' => (-1, &s[1..]),
+        _ => return None,
+    };
+    if rest.len() != 4 || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let h: i64 = rest[..2].parse().ok()?;
+    let m: i64 = rest[2..].parse().ok()?;
+    Some(sign * (h * 3600 + m * 60))
+}
+
+// ---------------------------------------------------------------- crashes
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Crash {
+    pub enabled: bool,
+    pub muted: Vec<String>,
+}
+
+/// `wx crash status --json`; None when it didn't answer.
+pub fn parse_crash(json: &str) -> Option<Crash> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    Some(Crash {
+        enabled: v["enabled"].as_bool()?,
+        muted: v["muted"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.as_str().map(str::to_owned))
+            .collect(),
+    })
+}
+
+// ---------------------------------------------------------------- activity
+
+/// What a timeline line is, for its icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Done,
+    Blocked,
+    Waiting,
+    Other,
+}
+
+impl Kind {
+    pub fn index(self) -> i32 {
+        match self {
+            Kind::Done => 0,
+            Kind::Blocked => 1,
+            Kind::Waiting => 2,
+            Kind::Other => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActLine {
+    pub kind: Kind,
+    pub title: String,
+    pub subtitle: String,
+    /// What `wx undo` takes to put it back.
+    pub undo: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActGroup {
+    pub title: String,
+    pub note: String,
+    pub lines: Vec<ActLine>,
+}
+
+/// The day's words without the CLI's hint: "… (a copy is kept: wx undo
+/// f-12)" becomes "…", since the row has its own Undo.
+pub fn without_undo_hint(text: &str) -> String {
+    match text.find(" (a copy is kept: wx undo ") {
+        Some(i) => {
+            let rest = &text[i..];
+            let end = rest.find(')').map_or(text.len(), |j| i + j + 1);
+            format!("{}{}", &text[..i], &text[end..])
+        }
+        None => text.to_owned(),
+    }
+}
+
+/// A line's first letter in capitals, as a row's title.
+fn sentence(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// `wx timeline --json` as one group per agent, newest first, plus "You";
+/// None when the log was tampered with (then nothing of it is shown).
+pub fn activity(v: &Value, agents: &[Agent], offset: i64) -> Option<Vec<ActGroup>> {
+    if v["tampered"].as_bool() == Some(true) {
+        return None;
+    }
+    // agent → (latest state, its lines with their times)
+    let mut by: BTreeMap<String, (u64, String, Vec<(u64, ActLine)>)> = BTreeMap::new();
+    for t in v["tasks"].as_array().into_iter().flatten() {
+        let agent = t["agent"].as_str().unwrap_or("").to_owned();
+        let project = t["project"].as_str().unwrap_or("");
+        let started = t["started"].as_u64().unwrap_or(0);
+        let state = t["state"].as_str().unwrap_or("").to_owned();
+        let entry = by
+            .entry(agent)
+            .or_insert_with(|| (0, String::new(), Vec::new()));
+        if started >= entry.0 {
+            entry.0 = started;
+            entry.1 = state;
+        }
+        for item in t["items"].as_array().into_iter().flatten() {
+            let ts = item["ts"].as_u64().unwrap_or(0);
+            let kind = match item["kind"].as_str().unwrap_or("") {
+                "done" => Kind::Done,
+                "blocked" => Kind::Blocked,
+                "waiting" => Kind::Waiting,
+                _ => Kind::Other,
+            };
+            let at = clock(ts as i64, offset);
+            let subtitle = if project.is_empty() {
+                at
+            } else {
+                format!("{project} · {at}")
+            };
+            entry.2.push((
+                ts,
+                ActLine {
+                    kind,
+                    title: sentence(&without_undo_hint(item["text"].as_str().unwrap_or(""))),
+                    subtitle,
+                    undo: item["undo"]
+                        .as_str()
+                        .filter(|u| !u.is_empty())
+                        .map(str::to_owned),
+                },
+            ));
+        }
+    }
+    let mut groups: Vec<(u64, ActGroup)> = by
+        .into_iter()
+        .filter(|(_, (_, _, lines))| !lines.is_empty())
+        .map(|(agent, (started, state, mut lines))| {
+            lines.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
+            let latest = lines.first().map_or(started, |(ts, _)| *ts);
+            let waiting = lines.iter().any(|(_, l)| l.kind == Kind::Waiting);
+            let blocked = lines
+                .iter()
+                .filter(|(_, l)| l.kind == Kind::Blocked)
+                .count();
+            let undo = lines.iter().filter(|(_, l)| l.undo.is_some()).count();
+            let mut note = vec![
+                match (waiting, state.as_str()) {
+                    (true, _) => "Waiting on you",
+                    (_, "running") => "Working",
+                    (_, "stopped") => "Stopped",
+                    _ => "Done",
+                }
+                .to_owned(),
+            ];
+            note.push(plural(lines.len(), "step", "steps"));
+            if undo > 0 {
+                note.push(format!("{undo} you can undo"));
+            }
+            if blocked > 0 {
+                note.push(format!("{blocked} stopped by Wixzel"));
+            }
+            let title = if agent.is_empty() {
+                "Agent".to_owned()
+            } else {
+                title_of(agents, &agent).to_owned()
+            };
+            (
+                latest,
+                ActGroup {
+                    title,
+                    note: note.join(" · "),
+                    lines: lines.into_iter().map(|(_, l)| l).collect(),
+                },
+            )
+        })
+        .collect();
+    groups.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
+    let mut out: Vec<ActGroup> = groups.into_iter().map(|(_, g)| g).collect();
+    let mut you: Vec<(u64, ActLine)> = v["you"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let ts = item["ts"].as_u64().unwrap_or(0);
+            (
+                ts,
+                ActLine {
+                    kind: Kind::Other,
+                    title: sentence(&without_undo_hint(item["text"].as_str().unwrap_or(""))),
+                    subtitle: clock(ts as i64, offset),
+                    undo: None,
+                },
+            )
+        })
+        .collect();
+    if !you.is_empty() {
+        you.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
+        out.push(ActGroup {
+            title: "You".into(),
+            note: plural(you.len(), "thing", "things"),
+            lines: you.into_iter().map(|(_, l)| l).collect(),
+        });
+    }
+    Some(out)
+}
+
+/// "YYYY-MM-DD" (UTC) for Unix seconds, as `wx timeline --day` takes it.
+pub fn utc_day(ts: i64) -> String {
+    let days = ts.div_euclid(86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+// ---------------------------------------------------------------- context
+
+/// A fact's mark: none, an agent's guess, or read from the web.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    None,
+    Guess,
+    Web,
+}
+
+impl Mark {
+    pub fn index(self) -> i32 {
+        match self {
+            Mark::None => 0,
+            Mark::Guess => 1,
+            Mark::Web => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fact {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub mark: Mark,
+    /// The fact as text to correct (a string value's own text).
+    pub editable: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FactGroup {
+    pub title: String,
+    pub note: String,
+    pub facts: Vec<Fact>,
+}
+
+/// A stored value as one line: a string as it is, `{"name": "Aqeel"}` as
+/// "Name: Aqeel", anything else as compact JSON.
+pub fn fact_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Object(m) if m.get("text").is_some_and(Value::is_string) => text(&m["text"]),
+        Value::Object(m) if m.len() == 1 => match m.iter().next() {
+            Some((k, Value::String(s))) => format!("{}: {s}", sentence(&k.replace('_', " "))),
+            Some((k, other)) => format!("{}: {other}", sentence(&k.replace('_', " "))),
+            None => String::new(),
+        },
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn names(list: &[String], agents: &[Agent]) -> String {
+    let t: Vec<&str> = list.iter().map(|a| title_of(agents, a)).collect();
+    match t.len() {
+        0 => String::new(),
+        1 => t[0].to_owned(),
+        n => format!("{} and {}", t[..n - 1].join(", "), t[n - 1]),
+    }
+}
+
+/// Who said it, from what, and who read it: "Codex guessed it · read by
+/// Claude Code", "You entered it · read by Claude Code and Codex".
+pub fn fact_source(item: &Value, agents: &[Agent]) -> (String, Mark) {
+    let source = item["source"]["agent"].as_str();
+    let from = item["source"]["from"].as_str().filter(|f| !f.is_empty());
+    let trust = item["trust"].as_str().unwrap_or("");
+    let who = source.map(|a| title_of(agents, a).to_owned());
+    let (said, mark) = match (trust, &who) {
+        ("untrusted_content", Some(w)) => {
+            (format!("{w}, from a web page · kept to {w}"), Mark::Web)
+        }
+        ("untrusted_content", None) => ("From a web page".to_owned(), Mark::Web),
+        ("agent_inferred", Some(w)) => (
+            match from {
+                Some(f) => format!("{w} guessed it from {f}"),
+                None => format!("{w} guessed it"),
+            },
+            Mark::Guess,
+        ),
+        (_, Some(w)) => (
+            match from {
+                Some(f) => format!("{w}, from {f}"),
+                None => w.clone(),
+            },
+            Mark::None,
+        ),
+        (_, None) => ("You entered it".to_owned(), Mark::None),
+    };
+    let read: Vec<String> = item["read_by"]
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    let line = if read.is_empty() {
+        said
+    } else {
+        format!("{said} · read by {}", names(&read, agents))
+    };
+    (line, mark)
+}
+
+/// The last part of a folder: "~/Aqeel/ai-native-os" → "ai-native-os".
+fn folder_name(p: &str) -> &str {
+    p.trim_end_matches('/').rsplit('/').next().unwrap_or(p)
+}
+
+/// `{"items": [...]}` (context.all) as one group per project, then "About
+/// you" for the rest; facts in the order they were stored.
+pub fn context_groups(all: &Value, agents: &[Agent]) -> Vec<FactGroup> {
+    let mut projects: BTreeMap<String, Vec<Fact>> = BTreeMap::new();
+    let mut about = Vec::new();
+    for i in all["items"].as_array().into_iter().flatten() {
+        let Some(id) = i["id"].as_str() else { continue };
+        let (subtitle, mark) = fact_source(i, agents);
+        let fact = Fact {
+            id: id.to_owned(),
+            title: fact_text(&i["value"]),
+            subtitle,
+            mark,
+            editable: match &i["value"] {
+                Value::String(s) => s.clone(),
+                other => fact_text(other),
+            },
+        };
+        match i["project"].as_str().filter(|p| !p.is_empty()) {
+            Some(p) => projects.entry(p.to_owned()).or_default().push(fact),
+            None => about.push(fact),
+        }
+    }
+    let mut out: Vec<FactGroup> = projects
+        .into_iter()
+        .map(|(p, facts)| FactGroup {
+            title: folder_name(&p).to_owned(),
+            note: format!("{p} · {}", plural(facts.len(), "fact", "facts")),
+            facts,
+        })
+        .collect();
+    out.push(FactGroup {
+        title: "About you".into(),
+        note: "Only the agents you pick".into(),
+        facts: about,
+    });
+    out
+}
+
+/// A correction or a new fact, as the JSON `wx context edit|add` takes:
+/// the text as a JSON string.
+pub fn fact_json(typed: &str) -> Option<String> {
+    let t = typed.trim();
+    (!t.is_empty()).then(|| Value::String(t.to_owned()).to_string())
+}
+
+/// `{"walls": [{reader, source}]}` as pairs.
+pub fn parse_walls(json: &str) -> Vec<(String, String)> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v["walls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| {
+            Some((
+                w["reader"].as_str()?.to_owned(),
+                w["source"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// One agent's line in "Who sees whose": the installed agents whose
+/// project facts it gets, and those it's walled off from (Add brings one
+/// back).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sees {
+    pub reader: String,
+    pub sees: Vec<String>,
+    pub walled: Vec<String>,
+}
+
+pub fn who_sees(agents: &[Agent], walls: &[(String, String)]) -> Vec<Sees> {
+    let ids: Vec<&str> = agents
+        .iter()
+        .filter(|a| a.installed)
+        .map(|a| a.id.as_str())
+        .collect();
+    if ids.len() < 2 {
+        return Vec::new();
+    }
+    ids.iter()
+        .map(|&r| {
+            let (walled, sees): (Vec<&str>, Vec<&str>) = ids
+                .iter()
+                .copied()
+                .filter(|&s| s != r)
+                .partition(|&s| walls.iter().any(|(wr, ws)| wr == r && ws == s));
+            Sees {
+                reader: r.to_owned(),
+                sees: sees.into_iter().map(str::to_owned).collect(),
+                walled: walled.into_iter().map(str::to_owned).collect(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn wx_errors_read_as_sentences_and_a_tampered_timeline_is_noticed() {
+        assert_eq!(wx_error("wx: no agent pi\n"), "No agent pi.");
+        assert_eq!(
+            wx_error("\n  wx: can't rename a to b.\nmore"),
+            "Can't rename a to b."
+        );
+        assert_eq!(wx_error(""), "That didn't work.");
+        assert_eq!(
+            timeline_value(
+                false,
+                "",
+                "wx: the audit log has been tampered with, from entry 2"
+            ),
+            json!({ "tampered": true })
+        );
+        assert_eq!(
+            timeline_value(false, "", "wx: capd isn't running"),
+            Value::Null
+        );
+        assert_eq!(
+            timeline_value(true, r#"{"tampered":false,"tasks":[]}"#, ""),
+            json!({ "tampered": false, "tasks": [] })
+        );
+    }
+
+    #[test]
+    fn the_agent_list_is_read_and_junk_is_no_agents() {
+        let list = r#"[{"id":"claude","title":"Claude Code","maker":"Anthropic","about":"x",
+            "installed":true,"installs_on_first_use":true,"default":true,
+            "accounts_supported":true,"accounts":["work"],"account":"work"},
+            {"id":"ori","title":"Ori Code","installed":false,"accounts":[],"account":null},
+            {"title":"no id"}]"#;
+        let a = parse_agents(list);
+        assert_eq!(a.len(), 2);
+        assert!(a[0].default && a[0].installed && a[0].accounts_supported);
+        assert_eq!(a[0].accounts, vec!["work".to_owned()]);
+        assert_eq!(a[0].account.as_deref(), Some("work"));
+        assert_eq!(a[1].account, None);
+        assert!(parse_agents("wx: not found").is_empty());
+        assert!(parse_agents("").is_empty());
+        assert_eq!(title_of(&a, "claude"), "Claude Code");
+        assert_eq!(title_of(&a, "pi"), "pi");
+    }
+
+    #[test]
+    fn more_agents_names_a_few_of_those_not_installed() {
+        let mk = |t: &str, installed| Agent {
+            id: t.to_lowercase(),
+            title: t.into(),
+            installed,
+            ..Agent::default()
+        };
+        let a = vec![
+            mk("Claude Code", true),
+            mk("Amp", false),
+            mk("Crush", false),
+            mk("Kiro", false),
+            mk("Pi", false),
+            mk("Devin", false),
+        ];
+        assert_eq!(more_line(&a), "5 more: Amp, Crush, Kiro, Pi…");
+        assert_eq!(more_line(&a[..3]), "2 more: Amp, Crush");
+        assert_eq!(more_line(&a[..1]), "");
+    }
+
+    #[test]
+    fn account_names_are_shown_with_a_capital_and_typed_ones_made_plain() {
+        assert_eq!(account_label(None), "Usual");
+        assert_eq!(account_label(Some("work-2")), "Work-2");
+        assert_eq!(account_name(" Work 2 ").as_deref(), Ok("work-2"));
+        assert_eq!(account_name("my_job").as_deref(), Ok("my-job"));
+        assert!(account_name("").is_err());
+        assert!(account_name("-x").is_err());
+        assert!(account_name("../x").is_err());
+        assert!(account_name("é").is_err());
+        assert!(account_name(&"a".repeat(33)).is_err());
+    }
+
+    #[test]
+    fn the_usage_records_are_read() {
+        let json = r#"[{"agent":"claude","title":"Claude Code","fetched_at":1000,"stale":false,
+            "documented":false,"auto_switch":true,"note":"",
+            "accounts":[{"account":null,"in_use":true,"plan":"Max plan",
+                "limits":[{"label":"5-hour","percent":64.2,"resets_at":5000},
+                          {"label":"This week","percent":180,"resets_at":null}],"balance":null},
+              {"account":"work","in_use":false,"plan":null,"limits":[],"stale":true,
+                "balance":{"left":"$14.20","of":"$20.00"}}]},
+            {"agent":"gemini","fetched_at":0,"accounts":[],"note":"Limits for this agent can't be read yet."}]"#;
+        let u = parse_usage(json);
+        assert_eq!(u.len(), 2);
+        assert!(u[0].auto_switch);
+        let a = &u[0].accounts[0];
+        assert_eq!(a.account, None);
+        assert!(a.in_use);
+        assert_eq!(a.plan.as_deref(), Some("Max plan"));
+        assert_eq!(a.limits[0].resets_at, Some(5000));
+        assert_eq!(a.limits[1].percent, 100.0);
+        assert_eq!(a.limits[1].resets_at, None);
+        let w = &u[0].accounts[1];
+        assert!(w.stale && !w.in_use);
+        assert_eq!(
+            w.balance,
+            Some(Balance {
+                left: "$14.20".into(),
+                of: Some("$20.00".into())
+            })
+        );
+        assert!(u[1].accounts.is_empty());
+        assert!(u[1].note.starts_with("Limits"));
+        assert!(parse_usage("usage: wx agent ...").is_empty());
+    }
+
+    #[test]
+    fn meters_turn_amber_at_80_and_red_at_95() {
+        assert_eq!(meter_tone(0.0), 0);
+        assert_eq!(meter_tone(79.9), 0);
+        assert_eq!(meter_tone(80.0), 1);
+        assert_eq!(meter_tone(94.9), 1);
+        assert_eq!(meter_tone(95.0), 2);
+        assert_eq!(meter_tone(100.0), 2);
+        assert_eq!(used_text(63.6), "64% used");
+    }
+
+    #[test]
+    fn reset_times_are_in_plain_words() {
+        let now = 1_000_000;
+        assert_eq!(resets_text(now, None, 0), "");
+        assert_eq!(resets_text(now, Some(now - 5), 0), "resets now");
+        assert_eq!(resets_text(now, Some(now + 30), 0), "resets in 1 min");
+        assert_eq!(resets_text(now, Some(now + 12 * 60), 0), "resets in 12 min");
+        assert_eq!(resets_text(now, Some(now + 3600), 0), "resets in 1 h");
+        assert_eq!(
+            resets_text(now, Some(now + 3600 + 12 * 60), 0),
+            "resets in 1 h 12 min"
+        );
+        // 2026-12-01 09:00 UTC is a Tuesday.
+        let tue = 1_796_115_600;
+        assert_eq!(
+            resets_text(tue - 3 * 86_400, Some(tue), 0),
+            "resets Tue 09:00"
+        );
+        // In India (+05:30) it's 14:30.
+        assert_eq!(
+            resets_text(tue - 3 * 86_400, Some(tue), 19_800),
+            "resets Tue 14:30"
+        );
+        assert_eq!(weekday_clock(0, 0), "Thu 00:00");
+        assert_eq!(clock(-60, 0), "23:59");
+    }
+
+    #[test]
+    fn the_limits_note_says_when_and_whether_its_stale() {
+        let rec = |at, stale| Usage {
+            agent: "a".into(),
+            fetched_at: at,
+            stale,
+            documented: true,
+            note: String::new(),
+            auto_switch: false,
+            accounts: Vec::new(),
+        };
+        let now = 10_000_000;
+        assert_eq!(limits_note(now, &[]), "");
+        assert_eq!(limits_note(now, &[rec(0, false)]), "");
+        assert_eq!(
+            limits_note(now, &[rec(now - 10_000, false)]),
+            "Updated just now"
+        );
+        assert_eq!(
+            limits_note(now, &[rec(now - 240_000, false), rec(now - 60_000, false)]),
+            "Updated 4 min ago"
+        );
+        assert_eq!(
+            limits_note(now, &[rec(now - 1_200_000, true)]),
+            "These numbers are from 20 min ago"
+        );
+        assert_eq!(ago(7200), "2 h ago");
+        assert_eq!(ago(3 * 86_400), "3 days ago");
+    }
+
+    #[test]
+    fn balances_and_room_read_plainly() {
+        let b = Balance {
+            left: "$14.20".into(),
+            of: Some("$20.00".into()),
+        };
+        assert_eq!(balance_text(&b), "$14.20 left of $20.00");
+        let used = balance_used(&b).unwrap();
+        assert!((used - 0.29).abs() < 0.001);
+        let credits = Balance {
+            left: "1,200 credits".into(),
+            of: None,
+        };
+        assert_eq!(balance_text(&credits), "1,200 credits left");
+        assert_eq!(balance_used(&credits), None);
+        let a = UsageAccount {
+            account: Some("work".into()),
+            in_use: false,
+            plan: None,
+            limits: vec![
+                Limit {
+                    label: "5-hour".into(),
+                    percent: 12.0,
+                    resets_at: None,
+                },
+                Limit {
+                    label: "This week".into(),
+                    percent: 20.4,
+                    resets_at: None,
+                },
+            ],
+            balance: None,
+            stale: false,
+        };
+        assert_eq!(room_text(&a), "5-hour 12% used · This week 20% used");
+        assert_eq!(
+            plan_line(Some("Max plan"), None, true),
+            "Max plan · Usual account"
+        );
+        assert_eq!(plan_line(Some("Plus plan"), None, false), "Plus plan");
+        assert_eq!(plan_line(None, Some("work"), true), "Work account");
+        assert_eq!(plan_line(None, None, false), "");
+    }
+
+    #[test]
+    fn the_time_zone_offset_is_read() {
+        assert_eq!(parse_offset("+0530\n"), Some(19_800));
+        assert_eq!(parse_offset("-0800"), Some(-28_800));
+        assert_eq!(parse_offset("+0000"), Some(0));
+        assert_eq!(parse_offset("UTC"), None);
+        assert_eq!(parse_offset("+05:30"), None);
+        assert_eq!(parse_offset(""), None);
+    }
+
+    #[test]
+    fn crash_status_is_read() {
+        assert_eq!(
+            parse_crash(r#"{"enabled":true,"muted":["foot"]}"#),
+            Some(Crash {
+                enabled: true,
+                muted: vec!["foot".into()]
+            })
+        );
+        assert_eq!(parse_crash("usage: wx crash"), None);
+        assert_eq!(parse_crash("{}"), None);
+    }
+
+    #[test]
+    fn activity_is_grouped_by_agent_and_a_tampered_log_shows_nothing() {
+        let agents = vec![Agent {
+            id: "claude".into(),
+            title: "Claude Code".into(),
+            ..Agent::default()
+        }];
+        let v = json!({ "tampered": false, "tasks": [
+            { "agent": "claude", "project": "~/app", "started": 100, "state": "running", "items": [
+                { "kind": "done", "text": "Claude Code listed 3 files in ~/app", "ts": 3600 },
+                { "kind": "done", "text": "Claude Code overwrote ~/app/a.rs (a copy is kept: wx undo f-12)", "ts": 7200, "undo": "f-12" },
+                { "kind": "blocked", "text": "Claude Code was stopped reading ~/.ssh", "ts": 5400 },
+            ]},
+            { "agent": "codex", "project": "", "started": 50, "state": "ended", "items": [
+                { "kind": "waiting", "text": "codex asks to reach crates.io (waiting for you)", "ts": 60 },
+            ]},
+            { "agent": "pi", "project": "", "started": 10, "state": "ended", "items": [] },
+        ], "you": [{ "kind": "you", "text": "you put back ~/app/a.rs", "ts": 7300 }]});
+        let g = activity(&v, &agents, 0).unwrap();
+        assert_eq!(g.len(), 3);
+        assert_eq!(g[0].title, "Claude Code");
+        assert_eq!(
+            g[0].note,
+            "Working · 3 steps · 1 you can undo · 1 stopped by Wixzel"
+        );
+        assert_eq!(g[0].lines[0].title, "Claude Code overwrote ~/app/a.rs");
+        assert_eq!(g[0].lines[0].undo.as_deref(), Some("f-12"));
+        assert_eq!(g[0].lines[0].subtitle, "~/app · 02:00");
+        assert_eq!(g[0].lines[1].kind, Kind::Blocked);
+        assert_eq!(g[1].title, "codex");
+        assert_eq!(g[1].note, "Waiting on you · 1 step");
+        assert_eq!(g[1].lines[0].subtitle, "00:01");
+        assert_eq!(g[2].title, "You");
+        assert_eq!(g[2].lines[0].title, "You put back ~/app/a.rs");
+
+        assert_eq!(
+            activity(&json!({ "tampered": true, "at": 2 }), &agents, 0),
+            None
+        );
+        assert_eq!(activity(&Value::Null, &agents, 0), Some(Vec::new()));
+        assert_eq!(
+            without_undo_hint("a (a copy is kept: wx undo f-1) (you approved)"),
+            "a (you approved)"
+        );
+        assert_eq!(utc_day(0), "1970-01-01");
+        assert_eq!(utc_day(1_796_115_600), "2026-12-01");
+    }
+
+    #[test]
+    fn facts_say_where_they_came_from_and_who_read_them() {
+        let agents = vec![
+            Agent {
+                id: "claude".into(),
+                title: "Claude Code".into(),
+                installed: true,
+                ..Agent::default()
+            },
+            Agent {
+                id: "codex".into(),
+                title: "Codex".into(),
+                installed: true,
+                ..Agent::default()
+            },
+            Agent {
+                id: "gemini".into(),
+                title: "Gemini CLI".into(),
+                installed: true,
+                ..Agent::default()
+            },
+        ];
+        let all = json!({ "items": [
+            { "id": "ctx_1", "category": "projects", "value": "Run the tests with dev/vm-cargo.sh test",
+              "source": { "kind": "agent", "agent": "claude" }, "trust": "agent_inferred",
+              "project": "/home/u/ai-native-os", "read_by": { "codex": 5, "gemini": 6 } },
+            { "id": "ctx_2", "category": "projects", "value": "Slint 2.0 is out",
+              "source": { "kind": "agent", "agent": "gemini" }, "trust": "untrusted_content",
+              "project": "/home/u/ai-native-os", "read_by": {} },
+            { "id": "ctx_3", "category": "profile", "value": { "name": "Aqeel" },
+              "source": { "kind": "user" }, "trust": "user_entered", "read_by": { "claude": 1 } },
+        ]});
+        let g = context_groups(&all, &agents);
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].title, "ai-native-os");
+        assert_eq!(g[0].note, "/home/u/ai-native-os · 2 facts");
+        assert_eq!(
+            g[0].facts[0].subtitle,
+            "Claude Code guessed it · read by Codex and Gemini CLI"
+        );
+        assert_eq!(g[0].facts[0].mark, Mark::Guess);
+        assert_eq!(
+            g[0].facts[1].subtitle,
+            "Gemini CLI, from a web page · kept to Gemini CLI"
+        );
+        assert_eq!(g[0].facts[1].mark, Mark::Web);
+        assert_eq!(g[1].title, "About you");
+        assert_eq!(g[1].facts[0].title, "Name: Aqeel");
+        assert_eq!(
+            g[1].facts[0].subtitle,
+            "You entered it · read by Claude Code"
+        );
+        assert_eq!(g[1].facts[0].mark, Mark::None);
+        // Nothing stored (or wx said nothing): only an empty About you.
+        let none = context_groups(&Value::Null, &agents);
+        assert_eq!(none.len(), 1);
+        assert!(none[0].facts.is_empty());
+
+        assert_eq!(
+            fact_json("  Prices are in pence "),
+            Some("\"Prices are in pence\"".into())
+        );
+        assert_eq!(fact_json("say \"hi\""), Some(r#""say \"hi\"""#.into()));
+        assert_eq!(fact_json("  "), None);
+        assert_eq!(fact_text(&json!([1, 2])), "[1,2]");
+    }
+
+    #[test]
+    fn who_sees_whose_follows_the_walls() {
+        let mk = |id: &str, installed| Agent {
+            id: id.into(),
+            title: id.into(),
+            installed,
+            ..Agent::default()
+        };
+        let agents = vec![
+            mk("claude", true),
+            mk("codex", true),
+            mk("gemini", true),
+            mk("pi", false),
+        ];
+        let walls = parse_walls(r#"{"walls":[{"reader":"gemini","source":"codex"}]}"#);
+        assert_eq!(walls, vec![("gemini".to_owned(), "codex".to_owned())]);
+        let s = who_sees(&agents, &walls);
+        assert_eq!(s.len(), 3);
+        assert_eq!(s[0].reader, "claude");
+        assert_eq!(s[0].sees, vec!["codex".to_owned(), "gemini".to_owned()]);
+        assert_eq!(s[2].reader, "gemini");
+        assert_eq!(s[2].sees, vec!["claude".to_owned()]);
+        assert_eq!(s[2].walled, vec!["codex".to_owned()]);
+        assert!(who_sees(&agents[..1], &[]).is_empty());
+        assert!(parse_walls("usage").is_empty());
+    }
+}

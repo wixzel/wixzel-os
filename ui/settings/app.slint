@@ -9,11 +9,13 @@ import {
     ContextMenu, MenuItem, MenuKind, Badge, Tone,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
+import { AgentsPage, ActivityPage, ContextPage, AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow } from "agents.slint";
+// For the host: the Agents, Activity and Context pages' data (src/pages.rs).
+export { AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow }
 // For the host, which swaps each icon for its SVG (ui/icons/icons.rs).
 export { Icons }
 
 export struct WifiNet { name: string, strength: int, secure: bool, connected: bool }
-export struct AgentLine { name: string, about: string }
 // icon: 0 Bluetooth, 1 keyboard, 2 headphones or speaker, 3 computer, 4 screen.
 export struct BtDev { name: string, detail: string, icon: int, connected: bool, busy: bool }
 
@@ -494,22 +496,6 @@ component VoicePage inherits VerticalLayout {
     }
 }
 
-component AgentsPage inherits VerticalLayout {
-    in property <[AgentLine]> agents;
-    spacing: 22px;
-    Heading { title: "Agents"; }
-    Group {
-        title: "Agents";
-        soon: true;
-        for a[i] in root.agents: Row { icon: Icons.robot; title: a.name; subtitle: a.about; last: i == root.agents.length - 1; }
-    }
-    Group {
-        title: "Where models run";
-        soon: true;
-        Row { title: "For your requests"; subtitle: "Ask bar, voice and the terminal's help"; last: true; Segmented { options: ["On this device", "Cloud", "Both"]; selected: -1; enabled: false; } }
-    }
-}
-
 component PermissionsPage inherits VerticalLayout {
     spacing: 22px;
     Heading { title: "Permissions"; subtitle: "What each agent can open, change and reach. Turn anything off and it stops at once."; }
@@ -518,25 +504,6 @@ component PermissionsPage inherits VerticalLayout {
         soon: true;
         Row { soon: true; icon: Icons.key; title: "Admin session"; subtitle: "Lets an agent change system settings for 15 minutes"; last: true; Button { text: "Start"; kind: ButtonKind.secondary; size: Control.sm; enabled: false; } }
     }
-}
-
-component ActivityPage inherits VerticalLayout {
-    spacing: 22px;
-    Heading { title: "Activity"; subtitle: "What each agent read, changed and sent, newest first."; }
-    HorizontalLayout {
-        alignment: start;
-        spacing: 8px;
-        Select { value: "All agents"; w: 160px; enabled: false; }
-        Select { value: "Today"; w: 120px; enabled: false; }
-    }
-    Group { title: "Today"; soon: true; Row { title: "Nothing to show"; last: true; muted: true; } }
-}
-
-component ContextPage inherits VerticalLayout {
-    spacing: 22px;
-    Heading { title: "Context"; subtitle: "What Wixzel knows about you, where it came from, and who has read it. Delete anything."; }
-    Group { title: "About you"; soon: true; Row { title: "Nothing to show"; last: true; muted: true; } }
-    HorizontalLayout { alignment: start; Button { text: "Add something"; kind: ButtonKind.secondary; icon: Icons.plus; enabled: false; } }
 }
 
 component DefaultsPage inherits VerticalLayout {
@@ -668,10 +635,17 @@ export component SettingsApp inherits Window {
     in property <string> host;
     in property <string> storage;
     in property <float> storage-used;
-    in property <[AgentLine]> agents;
 
     callback page-opened(int);
-    property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device
+    property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device, 3 the agents pages' drop-downs
+
+    // A drop-down on the Agents, Activity or Context page: Rust fills its
+    // list (AgentsData.pick-open), then it opens under the field.
+    function pick-at(what: string, x: length, y: length) {
+        root.menu-for = 3;
+        AgentsData.pick-open(what);
+        menu.show-at(x, y + Control.sm + 4px);
+    }
 
     // Placed, not sized from: the page column's width follows the window's,
     // which made a binding loop while the window also sized itself from
@@ -748,10 +722,10 @@ export component SettingsApp inherits Window {
                         wallpaper-chosen(i) => { root.wallpaper-chosen(i); }
                     }
                     if root.page == 5: VoicePage { }
-                    if root.page == 6: AgentsPage { agents: root.agents; }
+                    if root.page == 6: AgentsPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
                     if root.page == 7: PermissionsPage { }
-                    if root.page == 8: ActivityPage { }
-                    if root.page == 9: ContextPage { }
+                    if root.page == 8: ActivityPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
+                    if root.page == 9: ContextPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
                     if root.page == 10: DefaultsPage { }
                     if root.page == 11: UpdatesPage { version: root.version; }
                     if root.page == 12: AboutPage {
@@ -773,12 +747,14 @@ export component SettingsApp inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        items: root.menu-for == 0 ? root.size-items : root.menu-for == 1 ? root.rate-items : root.bt-menu-items;
+        items: root.menu-for == 0 ? root.size-items : root.menu-for == 1 ? root.rate-items : root.menu-for == 2 ? root.bt-menu-items : AgentsData.pick-items;
         activated(id) => {
             if (id == "bt-disconnect") {
                 root.bt-disconnect(root.bt-menu-device);
             } else if (id == "bt-forget") {
                 root.bt-forget(root.bt-menu-device);
+            } else if (root.menu-for == 3) {
+                AgentsData.picked(id);
             } else {
                 root.menu-picked(id);
             }

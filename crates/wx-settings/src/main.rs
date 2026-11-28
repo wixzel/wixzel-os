@@ -24,6 +24,7 @@ mod bluetooth;
 #[path = "../../wx-shell/src/layer.rs"]
 #[allow(dead_code)]
 mod layer;
+mod pages;
 #[path = "../../wx-shell/src/theme.rs"]
 #[allow(dead_code)]
 mod theme;
@@ -145,6 +146,10 @@ fn run() -> Result<()> {
     let bt = Rc::new(RefCell::new(BtState::default()));
     bt_wire(&ui, &bt, &tx);
 
+    // Agents, Activity and Context: read from `wx` when opened.
+    let pages = Rc::new(pages::Pages::new(&ui));
+    pages.opened(page);
+
     // Appearance
     ui.set_wallpaper(current_wallpaper());
     ui.on_theme_chosen(|dark| {
@@ -189,8 +194,10 @@ fn run() -> Result<()> {
         let display = display.clone();
         let bt = bt.clone();
         let tx = tx.clone();
+        let pages = pages.clone();
         ui.on_page_opened(move |p| {
             let Some(ui) = w.upgrade() else { return };
+            pages.opened(p);
             // Bluetooth searches, and is visible, only while its page is open.
             if p == BT_PAGE {
                 bt_open(&ui, &bt, &tx);
@@ -417,15 +424,6 @@ fn about(ui: &SettingsApp) {
             0.0
         });
     }
-    ui.set_agents(ModelRc::new(VecModel::from(
-        wx_welcome::AGENTS
-            .iter()
-            .map(|a| AgentLine {
-                name: a.name.into(),
-                about: format!("{} · {}", a.vendor, a.about).into(),
-            })
-            .collect::<Vec<_>>(),
-    )));
 }
 
 // ---------------------------------------------------------------- display
