@@ -338,6 +338,24 @@ Not done yet:
     emptying works (no confirm step, per Aqeel's no-friction rule, so likely
     an undo toast or a short delay).
 
+## 2k. Chromium and Claude show a second close button
+
+- **What's seen:** in Chromium and the Claude app, our title bar (title,
+  minimise, maximise, close) has a second, round close button under it, at the
+  right of the app's own tab strip or toolbar. No minimise or maximise there
+  (Pi screenshot, 2026-11-28).
+- **Cause:** Chromium and Electron apps draw their own window buttons too, in
+  the order and set GTK's `gtk-decoration-layout` gives. Unset, GTK's default
+  is `menu:close`, so they drew a close button only, in their own style.
+- **Fixed in code:** `gtk-decoration-layout=:` (no buttons on either side) in
+  `/etc/gtk-*/settings.ini` and in the per-user files `wx-shell theme --apply`
+  writes at each login, so an existing user gets it on the next login. Our
+  title bar stays the only set of window buttons.
+- **To check:** no second close button in Chromium or Claude after a new login.
+  If one stays, the app ignores the setting, and the fallback is to hide our
+  bar on windows that ask to draw their own frame (hyprbars and Hyprland's
+  xdg-decoration state; looked at, not built).
+
 ## 3. Phosphor icons look jagged (welcome screen, dock, quick settings)
 
 - **What's seen:**

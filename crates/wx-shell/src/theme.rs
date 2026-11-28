@@ -188,6 +188,12 @@ pub fn write_files(cfg: &Path, t: Theme) -> io::Result<Vec<PathBuf>> {
                 ("gtk-icon-theme-name", t.icons()),
                 ("gtk-cursor-theme-name", "Wixzel"),
                 ("gtk-application-prefer-dark-theme", dark),
+                // No window buttons drawn by apps themselves: every window
+                // has ours, in the title bar (hyprbars). Chromium and
+                // Electron apps (Claude) read this, and with GTK's default
+                // ("menu:close") drew a second, round close button under
+                // ours (on the Pi, 2026-11-28).
+                ("gtk-decoration-layout", ":"),
             ],
         );
         if new != old {
@@ -353,7 +359,7 @@ mod tests {
             assert_eq!(
                 g,
                 "[Settings]\ngtk-icon-theme-name=Wixzel-Dark\ngtk-cursor-theme-name=Wixzel\n\
-                 gtk-application-prefer-dark-theme=true\n"
+                 gtk-application-prefer-dark-theme=true\ngtk-decoration-layout=:\n"
             );
         }
         write_files(&cfg, Theme::Light).unwrap();
