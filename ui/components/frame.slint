@@ -8,6 +8,15 @@ import { Theme, Desktop, Motion } from "../tokens.slint";
 import { Icons } from "../icons.slint";
 import { Icon } from "base.slint";
 
+// Whether the compositor puts the Frost texture behind our windows
+// (Hyprland's cached wallpaper blur, ADR-0017). When on, the window itself
+// is see-through: the frame (sidebar) is only a veil over that texture and
+// the content pane is opaque. When off (another compositor, or the effects
+// tier turns blur off) the frame falls back to its flat tint.
+export global Frost {
+    in-out property <bool> on: false;
+}
+
 component FrameButton inherits Rectangle {
     in property <image> icon;
     in property <bool> danger;

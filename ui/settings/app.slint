@@ -6,11 +6,11 @@
 import {
     Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Button, ButtonKind,
     Switch, Slider, ProgressBar, Lockup, TextField, Spinner, ScrollArea,
-    ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, DragArea, Desktop,
+    ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, DragArea, Desktop, Frost,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
 // For the host, which swaps each icon for its SVG (ui/icons/icons.rs).
-export { Icons }
+export { Icons, Frost }
 
 export struct WifiNet { name: string, strength: int, secure: bool, connected: bool }
 export struct AgentLine { name: string, about: string }
@@ -597,7 +597,9 @@ export component SettingsApp inherits Window {
     // the least it can still be laid out at.
     min-width: 480px;
     min-height: 360px;
-    background: Theme.bg;
+    // With Frost on, the window is see-through so the compositor's frost
+    // shows under the sidebar's veil; the content pane below stays opaque.
+    background: Frost.on ? transparent : Theme.bg;
 
     // Wi-Fi
     in property <bool> wifi-on;
@@ -680,6 +682,9 @@ export component SettingsApp inherits Window {
     callback window-maximise();
     callback window-close();
     property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device
+
+    // The content pane, opaque under the pages (the sidebar is 248 px).
+    Rectangle { x: 248px; width: root.width - 248px; background: Theme.bg; }
 
     // Placed, not sized from: the page column's width follows the window's,
     // which made a binding loop while the window also sized itself from

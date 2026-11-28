@@ -1,0 +1,71 @@
+// The Frost texture (ADR-0016, ADR-0017) as the compositor would draw it:
+// Hyprland blurs the wallpaper once (cached, with grain) and every
+// see-through window shows that texture at its own position. The apps draw
+// only the veil over it (Frost.on). frost/texture-*.png stand in for
+// Hyprland's blur, made in a browser with a similar strength.
+//   slint-viewer -p ui/slint-project.json --component FrostPreview --load-data '{"dark":true}' ui/previews/frost.slint
+import { Theme, Desktop, Frost, Icons } from "../components/wx.slint";
+import { SettingsApp } from "../settings/app.slint";
+import { FilesWindow } from "../files/files.slint";
+
+// One window: the frost texture cut at the window's position, the app's
+// see-through surface on top, the rim edge and the shadow.
+component Win inherits Rectangle {
+    in property <image> frost;
+    in property <length> screen-w;
+    in property <length> screen-h;
+    border-radius: Desktop.window-radius;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: Theme.shadow;
+    Rectangle {
+        border-radius: Desktop.window-radius;
+        clip: true;
+        Image { x: -root.x; y: -root.y; width: root.screen-w; height: root.screen-h; source: root.frost; image-fit: fill; }
+        @children
+    }
+    Rectangle { border-radius: Desktop.window-radius; border-width: 1px; border-color: Theme.rim; }
+}
+
+export component FrostPreview inherits Window {
+    in property <bool> dark;
+    width: 1600px;
+    height: 900px;
+    init => { Theme.dark = root.dark; Frost.on = true; }
+    changed dark => { Theme.dark = self.dark; }
+    Image { source: @image-url("../../design/wallpapers/pink-dune.jpg"); width: parent.width; height: parent.height; image-fit: cover; }
+    if dark: Rectangle { background: #00000066; }
+    Win {
+        x: 40px; y: 40px; width: 980px; height: 680px;
+        screen-w: root.width; screen-h: root.height;
+        frost: root.dark ? @image-url("frost/texture-dark.png") : @image-url("frost/texture-light.png");
+        SettingsApp { width: 100%; height: 100%; }
+    }
+    Win {
+        x: 640px; y: 330px; width: 920px; height: 520px;
+        screen-w: root.width; screen-h: root.height;
+        frost: root.dark ? @image-url("frost/texture-dark.png") : @image-url("frost/texture-light.png");
+        FilesWindow {
+            width: 100%; height: 100%;
+            dark: root.dark;
+            current: 3;
+            selected: 1;
+            crumbs: ["Home", "Documents"];
+            folder-name: "Documents";
+            places: [
+                { label: "Home", icon: Icons.mini-home }, { label: "Recent", icon: Icons.mini-activity },
+                { label: "Downloads", icon: Icons.mini-down }, { label: "Documents", icon: Icons.mini-docs },
+                { label: "Pictures", icon: Icons.mini-pics }, { label: "Music", icon: Icons.mini-music },
+                { label: "Trash", icon: Icons.mini-bin },
+            ];
+            devices: [{ label: "This Pi", icon: Icons.mini-drive }];
+            items: [
+                { name: "Taxes 2026", icon: Icons.doc-folder, icon-large: Icons.doc-folder, folder: true },
+                { name: "Wixzel", icon: Icons.doc-folder, icon-large: Icons.doc-folder, folder: true },
+                { name: "march.pdf", icon: Icons.doc-pdf, icon-large: Icons.doc-pdf },
+                { name: "Notes.md", icon: Icons.doc-text, icon-large: Icons.doc-text },
+                { name: "beach.jpg", icon: Icons.doc-image, icon-large: Icons.doc-image },
+            ];
+        }
+    }
+}

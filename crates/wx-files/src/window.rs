@@ -104,6 +104,14 @@ pub fn quit() {
     QUIT.with(|q| q.set(true));
 }
 
+/// Whether the compositor draws the Frost texture behind see-through windows
+/// (ADR-0017): only our Hyprland does. `WX_FROST=0` turns it off, and the
+/// frame keeps its flat tint.
+pub fn frost_drawn() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+        && std::env::var("WX_FROST").as_deref() != Ok("0")
+}
+
 /// Start moving the window with the pointer (from a drag on the header).
 pub fn begin_move() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Move));

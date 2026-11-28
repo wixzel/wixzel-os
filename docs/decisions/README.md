@@ -21,6 +21,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0013](0013-context-store.md) | The context store lives in `capd`, encrypted with a key in a protected file | Accepted |
 | [0014](0014-shell-processes-and-events.md) | One shell process, a separate approval panel, and an event stream from `capd` | Proposed |
 | [0016](0016-frost-design-system.md) | Frost: the Wixzel OS design system (frosted frames, one glass bar, drawn icons) | Accepted |
+| [0017](0017-frost-texture.md) | The Frost texture comes from Hyprland's cached wallpaper blur | Proposed |
 
 ## Template
 

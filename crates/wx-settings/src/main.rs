@@ -300,6 +300,7 @@ fn run() -> Result<()> {
 
     // Its own frame (Frost, ADR-0016): the corner buttons and moving by the
     // header go to the compositor through the window.
+    ui.global::<Frost>().set_on(layer::frost_drawn());
     ui.on_window_drag(layer::begin_move);
     ui.on_window_maximise(layer::toggle_maximise);
     ui.on_window_minimise(layer::minimise);

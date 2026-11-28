@@ -20,8 +20,16 @@ hl.config({
             offset       = "0 2",
             color        = "rgba(0a1e4629)",
         },
-        -- No glass in Wixzel UI, and blur costs the Pi's GPU.
-        blur = { enabled = false },
+        -- The Frost texture (ADR-0017): the wallpaper blurred once and cached;
+        -- see-through windows show it where they are (xray), never a live blur.
+        blur = {
+            enabled           = true,
+            size              = 10,
+            passes            = 3,
+            noise             = 0.03,
+            new_optimizations = true,
+            xray              = true,
+        },
     },
     misc = { background_color = "rgba(ffffffff)" },
     animations = { enabled = true },

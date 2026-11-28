@@ -15,9 +15,9 @@
 //
 // The host (crates/wx-files) fills the models and does everything; this
 // file only draws and reports clicks and keys.
-import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, DragArea, Desktop } from "../components/wx.slint";
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, DragArea, Desktop, Frost } from "../components/wx.slint";
 
-export { Icons, IconsLarge, MenuItem, MenuLeaf, MenuKind }
+export { Icons, IconsLarge, MenuItem, MenuLeaf, MenuKind, Frost }
 
 export struct FileItem {
     name: string,
@@ -387,7 +387,9 @@ export component FilesWindow inherits Window {
     preferred-height: 640px;
     min-width: 560px;
     min-height: 360px;
-    background: Theme.bg;
+    // See-through with Frost on: the sidebar is a veil over the compositor's
+    // frost, and the content pane below is opaque.
+    background: Frost.on ? transparent : Theme.bg;
     default-font-family: Type.sans;
     changed dark => { Theme.dark = root.dark; }
     init => { Theme.dark = root.dark; keys.focus(); }
@@ -437,13 +439,16 @@ export component FilesWindow inherits Window {
         }
     }
 
+    // The content pane.
+    Rectangle { x: Grid.sidebar; width: root.width - Grid.sidebar; background: Theme.bg; }
+
     // Sidebar.
     Rectangle {
         x: 0;
         width: Grid.sidebar;
-        // Part of the frosted frame (ADR-0016); the frame tint stands in for
-        // the frost texture until the compositor provides it.
-        background: Theme.frame;
+        // Part of the frosted frame (ADR-0016): a veil over the compositor's
+        // frost texture, or the flat tint without it.
+        background: Frost.on ? Theme.frost-veil : Theme.frame;
         Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
         DragArea {
             y: 0;

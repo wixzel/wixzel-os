@@ -2,7 +2,7 @@
 // of rows, selects, segmented choices, the sidebar. Used by the app
 // (app.slint) and the design previews (settings.slint).
 import {
-    Theme, Type, Radius, Control, Motion, Desktop, Icons, Label, Icon, Button, ButtonKind, Badge, Tone,
+    Theme, Type, Radius, Control, Motion, Desktop, Icons, Label, Icon, Button, ButtonKind, Badge, Tone, Frost,
 } from "../components/wx.slint";
 
 // ---------- Parts ----------
@@ -221,10 +221,9 @@ export component Nav inherits Rectangle {
         { icon: Icons.mini-info, label: "About", gap: false },
     ];
     width: 248px;
-    // Frost (ADR-0016): the sidebar is part of the window's frosted frame.
-    // Until the compositor gives us the frost texture, the frame's own tint
-    // stands in for it.
-    background: Theme.frame;
+    // Frost (ADR-0016): the sidebar is part of the window's frosted frame,
+    // a veil over the compositor's frost texture (or the flat tint without it).
+    background: Frost.on ? Theme.frost-veil : Theme.frame;
     // The pane's left edge: a hairline, as in the mockup.
     Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
     VerticalLayout {

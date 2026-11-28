@@ -313,12 +313,40 @@ fn hyprland(t: &Value, mode: &str) -> Result<String, String> {
     .unwrap();
     writeln!(s, "            color        = \"{}\",", col("shadow")?).unwrap();
     writeln!(s, "        }},").unwrap();
+    // The Frost texture (ADR-0017): blurred once and cached, never live.
     writeln!(
         s,
-        "        -- No glass in Wixzel UI, and blur costs the Pi's GPU."
+        "        -- The Frost texture (ADR-0017): the wallpaper blurred once and cached;"
     )
     .unwrap();
-    writeln!(s, "        blur = {{ enabled = false }},").unwrap();
+    writeln!(
+        s,
+        "        -- see-through windows show it where they are (xray), never a live blur."
+    )
+    .unwrap();
+    writeln!(s, "        blur = {{").unwrap();
+    writeln!(s, "            enabled           = true,").unwrap();
+    writeln!(
+        s,
+        "            size              = {},",
+        fmt_num(num(t, "frost.blur-size")?)
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "            passes            = {},",
+        fmt_num(num(t, "frost.blur-passes")?)
+    )
+    .unwrap();
+    writeln!(
+        s,
+        "            noise             = {},",
+        fmt_num(num(t, "frost.grain")?)
+    )
+    .unwrap();
+    writeln!(s, "            new_optimizations = true,").unwrap();
+    writeln!(s, "            xray              = true,").unwrap();
+    writeln!(s, "        }},").unwrap();
     writeln!(s, "    }},").unwrap();
     writeln!(s, "    misc = {{ background_color = \"{}\" }},", col("bg")?).unwrap();
     writeln!(s, "    animations = {{ enabled = true }},").unwrap();
@@ -653,6 +681,19 @@ mod tests {
         assert!(lua.contains("inactive_border = \"rgba(1e325a3d)\""));
         assert!(lua.contains("bar_color = \"rgba(e4ebf6ff)\""));
         assert!(lua.contains("tile_hover = \"rgba(1428500f)\""));
+    }
+
+    #[test]
+    fn hyprland_frost_is_the_cached_wallpaper_blur() {
+        // ADR-0017: blur on, but only the cached kind: new_optimizations and
+        // xray, so no window ever pays for a live blur.
+        let t = load(&repo_root()).unwrap();
+        let lua = hyprland(&t, "dark").unwrap();
+        assert!(lua.contains("enabled           = true,"));
+        assert!(lua.contains("new_optimizations = true,"));
+        assert!(lua.contains("xray              = true,"));
+        assert!(lua.contains("passes            = 3,"));
+        assert!(lua.contains("noise             = 0.03,"));
     }
 
     #[test]
