@@ -1,0 +1,33 @@
+// What `wx-shell lock` shows: the lock screen (direction A, quiet, approved
+// 2026-11-28) filling the first screen, on an ext-session-lock-v1 surface.
+import { Theme, Type } from "../components/wx.slint";
+import { LockScreen, Person } from "../lock/lock.slint";
+export { Person }
+
+export component LockWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <image> wallpaper <=> lock.wallpaper;
+    in property <string> time <=> lock.time;
+    in property <string> date <=> lock.date;
+    in property <Person> person <=> lock.person;
+    in property <bool> checking <=> lock.checking;
+    in property <string> error <=> lock.error;
+    in property <int> errors <=> lock.errors;
+    in property <bool> has-battery <=> lock.has-battery;
+    callback unlock <=> lock.unlock;
+    callback language <=> lock.language;
+    callback network <=> lock.network;
+    callback power <=> lock.power;
+    public function focus-field() { lock.focus-field(); }
+
+    background: #191815;
+    default-font-family: Type.sans;
+    accessible-role: groupbox;
+    accessible-label: "Locked";
+
+    lock := LockScreen {
+        width: 100%;
+        height: 100%;
+    }
+    init => { lock.focus-field(); }
+}

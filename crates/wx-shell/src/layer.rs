@@ -6,7 +6,8 @@
 //! `MinimalSoftwareWindow` renders into it, and pointer events are passed
 //! through to Slint. One surface per process. The same backend opens a
 //! normal window (an xdg toplevel) for apps such as Settings, which
-//! Hyprland frames with the Wixzel title bar.
+//! Hyprland frames with the Wixzel title bar, and the lock screen
+//! (ext-session-lock-v1, [`run_lock`]).
 
 use std::{
     error::Error,
@@ -46,6 +47,10 @@ use smithay_client_toolkit::{
         pointer::{
             PointerEvent, PointerEventKind, PointerHandler, cursor_shape::CursorShapeManager,
         },
+    },
+    session_lock::{
+        SessionLock, SessionLockHandler, SessionLockState, SessionLockSurface,
+        SessionLockSurfaceConfigure,
     },
     shell::{
         WaylandSurface,
@@ -102,6 +107,8 @@ pub fn install() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
 }
 
 static QUIT: AtomicBool = AtomicBool::new(false);
+/// The lock screen's password was right: unlock and return from [`run_lock`].
+static UNLOCK: AtomicBool = AtomicBool::new(false);
 
 /// A listener for whether Alt is held.
 type AltListener = Option<Box<dyn Fn(bool)>>;
@@ -111,6 +118,27 @@ thread_local! {
     /// (and once when the surface gets the keyboard). The switcher acts when
     /// Alt is let go, even if that happened before it got the keyboard.
     static ON_ALT: std::cell::RefCell<AltListener> = const { std::cell::RefCell::new(None) };
+}
+
+/// A listener for the session being locked.
+type LockedListener = Option<Box<dyn Fn()>>;
+
+thread_local! {
+    /// Called once the compositor says the session is locked (every output
+    /// covered), so a caller waiting to sleep knows it's safe.
+    static ON_LOCKED: std::cell::RefCell<LockedListener> = const { std::cell::RefCell::new(None) };
+}
+
+/// Hear when the session is locked (see `ON_LOCKED`).
+#[allow(dead_code)]
+pub fn on_locked(f: impl Fn() + 'static) {
+    ON_LOCKED.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+}
+
+/// Unlock the session and return from [`run_lock`] (the right password).
+#[allow(dead_code)]
+pub fn unlock() {
+    UNLOCK.store(true, Ordering::Relaxed);
 }
 
 /// Hear whether Alt is held (see `ON_ALT`). One listener per process (only
@@ -183,19 +211,43 @@ enum Role {
     /// The window, and the size to use when the compositor leaves it to us.
     #[allow(dead_code)]
     Window(XdgWindow, (u32, u32)),
+    /// The lock screen (only wx-shell's `lock` makes one).
+    #[allow(dead_code)]
+    Lock(LockRole),
+}
+
+/// A session lock: one lock surface on each output. Slint draws on the
+/// first (`main`); the others are plain dark, as is any output plugged in
+/// while locked. The compositor shows nothing of the session on any of
+/// them until [`unlock`].
+#[allow(dead_code)]
+struct LockRole {
+    lock: SessionLock,
+    compositor: CompositorState,
+    main: Option<SessionLockSurface>,
+    others: Vec<SessionLockSurface>,
+    /// The outputs that have a lock surface (one each, the protocol's rule).
+    covered: Vec<wl_output::WlOutput>,
 }
 
 impl Role {
-    fn wl_surface(&self) -> &wl_surface::WlSurface {
+    /// The surface Slint draws into (None until a lock has its surfaces).
+    fn wl_surface(&self) -> Option<&wl_surface::WlSurface> {
         match self {
-            Role::Layer(l) => l.wl_surface(),
-            Role::Window(w, _) => w.wl_surface(),
+            Role::Layer(l) => Some(l.wl_surface()),
+            Role::Window(w, _) => Some(w.wl_surface()),
+            Role::Lock(l) => l.main.as_ref().map(SessionLockSurface::wl_surface),
         }
     }
     fn commit(&self) {
         match self {
             Role::Layer(l) => l.commit(),
             Role::Window(w, _) => w.commit(),
+            Role::Lock(l) => {
+                if let Some(m) = &l.main {
+                    m.wl_surface().commit();
+                }
+            }
         }
     }
 }
@@ -269,6 +321,39 @@ pub fn run_window(
     )
 }
 
+/// Lock the session and show the lock screen until [`unlock`]. If this
+/// process dies first, the session stays locked (the protocol's rule);
+/// Hyprland then lets a new `wx-shell lock` take over
+/// (`misc:allow_session_lock_restore`). An error if the compositor refused
+/// the lock (another lock screen holds it) or has no session lock.
+#[allow(dead_code)]
+pub fn run_lock(window: Rc<MinimalSoftwareWindow>) -> Result<(), Box<dyn Error>> {
+    let conn = Connection::connect_to_env()?;
+    let (globals, event_queue) = registry_queue_init(&conn)?;
+    let qh: QueueHandle<Surface> = event_queue.handle();
+    let compositor = CompositorState::bind(&globals, &qh)?;
+    let lock = SessionLockState::new(&globals, &qh).lock(&qh)?;
+    serve(
+        window,
+        conn,
+        globals,
+        event_queue,
+        Role::Lock(LockRole {
+            lock,
+            compositor,
+            main: None,
+            others: Vec::new(),
+            covered: Vec::new(),
+        }),
+        (1, 1),
+    )?;
+    if UNLOCK.load(Ordering::Relaxed) {
+        Ok(())
+    } else {
+        Err("the compositor ended or refused the lock".into())
+    }
+}
+
 fn serve(
     window: Rc<MinimalSoftwareWindow>,
     conn: Connection,
@@ -304,11 +389,22 @@ fn serve(
         closed: false,
     };
 
+    // A lock surface on every output there is now.
+    surface.lock_outputs(&qh);
+
+    let flush = conn.clone();
     WaylandSource::new(conn, event_queue)
         .insert(event_loop.handle())
         .map_err(|e| e.error)?;
 
     while !surface.closed && !QUIT.load(Ordering::Relaxed) {
+        if UNLOCK.load(Ordering::Relaxed) {
+            if let Role::Lock(l) = &surface.role {
+                l.lock.unlock();
+            }
+            flush.flush()?;
+            break;
+        }
         slint::platform::update_timers_and_animations();
         surface.draw(&qh)?;
         // Sleep until Wayland has something for us or a Slint timer is due;
@@ -353,7 +449,9 @@ impl Surface {
         {
             out.copy_from_slice(&[p.blue, p.green, p.red, p.alpha]);
         }
-        let s = self.role.wl_surface();
+        let Some(s) = self.role.wl_surface() else {
+            return Ok(());
+        };
         s.set_buffer_scale(self.scale as i32);
         s.damage_buffer(0, 0, bw as i32, bh as i32);
         s.frame(qh, FrameCallbackData(s.clone()));
@@ -381,9 +479,13 @@ impl CompositorHandler for Surface {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         factor: i32,
     ) {
+        // A lock's plain surfaces on other outputs don't change how Slint draws.
+        if self.role.wl_surface() != Some(surface) {
+            return;
+        }
         let scale = factor.clamp(1, 4) as u32;
         if scale != self.scale {
             self.scale = scale;
@@ -401,8 +503,16 @@ impl CompositorHandler for Surface {
         _: wl_output::Transform,
     ) {
     }
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
-        self.waiting_for_frame = false;
+    fn frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        if self.role.wl_surface() == Some(surface) {
+            self.waiting_for_frame = false;
+        }
     }
     fn surface_enter(
         &mut self,
@@ -426,9 +536,99 @@ impl OutputHandler for Surface {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.output_state
     }
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        // sctk says this for the outputs there at the start too, and for a
+        // screen plugged in while locked: each gets one lock surface.
+        self.cover(output, qh);
+    }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+}
+
+impl Surface {
+    /// For a lock: a lock surface on each output, Slint's on the first.
+    fn lock_outputs(&mut self, qh: &QueueHandle<Self>) {
+        let outputs: Vec<wl_output::WlOutput> = self.output_state.outputs().collect();
+        for o in outputs {
+            self.cover(o, qh);
+        }
+    }
+
+    /// For a lock: a lock surface on `output` unless it has one. The first
+    /// is Slint's; the rest are plain.
+    fn cover(&mut self, output: wl_output::WlOutput, qh: &QueueHandle<Self>) {
+        let Role::Lock(l) = &mut self.role else {
+            return;
+        };
+        if l.covered.contains(&output) {
+            return;
+        }
+        let s = l.compositor.create_surface(qh);
+        let ls = l.lock.create_lock_surface(s, &output, qh);
+        l.covered.push(output);
+        if l.main.is_none() {
+            l.main = Some(ls);
+        } else {
+            l.others.push(ls);
+        }
+    }
+
+    /// Fill a lock surface on another output with the lock's dark ground.
+    fn blank(&mut self, s: &SessionLockSurface, (w, h): (u32, u32)) {
+        let (w, h) = (w.max(1) as i32, h.max(1) as i32);
+        let Ok((buffer, canvas)) = self
+            .pool
+            .create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)
+        else {
+            return;
+        };
+        // #191815, as B, G, R, A in memory.
+        for px in canvas.chunks_exact_mut(4) {
+            px.copy_from_slice(&[0x15, 0x18, 0x19, 0xFF]);
+        }
+        let ws = s.wl_surface();
+        ws.damage_buffer(0, 0, w, h);
+        if buffer.attach_to(ws).is_ok() {
+            ws.commit();
+        }
+    }
+}
+
+impl SessionLockHandler for Surface {
+    fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
+        ON_LOCKED.with(|h| {
+            if let Some(f) = h.borrow().as_ref() {
+                f();
+            }
+        });
+    }
+
+    fn finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
+        self.closed = true;
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: SessionLockSurface,
+        configure: SessionLockSurfaceConfigure,
+        _: u32,
+    ) {
+        if self.role.wl_surface() != Some(surface.wl_surface()) {
+            self.blank(&surface, configure.new_size);
+            return;
+        }
+        let (w, h) = configure.new_size;
+        if (w, h) != (self.width, self.height) {
+            self.width = w;
+            self.height = h;
+            self.resized();
+        }
+        // Answered by the next draw's commit; draw even if nothing changed.
+        self.configured = true;
+        self.window.request_redraw();
+    }
 }
 
 impl LayerShellHandler for Surface {
@@ -567,7 +767,7 @@ impl PointerHandler for Surface {
         events: &[PointerEvent],
     ) {
         for event in events {
-            if &event.surface != self.role.wl_surface() {
+            if Some(&event.surface) != self.role.wl_surface() {
                 continue;
             }
             let position = LogicalPosition::new(event.position.0 as f32, event.position.1 as f32);

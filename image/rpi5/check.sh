@@ -239,6 +239,13 @@ grep -qx 'wifi.backend=iwd' "$r/usr/lib/NetworkManager/conf.d/50-wixzel-iwd.conf
 [ -x "$r/usr/lib/polkit-1/polkitd" ] && ok "wifi: polkit" || no "wifi: polkit isn't installed"
 grep -q 'wifi.scan' "$r/usr/share/polkit-1/rules.d/50-wixzel-welcome-network.rules" 2>/dev/null \
   && ok "wifi: the welcome may scan and join" || no "wifi: no polkit rule for the welcome user"
+# The lock screen (wx-shell lock): pam_unix's setuid helper checks the
+# password, Super+L locks and brings back a dead lock screen.
+[ -u "$r/usr/sbin/unix_chkpwd" ] && ok "lock: unix_chkpwd (setuid) checks the password" \
+  || no "lock: /usr/sbin/unix_chkpwd is missing or not setuid (the lock screen can't unlock)"
+grep -q 'wx-shell lock' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
+  && grep -q 'allow_session_lock_restore = true' "$r/usr/share/wixzel/hypr/desktop.lua" \
+  && ok "lock: Super+L locks, and relaunches a dead lock screen" || no "lock: no Super+L or lock restore in desktop.lua"
 for c in clear reset awk which tar nano less sudo wixzel-selftest; do
   [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
 done
