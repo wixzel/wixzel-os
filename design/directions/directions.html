@@ -668,6 +668,12 @@ const NI = (glyph, mini) => DRAWN ? `<svg class="i mini" viewBox="0 0 100 100">$
 const names = { a: "A · Daylight", b: "B · Midnight", c: "C · Frame", d: "D · Mica", e: "E · Tiled", f: "F · Paper", g: "G · Islands", h: "Frost · light", i: "Frost · dark" };
 const WALL = { a: "blue-ridges", b: "dusk-shore", c: "lilac-peaks", d: "haze-valley", e: "pink-dune", f: "golden-fog", g: "pastel-sea", h: "blue-ridges", i: "blue-ridges" };
 const ACC = { a: "#2f6bff", b: "#ff6b4a", c: "#7b5cff", d: "#0e7c86", e: "#ffb547", f: "#ff5a1f", g: "#d9487d", h: "#111318", i: "#f2f3f5" };
+// Frost options: ?w=<wallpaper>&a=<black|blue|orange|purple|green|pink>
+const WPP = P.get("w"), ACP = P.get("a");
+const ACCS = { black: ["#111318", "#f2f3f5"], blue: ["#2f6bff", "#6b95ff"], orange: ["#e8571c", "#ff8a5c"], purple: ["#7b5cff", "#a08bff"], green: ["#0e9f6e", "#3ecf95"], pink: ["#dd3f76", "#ff7aa5"] };
+const WDIM = { "blue-ridges": 1709, "dusk-shore": 1708, "golden-fog": 1708, "haze-valley": 1709, "lilac-peaks": 1934, "pastel-sea": 1682, "pink-dune": 1707, "white-sands": 1708 };
+if (WPP) { WALL.h = WALL.i = WPP; }
+if (ACP && ACCS[ACP]) { ACC.h = ACCS[ACP][0]; ACC.i = ACCS[ACP][1]; }
 const walls4 = [WALL[D], ...["blue-ridges", "dusk-shore", "lilac-peaks", "haze-valley", "golden-fog", "pastel-sea"].filter(w => w !== WALL[D])].slice(0, 4);
 const sw5 = [ACC[D], ...["#2f6bff", "#ff6b4a", "#7b5cff", "#0e9f8a", "#e83e6c"].filter(c => c !== ACC[D])].slice(0, 5);
 
@@ -799,10 +805,17 @@ if (S === "icons") {
   st.className = "dir-" + D + " is-" + IS + (S === "files" ? " only-files" : "");
   st.innerHTML = window.FROST && FROST[S] ? FROST[S]() : S === "files" ? `<div class="wall"></div>${files}${bar}` : `<div class="wall"></div>${files}${settings}${S === "ask" ? ask : ""}${bar}`;
 }
+const WH = 2048 * (WDIM[WALL[D]] || 1709) / 2560, WOFF = (WH - 1152) / 2;
+if (DRAWN) { const wl = st.querySelector(".wall"); if (wl) wl.style.backgroundImage = `url("../wallpapers/${WALL[D]}.jpg")`; }
+if (DRAWN && ACP && ACP !== "black" && ACCS[ACP]) {
+  const c = ACC[D];
+  for (const [k, v] of [["--accent", c], ["--dot", c], ["--accsoft", c + (DK ? "26" : "1a")], ["--accink", DK ? "#ffffff" : c], ["--accfg", "#ffffff"]]) st.style.setProperty(k, v);
+}
 if (DRAWN) for (const w of st.querySelectorAll(".window")) {
   const m = document.createElement("div"); m.className = "mica";
   const l = parseFloat(getComputedStyle(w).left), t = parseFloat(getComputedStyle(w).top);
-  m.style.backgroundPosition = `${-l + 60}px ${-t - 107 + 60}px`;
+  m.style.backgroundImage = `url("../wallpapers/${WALL[D]}.jpg")`; m.style.backgroundSize = `2048px ${WH}px`;
+  m.style.backgroundPosition = `${-l + 60}px ${-t - WOFF + 60}px`;
   w.prepend(m);
 }
 if (!P.has("bare") && S !== "icons") st.insertAdjacentHTML("beforeend", `<div class="label">${names[D]}</div>`);
