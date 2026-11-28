@@ -107,6 +107,8 @@ slurp
 # Screen text to the clipboard (Super+Shift+T): local OCR, English.
 tesseract
 tesseract-langpack-eng
+# Hold-to-talk dictation types into the window in front (voice-key.sh).
+wtype
 fontconfig
 google-noto-sans-fonts
 google-noto-sans-mono-fonts

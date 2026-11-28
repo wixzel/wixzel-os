@@ -83,6 +83,8 @@ pub enum Effect {
     /// Close Home; the pill shows from now on.
     CloseHome,
     StartJob(String),
+    /// Dictation: type the words into the window in front.
+    Type(String),
     /// Run (true) or Cancel (false) on the plan waiting.
     Answer(bool),
     CloseIn(Duration),
@@ -105,6 +107,8 @@ pub struct Voice {
     pub effect: String,
     /// Home is showing the listening (started from the dock's mark).
     pub home: bool,
+    /// Dictation (a key held over a window): the words are typed, not run.
+    pub typing: bool,
 }
 
 impl Voice {
@@ -118,6 +122,15 @@ impl Voice {
             confirm: false,
             effect: String::new(),
             home,
+            typing: false,
+        }
+    }
+
+    /// Dictation into the window in front (Part 2 item 3).
+    pub fn for_typing() -> Self {
+        Voice {
+            typing: true,
+            ..Voice::new(false)
         }
     }
 
@@ -156,15 +169,23 @@ impl Voice {
         match input {
             Input::Level(l) if self.phase == Phase::Listening => self.level = l.clamp(0.0, 1.0),
             Input::Words(w) if self.hearing() => self.words = w,
+            Input::Heard(w) if self.typing && self.hearing() && !w.trim().is_empty() => {
+                out.push(Effect::Type(w.trim().to_string()));
+                self.quit(&mut out);
+            }
             Input::Heard(w) if self.hearing() && !w.trim().is_empty() => self.words = w,
             Input::Send if self.phase == Phase::Listening => out.push(Effect::Release),
             Input::Released if self.phase == Phase::Listening => {
                 self.phase = Phase::Thinking;
                 self.level = 0.0;
-                self.status = "Working out what to do".into();
+                self.status = if self.typing {
+                    "Writing it".into()
+                } else {
+                    "Working out what to do".into()
+                };
                 self.leave_home(&mut out);
             }
-            Input::Intent(request) if self.hearing() => {
+            Input::Intent(request) if self.hearing() && !self.typing => {
                 self.leave_home(&mut out);
                 self.phase = Phase::Doing;
                 self.status = "Doing it".into();
@@ -323,6 +344,7 @@ pub fn run(args: &[String]) -> crate::Result<()> {
         listener,
         flag("--file"),
         has("--home"),
+        has("--type"),
         flag("--mark-x"),
         engine_args,
     );
@@ -335,14 +357,18 @@ fn listen(
     listener: UnixListener,
     file: Option<String>,
     home: bool,
+    typing: bool,
     mark_x: Option<String>,
     engine_args: &[String],
 ) -> crate::Result<()> {
+    // Dictation only from a key: Home's listening is always a request.
+    let typing = typing && !home;
     let (tx, rx) = channel::<Msg>();
 
     // wx voice, reporting as it goes.
     let mut cmd = Command::new(request::wx_path());
-    cmd.args(["voice", "--mode", "intent", "--events"]);
+    let mode = if typing { "dictation" } else { "intent" };
+    cmd.args(["voice", "--mode", mode, "--events"]);
     if let Some(f) = &file {
         cmd.args(["--file", f]);
     }
@@ -408,7 +434,11 @@ fn listen(
         });
     }
 
-    let voice = Rc::new(RefCell::new(Voice::new(home)));
+    let voice = Rc::new(RefCell::new(if typing {
+        Voice::for_typing()
+    } else {
+        Voice::new(home)
+    }));
     let mut last_err = String::new();
     // Effects from before the pill exists, for it to carry out.
     let mut pending = Vec::new();
@@ -568,6 +598,7 @@ fn show(
                             q.borrow_mut().push_back(Input::Timeout)
                         });
                     }
+                    Effect::Type(text) => type_text(&text),
                     Effect::Quit => crate::layer::quit(),
                     Effect::CloseHome => {}
                     other => engine.apply(&other),
@@ -646,13 +677,27 @@ fn show(
             width: 680,
             height: 380,
             exclusive_zone: 0,
-            keyboard: KeyboardInteractivity::Exclusive,
+            // Dictation leaves the keyboard with the window it types into.
+            keyboard: if typing {
+                KeyboardInteractivity::None
+            } else {
+                KeyboardInteractivity::Exclusive
+            },
             input_height: 0,
         },
     )?;
     // A wx-voice still running when we're gone fails its next write and
     // exits, and so does its recorder: the audio goes with them.
     Ok(())
+}
+
+/// Types dictated words into the focused window (wtype, the virtual
+/// keyboard). A leading dash would read as an option, so it's dropped.
+fn type_text(text: &str) {
+    let text = text.trim_start_matches('-').trim();
+    if !text.is_empty() {
+        crate::spawn_args("wtype", &[text]);
+    }
 }
 
 fn draw(ui: &VoiceWindow, v: &Voice) {
@@ -688,6 +733,21 @@ mod tests {
             status,
             flag: "".into(),
         }
+    }
+
+    #[test]
+    fn dictation_types_the_words_and_never_runs_them() {
+        let mut v = Voice::for_typing();
+        listening_to(&mut v, "send the invoice");
+        assert_eq!(v.on(Input::Send), [Effect::Release]);
+        v.on(Input::Released);
+        assert_eq!(v.status, "Writing it");
+        assert_eq!(v.on(Input::Intent("send the invoice".into())), []);
+        assert_eq!(
+            v.on(Input::Heard(" Send the invoice. ".into())),
+            [Effect::Type("Send the invoice.".into()), Effect::Quit]
+        );
+        assert_eq!(v.phase, Phase::Closed);
     }
 
     fn listening_to(v: &mut Voice, words: &str) {

@@ -156,6 +156,11 @@ hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/sc
 -- Super+Shift+T: text in a dragged-out area to the clipboard, read on this
 -- device by Tesseract (m4-agents.md, "Also from Omarchy").
 hl.bind(mainMod .. " + SHIFT + T", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/screen-text.sh"))
+-- Hold Super+V to talk: typed into the window in front, or a request when
+-- no window is (voice-key.sh; m4-agents.md Part 2 item 3). Letting go sends.
+-- The key is provisional until Aqeel picks one.
+hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/voice-key.sh"))
+hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("wx-shell voice --send"), { release = true })
 -- Alt+Tab and Alt+Shift+Tab: the switcher (wx-shell switch), the last used
 -- window first. While it's open these keys still come here, and the new run
 -- moves the open switcher's pick; letting go of Alt brings it forward.

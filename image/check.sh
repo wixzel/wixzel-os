@@ -215,6 +215,10 @@ grep -q 'wx-shell lock' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
   && ok "screenshots: /usr/share/wixzel/hypr/screenshot.sh" || no "screenshots: /usr/share/wixzel/hypr/screenshot.sh is missing"
 [ -f "$r/usr/share/wixzel/hypr/screen-text.sh" ] && grep -q 'screen-text.sh' "$r/usr/share/wixzel/hypr/desktop.lua" \
   && ok "screen text: Super+Shift+T" || no "screen text: screen-text.sh or its key is missing"
+[ -f "$r/usr/share/wixzel/hypr/voice-key.sh" ] && grep -q 'voice-key.sh' "$r/usr/share/wixzel/hypr/desktop.lua" \
+  && ok "hold-to-talk: Super+V" || no "hold-to-talk: voice-key.sh or its key is missing"
+[ -x "$r/usr/bin/wtype" ] \
+  && ok "dictation types with wtype" || no "wtype isn't in the desktop packages"
 [ -x "$r/usr/bin/tesseract" ] && ok "screen text: tesseract" || no "screen text: no tesseract"
 for b in grim slurp wl-copy gdbus xdg-user-dir; do
   [ -x "$r/usr/bin/$b" ] && ok "screenshots: $b" || no "screenshots: no $b"
