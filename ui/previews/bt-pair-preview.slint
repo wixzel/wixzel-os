@@ -1,0 +1,106 @@
+// Preview for review (R2.13 in docs/milestones/m4-pi-issues.md): what
+// Settings > Bluetooth shows when a device asks for a pairing code.
+//   kind 0: a phone or computer shows a code; both sides confirm it matches.
+//   kind 1: a keyboard; type the code on it, then press Enter on it.
+// Not built into wx-settings until Aqeel approves it.
+//   slint-viewer -p ui/slint-project.json ui/previews/bt-pair-preview.slint
+import {
+    Theme, Type, Radius, Control, Elevation, Icons, Label, Icon, Button, ButtonKind,
+    Switch, Badge, Tone, Spinner,
+} from "../components/wx.slint";
+import { Group, Row, Heading } from "../settings/parts.slint";
+
+component Digits inherits Rectangle {
+    in property <string> code;
+    height: 84px;
+    border-radius: Radius.lg;
+    background: Theme.bg-muted;
+    Text {
+        text: root.code;
+        font-family: Type.sans;
+        font-size: 40px;
+        font-weight: 700;
+        letter-spacing: 6px;
+        color: Theme.fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component BtPairPreview inherits Window {
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    background: Theme.bg;
+    default-font-family: Type.sans;
+    in-out property <bool> dark <=> Theme.dark;
+    in-out property <int> kind: 0;
+
+    // The Bluetooth page behind it (the approved Settings design).
+    VerticalLayout {
+        padding: 40px;
+        padding-left: 80px;
+        padding-right: 80px;
+        spacing: 22px;
+        alignment: start;
+        Heading { title: "Bluetooth"; }
+        Group {
+            Row { icon: Icons.bluetooth; title: "Bluetooth"; subtitle: "Visible to nearby devices while this page is open"; last: true; Switch { checked: true; } }
+        }
+        Group {
+            title: "My devices";
+            Row { icon: Icons.speaker-high; title: "WH-1000XM5"; subtitle: "Not connected"; last: true; Button { text: "Connect"; kind: ButtonKind.secondary; size: Control.sm; } }
+        }
+        Group {
+            title: "Nearby";
+            note: "Searching…";
+            Row { icon: root.kind == 0 ? Icons.bluetooth : Icons.keyboard; title: root.kind == 0 ? "Pixel 9" : "Keychron K3"; last: true; Button { text: "Pairing…"; kind: ButtonKind.secondary; size: Control.sm; loading: true; } }
+        }
+    }
+
+    Rectangle { background: Theme.overlay; }
+
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 - root.height * 0.04;
+        width: 420px;
+        height: content.preferred-height;
+        border-radius: Radius.xl;
+        background: Theme.surface-overlay;
+        border-width: 1px;
+        border-color: Theme.rim;
+        drop-shadow-blur: Elevation.xl-blur * 2;
+        drop-shadow-offset-y: Elevation.xl-y * 1.5;
+        drop-shadow-color: Theme.shadow;
+        content := VerticalLayout {
+            padding: 24px;
+            spacing: 8px;
+            Label {
+                text: root.kind == 0 ? "Pair with Pixel 9?" : "Type this code on Keychron K3";
+                spec: Type.heading-md;
+                wrap: word-wrap;
+            }
+            Label {
+                text: root.kind == 0 ? "Check that Pixel 9 shows the same code." : "Then press Enter on the keyboard.";
+                spec: Type.body-sm;
+                color: Theme.fg-muted;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 8px; }
+            Digits { code: root.kind == 0 ? "482 913" : "730 156"; }
+            if root.kind == 1: HorizontalLayout {
+                padding-top: 6px;
+                spacing: 8px;
+                alignment: center;
+                VerticalLayout { alignment: center; Spinner { size: 14px; tint: Theme.fg-muted; } }
+                Label { text: "Waiting for the keyboard"; spec: Type.caption; color: Theme.fg-muted; }
+            }
+            Rectangle { height: 12px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button { text: "Cancel"; kind: ButtonKind.ghost; }
+                if root.kind == 0: Button { text: "Pair"; kind: ButtonKind.primary; }
+            }
+        }
+    }
+}
