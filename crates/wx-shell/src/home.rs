@@ -124,26 +124,23 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     )));
     let suggested: Vec<PathBuf> = recent.into_iter().map(|(p, _)| p).collect();
 
-    // Agents come from the timeline, off the UI thread so Home opens at once.
-    let w = ui.as_weak();
+    // Agents come from the timeline, off the UI thread so Home opens at once,
+    // and a timer picks them up (the layer platform has no event-loop proxy,
+    // so invoke_from_event_loop can't reach this loop).
+    let (atx, arx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let agents = running_agents();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = w.upgrade() {
-                let rows: Vec<HomeAgent> = agents
-                    .into_iter()
-                    .map(|(agent, task, detail)| HomeAgent {
-                        initial: agent.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
-                        name: agent.into(),
-                        task: task.into(),
-                        detail: detail.into(),
-                        progress: -1.0,
-                        state: 0,
-                    })
-                    .collect();
-                ui.set_agents(ModelRc::new(VecModel::from(rows)));
-            }
-        });
+        let _ = atx.send(running_agents());
+    });
+    let agents_timer = Rc::new(Timer::default());
+    let (w, t) = (ui.as_weak(), Rc::downgrade(&agents_timer));
+    agents_timer.start(slint::TimerMode::Repeated, Duration::from_millis(30), move || {
+        let Ok(agents) = arx.try_recv() else { return };
+        if let Some(t) = t.upgrade() {
+            t.stop();
+        }
+        if let Some(ui) = w.upgrade() {
+            ui.set_agents(ModelRc::new(VecModel::from(agent_rows(agents))));
+        }
     });
 
     // Listening: the words and level arrive on stdin, read off the UI
@@ -361,6 +358,20 @@ fn recent_files(desk: &Path, n: usize) -> Vec<(PathBuf, String)> {
 }
 
 /// Running tasks from `wx timeline --json`: (agent, what, latest step).
+fn agent_rows(agents: Vec<(String, String, String)>) -> Vec<HomeAgent> {
+    agents
+        .into_iter()
+        .map(|(agent, task, detail)| HomeAgent {
+            initial: agent.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
+            name: agent.into(),
+            task: task.into(),
+            detail: detail.into(),
+            progress: -1.0,
+            state: 0,
+        })
+        .collect()
+}
+
 fn running_agents() -> Vec<(String, String, String)> {
     let out = Command::new(crate::request::wx_path()).args(["timeline", "--json"]).output();
     let Ok(out) = out else { return Vec::new() };
