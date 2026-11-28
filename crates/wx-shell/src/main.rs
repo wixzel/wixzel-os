@@ -161,10 +161,13 @@ fn dock() -> Result<()> {
             return;
         };
         match (&watcher, entry.running) {
-            (Some(wt), true) => wt.activate(|w| match &entry.window_id {
-                Some(id) => *id == w.app_id,
-                None => entry.app.owns(&w.app_id),
-            }),
+            // An agent's grouped sessions: its newest window.
+            (Some(wt), true) => {
+                wt.activate(entry.window_id.is_some(), |w| match &entry.window_id {
+                    Some(id) => *id == apps::group_id(&w.app_id),
+                    None => entry.app.owns(&w.app_id),
+                })
+            }
             _ => entry.app.launch(),
         }
     });

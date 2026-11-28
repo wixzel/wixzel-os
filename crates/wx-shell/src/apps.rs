@@ -161,6 +161,22 @@ pub(crate) struct DockEntry {
     pub focused: bool,
 }
 
+/// What a window groups under in the dock: an agent session's window
+/// (`wixzel-session-<agent>-<n>`, crates/wx/src/session.rs) under its
+/// agent, so one agent's sessions share one icon; any other window under its
+/// own app ID.
+pub(crate) fn group_id(app_id: &str) -> String {
+    if let Some(name) = app_id.strip_prefix("wixzel-session-")
+        && let Some((agent, n)) = name.rsplit_once('-')
+        && !agent.is_empty()
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+    {
+        return format!("wixzel-session-{agent}");
+    }
+    app_id.to_owned()
+}
+
 /// The dock's apps: the pinned ones, then every other open app once, in
 /// the order its first window opened. A window no installed app owns still
 /// shows, under its title.
@@ -179,8 +195,9 @@ pub(crate) fn dock_entries(
         })
         .collect();
     for w in wins {
+        let group = group_id(&w.app_id);
         let has = |e: &DockEntry| match &e.window_id {
-            Some(id) => *id == w.app_id,
+            Some(id) => *id == group,
             None => e.app.owns(&w.app_id),
         };
         if let Some(e) = out.iter_mut().find(|e| has(e)) {
@@ -191,7 +208,7 @@ pub(crate) fn dock_entries(
         let (app, owned) = for_window(installed, &w.app_id, &w.title);
         out.push(DockEntry {
             app,
-            window_id: (!owned).then(|| w.app_id.clone()),
+            window_id: (!owned).then(|| group.clone()),
             running: true,
             focused: w.activated,
         });
@@ -780,6 +797,32 @@ mod tests {
             ]
         );
         assert_eq!(e[4].window_id.as_deref(), Some("mystery"));
+
+        // One agent's sessions share one icon; another agent gets its own.
+        let wins = vec![
+            win("wixzel-session-claude-1", "Claude Code", false),
+            win("wixzel-session-codex-1", "Codex", false),
+            win("wixzel-session-claude-2", "Claude Code", true),
+        ];
+        let e = dock_entries(&[], &installed, &wins);
+        let row: Vec<(&str, Option<&str>, bool)> = e
+            .iter()
+            .map(|e| (e.app.name.as_str(), e.window_id.as_deref(), e.focused))
+            .collect();
+        assert_eq!(
+            row,
+            [
+                ("Claude Code", Some("wixzel-session-claude"), true),
+                ("Codex", Some("wixzel-session-codex"), false),
+            ]
+        );
+        assert_eq!(
+            group_id("wixzel-session-my-agent-12"),
+            "wixzel-session-my-agent"
+        );
+        assert_eq!(group_id("wixzel-session-claude"), "wixzel-session-claude");
+        assert_eq!(group_id("wixzel-session--3"), "wixzel-session--3");
+        assert_eq!(group_id("foot"), "foot");
         assert_eq!(dock_entries(&pinned, &installed, &[]).len(), 3);
         // Pinned by desktop ID, not name, and only when installed.
         let renamed = vec![App {
