@@ -72,7 +72,7 @@ Reused everywhere. All of them appear in the gallery window.
 | ☐ | Power menu | Lock, sleep, restart, shut down | v1 |
 | ☐ | Lock screen | | v1 |
 | ☐ | Login screen (greetd) | Replaces the tty1 login | v1 |
-| ☐ | **Boot screen** | Silent boot: no kernel text and no rainbow screen, only the static Wixzel mark, centred on black, from power-on until the welcome screen or desktop. No animation (Aqeel, 2026-11-27). | v0 |
+| ☐ | **Boot screen** | Silent boot: no kernel text and no rainbow screen, only the Wixzel mark centred on black (#0F0E0C) with the shell's small spinner below it, from early in the kernel's start-up until the welcome screen or desktop. **Aqeel chose B, mark and spinner on dark (2026-11-28)** over the mark alone and a light ground with a progress line; this replaces the earlier "no animation" call (2026-11-27). The first second or so (firmware) stays black. Not built yet. | v0 |
 | ☐ | Shutdown/restart screen | Matches the boot screen | v1 |
 | ☐ | Screenshot tool | Region, window or screen | Later |
 | ☐ | Clipboard history | | Later |
