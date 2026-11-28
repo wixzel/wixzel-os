@@ -103,6 +103,19 @@ pub fn install() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
 
 static QUIT: AtomicBool = AtomicBool::new(false);
 
+thread_local! {
+    /// Called with whether Alt is held, each time the held modifiers change
+    /// (and once when the surface gets the keyboard). The switcher acts when
+    /// Alt is let go, even if that happened before it got the keyboard.
+    static ON_ALT: std::cell::RefCell<Option<Box<dyn Fn(bool)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Hear whether Alt is held (see `ON_ALT`). One listener per process.
+pub fn on_alt(f: impl Fn(bool) + 'static) {
+    ON_ALT.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+}
+
 /// Close the surface and return from [`run`] (Esc in the ask bar, say).
 pub fn quit() {
     QUIT.store(true, Ordering::Relaxed);
@@ -714,11 +727,16 @@ impl KeyboardHandler for Surface {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: Modifiers,
+        m: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
         // Slint tracks modifiers from the Shift, Control, Alt and Meta key
-        // events themselves.
+        // events themselves; only the switcher listens here.
+        ON_ALT.with(|h| {
+            if let Some(f) = h.borrow().as_ref() {
+                f(m.alt);
+            }
+        });
     }
 }

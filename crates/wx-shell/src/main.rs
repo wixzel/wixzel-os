@@ -10,6 +10,8 @@
 //!   wx-shell status --panel quick|clock  quick settings, or the calendar
 //!                     and notifications, above the dock (status.rs)
 //!   wx-shell voice    the voice pill, listening until --send (voice.rs)
+//!   wx-shell switch [next|prev]  the Alt+Tab switcher (switch.rs); run
+//!                     again while it's open, it moves the pick
 //!   wx-shell theme [light|dark]  print or set the light/dark choice, and
 //!                     update the desktop (--apply: update without setting)
 //!
@@ -35,6 +37,7 @@ mod layer;
 mod notify;
 mod request;
 mod status;
+mod switch;
 mod theme;
 mod thumbs;
 mod voice;
@@ -75,9 +78,10 @@ fn run() -> Result<()> {
         Some("home") => home::run(&args[1..]),
         Some("status") => status::run(&args[1..]),
         Some("voice") => voice::run(&args[1..]),
+        Some("switch") => switch::run(&args[1..]),
         Some("theme") => theme::cli(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home, status, voice or theme"
+            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home, status, switch, voice or theme"
         )
         .into()),
     }

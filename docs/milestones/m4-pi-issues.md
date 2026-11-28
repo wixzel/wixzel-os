@@ -12,7 +12,8 @@ suspected.
 | §2, §2a, §2e Resize, maximise, drag jump | The image used Hyprland's example config: dwindle tiling, `resize_on_border = false`. Windows now float, centred (`wixzel-float` rule), with border resizing. Maximise and drag act on floating windows. |
 | §2b, new Minimise works once; the dock restored every minimised window | On `window.active`, a window in `special:minimized` moves back to the current workspace. The hidden workspace closes, and the window is focused and raised. |
 | New: focus followed the pointer | `input.follow_mouse = 2`: focus moves on a click. |
-| New: no Alt+Tab | Alt+Tab and Alt+Shift+Tab cycle the windows and raise them. A stopgap: a switcher that shows the windows needs a design first. |
+| New: no Alt+Tab | `wx-shell switch` (Aqeel asked for it built, 2026-11-28): a panel in the middle of the screen with each open window's app icon, last used first, and the picked window's title under the row. Alt+Tab again moves on, Alt+Shift+Tab back, letting go of Alt brings the window forward (a minimised one too), Esc closes it, a click picks. Windows and their order come from `hyprctl clients -j`; a later Alt+Tab reaches the open switcher through `$XDG_RUNTIME_DIR/wixzel/switch.sock`. At most 12 windows. |
+| §2j No Trash to open | Files has a Trash place (Aqeel asked for it built, 2026-11-28): everything in the home trash and each drive's `.Trash-$uid`, newest first. Right-click: Restore (back where it was, its folder made again if needed, beside a new file of the same name rather than over it), Open, Delete permanently (Del). A bar says how many items there are, with Empty Trash. Delete permanently and Empty act at once, with a toast and no undo. |
 | §2d Theme cards did nothing | The click area was a zero-height third row of `ThemeCard`'s layout. It's now inside the card. Settings also ends "Match the time of day". |
 | §2f Context menu stayed open | `ContextMenu` closes when its window loses keyboard focus. A click on the dock, which never takes focus, still doesn't close the desktop's menu. |
 | §2g USB not mounted | Removable now means HOTPLUG, RM or TRAN=usb (on the disk or the partition). There's a test with the Pi's own lsblk output. |
@@ -91,9 +92,11 @@ Not done yet:
 
 - §5 Dark and Do not disturb tiles: when off, they use `bg-muted`, as designed.
   If they should stand out more from the panel, that's a design change.
-- §2j A Trash place (view, restore, empty).
+- §2j Trash and the Alt+Tab switcher were built without screens approved
+  first (Aqeel asked for them built). Both need his look on the Pi. Open
+  questions: whether Empty Trash should have an undo (it deletes at once
+  now), and whether Trash belongs on the desktop or in the dock too.
 - A Wixzel login screen (after Log out, and on later boots).
-- An Alt+Tab switcher that shows the windows (Alt+Tab itself works).
 - §4 logo: check on the Pi with the next image.
 
 ## 1. Window buttons: the close tile's red fill spills out (critical)
@@ -343,7 +346,8 @@ Not done yet:
     them: `ops::trash` puts them in `~/.local/share/Trash`, or `.Trash-$uid`
     on another drive.
   - The toast and Ctrl+Z undo the last move to the Trash.
-- **What's missing** (Aqeel: "we need to implement trash"):
+- **Built 2026-11-28:** see the table at the top. Not checked on the Pi.
+- **What was missing** (Aqeel: "we need to implement trash"):
   - A Trash place in the sidebar that lists what's in it.
   - Restore, to its original place, from the `.trashinfo`.
   - Delete forever, and Empty Trash.

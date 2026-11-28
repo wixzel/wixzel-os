@@ -103,16 +103,12 @@ hl.on("window.active", function(w)
         end
     end
 end)
--- Alt+Tab and Alt+Shift+Tab: the next or previous window, raised. A
--- stopgap: a switcher that shows the windows needs a design first.
-local function cycle(next)
-    return function()
-        hl.dispatch(hl.dsp.window.cycle_next({ next = next }))
-        hl.dispatch(hl.dsp.window.bring_to_top())
-    end
-end
-hl.bind("ALT + Tab", cycle(true))
-hl.bind("ALT + SHIFT + Tab", cycle(false))
+-- Alt+Tab and Alt+Shift+Tab: the switcher (wx-shell switch), the last used
+-- window first. While it's open these keys still come here, and the new run
+-- moves the open switcher's pick; letting go of Alt brings it forward.
+hl.bind("ALT + Tab", hl.dsp.exec_cmd("wx-shell switch next"))
+hl.bind("ALT + SHIFT + Tab", hl.dsp.exec_cmd("wx-shell switch prev"))
 -- Home and the ask bar animate themselves.
 hl.layer_rule({ name = "wixzel-home", match = { namespace = "^wx-home$" }, no_anim = true })
 hl.layer_rule({ name = "wixzel-ask", match = { namespace = "^wx-ask$" }, no_anim = true })
+hl.layer_rule({ name = "wixzel-switch", match = { namespace = "^wx-switch$" }, no_anim = true })

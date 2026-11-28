@@ -1,0 +1,135 @@
+// What `wx-shell switch` shows (Alt+Tab): the open windows, the last used
+// first, as their app's icon on a panel in the middle of the screen, with
+// the picked window's title under the row. Alt+Tab again moves on, Alt+
+// Shift+Tab back; letting go of Alt brings the picked window forward (the
+// host does that). A click picks a window; Esc closes it with nothing
+// changed. The surface is the panel's size plus room for its shadow.
+import { Theme, Type, Radius, Motion, Label, Icon } from "../components/wx.slint";
+
+export struct SwitchItem {
+    icon: image,
+    // The app's own icon in colour, with no tile (third-party apps).
+    own: bool,
+    ink: bool,
+    name: string,
+    title: string,
+}
+
+export global SwitchSize {
+    out property <length> tile: 96px;
+    out property <length> gap: 6px;
+    out property <length> pad: 14px;
+    out property <length> title-h: 40px;
+    out property <length> margin: 24px;
+    out property <length> min-w: 360px;
+}
+
+component SwitchTile inherits Rectangle {
+    in property <SwitchItem> item;
+    in property <bool> current;
+    callback clicked();
+    width: SwitchSize.tile;
+    height: SwitchSize.tile;
+    border-radius: Radius.lg;
+    background: current ? Theme.bg-muted : ta.has-hover ? Theme.bg-muted.with-alpha(0.5) : transparent;
+    animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+    accessible-role: list-item;
+    accessible-label: item.name + ", " + item.title;
+    accessible-checked: current;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    if !root.item.own: Rectangle {
+        width: 64px;
+        height: 64px;
+        border-radius: 18px;
+        background: root.item.ink ? Theme.bg-inverse : Theme.card;
+        border-width: root.item.ink ? 0 : 1px;
+        border-color: Theme.border;
+        Icon { source: root.item.icon; size: 36px; tint: root.item.ink ? Theme.fg-inverse : Theme.fg; }
+    }
+    if root.item.own: Image {
+        source: root.item.icon;
+        width: 64px;
+        height: 64px;
+        image-fit: contain;
+    }
+}
+
+export component SwitcherWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <[SwitchItem]> items;
+    in-out property <int> selected: 0;
+    callback picked(int);
+    callback cancelled();
+
+    public function step(d: int) {
+        if items.length == 0 { return; }
+        selected = mod(selected + d + items.length, items.length);
+    }
+
+    property <length> row-w: items.length * SwitchSize.tile + max(0, items.length - 1) * SwitchSize.gap;
+    out property <length> panel-w: max(SwitchSize.min-w, row-w + SwitchSize.pad * 2);
+    out property <length> panel-h: SwitchSize.pad + SwitchSize.tile + SwitchSize.title-h;
+    // The surface's size, for the host to ask the compositor for.
+    out property <length> surface-w: panel-w + SwitchSize.margin * 2;
+    out property <length> surface-h: panel-h + SwitchSize.margin * 2;
+    preferred-width: surface-w;
+    preferred-height: surface-h;
+    background: transparent;
+    default-font-family: Type.sans;
+    accessible-role: list;
+    accessible-label: "Open windows";
+
+    keys := FocusScope {
+        // Tab only arrives here when Alt isn't held (Hyprland takes Alt+Tab
+        // and runs `wx-shell switch` again, which tells this one).
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cancelled(); return accept; }
+            if e.text == Key.Return || e.text == " " { root.picked(root.selected); return accept; }
+            if e.text == Key.Tab || e.text == Key.RightArrow { root.step(1); return accept; }
+            if e.text == Key.Backtab || e.text == Key.LeftArrow { root.step(-1); return accept; }
+            reject
+        }
+    }
+    init => { keys.focus(); }
+
+    Rectangle {
+        x: SwitchSize.margin;
+        y: SwitchSize.margin;
+        width: root.panel-w;
+        height: root.panel-h;
+        border-radius: 26px;
+        background: Theme.card;
+        border-width: 0.5px;
+        border-color: Theme.border;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Theme.shadow;
+
+        HorizontalLayout {
+            x: (parent.width - root.row-w) / 2;
+            y: SwitchSize.pad;
+            width: root.row-w;
+            height: SwitchSize.tile;
+            spacing: SwitchSize.gap;
+            for it[i] in root.items: SwitchTile {
+                item: it;
+                current: i == root.selected;
+                clicked => { root.picked(i); }
+            }
+        }
+        Label {
+            x: SwitchSize.pad + 8px;
+            y: SwitchSize.pad + SwitchSize.tile;
+            width: parent.width - SwitchSize.pad * 2 - 16px;
+            height: SwitchSize.title-h;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            overflow: elide;
+            spec: Type.body-sm;
+            font-weight: 600;
+            text: root.selected >= 0 && root.selected < root.items.length
+                ? (root.items[root.selected].title != "" ? root.items[root.selected].title : root.items[root.selected].name)
+                : "";
+        }
+    }
+}

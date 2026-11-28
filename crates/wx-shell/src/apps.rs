@@ -176,37 +176,41 @@ pub(crate) fn dock_entries(
             e.focused |= w.activated;
             continue;
         }
-        let entry = match installed.iter().find(|a| a.owns(&w.app_id)) {
-            Some(a) => DockEntry {
-                app: a.clone(),
-                window_id: None,
-                running: true,
-                focused: w.activated,
-            },
-            None => DockEntry {
-                app: App {
-                    id: w.app_id.clone(),
-                    name: if w.title.is_empty() {
-                        w.app_id.clone()
-                    } else {
-                        w.title.clone()
-                    },
-                    argv: Vec::new(),
-                    glyph: "app",
-                    // A window's app ID is often its icon's name too.
-                    icon: Some(w.app_id.clone()),
-                    terminal: false,
-                    wm_class: None,
-                    single_window: false,
-                },
-                window_id: Some(w.app_id.clone()),
-                running: true,
-                focused: w.activated,
-            },
-        };
-        out.push(entry);
+        let (app, owned) = for_window(installed, &w.app_id, &w.title);
+        out.push(DockEntry {
+            app,
+            window_id: (!owned).then(|| w.app_id.clone()),
+            running: true,
+            focused: w.activated,
+        });
     }
     out
+}
+
+/// The app a window belongs to, and whether it's an installed one; else one
+/// made up from the window (named by its title, its icon by its app ID).
+pub(crate) fn for_window(installed: &[App], app_id: &str, title: &str) -> (App, bool) {
+    match installed.iter().find(|a| a.owns(app_id)) {
+        Some(a) => (a.clone(), true),
+        None => (
+            App {
+                id: app_id.to_string(),
+                name: if title.is_empty() {
+                    app_id.to_string()
+                } else {
+                    title.to_string()
+                },
+                argv: Vec::new(),
+                glyph: "app",
+                // A window's app ID is often its icon's name too.
+                icon: Some(app_id.to_string()),
+                terminal: false,
+                wm_class: None,
+                single_window: false,
+            },
+            false,
+        ),
+    }
 }
 
 /// Open a folder in the file manager (the first installed app in the
