@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Display, Wi-Fi, appearance and more
+Exec=wx-settings
+Icon=preferences-system
+Categories=Settings;
+StartupWMClass=wixzel-settings
+# One window: opening it again brings that one forward (wx-settings checks too).
+SingleMainWindow=true

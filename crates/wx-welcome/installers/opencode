@@ -1,0 +1,13 @@
+#!/bin/sh
+# Installs OpenCode for the user who picked it in the welcome setup, with its
+# own installer (a single binary in ~/.opencode/bin). Run by
+# wx-welcome-helper as that user in its own systemd unit; output goes to
+# ~/.cache/wixzel/agent-install.log. Waits up to 10 minutes for the network.
+set -u
+echo "$(date -Is) opencode: installing"
+for _ in $(seq 60); do
+  curl -fsS --max-time 5 -o /dev/null https://opencode.ai/ && break
+  sleep 10
+done
+curl -fsSL https://opencode.ai/install | bash || { echo "$(date -Is) opencode: failed; install it later from Settings"; exit 1; }
+echo "$(date -Is) opencode: installed"

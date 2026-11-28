@@ -1,0 +1,156 @@
+// The whole v0 desktop in one preview: wallpaper, top bar, a terminal in a
+// Wixzel window frame (Hyprland draws the real one), the ask bar and voice.
+//   slint-viewer --auto-reload ui/shell/desktop-preview.slint
+import { Theme, Type, Desktop, Radius, Icons, Label } from "../components/wx.slint";
+import { Taskbar, AppItem } from "taskbar.slint";
+import { AskBar, AskPhase } from "ask-bar.slint";
+import { VoiceOverlay, VoicePhase } from "voice-overlay.slint";
+import { Wallpaper } from "wallpaper.slint";
+import { Wallpapers } from "../wallpapers/photos.slint";
+import { WindowFrame } from "window-frame.slint";
+
+component FakeTerminal inherits WindowFrame {
+    // Mirrors design/generated/foot-*.ini and the Hyprland frame and title bar.
+    title: "Terminal — ~";
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 6px;
+        spacing: 2px;
+        alignment: start;
+        for line in [
+            "aqeel@wixzel ~ $ wx ps",
+            "AGENT         TASK                    STATE",
+            "claude-code   tidy ~/Downloads        running",
+            "aqeel@wixzel ~ $ df -h /",
+            "Filesystem   Size  Used Avail Use% Mounted on",
+            "/dev/mmcblk0p2  58G  6.1G   51G  11% /",
+            "aqeel@wixzel ~ $ ▍",
+        ]: Text {
+            text: line;
+            font-family: "JetBrains Mono";
+            font-size: 13px;
+            color: Theme.fg;
+        }
+    }
+}
+
+export component DesktopPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> windows: 2;   // 0: the empty desktop you land on
+    in property <int> ask: 2;       // -1 closed; 0 suggestions, 1 running, 2 done, 3-4 confirm
+    in property <int> voice: 0;     // -1 hidden; 0 listening, 1 thinking, 2 doing, 3 done
+    in property <int> bar: 2;       // bottom-bar direction, see taskbar.slint (2, one dock, chosen)
+    in property <int> photo: -1;    // -1 the drawn default; else a photo wallpaper (photos.slint)
+    property <bool> ask-open: ask >= 0;
+    property <length> bottom: tb.reserve;
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    Wallpaper { }
+    if photo >= 0: Image { width: root.width; height: root.height; source: Wallpapers.photos[root.photo].full; image-fit: cover; }
+    if windows == 0: VerticalLayout {
+        y: 0;
+        height: root.height - root.bottom;
+        alignment: center;
+        spacing: 10px;
+        Label { text: "Press Super Space and say what you want"; spec: Type.heading-sm; color: Theme.fg-muted; horizontal-alignment: center; }
+        Label { text: "Ask a question, open an app, or say what to do"; spec: Type.body-sm; color: Theme.fg-subtle; horizontal-alignment: center; }
+    }
+    if windows >= 1: FakeTerminal {
+        x: Desktop.window-gap-outer;
+        y: Desktop.window-gap-outer;
+        width: windows == 1 ? root.width - 2 * Desktop.window-gap-outer : root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
+        height: root.height - self.y - root.bottom - (root.bar == 0 || root.bar == 3 ? Desktop.window-gap-outer : 0);
+    }
+    if windows >= 2: FakeTerminal {
+        x: root.width / 2 + Desktop.window-gap-inner / 2;
+        y: Desktop.window-gap-outer;
+        width: root.width / 2 - Desktop.window-gap-outer - Desktop.window-gap-inner / 2;
+        height: root.height - self.y - root.bottom - (root.bar == 0 || root.bar == 3 ? Desktop.window-gap-outer : 0);
+        focused: false;
+        title: "Terminal — ~/Documents";
+    }
+    tb := Taskbar {
+        x: 0;
+        y: root.height - self.height;
+        width: root.width;
+        style: root.bar;
+        state: {
+            clock: "11:42", date: "Fri 27 Nov", workspaces: [1, 2, 3], active: 1,
+            wifi: 3, wifi-name: "Home-5G", volume: 0.6, muted: false,
+            battery: -1, charging: false, mic-live: root.voice == 0, agents-busy: 1,
+        };
+        apps: [
+            { icon: Icons.terminal-window, name: "Terminal", running: root.windows > 0, focused: root.windows > 0 && !root.ask-open, ink: true },
+            { icon: Icons.folder, name: "Files", running: false, focused: false, ink: false },
+            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+        ];
+    }
+    if ask-open: Rectangle {
+        background: Theme.dark ? Theme.overlay.with-alpha(0.25) : #12120F14;
+    }
+    if ask == 0: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "ter";
+        suggestions: [
+            { icon: Icons.terminal-window, title: "Terminal", subtitle: "App", kind: "app" },
+            { icon: Icons.gear, title: "Settings › Terminal font", subtitle: "Setting", kind: "setting" },
+            { icon: Icons.chat-circle, title: "Ask Wixzel: \"ter\"", subtitle: "Answer it, or do it for me", kind: "ask" },
+        ];
+    }
+    if ask == 1: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "make a folder called invoices and move my PDFs from Downloads into it";
+        phase: AskPhase.running;
+        answer: "I'll create ~/Documents/invoices and move the 6 PDFs from Downloads.";
+        steps: [
+            { text: "Create ~/Documents/invoices", status: 2 },
+            { text: "Move 6 PDFs from ~/Downloads", status: 1 },
+            { text: "Check nothing was left behind", status: 0 },
+        ];
+    }
+    if ask == 2: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "what's using my disk?";
+        phase: AskPhase.done;
+        answer: "Your disk is 11% full: 6.1 GB of 58 GB. Most of it is the system (4.2 GB) and the local model (1.4 GB).";
+        result-title: "51 GB free";
+        result-detail: "Nothing needs cleaning up.";
+    }
+    if ask == 3: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "make a folder called invoices and move my PDFs from Downloads into it";
+        phase: AskPhase.confirm;
+        answer: "Here's the plan:";
+        steps: [
+            { text: "Create ~/Documents/invoices", status: 0 },
+            { text: "Move 6 PDFs from ~/Downloads into it", status: 0 },
+            { text: "Check nothing was left behind", status: 0 },
+        ];
+        effect: "Changes files on this device. A snapshot is kept, so you can undo it.";
+    }
+    if ask == 4: AskBar {
+        x: (root.width - self.width) / 2;
+        y: root.height * 0.18;
+        query: "email this month's invoice total to Sam";
+        phase: AskPhase.confirm;
+        answer: "Here's the plan:";
+        steps: [
+            { text: "Add up the 6 invoices in ~/Documents/invoices", status: 0 },
+            { text: "Write a short email: total £4,280", status: 0 },
+            { text: "Send it to sam@acme-billing.co", status: 0, flag: "Address from an email you got" },
+        ];
+        effect: "Sends an email. Once it's sent, it can't be taken back.";
+    }
+    if voice >= 0: VoiceOverlay {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - root.bottom - 24px;
+        transcript: voice == 0 ? "open the terminal and show me disk usage" : "";
+        phase: voice == 0 ? VoicePhase.listening : voice == 1 ? VoicePhase.thinking : voice == 2 ? VoicePhase.doing : VoicePhase.done;
+        status-text: voice == 1 ? "Working out what to do" : voice == 2 ? "Opening Terminal" : voice == 3 ? "Done" : "";
+    }
+}

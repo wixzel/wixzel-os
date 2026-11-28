@@ -1,0 +1,11 @@
+# The Wixzel desktop's session: started by Hyprland once the display is in
+# the user manager's environment (usr/share/wixzel/hypr/desktop.lua), it
+# brings up graphical-session.target, which systemd won't start by hand.
+# Services that require a graphical session wait on it: without it
+# xdg-desktop-portal never started ("Dependency failed", on the Pi,
+# 2026-11-28), so apps had no file chooser or screen sharing.
+[Unit]
+Description=Wixzel desktop session
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target

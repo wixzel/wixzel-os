@@ -1,0 +1,37 @@
+// The dock and its panels with sample data, for slint-viewer screenshots
+// (dev/render-dock-previews.sh). Not compiled into wx-shell.
+import { Theme, Icons } from "../components/wx.slint";
+import { Taskbar, AppItem } from "taskbar.slint";
+import { BarState } from "top-bar.slint";
+export { StatusWindow } from "status-panel.slint";
+
+export component DockPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <bool> busy: true;
+    in property <int> panel;
+    in property <bool> home-open;
+    width: 1100px;
+    height: 160px;
+    background: dark ? #2B3A4F : #BFD3EA;
+    Taskbar {
+        y: root.height - self.height;
+        width: root.width;
+        style: 2;
+        panel: root.panel;
+        home-open: root.home-open;
+        state: {
+            clock: "05:20", date: "Sat 28 Nov", workspaces: [1], active: 1,
+            wifi: 3, wifi-name: "wifi.exe", volume: 0.62, muted: false,
+            battery: -1, charging: false, mic-live: false,
+            agents-busy: root.busy ? 1 : 0,
+            agent-line: root.busy ? "Claude Code · editing 3 files" : "",
+            unread: 2, dnd: false,
+        };
+        apps: [
+            { icon: Icons.terminal-window, name: "Terminal", running: true, focused: true, ink: false, badge: 0 },
+            { icon: Icons.folder, name: "Files", running: true, focused: false, ink: false, badge: 0 },
+            { icon: Icons.globe, name: "Chromium", running: false, focused: false, ink: false, badge: 3 },
+            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false, badge: 0 },
+        ];
+    }
+}

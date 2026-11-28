@@ -1,0 +1,104 @@
+// The Wixzel title bar on every window: the app's name on the left, and
+// minimise, maximise and close on the right as full-height tiles flush with
+// the window edge (direction E, Aqeel, 2026-11-28). Hyprland draws it in v0:
+// hyprbars with our tile-button patch (packaging/hyprland/hyprbars-tiles.patch),
+// themed from the tokens (design/generated/hyprland-theme-*.lua).
+import { Elevation, Theme, Type, Radius, Desktop, Motion, Icons, Label, Icon } from "../components/wx.slint";
+
+component WinButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> danger;
+    in property <bool> hot;          // forced hover, for previews
+    in property <bool> focused: true;
+    in property <length> corner;     // the close tile follows the window's top-right corner
+    callback clicked();
+    property <bool> lit: hot || touch.has-hover;
+    width: Desktop.titlebar-button;
+    border-top-right-radius: corner;
+    background: lit ? (danger ? Theme.danger : Theme.bg-muted) : transparent;
+    animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+    Icon {
+        source: root.icon;
+        size: Desktop.titlebar-icon;
+        tint: lit && danger ? Theme.danger-fg : lit ? Theme.fg : focused ? Theme.fg-muted : Theme.fg-subtle;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component TitleBar inherits Rectangle {
+    in property <string> title;
+    in property <bool> focused: true;
+    in property <bool> maximized;
+    in property <int> hover: -1;     // preview only: 0 minimise, 1 maximise, 2 close
+    callback minimise();
+    callback maximise();
+    callback close();
+    height: Desktop.titlebar-height;
+    HorizontalLayout {
+        padding-left: 14px;
+        Label {
+            text: root.title;
+            spec: Type.caption;
+            font-weight: 600;
+            color: root.focused ? Theme.fg : Theme.fg-subtle;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        WinButton { icon: Icons.minus-bold; focused: root.focused; hot: root.hover == 0; clicked => { root.minimise(); } }
+        WinButton { icon: root.maximized ? Icons.copy-bold : Icons.square-bold; focused: root.focused; hot: root.hover == 1; clicked => { root.maximise(); } }
+        WinButton { icon: Icons.x-bold; danger: true; corner: root.maximized ? 0 : Desktop.window-radius - Desktop.window-border; focused: root.focused; hot: root.hover == 2; clicked => { root.close(); } }
+    }
+}
+
+// A whole window as Hyprland draws it: frame, title bar, then the app.
+export component WindowFrame inherits Rectangle {
+    in property <string> title;
+    in property <bool> focused: true;
+    in property <bool> maximized;
+    in property <int> hover: -1;
+    border-radius: root.maximized ? 0 : Desktop.window-radius;
+    border-width: root.maximized ? 0 : Desktop.window-border;
+    border-color: root.focused ? Theme.border-strong : Theme.border;
+    background: Theme.bg;
+    drop-shadow-blur: root.maximized ? 0 : Elevation.md-blur;
+    drop-shadow-offset-y: root.maximized ? 0 : Elevation.md-y;
+    drop-shadow-color: root.maximized ? transparent : Theme.shadow;
+    clip: true;
+    VerticalLayout {
+        TitleBar { title: root.title; focused: root.focused; maximized: root.maximized; hover: root.hover; }
+        @children
+    }
+}
+
+// Close-up of the title bar's states, for review.
+export component WindowControlsPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1280px;
+    background: Theme.bg-subtle;
+    VerticalLayout {
+        padding: 40px;
+        spacing: 22px;
+        Label { text: "Title bar · every window"; spec: Type.heading-md; }
+        for row in [
+            { t: "Focused", f: true, m: false, h: -1 },
+            { t: "Not focused", f: false, m: false, h: -1 },
+            { t: "Pointer on minimise", f: true, m: false, h: 0 },
+            { t: "Pointer on maximise", f: true, m: false, h: 1 },
+            { t: "Pointer on close", f: true, m: false, h: 2 },
+            { t: "Maximised: the middle button restores", f: true, m: true, h: -1 },
+        ]: HorizontalLayout {
+            spacing: 20px;
+            Label { text: row.t; spec: Type.body-sm; color: Theme.fg-muted; width: 280px; vertical-alignment: center; }
+            WindowFrame {
+                title: "Terminal — ~/Documents";
+                focused: row.f;
+                maximized: row.m;
+                hover: row.h;
+                height: 80px;
+                horizontal-stretch: 1;
+                Rectangle { }
+            }
+        }
+    }
+}

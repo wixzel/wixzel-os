@@ -82,22 +82,29 @@ impl Engine {
         let vad = VoiceActivityDetector::create(&self.vad, 30.0)
             .ok_or_else(|| "couldn't load the VAD model".to_owned())?;
         let (phrases, inbox) = mpsc::channel::<Vec<f32>>();
+        let (heard, words) = mpsc::channel::<String>();
         let recognizer = Arc::clone(&self.recognizer);
         let worker = std::thread::Builder::new()
             .name("wx-voice-decode".into())
-            .spawn(move || decode_all(&recognizer, inbox))
+            .spawn(move || decode_all(&recognizer, inbox, &heard))
             .map_err(|e| format!("couldn't start the decoder: {e}"))?;
         Ok(Session {
             vad,
             pending: Vec::with_capacity(WINDOW),
             phrases: Some(phrases),
+            words,
             worker: Some(worker),
         })
     }
 }
 
-/// Decodes phrases in the order they arrive until the session ends.
-fn decode_all(recognizer: &OfflineRecognizer, inbox: mpsc::Receiver<Vec<f32>>) -> Decoded {
+/// Decodes phrases in the order they arrive until the session ends. Each
+/// phrase's text also goes to `heard` as soon as it's decoded.
+fn decode_all(
+    recognizer: &OfflineRecognizer,
+    inbox: mpsc::Receiver<Vec<f32>>,
+    heard: &mpsc::Sender<String>,
+) -> Decoded {
     let mut out = Decoded::default();
     for samples in inbox {
         let started = Instant::now();
@@ -108,6 +115,8 @@ fn decode_all(recognizer: &OfflineRecognizer, inbox: mpsc::Receiver<Vec<f32>>) -
         if let Some(result) = stream.get_result() {
             let text = result.text.trim();
             if !text.is_empty() {
+                // Nobody listening is fine: the words are only a preview.
+                let _ = heard.send(text.to_owned());
                 out.texts.push(text.to_owned());
             }
         }
@@ -130,6 +139,8 @@ pub struct Session {
     /// Samples short of a full VAD window.
     pending: Vec<f32>,
     phrases: Option<mpsc::Sender<Vec<f32>>>,
+    /// Each decoded phrase's text, for showing the words while they're spoken.
+    words: mpsc::Receiver<String>,
     worker: Option<JoinHandle<Decoded>>,
 }
 
@@ -152,6 +163,12 @@ impl Session {
         }
         self.pending.extend_from_slice(rest);
         self.send_phrases();
+    }
+
+    /// Phrases decoded since the last call, in order. The final text comes
+    /// from `finish`; this is for showing the words while they're spoken.
+    pub fn new_words(&self) -> Vec<String> {
+        self.words.try_iter().collect()
     }
 
     /// Key up: decode what's left and return the text.

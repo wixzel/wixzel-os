@@ -1,0 +1,36 @@
+{
+  "name": "copilot",
+  "title": "GitHub Copilot CLI",
+  "maker": "GitHub",
+  "about": "GitHub Copilot's coding agent in the terminal",
+  "aliases": [
+    "copilot-cli"
+  ],
+  "command": [
+    "copilot"
+  ],
+  "prompt": [
+    "-i",
+    "{task}"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://gh.io/copilot-install",
+    "shell": "bash",
+    "bin": ".local/bin/copilot"
+  },
+  "hosts": [
+    "github.com",
+    "api.github.com",
+    "api.githubcopilot.com"
+  ],
+  "dev_container": true,
+  "env": {
+    "COPILOT_AUTO_UPDATE": "false"
+  },
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

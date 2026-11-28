@@ -1,0 +1,32 @@
+[package]
+name = "wx-settings"
+description = "Wixzel OS Settings: display, Wi-Fi, appearance and the rest, in one window"
+version.workspace = true
+edition.workspace = true
+# Slint is used under GPLv3 for the shell binaries (ADR-0006, m4-toolkit.md).
+license = "GPL-3.0-only"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "wx-settings"
+path = "src/main.rs"
+
+[dependencies]
+# Same renderer and backend as wx-shell (its layer.rs is shared, not copied).
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+# Slint's svg feature (not offered by the slint crate itself), so icons are
+# drawn from their SVG at the exact size shown (ui/icons/size.sh).
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+serde_json.workspace = true
+# pty and termios: Bluetooth's pairing agent runs bluetoothctl in a
+# terminal of its own (src/bluetooth.rs).
+rustix = { workspace = true, features = ["pty", "termios"] }
+# The welcome's Wi-Fi parsing (nmcli output, error messages).
+wx-welcome = { path = "../wx-welcome" }
+
+[build-dependencies]
+slint-build = "1.19"

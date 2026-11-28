@@ -1,0 +1,25 @@
+{
+  "name": "pi",
+  "title": "Pi",
+  "maker": "Earendil",
+  "about": "A small coding agent you can extend",
+  "command": [
+    "pi"
+  ],
+  "prompt": [
+    "{task}"
+  ],
+  "install": {
+    "kind": "npm",
+    "package": "@earendil-works/pi-coding-agent",
+    "bin": "pi"
+  },
+  "hosts": [],
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

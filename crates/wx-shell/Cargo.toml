@@ -1,0 +1,35 @@
+[package]
+name = "wx-shell"
+description = "The Wixzel OS desktop shell: the dock, ask bar and voice overlay as Wayland layer-shell surfaces"
+version.workspace = true
+edition.workspace = true
+# Slint is used under GPLv3 for the shell binaries (ADR-0006, m4-toolkit.md).
+license = "GPL-3.0-only"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Software renderer only: images and glyphs are pre-rendered at build time
+# (build.rs), so there is no GPU, SVG or font code in the binary.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+# Slint's svg feature (not offered by the slint crate itself), so icons are
+# drawn from their SVG at the exact size shown (ui/icons/size.sh).
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+serde_json.workspace = true
+rustix.workspace = true
+# Photo thumbnails on the desktop (thumbs.rs): decoders only, no encoders
+# beyond what the formats bring, held to size and memory limits.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Running apps in the dock (windows.rs), and examples/virtual-pointer.rs:
+# wlr protocols, already in the tree through smithay-client-toolkit.
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# The notification service (notify.rs): org.freedesktop.Notifications on the
+# session bus. Already in the tree through Slint's winit backend; pure Rust.
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+
+[build-dependencies]
+slint-build = "1.19"

@@ -7,6 +7,8 @@
 //! `capd`, inside a systemd user scope that caps its memory, CPU and
 //! processes.
 
+mod agent;
+
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -41,6 +43,9 @@ commands:
   voice [--mode dictation|command|intent] (--file WAV | --text TEXT)
         one spoken utterance: text, a command, or a request for wx do
         (wx voice --help for its options)
+  agent list|install|update|remove|default|start|launch
+        the agent catalogue: install into your home on first use, the
+        default agent (Super+A), and opening one in a Terminal (wx agent)
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
@@ -96,6 +101,7 @@ pub fn cli_main() -> ExitCode {
         Some("voice") => voice(&args[1..]),
         Some("ps") => ps(),
         Some("install-wrappers") => install_wrappers(&args[1..]),
+        Some("agent") => agent::cli(&args[1..]),
         Some("stop") => stop(&args[1..]),
         Some("requests") => requests(&args[1..]),
         Some("allow") => answer(&args[1..], true),
@@ -372,6 +378,7 @@ fn run(args: &[String]) -> Result<i32> {
     let mut max_spend: Option<f64> = None;
     let mut models_socket = default_models_socket();
     let mut plan_only = false;
+    let mut events = false;
     let mut request_text: Option<String> = None;
     let mut orchestrator_bin: Option<PathBuf> = None;
     let mut positional = Vec::new();
@@ -424,6 +431,8 @@ fn run(args: &[String]) -> Result<i32> {
             "--models" => models_socket = value()?.into(),
             // `wx do`'s own: a task that acts only through plans.
             "--plan-only" => plan_only = true,
+            // The ask bar's interface: plans as JSON events, answers on stdin.
+            "--events" => events = true,
             "--request" => request_text = Some(value()?.to_string()),
             "--orchestrator" => orchestrator_bin = Some(value()?.into()),
             "--net-wait" => {
@@ -621,7 +630,7 @@ fn run(args: &[String]) -> Result<i32> {
     let unit = caps.then(|| unit_name(&agent, &task));
     let stopped = watch(capd_socket.clone(), task.clone(), unit);
     if plan_only {
-        approve_plans(capd_socket.clone(), task.clone());
+        approve_plans(capd_socket.clone(), task.clone(), events);
     }
     let code = wx_sandbox::run_with(&config, &command, Some(ask));
     drop(models);
@@ -1073,7 +1082,10 @@ fn plan_lines(q: &Value) -> Vec<String> {
 /// `wx do`'s side of approval: shows this task's plan when capd asks for
 /// the user's yes, and asks in the terminal. The answer goes to capd on the
 /// main socket, which the orchestrator can't reach.
-fn approve_plans(capd: PathBuf, task: String) {
+///
+/// With `events` (the ask bar, m2-orchestrator.md): the plan goes to stdout
+/// as a JSON event and the answer comes on stdin, `allow N` or `deny N`.
+fn approve_plans(capd: PathBuf, task: String, events: bool) {
     std::thread::spawn(move || {
         let mut seen = std::collections::BTreeSet::new();
         let mut client = None;
@@ -1091,6 +1103,18 @@ fn approve_plans(capd: PathBuf, task: String) {
             for q in list {
                 let Some(id) = q["id"].as_u64() else { continue };
                 if q["kind"] != "plan" || q["task"] != task.as_str() || !seen.insert(id) {
+                    continue;
+                }
+                if events {
+                    emit(&plan_event(id, &q));
+                    let mut line = String::new();
+                    let allowed =
+                        std::io::stdin().read_line(&mut line).is_ok() && answer_allows(&line, id);
+                    let method = if allowed { "net.allow" } else { "net.deny" };
+                    let sent = c
+                        .request(method, json!({ "id": id, "scope": "once" }), &[])
+                        .is_ok();
+                    emit(&json!({ "event": "answered", "id": id, "allowed": allowed && sent }));
                     continue;
                 }
                 for line in plan_lines(&q) {
@@ -1115,6 +1139,35 @@ fn approve_plans(capd: PathBuf, task: String) {
     });
 }
 
+/// The ask bar's view of a plan waiting for approval: its steps, effect
+/// class and flagged values, as capd sent them.
+fn plan_event(id: u64, q: &Value) -> Value {
+    json!({
+        "event": "plan",
+        "id": id,
+        "agent": q["agent"],
+        "effect_class": q["detail"]["effect_class"],
+        "steps": q["detail"]["steps"].as_array().cloned().unwrap_or_default(),
+        "flags": q["detail"]["flags"].as_array().cloned().unwrap_or_default(),
+    })
+}
+
+/// Only `allow N` for this plan's id allows; anything else denies.
+fn answer_allows(line: &str, id: u64) -> bool {
+    let mut words = line.split_whitespace();
+    words.next() == Some("allow")
+        && words.next().and_then(|n| n.parse().ok()) == Some(id)
+        && words.next().is_none()
+}
+
+/// One event line on stdout, written whole so it can't interleave with the
+/// orchestrator's own output mid-line.
+fn emit(event: &Value) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(format!("{event}\n").as_bytes());
+    let _ = out.flush();
+}
+
 /// `wx do`'s arguments: those passed on to `wx run`, the request, and the
 /// orchestrator binary if one was named.
 fn do_args(args: &[String]) -> Result<(Vec<String>, String, Option<PathBuf>)> {
@@ -1133,7 +1186,7 @@ fn do_args(args: &[String]) -> Result<(Vec<String>, String, Option<PathBuf>)> {
                     it.next().ok_or("--orchestrator needs a value")?,
                 ));
             }
-            "--no-caps" => run_args.push(arg.clone()),
+            "--no-caps" | "--events" => run_args.push(arg.clone()),
             // The rest is the request as given, as `wx voice` passes it.
             "--" => {
                 words.extend(it.by_ref().cloned());
@@ -1167,7 +1220,9 @@ fn do_cmd(args: &[String]) -> Result<i32> {
     }
     .ok_or("wx-orchestrator isn't installed")?;
     // Its own empty folder to work in: plans act through capd, not files.
-    let work = home()?.join(wx_sandbox::LAYERS).join("orchestrator");
+    // Not under the home layers (~/.local/share/wixzel), which the sandbox
+    // refuses as a project because no agent may see them.
+    let work = orchestrator_work(&home()?);
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     run_args.extend([
         "--plan-only".into(),
@@ -1183,6 +1238,17 @@ fn do_cmd(args: &[String]) -> Result<i32> {
         request,
     ]);
     run(&run_args)
+}
+
+/// The orchestrator's (empty) working folder. Not under
+/// `~/.local/share/wixzel`, which the sandbox never shows an agent: it was
+/// there, and `wx do` refused itself (found on the Raspberry Pi 5).
+fn orchestrator_work(home: &Path) -> PathBuf {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".cache"));
+    cache.join("wixzel").join("orchestrator")
 }
 
 /// `wx voice …`: the voice engine (crates/voice), which `wx` doesn't link.
@@ -2076,11 +2142,15 @@ fn write_toml_entry(home: &Path, upper: &Path, file: &str) -> Result<()> {
     std::fs::write(&target, text).map_err(|e| format!("{}: {e}", target.display()))
 }
 
-/// A POSIX sh wrapper that runs the next `program` on PATH through `wx run`.
+/// What marks a wrapper, so `wx agent launch` never runs one as the agent.
+pub(crate) const WRAPPER_MARK: &str = "Made by `wx install-wrappers`.";
+
+/// A POSIX sh wrapper that runs the next `program` on PATH through `wx run`,
+/// or, when it isn't installed, `wx agent launch` (which installs it first).
 pub fn wrapper_script(wx: &Path, agent: &str, program: &str, dir: &Path) -> String {
     format!(
         "#!/bin/sh\n\
-         # Wixzel OS: runs {program} in {agent}'s sandbox. Made by `wx install-wrappers`.\n\
+         # Wixzel OS: runs {program} in {agent}'s sandbox. {WRAPPER_MARK}\n\
          self='{dir}'\n\
          real=\n\
          IFS=:\n\
@@ -2089,7 +2159,7 @@ pub fn wrapper_script(wx: &Path, agent: &str, program: &str, dir: &Path) -> Stri
          \x20 if [ -x \"$d/{program}\" ]; then real=\"$d/{program}\"; break; fi\n\
          done\n\
          unset IFS\n\
-         [ -n \"$real\" ] || {{ echo \"{program}: not installed\" >&2; exit 127; }}\n\
+         [ -n \"$real\" ] || exec '{wx}' agent launch {agent} -- \"$@\"\n\
          exec '{wx}' run {agent} -- \"$real\" \"$@\"\n",
         dir = dir.display(),
         wx = wx.display(),
@@ -2277,7 +2347,66 @@ fn stop(args: &[String]) -> Result<i32> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_orchestrator_work_folder_passes_the_sandbox_check() {
+        let home = std::env::temp_dir().join(format!("wx-orch-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(wx_sandbox::LAYERS)).unwrap();
+        let work = orchestrator_work(&home);
+        std::fs::create_dir_all(&work).unwrap();
+        let checked = wx_sandbox::Config {
+            agent: "orchestrator".into(),
+            home: home.clone(),
+            project: work,
+            ..wx_sandbox::Config::default()
+        }
+        .check();
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(checked.is_ok(), "{:?}", checked.err());
+    }
     use super::*;
+
+    #[test]
+    fn only_allow_with_this_plans_id_allows() {
+        assert!(answer_allows("allow 7\n", 7));
+        assert!(answer_allows("  allow   7 ", 7));
+        for no in [
+            "deny 7",
+            "allow 8",
+            "allow",
+            "allow 7 now",
+            "ALLOW 7",
+            "",
+            "yes",
+            "allow -7",
+        ] {
+            assert!(!answer_allows(no, 7), "{no:?} allowed");
+        }
+    }
+
+    #[test]
+    fn plan_event_carries_steps_effect_and_flags() {
+        let q = json!({
+            "id": 3, "kind": "plan", "agent": "orchestrator", "task": "t",
+            "detail": {
+                "effect_class": "external",
+                "steps": [{ "capability": "mail.send", "input": { "to": "sam@x.co" } }],
+                "flags": [{ "step": 0, "sink": "to", "value": "sam@x.co", "why": "from an email" }],
+            },
+        });
+        let e = plan_event(3, &q);
+        assert_eq!(e["event"], "plan");
+        assert_eq!(e["id"], 3);
+        assert_eq!(e["effect_class"], "external");
+        assert_eq!(e["steps"][0]["capability"], "mail.send");
+        assert_eq!(e["flags"][0]["why"], "from an email");
+        // A plan with no flags still has the field, so the shell can rely on it.
+        let bare = plan_event(4, &json!({ "detail": { "steps": [] } }));
+        assert_eq!(bare["flags"], json!([]));
+        // One line, so it can't be split across the orchestrator's output.
+        assert!(!e.to_string().contains('\n'));
+    }
 
     const CLAUDE: &str = include_str!("../../../profiles/claude.json");
 
@@ -2364,6 +2493,9 @@ mod tests {
         assert_eq!(request, "make a folder");
         assert!(do_args(&args(&["--bogus", "make"])).is_err());
         assert!(do_args(&args(&["--"])).is_err());
+        let (run, request, _) = do_args(&args(&["--events", "tidy", "Downloads"])).unwrap();
+        assert_eq!(run, ["--events"]);
+        assert_eq!(request, "tidy Downloads");
     }
 
     #[test]

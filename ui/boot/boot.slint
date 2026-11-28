@@ -1,0 +1,22 @@
+// The boot screen: the static Wixzel mark, centred on black, from power-on
+// until the welcome or the desktop is ready. No animation, text or progress
+// bar (Aqeel, 2026-11-27). Black matches the firmware, so nothing flashes.
+//   slint-viewer -p ui ui/boot/boot.slint
+export component BootScreen inherits Rectangle {
+    in property <length> mark: 96px;
+    background: #0F0E0C;
+    Path {
+        width: root.mark;
+        height: root.mark * 904 / 907;
+        viewbox-width: 907;
+        viewbox-height: 904;
+        commands: "M0 142 L899 1 L0 816 Z M907 0 L907 904 L402 505 Z";
+        fill: #F4F3F2;
+    }
+}
+
+export component BootPreview inherits Window {
+    width: 1280px;
+    height: 800px;
+    BootScreen { }
+}

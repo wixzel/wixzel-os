@@ -1,0 +1,29 @@
+{
+  "name": "opencode",
+  "title": "OpenCode",
+  "maker": "Anomaly",
+  "about": "Works with any model, local or cloud",
+  "command": [
+    "opencode"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://opencode.ai/v2/install",
+    "shell": "bash",
+    "bin": ".opencode/bin/opencode",
+    "paths": [
+      ".opencode/bin"
+    ]
+  },
+  "hosts": [
+    "opencode.ai",
+    "registry.npmjs.org"
+  ],
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

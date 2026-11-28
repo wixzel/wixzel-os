@@ -1,0 +1,562 @@
+# M4 desktop: issues found on the Pi (2026-11-28)
+
+Seen by Aqeel on the Pi 5 (2560×1440 MSI monitor, scale 1) with the CI image
+built from m4-desktop. What we know about each cause is marked as known or
+suspected.
+
+## Round 2: the image from ca564de (CI run 46141397078), on the Pi 2026-11-28
+
+Aqeel: "many things improved". Issues seen so far, newest last:
+
+| # | Issue | Status |
+|---|---|---|
+| R2.1 | **Files draws a broken window.** At first only the title bar and a strip at the top show: two small squashed copies of the sidebar and grid side by side, a large "Devices" label, and the rest see-through. Hovering makes items appear one by one at the right size (photos 2026-11-28). Cause known: Files keeps its pixels between frames (`ReusedBuffer` in `crates/wx-files/src/window.rs`), and at the monitor's 1.25 scale Hyprland sends buffer scale 2 after the first frame was drawn at scale 1. Slint repainted only what changed, so the old frame stayed, read at the new row width. | Fixed in code (102099f): a new buffer size clears the kept pixels and repaints the whole window. Not pushed. |
+| R2.2 | **The desktop's right-click menu still sometimes stays open** after clicking elsewhere (photo 2026-11-28: the menu open with the pointer outside it). The round-1 fix (§2f) closes it when its window loses keyboard focus; a click on the dock or on the bare desktop doesn't move focus, so it stays. When exactly it stays is not yet known. | Fixed in code (1a87f6b), not built yet: the menu closes 300 ms after the pointer leaves for the dock or a window, and on any press outside. |
+| R2.3 | **"Ask Wixzel…" is cut to "Ask Wixz…"** in the same menu: the shortcut "Super+Space" takes the room. The menu should be wide enough for both. Also in the photo: the first two rows both look highlighted at once (the hover tint left on "Ask Wixzel…" while "Tidy up the desktop" is hovered, or a press state). | Fixed in code (1a87f6b), not built yet: rows size to their content (menu 208 to 380px) and clear their hover. The two AI rows still share a tinted block, which in light mode is close to the hover tint: a design call for Aqeel. |
+| R2.4 | **Clicking an open app in the dock jumps the pointer to the middle of its window.** The dock brings the window forward (foreign-toplevel activate), and Hyprland moves the pointer to a window it focuses that way, unless its cursor no-warps setting is on. Suspected: set no-warps in desktop.lua; check the option's Lua name in 0.57. | Fixed in code (8774e3b): `cursor.no_warps`. Not built yet. |
+| R2.5 | **Settings runs off the right edge of the screen** (photo 2026-11-28, Display page at scale 1.25): the "Not available yet" labels are cut and the window's right edge isn't visible. Its "Not available yet" labels also sit above their rows, not in them. Not yet looked into: the window's size against the screen at 125 %, or a placement rule. | Fixed in code (48fe855), not built yet: the window fits the focused monitor's logical size; "Not available yet" sits in its row or heading. |
+| R2.6 | **Picking 144 Hz shows the keep row, but the monitor stays at 60 Hz** (photo 2026-11-28: the list offers 144, 120, 100, 75 and 60 Hz, and 60 stays ticked). Hyprland must be refusing the mode or falling back to 60. Suspected: the fallback EDID lists 2560×1440 only at 60 Hz (one timing, 241.5 MHz), so any faster rate is a custom mode Hyprland or the Pi's vc4 driver turns down; at 144 Hz the pixel clock (about 580 MHz, CVT-RB) is near the Pi 5's HDMI limit. Also wrong: Settings shows the keep row for a change that didn't happen. To learn: whether 120 and 100 Hz hold, `hyprctl monitors` after a try, and whether the fallback EDID is in use at all (make "WXZ"). | Fixed in code (48fe855), not built yet: Settings reads `hyprctl monitors` back, offers Keep only when the mode applied, and otherwise restores the previous mode and says so. Why the Pi refuses 144 Hz is still unknown. |
+| R2.7 | **No screenshot key.** `grim` and `slurp` are in the image, but nothing is bound: Aqeel had to ask how to take one. Wanted: a key (Print, and Super+Shift+S for an area) that saves to Pictures/Screenshots with a toast. | Fixed in code (8774e3b): Print and Super+Shift+S save to Pictures/Screenshots, copy, and notify. Not built yet. |
+| R2.8 | **Chromium: our title bar is gone (2f27398 works), but Chromium still draws a lone round close** and no minimise or maximise (photos 2026-11-28). So `gtk-decoration-layout` in `/etc/gtk-*/settings.ini` isn't what Chromium reads. Suspected: now that the portal starts (round-1 fix), GTK and Chromium take the button layout from the portal's settings, `org.gnome.desktop.wm.preferences button-layout`, whose GNOME default is `appmenu:close`. Fix to try: a gschema override in the image setting `button-layout` to `:minimize,maximize,close` (confirmed on the Pi 2026-11-28: `gsettings get org.gnome.desktop.wm.preferences button-layout` prints `'appmenu:close'`; after `gsettings set … ':minimize,maximize,close'` and a Chromium restart, Chromium shows minimise, maximise and close, square and flat, which looks right). So the image fix is that default as a gschema override. The round shape is Chromium's own Classic theme; whether the GTK theme mode picks up our tile style is still to check. | Fixed in code (8774e3b): the gschema override (`:minimize,maximize,close`), confirmed on the Pi by hand. |
+| R2.9 | **Double-clicking Chromium's tab strip to maximise glitches** (photo 2026-11-28: after it, the window's border and its content don't line up; the content is narrower than the frame). Chromium asks for maximise (xdg-toplevel set_maximized) on a floating window; Hyprland's handling of that, with our float rule and our own maximise (fullscreen mode "maximized"), is suspected. | Fixed in code (e4d0e69, wx-hyprland patch), CI build pending: Hyprland no longer forces xdg maximized at map, and tells apps their real maximized state. |
+| R2.10 | **App icons and tiles have jagged edges** in the dock and in All apps (photos 2026-11-28): the Chromium icon's circle and the rounded tiles look stair-stepped; Aqeel wants them smoother. Suspected, to check in order: (1) our surfaces draw at buffer scale 2 and Hyprland scales them down to 1.25 without smoothing, which would roughen every edge; (2) third-party icons are scaled from a big PNG with nearest-neighbour sampling in Slint's software renderer (try `image-rendering: smooth`, or pick the icon size nearest what we draw, or prefer the SVG); (3) the rounded tiles' corners aren't anti-aliased enough at this size. | Fixed in code (1a87f6b), not built yet: surfaces draw at the fractional scale (fractional-scale and viewporter), app icons are scaled smoothly to the exact size. Files and the lock screen draw the same way (8a5a682). Desktop photo thumbnails are made at the tile's size for the scale (70 px at 1.25), and the baked font sizes include the 1.25 ones. |
+| R2.11 | **Chromium's own minimise and maximise buttons do nothing; only close works** (after the R2.8 button-layout change, 2026-11-28). Chromium asks through xdg-toplevel (`set_minimized`, `set_maximized`). Suspected: Hyprland has no minimise of its own and drops `set_minimized`; our minimise is the hyprbars button moving the window to `special:minimized`, so the request needs to reach that same path (a Hyprland event or hook for the minimise request, or the hyprbars patch handling it). For maximise, Hyprland's answer to `set_maximized` on our floating windows (the same path as R2.9's double-click) is to check: it needs to do what our own maximise does (fill the screen above the dock). | Fixed in code (e4d0e69 and 8774e3b), CI build pending: Hyprland sends minimise requests on as an event, desktop.lua moves the window to the minimized workspace; maximise uses the patched state. |
+| R2.12 | **Chromium opens with its top off the screen, every time** (photo 2026-11-28): the tab strip and its window buttons are above the screen's top edge, so the window can't be moved until it's dragged down from what's left of the top. Suspected: Chromium asks for a size near the screen's full height (its remembered size, or its size after a maximise), and our float rule centres it on the whole screen, not the area above the dock, so a tall window spills over the top. Fix: on open, cap a floating window to the area above the dock (with a margin) and keep its top on screen; check whether Hyprland's rule can size it (`size` with a max) or the window.open hook has to move it. | Fixed in code (8774e3b): new floating windows are shrunk and moved to fit the screen. Not built yet. |
+| R2.13 | **Bluetooth, in the next build** (Aqeel, 2026-11-28). Today the image has bluez and the quick-settings tile and device list read and set it through bluetoothctl, but the Pi's own controller runs without its patch file (`BCM4345C0.hcd`, see round 1) and Settings' Bluetooth page is its layout only, turned off. To do: (1) the Pi's firmware in the image (Raspberry Pi's `bluez-firmware`, pinned and hash-checked when CI builds the image; Fedora 44 doesn't ship it: checked 2026-11-28 with `dnf repoquery -l` over every `*firmware*` package for aarch64, which has only two other Broadcom `.hcd` files, so it has to come from Raspberry Pi. **Aqeel, 2026-11-28: leave it out for now**, so the next build doesn't fetch it; the Pi's own controller stays without its patch file and a USB adapter is the dependable way to test); (2) Settings > Bluetooth working: on/off, nearby devices, pair, connect, disconnect, forget, the same bluetoothctl calls as quick settings; (3) pairing that asks for a code (keyboards, some phones) needs a pairing agent and a small confirm-the-code screen, **approved by Aqeel 2026-11-28 as previewed** (ui/previews/bt-pair-preview.slint, screens/r2-bt-pair-*: a phone shows the code with Cancel and Pair; a keyboard shows the code to type, "Waiting for the keyboard" and Cancel only); (4) Bluetooth headphones: check the image's PipeWire has its bluez5 plugin so they play sound. | Fixed in code (48fe855), not built yet: the Bluetooth page and pairing dialog as approved, through bluetoothctl. No Pi firmware (Aqeel: leave it out). Headphone sound needs PipeWire's bluez5 plugin, to check. |
+| R2.14 | **Initial setup should ask for the theme and the wallpaper** (Aqeel, 2026-11-28). Today wx-welcome goes Hello, language and keyboard, Wi-Fi, account, AI agents, ready, and the desktop starts with the default look. Add a "Make it yours" step: Light, Dark or Match the time of day, and the eight wallpapers (the same choices as Settings > Appearance, saved the same way, so Settings shows what was picked). Suggested place: after the account, before AI agents; skippable like the others. **Approved by Aqeel 2026-11-28 as previewed** (ui/previews/setup-look-preview.slint, screens/r2-setup-look-*): "Make it yours", Light and Dark cards (picking one switches setup at once; Automatic waits until Settings has it), the eight wallpapers in a 4×2 grid with a tick on the picked one and its name above, Continue. | Fixed in code (ae2bde3), not built yet: "Make it yours" is page 4 of 7, as approved. |
+| R2.15 | **More languages in setup** (Aqeel, 2026-11-28). Today: 8 (English US and UK, Spanish, French, German, Portuguese, Italian, Turkish), each with its glibc langpack in the image (wx-welcome `LANGUAGES`, image/rpi5/mkosi.conf). What a language gives today: dates, numbers and the language apps like Chromium use; Wixzel's own screens aren't translated yet, so they stay in English. Each new one needs its langpack and keyboard layout; languages in other scripts also need their Noto font for the language list and apps to show them (a few MB each; Chinese, Japanese and Korean share one large font, about 100 MB or more), and usernames made from names in other scripts need a rule (`derive-username` folds Latin accents only). **Aqeel, 2026-11-28: add Hindi, Malayalam, Tamil, Telugu, Kannada, Bengali, Arabic, Russian, Dutch, Polish, Indonesian, Vietnamese, Chinese (Simplified), Japanese and Korean** (23 in all), with their langpacks, keyboard layouts and Noto fonts, CJK included (measure the image's growth; Arabic also needs right-to-left text to show correctly in the list). | Fixed in code (ae2bde3, 8774e3b), not built yet: 23 languages, 21 layouts, their langpacks and Noto fonts (about 88 MiB). Non-Latin layouts come second to US, Alt+Space switches. The Noto fonts drawing at run time on the Pi is unproven. |
+| R2.16 | **A browser in the image** (Aqeel asked, 2026-11-28): today it's installed by hand (`sudo dnf install -y chromium`). Possible: add it to image/rpi5/mkosi.conf. Fedora 44 aarch64 sizes (dnf repoquery, 2026-11-28): Chromium 158, about 342 MB installed; Firefox 161, about 322 MB; most of their libraries (GTK 3) are already in the image. Chromium is what's been tested on the Pi (R2.8, R2.9, R2.11, R2.12); pin it in the dock if it's added. **Aqeel, 2026-11-28: Chromium**, preinstalled and pinned in the dock after Terminal, Files and Settings. | Fixed in code (8774e3b, 1a87f6b): Chromium in every image (about 410–465 MiB) and pinned in the dock. Not built yet. |
+| R2.17 | **Agents haven't been tried on the Pi yet; Aqeel: they're the main thing** (2026-11-28). In the image today (image/build-rpm.sh, wixzel-os.spec): capd (a user service; rpi5-boot checks it starts), wx, os-mcp, wx-orchestrator, wx-model, wx-voice, wx-sandbox, the providers, policy.json, and setup's installers for Claude Code and OpenCode (fetched at setup, so they need the internet). Not checked on the Pi: an agent picked in setup actually installed and signed in; `wx run` starting it sandboxed and asking for grants; the ask bar's `wx do` making a plan and running it; voice. Likely gap: the image has no local model (no llama.cpp or model file), so wx-model has only cloud models, which need a key set up somewhere a user can find. Plan: [m4-agents.md](m4-agents.md) (Aqeel, 2026-11-28: match Omarchy's seven agent features first, then beat them). | Planned: [m4-agents.md](m4-agents.md), after this round's image. |
+| R2.18 | **The desktop is only in the Pi image** (Aqeel asked, 2026-11-28: "Wixzel OS will work on other devices too right?"). The x86-64 and arm64-generic bootc images (image/Containerfile) have the system services but no compositor, shell or apps (m4-images.md), and on this branch CI builds only the Pi image. Fix in this pass: one shared desktop package list and rootfs used by every image (wx-hyprland for each arch, the shell, apps, setup, portals, fonts, langpacks, Chromium), with only the Pi's kernel, boot files and EDID fallback kept Pi-only; check.sh checks the desktop in every image; CI builds all three on push to this branch, the Pi one still first. Then test the arm64 image in a VM on the Mac (UTM or QEMU) and the x86-64 one on the Surface Laptop 2 (its linux-surface kernel is separate, m4-images.md). | Fixed in code (8774e3b), not built yet: the desktop packages and setup are shared by all three images. |
+
+## Fixed in code (2026-11-28), not yet seen on the Pi
+
+| Issue | Fix |
+|---|---|
+| §1 Close tile's red spills | The patch clips the rounded edge tile through `renderRect`'s own damage region. Hyprland 0.57's `renderRectWithDamageInternal` sets a scissor for each damage rect, which replaced ours. |
+| §2, §2a, §2e Resize, maximise, drag jump | The image used Hyprland's example config: dwindle tiling, `resize_on_border = false`. Windows now float, centred (`wixzel-float` rule), with border resizing. Maximise and drag act on floating windows. |
+| §2b, new Minimise works once; the dock restored every minimised window | On `window.active`, a window in `special:minimized` moves back to the current workspace. The hidden workspace closes, and the window is focused and raised. |
+| New: focus followed the pointer | `input.follow_mouse = 2`: focus moves on a click. |
+| New: no Alt+Tab | `wx-shell switch` (Aqeel asked for it built, 2026-11-28): a panel in the middle of the screen with each open window's app icon, last used first, and the picked window's title under the row. Alt+Tab again moves on, Alt+Shift+Tab back, letting go of Alt brings the window forward (a minimised one too), Esc closes it, a click picks. Windows and their order come from `hyprctl clients -j`; a later Alt+Tab reaches the open switcher through `$XDG_RUNTIME_DIR/wixzel/switch.sock`. At most 12 windows. |
+| §2j No Trash to open | Files has a Trash place (Aqeel asked for it built, 2026-11-28): everything in the home trash and each drive's `.Trash-$uid`, newest first. Right-click: Restore (back where it was, its folder made again if needed, beside a new file of the same name rather than over it), Open, Delete permanently (Del). A bar says how many items there are, with Empty Trash. Delete permanently and Empty act at once, with a toast and no undo. |
+| §2d Theme cards did nothing | The click area was a zero-height third row of `ThemeCard`'s layout. It's now inside the card. Settings also ends "Match the time of day". |
+| §2f Context menu stayed open | `ContextMenu` closes when its window loses keyboard focus. A click on the dock, which never takes focus, still doesn't close the desktop's menu. |
+| §2g USB not mounted | Removable now means HOTPLUG, RM or TRAN=usb (on the disk or the partition). There's a test with the Pi's own lsblk output. |
+| §2h No menu on empty space | Files has a folder menu: Paste, New folder (Ctrl+Shift+N), Open in Terminal. |
+| §2i Log out logged back in | The welcome autologin takes a one-time ticket (`/run/wixzel/autologin-once`). After Log out, tty1 shows the usual login, Linux text, until a Wixzel login screen is designed. |
+| §3 Jagged icons | Slint's `svg` feature is on, and every app swaps each `Icons` image for its SVG at start (`ui/icons/icons.rs`, generated by `size.sh`). The software renderer draws each at its exact size. |
+
+Fixed in code since (2026-11-28, not pushed yet):
+
+| Issue | Fix |
+|---|---|
+| One-window and many-window apps (Aqeel: "make sure Wixzel OS is compatible") | The shell reads `SingleMainWindow=true` (or `X-GNOME-SingleWindow`) from an app's desktop file. Starting such an app from Home, the ask bar or the desktop while it runs focuses its window (found with `hyprctl clients -j`). Other apps start again and decide for themselves: Chromium opens a new window, a single-instance app focuses its own. The dock always brings a running app's window forward. Settings' desktop file says `SingleMainWindow=true`. |
+| Settings opened more than once (several windows from Home) | wx-settings holds a lock (`$XDG_RUNTIME_DIR/wixzel/settings.lock`). A second launch hands its page to the open window (`settings-page`, checked every 400 ms) and asks Hyprland to focus it (`class:^wixzel-settings$`). That focus also brings it back if it's minimised. |
+
+Not done yet:
+
+**Needs output from the Pi before it can be fixed:**
+
+- **§2c pointer lag and refresh rate.** Hyprland's `highres` (our default)
+  already picks the highest refresh rate at the highest resolution
+  (`Monitor.cpp`, best 3 modes sorted by size then rate). Staying at 60 Hz
+  means one of two things:
+  - The monitor offers no faster 2560×1440 mode over this HDMI link.
+  - Settings saved a 60 Hz mode in `~/.config/wixzel/display`, which
+    overrides the default.
+
+  **Pi output (2026-11-28):** both this and §5 have one cause. The Pi reads
+  **no EDID at all** from the monitor: `/sys/class/drm/card1-HDMI-A-1/edid` is
+  0 bytes while the port is connected, `hyprctl monitors` shows no make or
+  model, a 0 × 0 mm size and only the fallback modes (1024×768 and below).
+  2560×1440@60 runs only because it was saved in `~/.config/wixzel/display`
+  (with scale 1.25). Without an EDID the system doesn't know the monitor's
+  rates and can't tell that it takes sound.
+- **§5 "No sound device".** The panel shows this when
+  `wpctl get-volume @DEFAULT_AUDIO_SINK@` fails, that is, when PipeWire has no
+  default output.
+  - The Pi 5 has no analogue jack; its only sound is HDMI.
+  - **Pi output (2026-11-28):** the kernel has both HDMI sound cards
+    (`vc4hdmi0`, `vc4hdmi1`) and WirePlumber sees them as two "Built-in Audio"
+    devices, but there's no sink, only "Dummy Output". The Pi's HDMI driver
+    sends sound only to a monitor whose EDID says it takes sound, and this one
+    gave no EDID. PipeWire, WirePlumber and pipewire-pulse are all running.
+  - **Next:** an EDID is a cable, adapter or port matter first. Try another
+    micro-HDMI cable (a direct one, no adapter or switch), the other HDMI port,
+    and the monitor's other input, and check the EDID size again. If the EDID
+    comes through, the monitor's real modes (and 120 Hz, if it has it) and
+    HDMI sound should both appear without any change in Wixzel. If no cable
+    gives one, the fallback is an EDID file loaded at boot.
+  - **Aqeel chose the EDID file (2026-11-28). Fixed in code:**
+    `wixzel-edid-fallback.service` at boot, and a udev rule on hotplug, run
+    `/usr/libexec/wixzel/edid-fallback`: for a connected HDMI port that sent
+    no EDID (a port that sends one is left alone), it writes
+    `/usr/lib/firmware/edid/wixzel-fallback.bin` to the kernel's debugfs
+    `edid_override` and re-probes the port. The file (256 bytes, checked by a
+    wx-settings test) names itself "WXZ Monitor", lists only safe 60 Hz modes
+    (2560×1440 reduced blanking, 1920×1080, 1680×1050, 1600×900, 1280×1024,
+    1280×720 and the VGA ones) and says it takes HDMI sound (LPCM stereo; HDMI
+    and HDMI Forum blocks, up to 600 MHz). Settings treats it as undescribed:
+    "Monitor", the common sizes, and 144/120/100/75 Hz offered with the
+    "Keep" countdown. Hyprland's `highres` still picks 2560×1440 at 60 Hz.
+  - **Limits:** the override stays until reboot, so another monitor plugged
+    into that port in the same boot gets the fallback too. If the monitor has
+    no speakers, the sound output it adds plays to nothing. Whether vc4
+    applies the override for sound as well as modes is to be seen on the Pi.
+
+**Not a bug:**
+
+- **The user journal.** Logs are kept in memory by design
+  (`Storage=volatile`, architecture §4.18). journald writes per-user journal
+  files only with persistent storage, so `journalctl --user` finds none.
+- A user service's lines are in the system journal:
+  `journalctl _SYSTEMD_USER_UNIT=wixzel-automount.service`. The first user is
+  in wheel, which can read it.
+
+**Needs Aqeel's look or design before building:**
+
+- §5 Dark and Do not disturb tiles: when off, they use `bg-muted`, as designed.
+  If they should stand out more from the panel, that's a design change.
+- §2j Trash and the Alt+Tab switcher were built without screens approved
+  first (Aqeel asked for them built). Both need his look on the Pi. Open
+  questions: whether Empty Trash should have an undo (it deletes at once
+  now), and whether Trash belongs on the desktop or in the dock too.
+- A Wixzel login screen (after Log out, and on later boots).
+- §4 logo: check on the Pi with the next image.
+
+## 1. Window buttons: the close tile's red fill spills out (critical)
+
+- **What's seen:** with the pointer on close, the red fill also covers the
+  maximise tile. It runs past the bar into the top of the window, and down the
+  window's right edge. The maximise icon stays dark on red. (Photo of 2026-11-28.)
+- **Where:** `packaging/hyprland/hyprbars-tiles.patch`, `CHyprBar::renderTiles`.
+  The edge tile draws a larger rounded rect (2R wider on the inner side and
+  2R taller) and relies on `g_pHyprOpenGL->scissor(ctx, box)` to clip it to the
+  tile.
+- **Suspected cause:** the clip isn't applied. Hyprland's `renderRect` probably
+  sets its own scissor for each damage rect, which replaces ours. Needs
+  confirming against the Hyprland source wx-hyprland builds from. Then clip a
+  supported way: pass the tile's region as the rect's damage, or draw the
+  corner without an oversized rect.
+
+## 2. Windows can't be resized
+
+- **What's seen:** windows can't be resized (Aqeel, 2026-11-28).
+- **Not yet investigated.** Things to check:
+  - Hyprland's `resize_on_border` and the border grab area in the generated
+    theme (`design/generated/hyprland-theme-*.lua`).
+  - Whether the hyprbars bar (`bar_part_of_window`,
+    `bar_precedence_over_border`) takes the top edge.
+  - A mouse binding for resizing.
+  - Whether the window is maximised or tiled. Tiled windows resize differently
+    from floating ones.
+
+## 2a. Maximise and restore don't work at all
+
+- **What's seen:** clicking the maximise button does nothing (Aqeel,
+  2026-11-28).
+- **Where:** the tile runs `tile_maximise_cmd` from the generated theme:
+  `hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized" })'`.
+  Double-clicking the title bar runs the same command.
+- **Not yet investigated.** Things to check:
+  - Whether wx-hyprland's `hyprctl dispatch` accepts this Lua form.
+  - Whether it acts on the clicked window or only the active one.
+  - Whether the click reaches the tile at all: `tileAt` and `doButtonPress`
+    in the patch.
+  - Run the command by hand on the Pi and read its output.
+
+## 2b. Minimise works only once
+
+- **What's seen:** minimise works the first time, then stops working (Aqeel,
+  2026-11-28).
+- **Where:** `tile_minimise_cmd`, which moves the window to
+  `special:minimized` (`follow = false`). The dock brings the window back.
+- **Not yet investigated.** Suspected causes:
+  - The way the dock restores the window leaves it in a state where the next
+    move does nothing. For example, it's still counted as in
+    `special:minimized`, or the special workspace is left open.
+  - The hover or press state in the patch gets stuck after the window comes
+    back.
+- Check the window's workspace with `hyprctl clients` before and after a
+  restore.
+
+## 2c. The mouse pointer lags at high resolutions
+
+- **What's seen:** the pointer lags on higher screen resolutions, such as the
+  2560×1440 monitor (Aqeel, 2026-11-28).
+- **Not yet investigated.** Suspected causes:
+  - **Software cursor.** If Hyprland falls back to drawing the cursor itself
+    (`cursor:no_hardware_cursors`, or the Pi's KMS driver refusing a hardware
+    cursor plane), every pointer move costs a composite of the screen. Check
+    the Hyprland log and the cursor settings in the image.
+  - **Big redraws on hover.** Slint's software renderer in wx-shell, wx-settings
+    and the other apps repaints on pointer moves (hover states). If the
+    damage is large, or the whole surface at 2560×1440, each move costs a
+    CPU frame.
+  - **hyprbars.** The patch damages the whole bar whenever the hovered tile
+    changes (`onMouseMove`, `damageEntire`).
+- **Aqeel's comparison (2026-11-28):**
+  - 2560×1440 looks much clearer and crisper than 1920×1080, so it stays the
+    default for this monitor.
+  - The pointer still feels laggy, and Aqeel suspects it's running at 60 Hz
+    when the monitor may support up to 120 Hz.
+  - Check which modes the monitor offers and what's in use (`hyprctl monitors`
+    shows the current mode and `availableModes`).
+  - Check whether Settings' refresh-rate list offers more than 60 Hz.
+  - The Pi 5's HDMI can drive 2560×1440 at 120 Hz in bandwidth terms (below
+    4K60). Whether this monitor and cable do needs trying.
+  - If a higher rate works, the display default (and the welcome setup's mode
+    choice) should pick the highest rate at the best resolution.
+- **Fixed in code (2026-11-28, untested on the Pi):** the MSI monitor gave no
+  EDID on the Pi, so Settings treated 2560×1440 as a size the monitor didn't
+  list and offered only 60 Hz there. For a monitor that didn't describe
+  itself, Settings now offers 144, 120, 100, 75 and 60 Hz at such a size. A
+  new size still starts at 60 Hz, and any rate the monitor didn't list goes
+  through the "Keep this resolution?" countdown, so a blank screen reverts by
+  itself. To try: Settings → Display → Refresh rate → 120 Hz, then Keep if the
+  picture holds.
+- **To measure:** compare 1920×1080 and 2560×1440 with no windows open, then
+  over a Slint app, then over a title bar. Watch CPU and GPU use with `top`
+  and the Hyprland debug overlay.
+
+## 2d. Settings › Appearance: choosing a theme doesn't work
+
+- **What's seen:** choosing a theme in Settings › Appearance does nothing.
+  Wallpapers work (Aqeel, 2026-11-28).
+- **Where:** `wx-settings` (`crates/wx-settings/src/main.rs`,
+  `on_theme_chosen`) runs `wx-shell theme light|dark`. Only if that fails to
+  start does it store the choice itself.
+- **Suspects, not yet checked:**
+  - **The dock's time-of-day switch.** If `~/.config/wixzel/theme-auto` exists
+    (set by "Match the time of day" in quick settings), the dock's
+    `follow_time_of_day` puts the theme back on the next clock tick.
+    `wx-settings` doesn't remove that file. Quick settings' `set_theme` does.
+  - Whether `wx-shell theme` runs under the name Settings uses (PATH in the
+    session) and what it prints.
+  - Whether the running apps and the shell reload on the change
+    (`theme::follow`).
+- **To check on the Pi:** whether `~/.config/wixzel/theme-auto` exists, then
+  run `wx-shell theme dark` by hand.
+
+## 2e. Dragging a window by its title bar makes it jump up
+
+- **What's seen:** when you press, hold and drag a window's title bar, the window
+  jumps up by about half its height (Aqeel, 2026-11-28).
+- **Where:** hyprbars starts the move (its drag code, which the patch doesn't
+  change). The bar is drawn as part of the window (`bar_part_of_window`,
+  `bar_precedence_over_border`).
+- **Suspects, not yet checked:**
+  - **The window is tiled.** Dragging a tiled window makes it float, and
+    Hyprland may place the floating window centred on the pointer. That
+    would look like a jump of half its height.
+  - **The bar's height isn't counted** when hyprbars works out where the
+    pointer grabbed the window.
+  - **The window starts the drag maximised** and restores to its old size
+    around the pointer.
+- **To check:** drag a window that is already floating, and one that is tiled,
+  and compare. Read `hyprctl clients` (floating, at, size) before and after.
+- **Related:** §2 (resizing) and §2a (maximise). The window rules and layout
+  (tiled or floating by default) are worth settling once for all three.
+
+## 2f. Clicking outside a context menu doesn't close it
+
+- **What's seen:** clicking outside a context menu leaves it open (Aqeel,
+  2026-11-28).
+- **Where:** `ui/components/context-menu.slint`. `ContextMenu` is drawn inside
+  its app's own surface (not a separate popup). It closes on a click through a
+  TouchArea that covers the `ContextMenu` element while it's open ("Clicking
+  anywhere outside the menu closes it"). It also closes on Escape.
+- **Suspected cause, not yet checked:** that TouchArea only sees clicks on the
+  same Wayland surface. A click on another surface goes to that surface, and
+  the menu never hears about it. Such clicks include:
+  - another window or the dock, for the desktop's menu;
+  - the desktop or the dock, for a menu in Files or Settings.
+
+  Also check whether the `ContextMenu` element covers the whole window where
+  it's used (desktop.slint `cm`, files.slint, settings app.slint), because a
+  click outside the element but inside the window would also be missed.
+- **Possible fixes, to weigh later:**
+  - Close when the surface loses keyboard focus or the pointer.
+  - For the desktop layer, use a real popup with a grab (`xdg_popup`) so the
+    compositor reports clicks elsewhere.
+- **To check:** which menu it was (desktop, Files or Settings), and whether a
+  click elsewhere in the same window closes it.
+
+## 2g. A plugged-in USB drive doesn't show in Files
+
+- **What's seen:** a USB drive plugged into the Pi doesn't show in Files
+  (Aqeel, 2026-11-28).
+- **How it's meant to work:**
+  - `wixzel-automount.service`, a user service enabled by the user preset, runs
+    `wx-files --automount`.
+  - That polls `/proc/partitions`, lists drives with `lsblk`, and mounts new ones
+    with `udisksctl mount --no-user-interaction`.
+  - Files then lists the mounts under `/run/media/$USER/…` or `/media/…`, read
+    from mountinfo (`crates/wx-files/src/drives.rs`).
+- **Suspects, not yet checked:**
+  1. **The service isn't running.** The preset might not have applied (as
+     happened with the keyring socket), or the service fails at start.
+  2. **udisks refuses to mount without asking.** polkit lets only an *active
+     local* session mount without a password. If logind doesn't see our
+     session as active on seat0, `--no-user-interaction` makes it fail. There's
+     no polkit agent yet to ask instead.
+  3. **The filesystem isn't supported.** exFAT or NTFS sticks need the
+     kernel's drivers, or udisks's support for them, in the image.
+  4. **`to_mount` skips the drive.** For example, HOTPLUG isn't 1 for this
+     drive, or the filesystem is on the whole disk with no partition.
+  5. **Files doesn't refresh.** The drive is mounted, but the sidebar only reads
+     mountinfo at start or on a timer.
+- **Found (Aqeel's output, 2026-11-28): the cause is suspect 4.**
+  - The service is active and running.
+  - `lsblk` shows the stick as `/dev/sda` with `/dev/sda1` vfat, HOTPLUG **0**,
+    not mounted.
+  - The Pi's own SD card (`mmcblk0`, holding `/`) reports HOTPLUG **1**.
+  - So the HOTPLUG flag says the opposite of what we want on the Pi, and
+    `to_mount` skips the stick.
+  - **Fix direction:**
+    - Decide "removable" from something reliable: lsblk's `TRAN` (usb), `RM`,
+      or udisks's `HintAuto`/`HintSystem`.
+    - Never touch the disk that holds `/` or `/boot/firmware`.
+    - Add a test with this exact lsblk output.
+  - The user journal has no files (`journalctl --user` found none), so the
+    service's messages aren't kept. Worth checking separately (§5).
+- **To check on the Pi:**
+  - `systemctl --user status wixzel-automount`
+  - `journalctl --user -u wixzel-automount`
+  - `lsblk -rnpo PATH,PKNAME,HOTPLUG,FSTYPE,MOUNTPOINT`
+  - `loginctl show-session $XDG_SESSION_ID -p Active -p Seat -p Remote`
+  - `udisksctl mount -b /dev/sdX1` by hand.
+
+## 2h. Files: right-clicking empty space shows no menu, so there's nowhere to paste
+
+- **What's seen** (Aqeel, 2026-11-28):
+  - Right-clicking a file or folder shows its menu. Copy on the Videos
+    folder worked.
+  - Right-clicking the empty space around the items shows nothing.
+  - So there's no Paste (and no New folder) for the copied folder.
+- **Where:** `ui/files/files.slint`. The menu opens from each item's TouchArea
+  (`root.menu(...)` around line 143). Check whether the grid or list
+  background has its own right-click TouchArea for a folder menu (Paste, New
+  folder, Sort, Open in terminal…) and whether the Rust side fills it.
+- **Ctrl+V pastes (checked by Aqeel, 2026-11-28).** Copy and paste work; only
+  the empty-space menu is missing.
+- **Not yet checked:** whether a background menu was designed (the context-menu
+  preview and the Files designs) and only not wired, or never built.
+
+## 2i. Log out logs you straight back in
+
+- **What's seen:** Log out turns the monitor off, then it comes back on the
+  same desktop, still logged in (Aqeel, 2026-11-28).
+- **Cause (found in the code):**
+  - Log out ends the session (`loginctl terminate-session`, `home.rs`
+    `on_log_out`). That part works.
+  - Then tty1's login restarts. The welcome setup wrote a one-boot autologin
+    for the new user (`/run/systemd/system/getty@tty1.service.d/wixzel-welcome.conf`,
+    `crates/wx-welcome/src/lib.rs` `AUTOLOGIN`).
+  - So agetty logs the same user in again, and `/etc/profile.d/wixzel-desktop.sh`
+    starts Hyprland.
+  - After a reboot (no autologin), Log out would instead leave the Linux text
+    login on tty1, which must never show (§4.10).
+- **What's missing:** a Wixzel login screen (greeter) for Log out, and for
+  boots after the first, to return to. The lock screen isn't built either.
+  - **Short-term option:** take the autologin out once the desktop has
+    started, so Log out at least stops.
+  - **Real fix:** a greeter. This needs a design, approved before it's built.
+
+## 2j. Files: there's no Trash to open
+
+- **Checked by Aqeel (2026-11-28):** copy, paste and delete work in Files.
+- **What's there:**
+  - Delete already moves items to the freedesktop Trash, it doesn't erase
+    them: `ops::trash` puts them in `~/.local/share/Trash`, or `.Trash-$uid`
+    on another drive.
+  - The toast and Ctrl+Z undo the last move to the Trash.
+- **Built 2026-11-28:** see the table at the top. Not checked on the Pi.
+- **What was missing** (Aqeel: "we need to implement trash"):
+  - A Trash place in the sidebar that lists what's in it.
+  - Restore, to its original place, from the `.trashinfo`.
+  - Delete forever, and Empty Trash.
+  - Possibly a Trash item on the desktop or in the dock, with a full or empty
+    icon.
+  - This needs a design approved before it's built: where it sits, and how
+    emptying works (no confirm step, per Aqeel's no-friction rule, so likely
+    an undo toast or a short delay).
+
+## 2k. Chromium and Claude: two title bars, and a lone round close button
+
+- **What's seen:** in Chromium and the Claude app, our title bar (title,
+  minimise, maximise, close) sits above the app's own tab strip or toolbar,
+  which has a second, round close button and no minimise or maximise (Pi
+  screenshot, 2026-11-28).
+- **Cause:** Chromium and Electron apps draw their own title bar and window
+  buttons. Which buttons they draw comes from GTK's `gtk-decoration-layout`
+  (unset, GTK's default is `menu:close`); how they look comes from GTK's
+  `titlebutton` style (GTK's built-in look: round) and the icon theme's
+  `window-*-symbolic` icons. hyprbars added our bar above theirs.
+- **Aqeel's direction (2026-11-28):** like macOS, where such apps draw no
+  system title bar but keep the system's buttons: hide our bar on these
+  windows and have their buttons be ours.
+- **Fixed in code:**
+  - **Our bar hides** on a window that draws its own title bar: one that asked
+    xdg-decoration for client-side decorations, or an X11 window that asked
+    for no frame (`hyprbars-tiles.patch`). The `hyprbars:no_bar` rule still
+    wins when set.
+  - **Their buttons are ours:** `gtk-decoration-layout=:minimize,maximize,close`
+    (`/etc/gtk-*/settings.ini`, and the per-user files `wx-shell theme`
+    writes at each login); our tile style, generated from the tokens
+    (`design/generated/gtk-window-buttons-{light,dark}.css`, loaded from
+    `~/.config/gtk-3.0/gtk.css`, which `wx-shell theme` points at the current
+    theme and which keeps anything else the user wrote there); and the icon
+    theme's window icons are now the tiles' Phosphor bold ones.
+- **To check:** a new login, then Chromium and Claude: no bar of ours, and
+  their own minimise, maximise and close as square tiles with our icons,
+  close red on hover. Not yet known: whether Chromium and Claude ask for
+  client-side decorations (if not, our bar stays), and whether Chromium's
+  "Classic" theme uses GTK's style for these buttons (its "GTK" theme does).
+
+## 2l. Found in the Pi's logs (2026-11-28, read by a Claude session on the Pi)
+
+- **The portals never start. Fixed in code.** `xdg-desktop-portal` requires
+  `graphical-session.target`, which nothing started, so each start failed
+  ("Dependency failed"). Apps had no portal file chooser or screen sharing.
+  Hyprland now imports the display into the user manager, then restarts
+  `wixzel-session.target`, which binds `graphical-session.target` (systemd
+  refuses to start that one by hand). Restarted, not started, so a login
+  after Log out doesn't keep a session with the old display.
+- **Pointer and keyboard lag, measured.** libinput logged "event processing
+  lagging behind by 21–26 ms, your system is too slow" for the mouse (a
+  1000 Hz Razer) and 64 ms once for the keyboard: Hyprland's main loop
+  stalls, not the cursor (hardware cursor in use). At the time the Claude app
+  used about 34 % CPU plus 15 % for its GPU process, and Hyprland 10 %. The
+  saved display is 2560×1440 at **scale 1.25**: a fractional scale makes
+  Hyprland scale every window each frame. To try: scale 1 (Settings →
+  Display), then see whether the lag and the libinput warnings go.
+- **Keyring prompt.** `gkr-pam` couldn't unlock the login keyring at
+  login (an autologin has no password to unlock it with), so when Chromium
+  or Claude stored a secret, gnome-keyring asked for a password and made a
+  "Default" keyring. Aqeel saw the prompt. It will ask again at each login.
+  The fix belongs with the Wixzel login screen (its password unlocks the
+  keyring): needs a design.
+- **Third-party apps showed Wixzel glyphs, not their own icons.** The dock
+  and All apps drew a glyph for the app's category (Claude got the generic
+  window or the command key, Chromium the globe). **Aqeel's decision
+  (2026-11-28): third-party apps show their proper icons, in the dock, All
+  apps and everywhere else.** Fixed in code: `wx-shell` reads each app's
+  `Icon=` and finds it in the `hicolor` theme (scalable SVG first, then its
+  biggest PNG, kept at most 128 px) or `pixmaps` (`app_icons.rs`), and the
+  dock, Home's pinned row and All apps, Home's results and the ask bar draw it
+  in colour, filling the tile, with no tinted tile behind it. Wixzel's own
+  apps (Terminal, Files, Settings) keep their glyph tiles; an app with no
+  icon found keeps its glyph. A window no installed app owns tries its app
+  ID as the icon name. To check: PNG icons are scaled by Slint's software
+  renderer and may look soft; SVG ones are drawn at size.
+- **Chromium opened from Claude takes Claude's identity.** Claude sets
+  `CHROME_DESKTOP=com.anthropic.Claude.desktop`, which its children inherit;
+  a Chromium started from it (a link it opens) reports app ID
+  `com.anthropic.Claude`, so the dock files it under Claude. Not fixed.
+- **Chromium dumped core once** (SIGTRAP, 10:23, no stack in `coredumpctl`).
+  Not reproduced; watch for it.
+- **Bluetooth runs without its patch file** (`BCM4345C0.hcd` isn't in the
+  image; the controller is powered, pairing untested). Fetching it means a
+  download; ask first. Wi-Fi works with the generic `brcmfmac43455-sdio.bin`.
+
+## 3. Phosphor icons look jagged (welcome screen, dock, quick settings)
+
+- **What's seen:**
+  - The eye and lock icons in initial setup.
+  - The dock icons and the quick-settings icons.
+  - Still jagged after the 24 px fix (2112d98).
+- **Known cause:**
+  - Slint rasterises each SVG once, at build time, at the SVG's own size (now
+    24 px).
+  - The software renderer then scales that picture to the Icon's size with one
+    bilinear sample per pixel.
+  - Icons are mostly drawn at 14–18 px, so thin strokes alias.
+  - Counts of Icon sizes in the .slint files: 16 px ×16, 14 px ×14, 15 px ×12,
+    20 px ×8, 17 px ×7, 12 px ×6, 22 px ×5, 18 px ×3, 19 px ×2. 27 Icons have no
+    size and default to 18 px.
+- **Options (not decided):**
+  - **Rasterise each icon at the exact size it's drawn.** For example, an icon
+    struct that holds an image per size, from which `Icon` picks by `size`. This
+    touches about 343 `Icons.` uses in Slint and 56 in Rust.
+  - **Turn on Slint's `svg` feature and render at the target size at run
+    time.** Slint keeps no cache, so it would re-render on every draw. Fonts
+    would also have to be embedded differently.
+  - **Rasterise the base set at 16 px**, the most common size, and accept mild
+    resampling at other sizes.
+
+## 4. Logo on the welcome screen
+
+- 03ac9f3 draws a copy at twice the logo's height (the earlier copy was chosen
+  by logical height and looked worse).
+- **Not yet checked on the Pi.** CI run 46130312357 was building the image.
+
+## 5. Smaller things seen in the photos
+
+- **Quick settings says "No sound device".** Check what `wpctl` reports on the
+  Pi (`status.rs`, `volume` and `sinks`).
+- **The Dark and Do not disturb tiles look white**, not muted, when they're off.
+  Check `QuickTile`'s off fill in `ui/shell/status-panel.slint`.
+
+- **The user journal keeps nothing.** `journalctl --user -u wixzel-automount`
+  says "No journal files were found". Check journald's storage settings for
+  user journals in the image, so per-user service logs survive for debugging.
+
+## Working on the Pi
+
+- The dock and the status pill.
+- The quick settings panel and its Wi-Fi state.
+- Show and hide on the password field.
+
+## Still to test on the Pi (from what this image has)
+
+**Desktop and dock**
+- Desktop: right-click menu; icons for `~/Desktop` files; widgets (clock,
+  agents, this device, note); wallpaper change from Settings (works).
+- Dock: pinned and running apps; clicking a running app focuses it; restoring
+  a minimised window; badges; the status pill's agent line.
+- Quick settings: Wi-Fi list and joining a network (password entry); Bluetooth
+  list; volume slider and mute; Dark tile; Do not disturb (and its timed
+  options); "Match the time of day".
+- Clock panel: calendar (today, month change); notifications listed and
+  dismissed. Send one with `notify-send "Test" "Hello"`, then check the red dot
+  and the app badge.
+- Workspaces, if shown.
+
+**Home, ask bar and voice**
+- Super opens Home; search and launch apps; suggestions; running agents and
+  stopping one.
+- Power menu: Sleep, Restart, Log out, Shut down. Log out is new: it should
+  return to the login screen, not a black screen.
+- Super+Space opens the ask bar: typing, submitting, picking a result.
+- Holding the Wixzel mark starts voice: the overlay, the level, the transcript.
+
+**Windows**
+- Super-key and keyboard window controls: close, move between workspaces,
+  fullscreen.
+- Focused and unfocused title bars (title colour, icon colour).
+- Light and dark title bars after a theme switch.
+- Cursors: link, text, busy, move, resize, grab and not allowed, all from the
+  Wixzel set (no Adwaita anywhere).
+
+**Apps**
+- Settings: every page opens. Wi-Fi; display (2560×1440, keeping the new mode
+  or reverting); sound; about. Do the drop-downs (resolution and refresh rate)
+  close on a pick?
+- Files: sidebar places; grid and list; opening a file with its default app;
+  plugging in a USB drive (mounts and shows in the sidebar); copy, rename,
+  delete; search.
+- Third-party apps: Chromium opens links (`xdg-open`); a sign-in callback (the
+  Claude app's "Continue with Google"); a GTK app looks right; saved logins
+  (gnome-keyring) survive a reboot; sound out and microphone in.
+
+**System**
+- First boot: welcome setup end to end (Wi-Fi, account, password); reboot
+  straight to the desktop.
+- Sleep and wake; restart; shut down.
+- Idle CPU and memory with the desktop up (the budgets in architecture §4.14).
+  Note the pointer lag here too (§2c).
+- 1920×1080 against 2560×1440 for sharpness and speed.
+
+**Not in this image** (don't test yet): notification pop-ups, the polkit
+password prompt, the lock screen, the boot screen.

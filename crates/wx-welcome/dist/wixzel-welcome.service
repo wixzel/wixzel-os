@@ -1,0 +1,42 @@
+# First boot: the welcome setup, full screen on tty1, before any login.
+# Runs as the unprivileged wx-welcome user in a Hyprland session that exists
+# only for setup; the root changes go through wx-welcome-helper (sudoers).
+# Ends when setup is done; tty1's login (one-boot autologin for the new
+# user) starts after it. Never again once the marker is written.
+[Unit]
+Description=Wixzel OS welcome setup
+ConditionPathExists=!/var/lib/wixzel/welcome-done
+ConditionKernelCommandLine=!wixzel.firstboot=no
+After=systemd-user-sessions.service systemd-logind.service NetworkManager.service plymouth-quit-wait.service
+Wants=NetworkManager.service
+Before=getty@tty1.service wixzel-firstboot-user.service
+
+[Service]
+# oneshot: tty1's getty (and the console prompt, the fallback) wait for it.
+Type=oneshot
+TimeoutStartSec=infinity
+User=wx-welcome
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+RuntimeDirectory=wx-welcome
+RuntimeDirectoryMode=0700
+# Its home (sysusers doesn't make one): Hyprland's logs and state.
+StateDirectory=wx-welcome
+StateDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/wx-welcome XDG_SESSION_TYPE=wayland XDG_SEAT=seat0 XDG_VTNR=1
+# Through Hyprland's own launcher (its watchdog); Hyprland run directly
+# shows a red "started without start-hyprland" banner.
+ExecStart=/usr/bin/start-hyprland -- --config /usr/share/wixzel/welcome/hyprland.lua
+# A failed start mustn't block the boot: the console prompt runs next.
+SuccessExitStatus=0 1
+
+[Install]
+WantedBy=graphical.target multi-user.target

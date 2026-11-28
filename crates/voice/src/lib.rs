@@ -5,6 +5,7 @@
 
 pub mod cleanup;
 pub mod command;
+pub mod live;
 pub mod models;
 pub mod session;
 pub mod utterance;

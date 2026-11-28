@@ -104,6 +104,11 @@ for lib in hyprutils hyprlang hyprcursor hyprgraphics hyprwire aquamarine; do
 done
 
 # --- Hyprland -------------------------------------------------------------------
+# Unpacked afresh with our patch (hyprland-xdg-states.patch): apps' own
+# maximise and minimise buttons.
+rm -rf "$WORK/src/Hyprland-$(version Hyprland)"
+src="$(unpack Hyprland "$(version Hyprland)")"
+patch -d "$src" -p1 --quiet < "$HERE/hyprland-xdg-states.patch"
 cmake_build Hyprland "$PREFIX" -DNO_HYPRPM=ON -DBUILD_HYPRTESTER=OFF
 
 # Our Lua must not be visible to the libraries Hyprland loads (see above).
@@ -111,6 +116,24 @@ if nm -D --defined-only "$PREFIX/bin/Hyprland" | grep -q ' lua_'; then
   echo "build: Hyprland exports Lua symbols; refusing" >&2
   exit 1
 fi
+
+# --- hyprbars: the title bar on every window ---------------------------------
+# From hyprland-plugins, with our tile-button patch (hyprbars-tiles.patch),
+# built against the headers just installed. It must call no Lua function
+# (ours is hidden), so the build refuses one that needs any lua_ symbol.
+rm -rf "$WORK/src/hyprland-plugins-$(version hyprland-plugins)"
+src="$(unpack hyprland-plugins "$(version hyprland-plugins)")"
+patch -d "$src" -p1 --quiet < "$HERE/hyprbars-tiles.patch"
+# shellcheck disable=SC2046
+g++ -O2 -shared -fPIC -std=c++2b -Wno-c++11-narrowing --no-gnu-unique \
+  $(pkg-config --cflags pixman-1 libdrm hyprland libinput libudev wayland-server xkbcommon cairo) \
+  "$src/hyprbars/main.cpp" "$src/hyprbars/barDeco.cpp" "$src/hyprbars/BarPassElement.cpp" \
+  -o "$WORK/hyprbars.so"
+if nm -u "$WORK/hyprbars.so" | grep -q ' lua'; then
+  echo "build: hyprbars needs Lua symbols, which Hyprland hides; refusing" >&2
+  exit 1
+fi
+as_root install -Dm755 "$WORK/hyprbars.so" "$PREFIX/lib/hyprbars.so"
 
 # --- Package ------------------------------------------------------------------
 "$HERE/package.sh" "$OUT"

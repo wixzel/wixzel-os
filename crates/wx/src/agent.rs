@@ -1,0 +1,1210 @@
+//! `wx agent`: the agent catalogue, installs on first launch, the default
+//! agent and Super+A (docs/milestones/m4-agents.md, M1 and M2).
+//!
+//! The catalogue is the profiles: each `profiles/<id>.json` also says who
+//! makes the agent, one line about it, and how it's installed. Installs go
+//! into the user's home, never system-wide, so nothing asks for a password.
+//! An npm agent gets a Node that's fetched once, pinned and hash-checked.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
+use crate::{PROFILES, Profile, Result, home};
+
+const USAGE: &str = "\
+usage: wx agent COMMAND
+
+  list                 the agents Wixzel knows, and which are installed
+  install ID           install one into your home (no password)
+  update [ID]          update one, or every installed one
+  remove ID            uninstall one
+  default [ID]         print, or set, the agent Super+A opens
+  start [ID] [--in DIR] [--prompt TEXT]
+                       open it in a new Terminal, in DIR (default: the last
+                       project, else your home), installing it first
+  launch ID [-- ARGS]  run it here through wx run, installing it first
+  pick                 choose the default from a list, then start it";
+
+/// Node for npm agents: the LTS release, and the SHA-256 of each tarball
+/// (nodejs.org/dist/<version>/SHASUMS256.txt).
+const NODE_VERSION: &str = "v26.13.1";
+const NODE_SHA256: &[(&str, &str)] = &[
+    (
+        "arm64",
+        "89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd",
+    ),
+    (
+        "x64",
+        "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864",
+    ),
+];
+
+/// How an agent is installed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Install {
+    /// The vendor's own installer, run as the user. `bin` is where it puts
+    /// the program, inside the home; `paths` is what `remove` deletes;
+    /// `env` is set for the installer (its documented switches).
+    Script {
+        url: String,
+        shell: String,
+        bin: String,
+        paths: Vec<String>,
+        env: Vec<(String, String)>,
+    },
+    /// An npm package, with our Node, into the agent's own folder.
+    Npm { package: String, bin: String },
+    /// Installed some other way (or by hand); `wx` only finds it on PATH.
+    None,
+}
+
+/// One catalogue entry, read from a profile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub id: String,
+    pub title: String,
+    pub maker: String,
+    pub about: String,
+    /// Other ids for it (setup's, such as `claude-code` for `claude`).
+    pub aliases: Vec<String>,
+    /// The program's name, from the profile's command.
+    pub program: String,
+    /// The rest of the profile's command (Ori's `code`), before any others.
+    pub command_args: Vec<String>,
+    pub install: Install,
+    /// How a starting task is given, with `{task}` for it (`["{task}"]`,
+    /// `["-i", "{task}"]`); empty when it can't be.
+    pub prompt: Vec<String>,
+}
+
+/// A path inside the home: relative, with no `..`.
+fn home_relative(p: &str) -> bool {
+    let p = Path::new(p);
+    !p.as_os_str().is_empty()
+        && p.is_relative()
+        && p.components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+fn plain_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        && !s.starts_with('.')
+}
+
+/// An npm package name: `name` or `@scope/name`, lowercase.
+fn npm_name(s: &str) -> bool {
+    let parts: Vec<&str> = match s.strip_prefix('@') {
+        Some(rest) => rest.split('/').collect(),
+        None => vec![s],
+    };
+    ((parts.len() == 1 && !s.starts_with('@')) || parts.len() == 2)
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && !p.starts_with('.')
+                && p.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c))
+        })
+}
+
+impl Entry {
+    /// Reads the catalogue fields of a profile. Errors name the field.
+    pub fn parse(text: &str) -> Result<Entry> {
+        let profile = Profile::parse(text)?;
+        let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let s = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
+        let program = profile
+            .command
+            .first()
+            .and_then(|c| Path::new(c).file_name())
+            .and_then(|n| n.to_str())
+            .filter(|n| plain_name(n))
+            .ok_or("command: needs a plain program name")?
+            .to_owned();
+        let strings = |val: &Value, key: &str| -> Result<Vec<String>> {
+            match val {
+                Value::Null => Ok(Vec::new()),
+                Value::Array(a) => a
+                    .iter()
+                    .map(|x| {
+                        x.as_str()
+                            .map(str::to_owned)
+                            .ok_or(format!("{key}: not a string"))
+                    })
+                    .collect(),
+                _ => Err(format!("{key}: not a list")),
+            }
+        };
+        let i = &v["install"];
+        let install = match i["kind"].as_str() {
+            None => Install::None,
+            Some("script") => {
+                let url = i["url"].as_str().ok_or("install.url is missing")?;
+                if !url.starts_with("https://") || url.contains(char::is_whitespace) {
+                    return Err("install.url must be an https address".into());
+                }
+                let shell = i["shell"].as_str().unwrap_or("sh");
+                if shell != "sh" && shell != "bash" {
+                    return Err("install.shell must be sh or bash".into());
+                }
+                let bin = i["bin"].as_str().ok_or("install.bin is missing")?;
+                if !home_relative(bin) {
+                    return Err("install.bin must be a path inside the home".into());
+                }
+                let paths = strings(&i["paths"], "install.paths")?;
+                if let Some(p) = paths.iter().find(|p| !home_relative(p)) {
+                    return Err(format!("install.paths: {p:?} isn't inside the home"));
+                }
+                let env = match &i["env"] {
+                    Value::Null => Vec::new(),
+                    Value::Object(m) => m
+                        .iter()
+                        .map(|(k, v)| match v.as_str() {
+                            Some(v)
+                                if !k.is_empty()
+                                    && k.chars().all(|c| {
+                                        c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'
+                                    })
+                                    && !["HOME", "PATH", "LD_PRELOAD", "LD_LIBRARY_PATH"]
+                                        .contains(&k.as_str()) =>
+                            {
+                                Ok((k.clone(), v.to_owned()))
+                            }
+                            _ => Err(format!("install.env.{k}: not a plain setting")),
+                        })
+                        .collect::<Result<_>>()?,
+                    _ => return Err("install.env: not an object".into()),
+                };
+                Install::Script {
+                    url: url.to_owned(),
+                    shell: shell.to_owned(),
+                    bin: bin.to_owned(),
+                    paths,
+                    env,
+                }
+            }
+            Some("npm") => {
+                let package = i["package"].as_str().ok_or("install.package is missing")?;
+                if !npm_name(package) {
+                    return Err(format!("install.package {package:?} isn't an npm name"));
+                }
+                let bin = i["bin"].as_str().unwrap_or(&program).to_owned();
+                if !plain_name(&bin) {
+                    return Err("install.bin must be a plain name".into());
+                }
+                Install::Npm {
+                    package: package.to_owned(),
+                    bin,
+                }
+            }
+            Some(k) => return Err(format!("install.kind {k:?} isn't script or npm")),
+        };
+        let aliases = strings(&v["aliases"], "aliases")?;
+        let prompt = strings(&v["prompt"], "prompt")?;
+        if !prompt.is_empty() && prompt.iter().filter(|a| *a == "{task}").count() != 1 {
+            return Err("prompt: needs \"{task}\" exactly once".into());
+        }
+        let title = match s("title") {
+            t if t.is_empty() => profile.name.clone(),
+            t => t,
+        };
+        Ok(Entry {
+            id: profile.name,
+            title,
+            maker: s("maker"),
+            about: s("about"),
+            aliases,
+            program,
+            command_args: profile.command[1..].to_vec(),
+            install,
+            prompt,
+        })
+    }
+
+    fn is(&self, id: &str) -> bool {
+        self.id == id || self.aliases.iter().any(|a| a == id)
+    }
+}
+
+/// Every profile directory, the user's first (`WX_PROFILES`).
+fn profile_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from(PROFILES)];
+    if let Some(extra) = std::env::var_os("WX_PROFILES") {
+        dirs.insert(0, extra.into());
+    }
+    dirs
+}
+
+/// The catalogue, sorted by title; an id seen twice keeps the first.
+pub fn catalogue(dirs: &[PathBuf]) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    for d in dirs {
+        let Ok(entries) = std::fs::read_dir(d) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        files.sort();
+        for f in files {
+            let Ok(text) = std::fs::read_to_string(&f) else {
+                continue;
+            };
+            match Entry::parse(&text) {
+                Ok(e) if !out.iter().any(|o| o.id == e.id) => out.push(e),
+                Ok(_) => {}
+                Err(err) => eprintln!("wx: {}: {err}", f.display()),
+            }
+        }
+    }
+    out.sort_by_key(|e| e.title.to_lowercase());
+    out
+}
+
+fn find<'a>(cat: &'a [Entry], id: &str) -> Result<&'a Entry> {
+    cat.iter()
+        .find(|e| e.is(id))
+        .ok_or_else(|| format!("no agent {id:?}; `wx agent list` shows them"))
+}
+
+/// Where things live in the home.
+pub struct Places {
+    pub home: PathBuf,
+}
+
+impl Places {
+    fn agents(&self) -> PathBuf {
+        self.home.join(".local/share/wixzel/agents")
+    }
+    fn node(&self) -> PathBuf {
+        self.home
+            .join(".local/share/wixzel/node")
+            .join(NODE_VERSION)
+    }
+    fn default_file(&self) -> PathBuf {
+        self.home.join(".config/wixzel/default-agent")
+    }
+    fn picked_file(&self) -> PathBuf {
+        self.home.join(".config/wixzel/agents.json")
+    }
+    fn last_project(&self) -> PathBuf {
+        self.home.join(".local/state/wixzel/last-project")
+    }
+    fn wrappers(&self) -> PathBuf {
+        self.home.join(wx_sandbox::LAYERS).join("bin")
+    }
+    /// The npm agent's working copy: its launcher.
+    fn npm_launcher(&self, e: &Entry) -> PathBuf {
+        self.agents()
+            .join(&e.id)
+            .join("current/launch")
+            .join(&e.program)
+    }
+}
+
+/// The program on PATH, skipping our own wrappers (in `skip`, or anywhere
+/// `wx install-wrappers` put them: they'd run `wx agent launch` again).
+fn on_path(program: &str, skip: &Path) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .filter(|d| d != skip)
+            .map(|d| d.join(program))
+            .find(|p| is_executable(p) && !is_wrapper(p))
+    })
+}
+
+/// Whether `p` is one of `wx install-wrappers`' shims.
+fn is_wrapper(p: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 256];
+    let n = std::fs::File::open(p)
+        .and_then(|mut f| f.read(&mut head))
+        .unwrap_or(0);
+    head[..n]
+        .windows(crate::WRAPPER_MARK.len())
+        .any(|w| w == crate::WRAPPER_MARK.as_bytes())
+}
+
+fn is_executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Where the agent's program is, if it's installed.
+pub fn installed(e: &Entry, at: &Places) -> Option<PathBuf> {
+    let ours = match &e.install {
+        Install::Script { bin, .. } => Some(at.home.join(bin)),
+        Install::Npm { .. } => Some(at.npm_launcher(e)),
+        Install::None => None,
+    };
+    ours.filter(|p| is_executable(p))
+        .or_else(|| on_path(&e.program, &at.wrappers()))
+}
+
+fn log_line(at: &Places, line: &str) {
+    use std::io::Write;
+    let dir = at.home.join(".cache/wixzel");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("agent-install.log"))
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+fn status(cmd: &mut Command, what: &str) -> Result<()> {
+    let s = cmd
+        .status()
+        .map_err(|e| format!("{what}: couldn't run it ({e})"))?;
+    if s.success() {
+        Ok(())
+    } else {
+        Err(format!("{what} failed ({s})"))
+    }
+}
+
+/// Downloads `url` to `to`, with curl's progress bar when `quiet` is off.
+fn fetch(url: &str, to: &Path, quiet: bool) -> Result<()> {
+    let mut c = Command::new("curl");
+    c.args([
+        "-fL",
+        "--proto",
+        "=https",
+        "--tlsv1.2",
+        "--retry",
+        "3",
+        "-o",
+    ])
+    .arg(to)
+    .arg(url);
+    c.arg(if quiet { "-sS" } else { "-#" });
+    status(&mut c, &format!("downloading {url}"))
+}
+
+fn sha256(file: &Path) -> Result<String> {
+    let out = Command::new("sha256sum")
+        .arg(file)
+        .output()
+        .map_err(|e| format!("sha256sum: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.split_whitespace()
+        .next()
+        .map(str::to_owned)
+        .ok_or("sha256sum gave nothing".into())
+}
+
+/// Node's architecture name for this machine.
+fn node_arch() -> Result<&'static str> {
+    match std::env::consts::ARCH {
+        "aarch64" => Ok("arm64"),
+        "x86_64" => Ok("x64"),
+        a => Err(format!("no Node for {a}")),
+    }
+}
+
+/// Our Node, fetched and checked the first time an npm agent needs it.
+/// Returns its bin folder.
+fn ensure_node(at: &Places, quiet: bool) -> Result<PathBuf> {
+    let dir = at.node();
+    let bin = dir.join("bin");
+    if is_executable(&bin.join("node")) {
+        return Ok(bin);
+    }
+    let arch = node_arch()?;
+    let want = NODE_SHA256
+        .iter()
+        .find(|(a, _)| *a == arch)
+        .map(|(_, h)| *h)
+        .ok_or("no Node checksum for this machine")?;
+    if want.bytes().all(|b| b == b'0') {
+        return Err("this wx has no Node checksum yet; npm agents can't be installed".into());
+    }
+    let parent = dir.parent().ok_or("bad Node path")?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    let name = format!("node-{NODE_VERSION}-linux-{arch}.tar.xz");
+    let tar = parent.join(format!(".{name}.part"));
+    if !quiet {
+        eprintln!("Getting Node {NODE_VERSION}, which this agent runs on…");
+    }
+    fetch(
+        &format!("https://nodejs.org/dist/{NODE_VERSION}/{name}"),
+        &tar,
+        quiet,
+    )?;
+    let got = sha256(&tar)?;
+    if got != want {
+        let _ = std::fs::remove_file(&tar);
+        return Err(format!(
+            "Node's download doesn't match its checksum ({got}); nothing was installed"
+        ));
+    }
+    let tmp = parent.join(format!(".{NODE_VERSION}.tmp"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let unpacked = status(
+        Command::new("tar")
+            .arg("-xJf")
+            .arg(&tar)
+            .arg("-C")
+            .arg(&tmp)
+            .arg("--strip-components=1")
+            .arg("--no-same-owner"),
+        "unpacking Node",
+    );
+    let _ = std::fs::remove_file(&tar);
+    unpacked?;
+    std::fs::rename(&tmp, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(bin)
+}
+
+/// The launcher an npm agent runs through: our Node first on PATH.
+pub fn npm_launcher_script(node_bin: &Path, program: &Path) -> String {
+    format!(
+        "#!/bin/sh\n\
+         # Wixzel OS: runs {} with the Node wx installed. Made by `wx agent install`.\n\
+         PATH='{}':\"$PATH\"\n\
+         export PATH\n\
+         exec '{}' \"$@\"\n",
+        program
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default(),
+        node_bin.display(),
+        program.display(),
+    )
+}
+
+fn write_executable(path: &Path, text: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn stamp() -> String {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{t}-{}", std::process::id())
+}
+
+/// Installs (or updates) the agent. An npm install goes into a new folder
+/// and `current` moves to it only when it worked.
+pub fn install(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
+    log_line(at, &format!("{}: installing", e.id));
+    let r = install_inner(e, at, quiet);
+    match &r {
+        Ok(p) => log_line(at, &format!("{}: installed at {}", e.id, p.display())),
+        Err(err) => log_line(at, &format!("{}: failed: {err}", e.id)),
+    }
+    r
+}
+
+fn install_inner(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
+    match &e.install {
+        Install::None => Err(format!(
+            "{} isn't installed, and Wixzel doesn't know how to install it",
+            e.title
+        )),
+        Install::Script {
+            url,
+            shell,
+            bin,
+            env,
+            ..
+        } => {
+            let dir = at.agents().join(&e.id);
+            std::fs::create_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+            let script = dir.join(".install.sh");
+            fetch(url, &script, true)?;
+            let mut c = Command::new(format!("/usr/bin/{shell}"));
+            c.arg(&script)
+                .envs(env.iter().map(|(k, v)| (k, v)))
+                .env("HOME", &at.home)
+                .current_dir(&at.home);
+            if quiet {
+                c.stdout(Stdio::null());
+            }
+            let ran = status(&mut c, &format!("{}'s installer", e.title));
+            let _ = std::fs::remove_file(&script);
+            ran?;
+            let p = at.home.join(bin);
+            if is_executable(&p) {
+                Ok(p)
+            } else {
+                Err(format!(
+                    "{}'s installer finished, but {} isn't there",
+                    e.title,
+                    p.display()
+                ))
+            }
+        }
+        Install::Npm { package, bin } => {
+            let node = ensure_node(at, quiet)?;
+            let base = at.agents().join(&e.id);
+            let new = base.join(stamp());
+            std::fs::create_dir_all(&new).map_err(|err| format!("{}: {err}", new.display()))?;
+            let path = match std::env::var_os("PATH") {
+                Some(p) => {
+                    let mut v = vec![node.clone()];
+                    v.extend(std::env::split_paths(&p));
+                    std::env::join_paths(v).map_err(|err| err.to_string())?
+                }
+                None => node.clone().into_os_string(),
+            };
+            let mut c = Command::new(node.join("npm"));
+            c.args(["install", "--global", "--no-fund", "--no-audit", "--prefix"])
+                .arg(&new)
+                .arg(package)
+                .env("PATH", path)
+                .env("HOME", &at.home)
+                .env("npm_config_update_notifier", "false");
+            if quiet {
+                c.stdout(Stdio::null());
+            }
+            if let Err(err) = status(&mut c, &format!("installing {package}")) {
+                let _ = std::fs::remove_dir_all(&new);
+                return Err(err);
+            }
+            let real = new.join("bin").join(bin);
+            if !real.exists() {
+                let _ = std::fs::remove_dir_all(&new);
+                return Err(format!("{package} has no {bin} program"));
+            }
+            write_executable(
+                &new.join("launch").join(&e.program),
+                &npm_launcher_script(&node, &real),
+            )?;
+            // Move `current` in one step, then drop the old copies.
+            let link = base.join("current");
+            let tmp = base.join(".current.new");
+            let _ = std::fs::remove_file(&tmp);
+            std::os::unix::fs::symlink(new.file_name().ok_or("bad path")?, &tmp)
+                .map_err(|err| format!("{}: {err}", tmp.display()))?;
+            std::fs::rename(&tmp, &link).map_err(|err| format!("{}: {err}", link.display()))?;
+            if let Ok(entries) = std::fs::read_dir(&base) {
+                for old in entries.flatten() {
+                    let p = old.path();
+                    let name = old.file_name();
+                    let name = name.to_string_lossy();
+                    if p != new && !name.starts_with('.') && name != "current" && p.is_dir() {
+                        let _ = std::fs::remove_dir_all(&p);
+                    }
+                }
+            }
+            Ok(at.npm_launcher(e))
+        }
+    }
+}
+
+/// Uninstalls what `install` put in the home.
+fn remove(e: &Entry, at: &Places) -> Result<()> {
+    match &e.install {
+        Install::Script { bin, paths, .. } => {
+            for p in std::iter::once(bin).chain(paths) {
+                let p = at.home.join(p);
+                let _ = if p.is_dir() && !p.is_symlink() {
+                    std::fs::remove_dir_all(&p)
+                } else {
+                    std::fs::remove_file(&p)
+                };
+            }
+        }
+        Install::Npm { .. } => {}
+        Install::None => return Err(format!("{} wasn't installed by Wixzel", e.title)),
+    }
+    let dir = at.agents().join(&e.id);
+    match std::fs::remove_dir_all(&dir) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("{}: {err}", dir.display())),
+    }
+}
+
+/// The default agent: the one set, else the first picked in setup, else
+/// the only installed one.
+pub fn default_agent(cat: &[Entry], at: &Places) -> Option<String> {
+    let known = |id: &str| cat.iter().find(|e| e.is(id)).map(|e| e.id.clone());
+    if let Ok(t) = std::fs::read_to_string(at.default_file())
+        && let Some(id) = known(t.trim())
+    {
+        return Some(id);
+    }
+    if let Ok(t) = std::fs::read_to_string(at.picked_file())
+        && let Ok(v) = serde_json::from_str::<Value>(&t)
+        && let Some(id) = v["picked"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(known)
+    {
+        return Some(id);
+    }
+    let mut installed_ones = cat.iter().filter(|e| installed(e, at).is_some());
+    match (installed_ones.next(), installed_ones.next()) {
+        (Some(e), None) => Some(e.id.clone()),
+        _ => None,
+    }
+}
+
+fn set_default(id: &str, at: &Places) -> Result<()> {
+    let f = at.default_file();
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    std::fs::write(&f, format!("{id}\n")).map_err(|e| format!("{}: {e}", f.display()))
+}
+
+/// The folder `start` opens in: the one given, else the last project if
+/// it's still there, else the home.
+pub fn start_folder(given: Option<&Path>, at: &Places) -> PathBuf {
+    if let Some(g) = given {
+        return g.to_path_buf();
+    }
+    std::fs::read_to_string(at.last_project())
+        .ok()
+        .map(|t| PathBuf::from(t.trim_end_matches('\n')))
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .unwrap_or_else(|| at.home.clone())
+}
+
+fn note_project(dir: &Path, at: &Places) {
+    let f = at.last_project();
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(&f, format!("{}\n", dir.display()));
+}
+
+/// A desktop notification, through the shell's notification service.
+fn notify(title: &str, body: &str) {
+    let _ = Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.Notifications",
+            "--object-path",
+            "/org/freedesktop/Notifications",
+            "--method",
+            "org.freedesktop.Notifications.Notify",
+            "Wixzel",
+            "0",
+            "",
+            title,
+            body,
+            "[]",
+            "{}",
+            "5000",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn copy_to_clipboard(text: &str) -> bool {
+    use std::io::Write;
+    let Ok(mut child) = Command::new("wl-copy").stdin(Stdio::piped()).spawn() else {
+        return false;
+    };
+    let wrote = child
+        .stdin
+        .take()
+        .is_some_and(|mut s| s.write_all(text.as_bytes()).is_ok());
+    wrote && child.wait().is_ok_and(|s| s.success())
+}
+
+/// The Terminal command `start` runs: foot in `dir`, running
+/// `wx agent launch` (with the task as its argument when the agent takes one).
+pub fn terminal_command(wx: &Path, e: &Entry, dir: &Path, prompt: Option<&str>) -> Vec<String> {
+    let mut c = vec![
+        "foot".to_owned(),
+        format!("--working-directory={}", dir.display()),
+        format!("--title={}", e.title),
+        "--".to_owned(),
+        wx.display().to_string(),
+        "agent".to_owned(),
+        "launch".to_owned(),
+        e.id.clone(),
+        "--in".to_owned(),
+        dir.display().to_string(),
+    ];
+    if let Some(p) = prompt.filter(|p| !e.prompt.is_empty() && !p.is_empty()) {
+        c.push("--".to_owned());
+        c.extend(e.prompt.iter().map(|a| {
+            if a == "{task}" {
+                p.to_owned()
+            } else {
+                a.clone()
+            }
+        }));
+    }
+    c
+}
+
+fn wx_path() -> Result<PathBuf> {
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
+fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
+    let mut id = None;
+    let mut dir = None;
+    let mut prompt = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--in" => dir = Some(PathBuf::from(it.next().ok_or("--in needs a folder")?)),
+            "--prompt" => prompt = Some(it.next().ok_or("--prompt needs text")?.clone()),
+            a if a.starts_with('-') => return Err(USAGE.into()),
+            a if id.is_none() => id = Some(a.to_owned()),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let wx = wx_path()?;
+    let id = id.or_else(|| default_agent(cat, at));
+    let Some(id) = id else {
+        // No default yet: a pick list in the Terminal, until the picker
+        // screen exists.
+        Command::new("foot")
+            .arg(format!("--working-directory={}", at.home.display()))
+            .arg("--title=Pick an agent")
+            .arg("--")
+            .arg(&wx)
+            .args(["agent", "pick"])
+            .spawn()
+            .map_err(|e| format!("foot: {e}"))?;
+        return Ok(0);
+    };
+    let e = find(cat, &id)?;
+    let dir = start_folder(dir.as_deref(), at);
+    if let Some(p) = prompt
+        .as_deref()
+        .filter(|p| e.prompt.is_empty() && !p.is_empty())
+        && copy_to_clipboard(p)
+    {
+        notify(
+            &format!("Your task is copied for {}", e.title),
+            "Paste it in when it opens.",
+        );
+    }
+    let c = terminal_command(&wx, e, &dir, prompt.as_deref());
+    Command::new(&c[0])
+        .args(&c[1..])
+        .spawn()
+        .map_err(|err| format!("{}: {err}", c[0]))?;
+    Ok(0)
+}
+
+/// Runs the agent here through `wx run`, installing it first if needed.
+fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
+    let (head, rest) = match args.iter().position(|a| a == "--") {
+        Some(i) => (&args[..i], &args[i + 1..]),
+        None => (args, &[][..]),
+    };
+    let (id, dir) = match head {
+        [id] => (id, None),
+        [id, flag, d] if flag == "--in" => (id, Some(PathBuf::from(d))),
+        _ => return Err("usage: wx agent launch ID [--in DIR] [-- ARGS...]".into()),
+    };
+    let e = find(cat, id)?;
+    let program = match installed(e, at) {
+        Some(p) => p,
+        None => {
+            eprintln!("Installing {}…", e.title);
+            let p = install(e, at, false)?;
+            eprintln!("{} is installed.", e.title);
+            p
+        }
+    };
+    let dir = match dir {
+        Some(d) => d,
+        None => std::env::current_dir().map_err(|err| err.to_string())?,
+    };
+    note_project(&dir, at);
+    let wx = wx_path()?;
+    let err = {
+        use std::os::unix::process::CommandExt;
+        Command::new(&wx)
+            .arg("run")
+            .arg(&e.id)
+            .arg(&dir)
+            .arg("--")
+            .arg(&program)
+            .args(&e.command_args)
+            .args(rest)
+            .exec()
+    };
+    Err(format!("wx run: {err}"))
+}
+
+fn list(cat: &[Entry], at: &Places) -> i32 {
+    let default = default_agent(cat, at);
+    for e in cat {
+        let state = if installed(e, at).is_some() {
+            "installed"
+        } else if e.install == Install::None {
+            "not installed"
+        } else {
+            "installs on first use"
+        };
+        let mark = if default.as_deref() == Some(e.id.as_str()) {
+            " (default)"
+        } else {
+            ""
+        };
+        println!(
+            "{:<12} {}{mark}, {}: {}. {state}",
+            e.id, e.title, e.maker, e.about
+        );
+    }
+    0
+}
+
+fn pick(cat: &[Entry], at: &Places) -> Result<i32> {
+    use std::io::BufRead;
+    println!("Which agent should Super+A open?\n");
+    for (n, e) in cat.iter().enumerate() {
+        println!("  {:>2}. {} ({})", n + 1, e.title, e.maker);
+    }
+    println!();
+    let stdin = std::io::stdin();
+    loop {
+        print!("Number: ");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        if stdin
+            .lock()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?
+            == 0
+        {
+            return Ok(1);
+        }
+        if let Some(e) = line
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| cat.get(i))
+        {
+            set_default(&e.id, at)?;
+            return launch(
+                cat,
+                at,
+                &[e.id.clone(), "--in".into(), at.home.display().to_string()],
+            );
+        }
+    }
+}
+
+pub fn cli(args: &[String]) -> Result<i32> {
+    let at = Places { home: home()? };
+    let cat = catalogue(&profile_dirs());
+    match args {
+        [c] if c == "list" => Ok(list(&cat, &at)),
+        [c, id] if c == "install" => {
+            let e = find(&cat, id)?;
+            let p = install(e, &at, false)?;
+            println!("{} is installed: {}", e.title, p.display());
+            Ok(0)
+        }
+        [c, rest @ ..] if c == "update" && rest.len() <= 1 => {
+            let quiet = rest.is_empty();
+            let picked: Vec<&Entry> = match rest {
+                [id] => vec![find(&cat, id)?],
+                _ => cat
+                    .iter()
+                    .filter(|e| e.install != Install::None && installed(e, &at).is_some())
+                    .collect(),
+            };
+            let mut failed = 0;
+            for e in picked {
+                match install(e, &at, quiet) {
+                    Ok(_) => println!("{}: up to date", e.title),
+                    Err(err) => {
+                        eprintln!("{}: {err}; the installed copy is kept", e.title);
+                        failed += 1;
+                    }
+                }
+            }
+            Ok(if failed > 0 { 1 } else { 0 })
+        }
+        [c, id] if c == "remove" => {
+            let e = find(&cat, id)?;
+            remove(e, &at)?;
+            println!("{} is removed", e.title);
+            Ok(0)
+        }
+        [c] if c == "default" => match default_agent(&cat, &at) {
+            Some(id) => {
+                println!("{id}");
+                Ok(0)
+            }
+            None => {
+                eprintln!("no default agent yet; set one with `wx agent default ID`");
+                Ok(1)
+            }
+        },
+        [c, id] if c == "default" => {
+            let e = find(&cat, id)?;
+            set_default(&e.id, &at)?;
+            println!("Super+A opens {}", e.title);
+            Ok(0)
+        }
+        [c, rest @ ..] if c == "start" => start(&cat, &at, rest),
+        [c, rest @ ..] if c == "launch" => launch(&cat, &at, rest),
+        [c] if c == "pick" => pick(&cat, &at),
+        _ => Err(USAGE.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("wx-agent-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    const BASE: &str = r#""limits": {"memory_mb": 1024, "cpu_percent": 100, "tasks": 64}"#;
+
+    fn profile(extra: &str) -> String {
+        format!(
+            r#"{{"name": "gemini", "title": "Gemini CLI", "command": ["gemini"], {BASE}{extra}}}"#
+        )
+    }
+
+    #[test]
+    fn every_shipped_profile_is_a_catalogue_entry() {
+        let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../profiles"));
+        let mut n = 0;
+        for f in std::fs::read_dir(&dir).unwrap().flatten() {
+            let p = f.path();
+            if p.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).unwrap();
+            let e = Entry::parse(&text).unwrap_or_else(|err| panic!("{}: {err}", p.display()));
+            assert_eq!(
+                Some(e.id.as_str()),
+                p.file_stem().and_then(|s| s.to_str()),
+                "{}",
+                p.display()
+            );
+            assert!(!e.maker.is_empty() && !e.about.is_empty(), "{}", e.id);
+            assert_ne!(e.install, Install::None, "{} has no install", e.id);
+            n += 1;
+        }
+        assert!(n >= 2, "only {n} profiles");
+        let cat = catalogue(&[dir]);
+        assert_eq!(cat.len(), n);
+        assert!(
+            find(&cat, "claude-code").is_ok(),
+            "setup's id for Claude Code"
+        );
+    }
+
+    #[test]
+    fn script_and_npm_installs_parse() {
+        let e = Entry::parse(&profile(
+            r#", "maker": "Google", "about": "x", "prompt": ["-i", "{task}"], "aliases": ["gemini-cli"],
+              "install": {"kind": "npm", "package": "@google/gemini-cli", "bin": "gemini"}"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            e.install,
+            Install::Npm {
+                package: "@google/gemini-cli".into(),
+                bin: "gemini".into()
+            }
+        );
+        assert_eq!(e.prompt, ["-i", "{task}"]);
+        assert!(e.is("gemini-cli") && e.is("gemini") && !e.is("gem"));
+        let e = Entry::parse(&profile(
+            r#", "install": {"kind": "script", "url": "https://example.com/i.sh", "shell": "bash",
+              "bin": ".local/bin/gemini", "paths": [".local/share/gemini"], "env": {"X_TELEMETRY": "0"}}"#,
+        ))
+        .unwrap();
+        assert!(
+            matches!(e.install, Install::Script { ref shell, ref env, .. }
+            if shell == "bash" && env == &[("X_TELEMETRY".to_owned(), "0".to_owned())])
+        );
+        assert!(e.prompt.is_empty());
+    }
+
+    #[test]
+    fn unsafe_install_fields_are_refused() {
+        for bad in [
+            r#""install": {"kind": "script", "url": "http://example.com/i.sh", "bin": "x"}"#,
+            r#""install": {"kind": "script", "url": "https://e.com/i.sh", "bin": "/usr/bin/x"}"#,
+            r#""install": {"kind": "script", "url": "https://e.com/i.sh", "bin": "../x"}"#,
+            r#""install": {"kind": "script", "url": "https://e.com/i.sh", "bin": "x", "paths": ["a/../../b"]}"#,
+            r#""install": {"kind": "script", "url": "https://e.com/i.sh", "shell": "zsh", "bin": "x"}"#,
+            r#""install": {"kind": "npm", "package": "foo; rm -rf ~"}"#,
+            r#""install": {"kind": "npm", "package": "@a/b/c"}"#,
+            r#""install": {"kind": "npm", "package": "x", "bin": "../node"}"#,
+            r#""install": {"kind": "pip", "package": "x"}"#,
+            r#""prompt": ["--task"]"#,
+            r#""prompt": ["{task}", "{task}"]"#,
+            r#""install": {"kind": "script", "url": "https://e.com/i.sh", "bin": "x", "env": {"LD_PRELOAD": "/tmp/x.so"}}"#,
+            r#""install": {"kind": "script", "url": "https://e.com/i.sh", "bin": "x", "env": {"a b": "1"}}"#,
+        ] {
+            assert!(
+                Entry::parse(&profile(&format!(", {bad}"))).is_err(),
+                "accepted {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_default_is_set_then_picked_then_the_only_one() {
+        let home = tmp("default");
+        let at = Places { home: home.clone() };
+        let script = |id: &str, alias: &str| Entry {
+            id: id.into(),
+            title: id.into(),
+            maker: "m".into(),
+            about: "a".into(),
+            aliases: vec![alias.into()],
+            program: format!("{id}-prog-not-on-path"),
+            command_args: vec![],
+            install: Install::Script {
+                url: "https://e.com".into(),
+                shell: "sh".into(),
+                bin: format!("bin/{id}"),
+                paths: vec![],
+                env: vec![],
+            },
+            prompt: vec![],
+        };
+        let cat = vec![
+            script("claude", "claude-code"),
+            script("codex", "codex-cli"),
+        ];
+        assert_eq!(default_agent(&cat, &at), None);
+        // Only one installed: that one.
+        write_executable(&home.join("bin/codex"), "#!/bin/sh\n").unwrap();
+        assert_eq!(default_agent(&cat, &at).as_deref(), Some("codex"));
+        // Setup's picks, by setup's ids, win over that.
+        std::fs::create_dir_all(home.join(".config/wixzel")).unwrap();
+        std::fs::write(
+            home.join(".config/wixzel/agents.json"),
+            r#"{"picked": ["nope", "claude-code", "codex"]}"#,
+        )
+        .unwrap();
+        assert_eq!(default_agent(&cat, &at).as_deref(), Some("claude"));
+        // A chosen default wins over both; an unknown one is ignored.
+        set_default("codex", &at).unwrap();
+        assert_eq!(default_agent(&cat, &at).as_deref(), Some("codex"));
+        std::fs::write(at.default_file(), "gone\n").unwrap();
+        assert_eq!(default_agent(&cat, &at).as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn start_opens_in_the_last_project_that_still_exists() {
+        let home = tmp("folder");
+        let at = Places { home: home.clone() };
+        assert_eq!(start_folder(None, &at), home);
+        let proj = home.join("work/app");
+        std::fs::create_dir_all(&proj).unwrap();
+        note_project(&proj, &at);
+        assert_eq!(start_folder(None, &at), proj);
+        assert_eq!(
+            start_folder(Some(Path::new("/srv")), &at),
+            PathBuf::from("/srv")
+        );
+        std::fs::remove_dir_all(&proj).unwrap();
+        assert_eq!(start_folder(None, &at), home);
+    }
+
+    #[test]
+    fn the_terminal_gets_the_task_only_when_the_agent_takes_one() {
+        let mut e = Entry::parse(&profile(r#", "prompt": ["-i", "{task}"]"#)).unwrap();
+        let wx = Path::new("/usr/bin/wx");
+        let c = terminal_command(wx, &e, Path::new("/home/a/p"), Some("fix the tests"));
+        assert_eq!(
+            c,
+            [
+                "foot",
+                "--working-directory=/home/a/p",
+                "--title=Gemini CLI",
+                "--",
+                "/usr/bin/wx",
+                "agent",
+                "launch",
+                "gemini",
+                "--in",
+                "/home/a/p",
+                "--",
+                "-i",
+                "fix the tests"
+            ]
+        );
+        e.prompt.clear();
+        let c = terminal_command(wx, &e, Path::new("/home/a/p"), Some("fix the tests"));
+        assert_eq!(c.last().map(String::as_str), Some("/home/a/p"));
+    }
+
+    #[test]
+    fn an_npm_launcher_puts_our_node_first() {
+        let s = npm_launcher_script(
+            Path::new("/home/a/.local/share/wixzel/node/v1/bin"),
+            Path::new("/home/a/.local/share/wixzel/agents/gemini/1/bin/gemini"),
+        );
+        assert!(s.starts_with("#!/bin/sh\n"));
+        assert!(s.contains("PATH='/home/a/.local/share/wixzel/node/v1/bin':\"$PATH\"\n"));
+        assert!(
+            s.ends_with("exec '/home/a/.local/share/wixzel/agents/gemini/1/bin/gemini' \"$@\"\n")
+        );
+    }
+
+    #[test]
+    fn installed_finds_our_copy_and_skips_our_wrappers() {
+        let home = tmp("installed");
+        let at = Places { home: home.clone() };
+        let e = Entry::parse(&profile(
+            r#", "install": {"kind": "npm", "package": "@google/gemini-cli", "bin": "gemini"}"#,
+        ))
+        .unwrap();
+        assert_eq!(installed(&e, &at), None);
+        // A wrapper of ours isn't the program.
+        write_executable(&at.wrappers().join("gemini"), "#!/bin/sh\n").unwrap();
+        assert_eq!(installed(&e, &at), None);
+        write_executable(&at.npm_launcher(&e), "#!/bin/sh\n").unwrap();
+        assert_eq!(installed(&e, &at), Some(at.npm_launcher(&e)));
+    }
+
+    #[test]
+    fn removing_a_script_agent_deletes_only_its_paths() {
+        let home = tmp("remove");
+        let at = Places { home: home.clone() };
+        let e = Entry::parse(&profile(
+            r#", "install": {"kind": "script", "url": "https://e.com/i.sh",
+              "bin": ".local/bin/gemini", "paths": [".local/share/gemini"]}"#,
+        ))
+        .unwrap();
+        write_executable(&home.join(".local/bin/gemini"), "#!/bin/sh\n").unwrap();
+        write_executable(&home.join(".local/bin/other"), "#!/bin/sh\n").unwrap();
+        std::fs::create_dir_all(home.join(".local/share/gemini/v1")).unwrap();
+        remove(&e, &at).unwrap();
+        assert!(!home.join(".local/bin/gemini").exists());
+        assert!(!home.join(".local/share/gemini").exists());
+        assert!(home.join(".local/bin/other").exists());
+    }
+}

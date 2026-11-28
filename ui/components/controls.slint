@@ -1,0 +1,242 @@
+import { Theme, Radius, Control, Type, Motion, Elevation } from "../tokens.slint";
+import { Label, Icon, FocusEdge } from "base.slint";
+import { Icons } from "../icons.slint";
+
+// A filled field: a tint, no border. Darkens a shade on hover; focus is a
+// solid 2px accent edge; a leading icon takes the accent while focused.
+export component TextField {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <image> icon;
+    in property <bool> password;
+    in-out property <bool> revealed;       // a password field showing its text
+    in property <bool> invalid;
+    in property <bool> enabled: true;
+    in property <length> size: Control.md;
+    in property <string> hint;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted(string);
+    callback edited(string);
+    public function focus-input() { input.focus(); }
+    public function clear() { input.text = ""; }
+
+    height: size;
+    min-width: 160px;
+    forward-focus: input;
+
+    face := Rectangle {
+        border-radius: Radius.md;
+        background: !enabled ? Theme.bg-subtle : touch.has-hover && !input.has-focus ? Theme.bg-muted.darker(Theme.dark ? -8% : 3%) : Theme.bg-muted;
+        border-width: input.has-focus || invalid ? 2px : 0px;
+        border-color: invalid ? Theme.danger : Theme.accent-edge;
+        animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+        touch := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+        HorizontalLayout {
+            padding-left: icon.width > 0 ? 10px : 14px;
+            padding-right: 12px;
+            spacing: 8px;
+            if icon.width > 0: Rectangle {
+                width: 18px;
+                Icon { source: icon; tint: input.has-focus ? Theme.accent-ink : Theme.fg-subtle; }
+            }
+            Rectangle {
+                if text == "": Label {
+                    x: 0;
+                    width: parent.width;
+                    text: placeholder;
+                    spec: Type.body-sm;
+                    color: Theme.fg-subtle;
+                    overflow: elide;
+                }
+                input := TextInput {
+                    x: 0;
+                    width: parent.width;
+                    text <=> root.text;
+                    enabled: root.enabled;
+                    input-type: password && !root.revealed ? InputType.password : InputType.text;
+                    font-family: Type.sans;
+                    font-size: Type.body-sm.size;
+                    color: Theme.fg;
+                    selection-background-color: Theme.accent-subtle;
+                    selection-foreground-color: Theme.fg;
+                    vertical-alignment: center;
+                    accepted => { root.accepted(self.text); }
+                    edited => { root.edited(self.text); }
+                }
+            }
+            // Password fields: an eye at the end shows or hides what's typed.
+            if password: Rectangle {
+                width: 28px;
+                eye := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.revealed = !root.revealed; input.focus(); }
+                }
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 8px;
+                    background: eye.has-hover ? Theme.bg-muted.darker(Theme.dark ? -12% : 6%) : transparent;
+                    animate background { duration: Motion.fast; }
+                    Icon {
+                        source: root.revealed ? Icons.eye-slash : Icons.eye;
+                        tint: eye.has-hover ? Theme.fg : Theme.fg-subtle;
+                    }
+                }
+            }
+            if hint != "": Rectangle {
+                width: hk.preferred-width + 12px;
+                Rectangle {
+                    height: 22px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                    hk := Label { text: hint; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; }
+                }
+            }
+        }
+    }
+}
+
+export component SearchField inherits TextField {
+    icon: Icons.magnifying-glass;
+    placeholder: "Search";
+}
+
+// A pill track and a round thumb. The thumb stretches while held, then
+// slides across; the track crossfades underneath.
+export component Switch {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(bool);
+    width: 40px;
+    height: 24px;
+    forward-focus: focus;
+    accessible-role: switch;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => { toggle(); }
+    function toggle() {
+        if (!enabled) { return; }
+        checked = !checked;
+        toggled(checked);
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) { toggle(); return accept; }
+            reject
+        }
+    }
+    track := Rectangle {
+        border-radius: self.height / 2;
+        background: checked ? Theme.accent : Theme.border-strong;
+        opacity: enabled ? 1 : 0.5;
+        animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+        thumb := Rectangle {
+            property <length> w: touch.pressed ? 24px : 20px;
+            width: w;
+            height: 20px;
+            y: 2px;
+            x: checked ? parent.width - self.width - 2px : 2px;
+            border-radius: 10px;
+            background: checked ? Theme.accent-fg : Theme.surface;
+            drop-shadow-blur: Elevation.sm-blur;
+            drop-shadow-offset-y: Elevation.sm-y;
+            drop-shadow-color: Theme.shadow;
+            animate x, width { duration: Motion.base; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+            animate background { duration: Motion.fast; }
+        }
+        touch := TouchArea { enabled: root.enabled; clicked => { toggle(); } }
+    }
+    FocusEdge { show: focus.has-focus; radius: 12px; w: root.width; h: root.height; }
+}
+
+// A thin track that fills with the accent; the round thumb stretches
+// while held, like the switch.
+export component Slider {
+    in-out property <float> value: 0.5;
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <image> icon;
+    callback changed(float);
+    min-width: 120px;
+    height: 24px;
+    forward-focus: focus;
+    accessible-role: slider;
+    accessible-label: label;
+    accessible-value: round(value * 100) + "%";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 1;
+    function set(v: float) {
+        value = max(0, min(1, v));
+        changed(value);
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow || e.text == Key.UpArrow) { set(value + 0.05); return accept; }
+            if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { set(value - 0.05); return accept; }
+            reject
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        if icon.width > 0: Rectangle { width: 18px; Icon { source: icon; tint: Theme.fg-muted; } }
+        area := Rectangle {
+            property <length> knob: touch.pressed ? 22px : 16px;
+            Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.bg-muted;
+            }
+            Rectangle {
+                x: 0;
+                height: 4px;
+                width: value * parent.width;
+                border-radius: 2px;
+                background: enabled ? Theme.accent : Theme.fg-disabled;
+            }
+            Rectangle {
+                width: area.knob;
+                height: 16px;
+                x: value * (parent.width - 16px) - (area.knob - 16px) / 2;
+                border-radius: 8px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.rim;
+                drop-shadow-blur: Elevation.sm-blur;
+                drop-shadow-offset-y: Elevation.sm-y;
+                drop-shadow-color: Theme.shadow;
+                animate width { duration: Motion.base; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+            }
+            touch := TouchArea {
+                enabled: root.enabled;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) { focus.focus(); set(self.mouse-x / self.width); }
+                }
+                moved => { if (self.pressed) { set(self.mouse-x / self.width); } }
+            }
+        }
+    }
+    FocusEdge { show: focus.has-focus; radius: 8px; w: root.width; h: root.height; }
+}
+
+// A thin rounded bar on a tinted track that slides to its value.
+export component ProgressBar {
+    in property <float> value;
+    in property <color> tint: Theme.accent;
+    height: 6px;
+    min-width: 80px;
+    accessible-role: progress-indicator;
+    accessible-value: round(value * 100) + "%";
+    Rectangle { border-radius: 3px; background: Theme.bg-muted; }
+    Rectangle {
+        x: 0;
+        width: max(0, min(1, value)) * parent.width;
+        border-radius: 3px;
+        background: tint;
+        animate width { duration: Motion.slow; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+    }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "antigravity",
+  "title": "Antigravity",
+  "maker": "Google",
+  "about": "Google's agent platform, in the terminal",
+  "aliases": [
+    "antigravity-cli",
+    "agy"
+  ],
+  "command": [
+    "agy"
+  ],
+  "prompt": [
+    "-i",
+    "{task}"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://antigravity.google/cli/install.sh",
+    "shell": "bash",
+    "bin": ".local/bin/agy"
+  },
+  "hosts": [
+    "antigravity.google",
+    "generativelanguage.googleapis.com",
+    "oauth2.googleapis.com",
+    "accounts.google.com"
+  ],
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

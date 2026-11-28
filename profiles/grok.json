@@ -1,0 +1,37 @@
+{
+  "name": "grok",
+  "title": "Grok Build",
+  "maker": "xAI",
+  "about": "xAI's coding agent for the terminal",
+  "aliases": [
+    "grok-build"
+  ],
+  "command": [
+    "grok"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://x.ai/cli/install.sh",
+    "shell": "bash",
+    "bin": ".grok/bin/grok",
+    "paths": [
+      ".grok/bin"
+    ]
+  },
+  "hosts": [
+    "x.ai",
+    "api.x.ai",
+    "accounts.x.ai"
+  ],
+  "mcp": {
+    "kind": "toml",
+    "file": ".grok/config.toml"
+  },
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

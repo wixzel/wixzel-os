@@ -1,0 +1,11 @@
+# Updates the agents installed with `wx agent` (docs/milestones/m4-agents.md,
+# M1). A failed update keeps the copy that works.
+[Unit]
+Description=Update installed AI agents
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wx agent update
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,43 @@
+#!/bin/sh
+# Runs inside the image after the packages are installed: the same trims
+# and settings as the bootc image (image/Containerfile), for the Pi, then
+# the desktop's shared setup (image/desktop-setup.sh, which build.sh puts
+# in the tree at /usr/lib/wixzel-image/).
+set -eux
+. /etc/os-release
+# architecture §4.18: no firewalld, tuned, abrt or PackageKit.
+for p in firewalld tuned PackageKit gnome-software fedora-logos; do
+  if rpm -q --quiet "$p"; then rpm -e --nodeps "$p"; fi
+done
+for p in $(rpm -qa 'abrt*'); do rpm -e --nodeps "$p"; done
+mkdir -p /etc/nftables/wixzel.d
+# mkosi runs preset-all after this script, which redoes these from the
+# presets in usr/lib/systemd/*-preset (the ones that count); kept so the
+# tree is right meanwhile.
+systemctl enable nftables.service NetworkManager.service systemd-resolved.service chronyd.service
+systemctl disable sshd.service avahi-daemon.service avahi-daemon.socket NetworkManager-wait-online.service 2>/dev/null || true
+systemctl enable systemd-repart.service
+# Raspberry Pi's kernel modules (copied in by build.sh).
+for k in /usr/lib/modules/*; do depmod -a "$(basename "$k")"; done
+cp /usr/share/wixzel/os-release /usr/lib/os-release
+# No password in the image: root stays locked; the first user is made on
+# first boot and uses sudo.
+usermod -p '!*' root
+# Firmware: Raspberry Pi's kernel can't read compressed firmware
+# (CONFIG_FW_LOADER_COMPRESS is off) and Fedora ships it xz-compressed,
+# so the Wi-Fi had none (found on the Pi 5). Unpack it, links included.
+cd /usr/lib/firmware
+find . -type f -name '*.xz' -exec xz -d {} +
+find . -type l -name '*.xz' | while IFS= read -r l; do
+  t=$(readlink "$l")
+  ln -sf "${t%.xz}" "${l%.xz}"
+  rm -f "$l"
+done
+# The Pi 5's Wi-Fi (CYW43455, as on the Pi 4) has no board file of its
+# own in Fedora's firmware; use the Pi 4's.
+b=brcm/brcmfmac43455-sdio.raspberrypi
+[ -e "$b,5-model-b.txt" ] || ln -s "${b#brcm/},4-model-b.txt" "$b,5-model-b.txt"
+cd /
+# The desktop, as in every image.
+sh /usr/lib/wixzel-image/desktop-setup.sh
+rm -rf /usr/lib/wixzel-image

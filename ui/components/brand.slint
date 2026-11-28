@@ -1,0 +1,98 @@
+// The Wixzel mark and the Wixzel OS logo. The mark is traced from
+// wixzel/public-assets (images/wixzel/1024/logo_b.png): two triangles on a
+// 907 × 904 grid (design/logo/wixzel-mark.svg).
+import "../../design/fonts/Poppins-Regular.ttf";
+import { Theme } from "../tokens.slint";
+
+export component WixzelMark inherits Path {
+    in property <length> size: 24px;
+    in property <color> ink: Theme.fg;
+    width: size;
+    height: size * 904 / 907;
+    viewbox-width: 907;
+    viewbox-height: 904;
+    fill: ink;
+    commands: "M0 142 L899 1 L0 816 Z M907 0 L907 904 L402 505 Z";
+}
+
+// The mark on an ink tile: the app-icon form, for small places.
+export component OsTile inherits Rectangle {
+    in property <length> size: 24px;
+    in property <color> fill: Theme.fg;
+    in property <color> ink: Theme.bg;
+    width: size;
+    height: size;
+    border-radius: size * 0.22;
+    background: fill;
+    WixzelMark { size: root.size * 0.56; ink: root.ink; x: (root.width - self.width) / 2 + root.size * 0.01; }
+}
+
+// The Wixzel product panel (as Wixzel Labs and Accounts use it): a slanted
+// top, straight sides, soft bottom corners, with a window drawn out of it.
+export component OsPanel inherits Rectangle {
+    in property <length> size: 24px;
+    in property <color> fill: Theme.fg;
+    in property <color> ink: Theme.bg;
+    width: size * 0.82;
+    height: size;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 82;
+        viewbox-height: 100;
+        fill: root.fill;
+        // Panel, then a window (frame and title bar) knocked out of it.
+        commands: "M0 14 L82 0 L82 92 Q82 100 74 100 L8 100 Q0 100 0 92 Z";
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 82;
+        viewbox-height: 100;
+        fill: root.ink;
+        commands: "M18 42 Q18 37 23 37 L59 37 Q64 37 64 42 L64 78 Q64 83 59 83 L23 83 Q18 83 18 78 Z";
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 82;
+        viewbox-height: 100;
+        fill: root.fill;
+        commands: "M24 50 L58 50 L58 77 L24 77 Z";
+    }
+}
+
+// The Wixzel OS text logo: the Wixzel text logo from wixzel/public-assets
+// with "OS" added (design/logo/textlogo-os.slint renders it; the PNGs are in
+// design/logo/out). Drawn from the image so it stays exactly the brand's.
+// The software renderer scales images with one sample per pixel, so it
+// draws a copy twice the logo's height (design/logo/scale.sh): shrunk at most
+// 2x at scale 1, and drawn 1:1 at scale 2. Picking by the logical height
+// alone stretched a small copy up on the Pi's scaled monitor, and the logo
+// came out jagged (2026-11-28).
+export component Lockup inherits Image {
+    in property <length> cap: 16px;        // height of the "W"
+    in property <bool> light-ink;          // white text, for dark grounds
+    height: cap * 234 / 154;
+    property <length> want: self.height * 2;
+    width: self.height * 1355 / 234;
+    image-fit: contain;
+    source: light-ink ? (
+            want <= 21px ? @image-url("../../design/logo/out/h21/wixzel-os-textlogo_w.png")
+            : want <= 24px ? @image-url("../../design/logo/out/h24/wixzel-os-textlogo_w.png")
+            : want <= 32px ? @image-url("../../design/logo/out/h32/wixzel-os-textlogo_w.png")
+            : want <= 42px ? @image-url("../../design/logo/out/h42/wixzel-os-textlogo_w.png")
+            : want <= 64px ? @image-url("../../design/logo/out/h64/wixzel-os-textlogo_w.png")
+            : want <= 128px ? @image-url("../../design/logo/out/h128/wixzel-os-textlogo_w.png")
+            : want <= 160px ? @image-url("../../design/logo/out/h160/wixzel-os-textlogo_w.png")
+            : @image-url("../../design/logo/out/full/wixzel-os-textlogo_w.png"))
+        : (
+            want <= 21px ? @image-url("../../design/logo/out/h21/wixzel-os-textlogo_b.png")
+            : want <= 24px ? @image-url("../../design/logo/out/h24/wixzel-os-textlogo_b.png")
+            : want <= 32px ? @image-url("../../design/logo/out/h32/wixzel-os-textlogo_b.png")
+            : want <= 42px ? @image-url("../../design/logo/out/h42/wixzel-os-textlogo_b.png")
+            : want <= 64px ? @image-url("../../design/logo/out/h64/wixzel-os-textlogo_b.png")
+            : want <= 128px ? @image-url("../../design/logo/out/h128/wixzel-os-textlogo_b.png")
+            : want <= 160px ? @image-url("../../design/logo/out/h160/wixzel-os-textlogo_b.png")
+            : @image-url("../../design/logo/out/full/wixzel-os-textlogo_b.png"));
+}

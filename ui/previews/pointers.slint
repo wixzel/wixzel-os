@@ -1,0 +1,78 @@
+// The Wixzel pointer: three directions for the arrow, sharing one set for
+// the rest (link, text, busy, move, resize, grab, not allowed).
+//   slint-viewer -p ui --load-data '{"style":1}' ui/previews/pointers.slint
+import { Theme, Type, Radius, Label } from "../components/wx.slint";
+import { Wallpapers } from "../wallpapers/photos.slint";
+
+export component PointerDirections inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> style: 0;
+    property <[image]> arrows: [
+        @image-url("../../design/cursors/src/arrow-a.svg"),
+        @image-url("../../design/cursors/src/arrow-b.svg"),
+        @image-url("../../design/cursors/src/arrow-c.svg"),
+    ];
+    property <[string]> names: ["A · Classic arrow", "B · Wixzel wedge", "C · Tailless arrow"];
+    property <[string]> notes: [
+        "The familiar arrow with a tail, in ink with a white edge. Nobody has to learn it.",
+        "A wedge cut from the Wixzel mark. The most ours; still reads as an arrow because the tip is sharp and top-left.",
+        "The arrow without its tail. Cleaner and smaller; a little less familiar.",
+    ];
+    property <image> arrow: arrows[style];
+    preferred-width: 1280px;
+    background: Theme.bg-subtle;
+
+    VerticalLayout {
+        padding: 36px;
+        spacing: 22px;
+        VerticalLayout {
+            spacing: 4px;
+            Label { text: names[root.style]; spec: Type.heading-md; }
+            Label { text: notes[root.style]; spec: Type.body-sm; color: Theme.fg-muted; }
+        }
+        // The set, large, on light and on dark.
+        for bg in [#F4F2EE, #1C1B19]: Rectangle {
+            height: 150px;
+            border-radius: Radius.lg;
+            background: bg;
+            HorizontalLayout {
+                alignment: space-around;
+                for c in [
+                    { i: root.arrow, t: "Pointer" },
+                    { i: @image-url("../../design/cursors/src/link.svg"), t: "Link" },
+                    { i: @image-url("../../design/cursors/src/text.svg"), t: "Text" },
+                    { i: @image-url("../../design/cursors/src/wait.svg"), t: "Busy" },
+                    { i: @image-url("../../design/cursors/src/move.svg"), t: "Move" },
+                    { i: @image-url("../../design/cursors/src/resize-ew.svg"), t: "Resize" },
+                    { i: @image-url("../../design/cursors/src/grab.svg"), t: "Grab" },
+                    { i: @image-url("../../design/cursors/src/not-allowed.svg"), t: "Not allowed" },
+                ]: VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Image { source: c.i; width: 80px; height: 80px; }
+                    Label { text: c.t; spec: Type.caption; color: bg == #1C1B19 ? #A9A6A0 : #6B6862; horizontal-alignment: center; }
+                }
+            }
+        }
+        // At real size (24 px) over the desktop.
+        HorizontalLayout {
+            spacing: 16px;
+            for p[k] in [0, 2]: Rectangle {
+                height: 220px;
+                border-radius: Radius.lg;
+                clip: true;
+                Image { width: 100%; height: 100%; source: Wallpapers.photos[p].full; image-fit: cover; }
+                // A window corner and the dock, for scale.
+                Rectangle {
+                    x: 28px; y: 26px; width: 300px; height: 120px;
+                    border-radius: 10px; background: #FEFEFD; border-width: 1px; border-color: #DDDCD9;
+                    Label { x: 16px; y: 14px; text: "Terminal — ~"; spec: Type.caption; font-weight: 600; color: #1A1916; }
+                    Label { x: 16px; y: 46px; text: "aqeel@wixzel ~ $ wx ps"; spec: Type.caption; color: #1A1916; font-family: "JetBrains Mono"; }
+                }
+                Image { x: k == 0 ? 220px : 400px; y: k == 0 ? 96px : 150px; source: root.arrow; width: 24px; height: 24px; }
+                Image { x: k == 0 ? 470px : 150px; y: k == 0 ? 160px : 60px; source: @image-url("../../design/cursors/src/text.svg"); width: 24px; height: 24px; }
+                Label { x: 12px; y: parent.height - 26px; text: "Real size, 24 px"; spec: Type.caption; color: #FFFFFF; }
+            }
+        }
+    }
+}

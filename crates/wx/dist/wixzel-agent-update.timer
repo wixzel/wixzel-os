@@ -1,0 +1,12 @@
+# Once a day, and soon after login if a day was missed.
+[Unit]
+Description=Update installed AI agents daily
+
+[Timer]
+OnStartupSec=10min
+OnUnitActiveSec=1d
+Persistent=true
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

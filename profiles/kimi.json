@@ -1,0 +1,34 @@
+{
+  "name": "kimi",
+  "title": "Kimi Code",
+  "maker": "Moonshot AI",
+  "about": "Moonshot's coding agent for the terminal",
+  "aliases": [
+    "kimi-code"
+  ],
+  "command": [
+    "kimi"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://code.kimi.com/kimi-code/install.sh",
+    "shell": "bash",
+    "bin": ".kimi-code/bin/kimi",
+    "paths": [
+      ".kimi-code/bin"
+    ]
+  },
+  "hosts": [
+    "code.kimi.com",
+    "cdn.kimi.com",
+    "platform.kimi.com",
+    "platform.kimi.ai"
+  ],
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

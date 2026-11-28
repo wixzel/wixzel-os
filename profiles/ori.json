@@ -1,0 +1,29 @@
+{
+  "name": "ori",
+  "title": "Ori Code",
+  "maker": "OpenRouter",
+  "about": "OpenRouter's coding agent, for many models",
+  "command": [
+    "ori",
+    "code"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://openrouter.ai/labs/ori/install.sh",
+    "shell": "bash",
+    "bin": ".local/bin/ori",
+    "env": {
+      "ORI_TELEMETRY": "0"
+    }
+  },
+  "hosts": [
+    "openrouter.ai"
+  ],
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

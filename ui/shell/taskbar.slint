@@ -1,0 +1,611 @@
+// The bottom bar (Aqeel, 2026-11-28: moved from the top, made a taskbar/dock).
+// Aqeel chose 2, the one dock. The four directions reviewed, all from the same parts:
+//   0 Taskbar        full width, apps in the middle
+//   1 Dock + islands three floating pieces: workspaces, apps, status
+//   2 One dock       everything in one floating pill
+//   3 Ask-first      full width, a wide ask field in the middle
+import { Elevation, Theme, Type, Radius, Motion, Icons, Label, Icon, WixzelMark, StatusDot, Tone } from "../components/wx.slint";
+import { BarState } from "top-bar.slint";
+
+export struct AppItem {
+    icon: image,
+    name: string,
+    running: bool,
+    focused: bool,
+    ink: bool,          // the app's tile is drawn in ink (Terminal)
+    own: bool,          // icon is the app's own, in colour, no tile (third-party apps)
+    badge: int,         // notifications from this app, waiting
+}
+
+// An app's tile with its running mark underneath.
+component AppTile inherits Rectangle {
+    in property <AppItem> app;
+    in property <length> size: 36px;
+    in property <bool> hover;
+    width: size + 8px;
+    height: size + 10px;
+    Rectangle {
+        y: 0;
+        width: root.size;
+        height: root.size;
+        border-radius: root.size * 0.26;
+        background: root.app.own ? transparent : root.app.ink ? Theme.bg-inverse : Theme.bg-muted;
+        border-width: root.app.ink || root.app.own ? 0 : 1px;
+        border-color: Theme.border;
+        transform-scale: root.hover ? 1.06 : 1;
+        if !root.app.own: Icon { source: root.app.icon; size: root.size * 0.56; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+        if root.app.own: Image { source: root.app.icon; width: root.size; height: root.size; image-fit: contain; }
+    }
+    // Running: a dot. Focused: a short bar.
+    if root.app.running: Rectangle {
+        y: root.size + 4px;
+        width: root.app.focused ? 14px : 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.app.focused ? Theme.fg : Theme.fg-subtle;
+    }
+}
+
+component Workspaces inherits HorizontalLayout {
+    in property <BarState> state;
+    spacing: 4px;
+    for w in state.workspaces: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: Radius.sm;
+            background: w == state.active ? Theme.bg-inverse : transparent;
+            Label { text: w; spec: Type.caption; font-weight: 700; color: w == state.active ? Theme.fg-inverse : Theme.fg-muted; }
+        }
+    }
+}
+
+component Status inherits HorizontalLayout {
+    in property <BarState> state;
+    spacing: 12px;
+    alignment: center;
+    if state.mic-live: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 22px;
+            height: 18px;
+            border-radius: Radius.sm;
+            background: Theme.danger;
+            Icon { source: Icons.microphone; size: 12px; tint: Theme.danger-fg; }
+        }
+    }
+    Rectangle { width: 16px; Icon { size: 16px; source: state.wifi >= 3 ? Icons.wifi-high : state.wifi == 2 ? Icons.wifi-medium : Icons.wifi-low; } }
+    Rectangle { width: 16px; Icon { size: 16px; source: state.volume > 0.5 ? Icons.speaker-high : Icons.speaker-low; } }
+    if state.battery >= 0: HorizontalLayout {
+        spacing: 4px;
+        Rectangle { width: 17px; Icon { size: 17px; source: state.battery > 0.66 ? Icons.battery-high : Icons.battery-medium; } }
+        Label { text: round(state.battery * 100) + "%"; spec: Type.caption; font-weight: 600; vertical-alignment: center; }
+    }
+}
+
+component Clock inherits VerticalLayout {
+    in property <BarState> state;
+    in property <bool> stacked;
+    alignment: center;
+    if stacked: Label { text: state.clock; spec: Type.caption; font-weight: 700; horizontal-alignment: right; }
+    if stacked: Label { text: state.date; spec: Type.caption; color: Theme.fg-muted; horizontal-alignment: right; }
+    if !stacked: HorizontalLayout {
+        spacing: 8px;
+        Label { text: state.date; spec: Type.body-sm; font-weight: 500; color: Theme.fg-muted; }
+        Label { text: state.clock; spec: Type.body-sm; font-weight: 700; }
+    }
+}
+
+component AgentsChip inherits HorizontalLayout {
+    in property <BarState> state;
+    spacing: 6px;
+    alignment: center;
+    if state.agents-busy > 0: Rectangle { width: 7px; StatusDot { tone: Tone.success; size: 7px; } }
+    if state.agents-busy > 0: Label { text: state.agents-busy == 1 ? "1 agent" : state.agents-busy + " agents"; spec: Type.caption; font-weight: 600; color: Theme.fg-muted; vertical-alignment: center; }
+}
+
+component AskButton inherits Rectangle {
+    in property <bool> compact;
+    height: 30px;
+    width: row.preferred-width + 22px;
+    border-radius: Radius.md;
+    background: Theme.bg-muted;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+        Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: Theme.fg; } }
+        Label { text: "Ask"; spec: Type.caption; font-weight: 600; vertical-alignment: center; }
+        if !root.compact: Label { text: "Super Space"; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
+    }
+}
+
+// A wide field that reads as "type here" (direction 3).
+component AskField inherits Rectangle {
+    height: 34px;
+    border-radius: Radius.md;
+    background: Theme.bg-muted;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 9px;
+        Rectangle { width: 16px; Icon { source: Icons.magnifying-glass; size: 16px; tint: Theme.fg-muted; } }
+        Label { text: "Ask anything, or say what to do"; spec: Type.body-sm; color: Theme.fg-subtle; vertical-alignment: center; horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 20px;
+                width: k.preferred-width + 12px;
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                k := Label { text: "Super Space"; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; }
+            }
+        }
+    }
+}
+
+component Divider inherits Rectangle {
+    width: 1px;
+    height: 24px;
+    background: Theme.border;
+}
+
+// A floating piece (directions 1 and 2).
+component Island inherits Rectangle {
+    height: 56px;
+    border-radius: Radius.lg;
+    background: Theme.surface-overlay;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: Elevation.md-blur;
+    drop-shadow-offset-y: Elevation.md-y;
+    drop-shadow-color: Theme.shadow;
+}
+
+// ---- Style 2's parts --------------------------------------------------
+
+// The pressed look every dock control shares: down to 96% in 70 ms.
+component Press inherits Rectangle {
+    in property <bool> down;
+    transform-scale: down ? Motion.press-scale : 1;
+    animate transform-scale { duration: Motion.instant; easing: cubic-bezier(0.2, 0, 0, 1); }
+}
+
+// The app's name in an ink label above its tile, while the pointer is on it.
+component NameLabel inherits Rectangle {
+    in property <string> text;
+    in property <bool> show;
+    width: t.preferred-width + 20px;
+    height: 26px;
+    border-radius: 8px;
+    background: Theme.bg-inverse;
+    opacity: show ? 1 : 0;
+    animate opacity { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+    t := Label { text: root.text; spec: Type.caption; font-weight: 600; color: Theme.fg-inverse; }
+}
+
+// The Wixzel tile: click opens Home, press and hold opens it listening,
+// right-click opens the quick menu.
+component HomeTile inherits Rectangle {
+    in property <bool> open;
+    callback clicked();
+    callback held();
+    callback released();
+    callback menu();
+    width: 38px;
+    height: 38px;
+    // Home is open: a 2px ink ring around the tile.
+    Rectangle {
+        width: 44px;
+        height: 44px;
+        border-radius: 14px;
+        border-width: root.open ? 2px : 0;
+        border-color: Theme.fg;
+    }
+    Press {
+        down: mark.pressed;
+        border-radius: 11px;
+        background: Theme.bg-inverse;
+        WixzelMark { size: 17px; ink: Theme.fg-inverse; }
+    }
+    NameLabel { y: -self.height - 8px; text: "Home"; show: mark.has-hover && !root.open && !mark.held; }
+    // Held for 450 ms: listening. Released before: a click.
+    hold := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            mark.held = true;
+            root.held();
+        }
+    }
+    mark := TouchArea {
+        property <bool> held;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.menu();
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.held = false;
+                hold.running = true;
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                hold.running = false;
+                if self.held { root.released(); }
+                if !self.held && self.has-hover { root.clicked(); }
+            }
+        }
+    }
+}
+
+// An app: its tile, a dot under it while it runs (a bar when focused), a
+// count of its waiting notifications, its name on hover, and a hop when a
+// click starts it.
+component DockTile inherits Rectangle {
+    in property <AppItem> app;
+    callback clicked();
+    width: 38px;
+    height: 38px;
+    property <length> lift;
+    hop-down := Timer {
+        interval: 170ms;
+        running: false;
+        triggered => { self.running = false; root.lift = 0px; }
+    }
+    Press {
+        y: -root.lift;
+        animate y { duration: 170ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+        down: ta.pressed;
+        border-radius: 11px;
+        background: root.app.own ? transparent : root.app.ink ? Theme.bg-inverse : Theme.bg-muted;
+        if !root.app.own: Icon { source: root.app.icon; size: 20px; tint: root.app.ink ? Theme.fg-inverse : Theme.fg; }
+        // The app's own icon fills the tile, as on any dock.
+        if root.app.own: Image { source: root.app.icon; width: 34px; height: 34px; image-fit: contain; }
+        if root.app.badge > 0: Rectangle {
+            x: parent.width - self.width / 2 - 4px;
+            y: -5px;
+            width: max(16px, n.preferred-width + 8px);
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.danger;
+            n := Label { text: root.app.badge > 9 ? "9+" : "\{root.app.badge}"; spec: Type.overline; letter-spacing: 0px; font-weight: 700; color: Theme.danger-fg; }
+        }
+    }
+    if root.app.running: Rectangle {
+        y: root.height + 2px;
+        width: root.app.focused ? 12px : 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.fg;
+        animate width { duration: Motion.move; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+    }
+    NameLabel { y: -self.height - 8px - root.lift; text: root.app.name; show: ta.has-hover; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if !root.app.running {
+                root.lift = 8px;
+                hop-down.running = true;
+            }
+            root.clicked();
+        }
+    }
+}
+
+// Ask, or while agents work, what they're doing with a slow green pulse.
+component AskPill inherits Rectangle {
+    in property <string> line;
+    callback clicked();
+    property <bool> busy: line != "";
+    property <bool> dim;
+    width: row.preferred-width + 24px;
+    height: 38px;
+    pulse := Timer {
+        interval: 800ms;
+        running: root.busy;
+        triggered => { root.dim = !root.dim; }
+    }
+    Press {
+        down: ta.pressed;
+        border-radius: 11px;
+        background: Theme.bg-muted;
+        row := HorizontalLayout {
+            alignment: center;
+            spacing: 7px;
+            if root.busy: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: Theme.success;
+                    opacity: root.dim ? 0.35 : 1;
+                    animate opacity { duration: 800ms; easing: ease-in-out; }
+                }
+            }
+            if !root.busy: Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: Theme.fg-muted; } }
+            Label {
+                text: root.busy ? root.line : "Ask";
+                spec: Type.caption;
+                font-weight: 500;
+                color: Theme.fg-muted;
+                max-width: 280px;
+                overflow: elide;
+            }
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Wi-Fi and sound in one pill; it opens quick settings.
+component StatusPill inherits Rectangle {
+    in property <BarState> state;
+    in property <bool> open;
+    callback clicked();
+    width: row.preferred-width + 10px;
+    height: 38px;
+    property <color> ink: open ? Theme.fg-inverse : Theme.fg-muted;
+    Press {
+        down: ta.pressed;
+        border-radius: 11px;
+        background: root.open ? Theme.bg-inverse : Theme.bg-muted;
+        animate background { duration: Motion.fast; }
+        row := HorizontalLayout {
+            alignment: center;
+            if root.state.mic-live: Rectangle {
+                width: 26px;
+                Rectangle {
+                    width: 20px;
+                    height: 18px;
+                    border-radius: Radius.sm;
+                    background: Theme.danger;
+                    Icon { source: Icons.microphone; size: 12px; tint: Theme.danger-fg; }
+                }
+            }
+            Rectangle {
+                width: 26px;
+                Icon {
+                    size: 16px;
+                    tint: root.state.wifi == 0 ? Theme.fg-subtle : root.ink;
+                    source: root.state.wifi < 0 ? Icons.wifi-slash : root.state.wifi >= 3 ? Icons.wifi-high : root.state.wifi == 2 ? Icons.wifi-medium : Icons.wifi-low;
+                }
+            }
+            Rectangle {
+                width: 26px;
+                Icon {
+                    size: 16px;
+                    tint: root.ink;
+                    source: root.state.muted || root.state.volume <= 0 ? Icons.speaker-x : root.state.volume < 0.4 ? Icons.speaker-low : Icons.speaker-high;
+                }
+            }
+            if root.state.battery >= 0: Rectangle {
+                width: 26px;
+                Icon { size: 17px; tint: root.ink; source: root.state.charging ? Icons.battery-charging : root.state.battery > 0.66 ? Icons.battery-high : root.state.battery > 0.2 ? Icons.battery-medium : Icons.battery-low; }
+            }
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// The time over the date; it opens the calendar and notifications. A red
+// dot while notifications wait, unless do not disturb is on.
+component ClockButton inherits Rectangle {
+    in property <BarState> state;
+    in property <bool> open;
+    callback clicked();
+    width: col.preferred-width;
+    height: 38px;
+    Press {
+        down: ta.pressed;
+        border-radius: 10px;
+        background: root.open ? Theme.bg-muted : ta.has-hover ? Theme.bg-subtle : transparent;
+        animate background { duration: Motion.fast; }
+        col := VerticalLayout {
+            alignment: center;
+            padding-left: 8px;
+            padding-right: 8px;
+            Label { text: root.state.clock; spec: Type.caption; font-weight: 700; horizontal-alignment: right; }
+            Label { text: root.state.date; spec: Type.overline; letter-spacing: 0px; font-weight: 500; color: Theme.fg-muted; horizontal-alignment: right; }
+        }
+        if root.state.unread > 0 && !root.state.dnd: Rectangle {
+            x: parent.width - 7px;
+            y: 3px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.danger;
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Taskbar inherits Rectangle {
+    in property <int> style: 0;
+    in property <BarState> state;
+    in property <[AppItem]> apps;
+    callback app-clicked(int);
+    callback ask-clicked();
+    // The Wixzel mark (style 2): click opens Home, press and hold opens it
+    // listening, right-click opens the quick menu.
+    callback mark-clicked();
+    callback mark-held();
+    // Let go after a hold: send what was said.
+    callback mark-released();
+    callback mark-menu();
+    // Home is open: the mark gets a 2px ink ring.
+    in property <bool> home-open;
+    // Style 2: the open panel, 0 none, 1 quick settings, 2 the clock's.
+    in property <int> panel;
+    callback status-clicked();
+    callback clock-clicked();
+    // The dock's right edge, from the bar's left edge: the panels line up
+    // with it.
+    out property <length> right-x: (root.width + dock-width) / 2;
+    // The mark's centre, from the bar's left edge (style 2), so Home can grow
+    // out of it.
+    out property <length> mark-x: style == 2 ? (root.width - dock-width) / 2 + 10px + 19px : (root.width - dock-width) / 2 + 14px + 11px;
+    property <length> dock-width;
+    // Height the bar takes from the screen (windows stop above it).
+    out property <length> reserve: style == 0 ? 52px : style == 3 ? 56px : 72px;
+    // Room above the reserve for app names and the launch hop (style 2).
+    // It takes no clicks (the dock's input region is the reserve).
+    out property <length> headroom: style == 2 ? 40px : 0px;
+    height: reserve + headroom;
+
+    // 0 · Taskbar
+    if style == 0: Rectangle {
+        background: Theme.bg;
+        Rectangle { y: 0; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                horizontal-stretch: 1;
+                Rectangle { width: 22px; WixzelMark { size: 18px; ink: Theme.fg; } }
+                Divider { y: (parent.height - self.height) / 2; }
+                Workspaces { state: root.state; }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 2px;
+                for a in root.apps: VerticalLayout { alignment: end; padding-bottom: 0px; AppTile { app: a; size: 34px; } }
+            }
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: end;
+                horizontal-stretch: 1;
+                AgentsChip { state: root.state; }
+                VerticalLayout { alignment: center; AskButton { } }
+                Status { state: root.state; }
+                Clock { state: root.state; stacked: true; }
+            }
+        }
+    }
+
+    // 1 · Dock + islands
+    if style == 1: Rectangle {
+        Island {
+            x: 12px;
+            y: root.height - self.height - 12px;
+            width: ws.preferred-width + 28px;
+            ws := HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 10px;
+                Rectangle { width: 22px; WixzelMark { size: 18px; ink: Theme.fg; } }
+                Divider { y: (parent.height - self.height) / 2; }
+                Workspaces { state: root.state; }
+            }
+        }
+        Island {
+            x: (root.width - self.width) / 2;
+            y: root.height - self.height - 12px;
+            width: dk.preferred-width;
+            dk := HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 10px;
+                spacing: 2px;
+                for a in root.apps: VerticalLayout { alignment: end; padding-bottom: 0px; AppTile { app: a; size: 38px; } }
+                Rectangle { width: 10px; }
+                Divider { y: (parent.height - self.height) / 2; }
+                Rectangle { width: 10px; }
+                VerticalLayout { alignment: center; AskButton { compact: true; } }
+            }
+        }
+        Island {
+            x: root.width - self.width - 12px;
+            y: root.height - self.height - 12px;
+            width: st.preferred-width;
+            st := HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
+                AgentsChip { state: root.state; }
+                Status { state: root.state; }
+                Clock { state: root.state; stacked: true; }
+            }
+        }
+    }
+
+    // 2 · One dock (direction C, approved 2026-11-28): the Wixzel tile, the
+    // apps, the Ask pill that says what agents are doing, the Wi-Fi and
+    // sound pill, and the clock.
+    if style == 2: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 12px;
+        width: one.preferred-width;
+        height: 52px;
+        border-radius: 18px;
+        background: Theme.bg;
+        drop-shadow-blur: Elevation.md-blur;
+        drop-shadow-offset-y: Elevation.md-y;
+        drop-shadow-color: Theme.shadow;
+        init => { root.dock-width = self.width; }
+        changed width => { root.dock-width = self.width; }
+        one := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 7px;
+            padding-bottom: 7px;
+            spacing: 5px;
+            HomeTile {
+                open: root.home-open;
+                clicked => { root.mark-clicked(); }
+                held => { root.mark-held(); }
+                released => { root.mark-released(); }
+                menu => { root.mark-menu(); }
+            }
+            for a[i] in root.apps: DockTile {
+                app: a;
+                clicked => { root.app-clicked(i); }
+            }
+            Rectangle { width: 9px; Rectangle { width: 1px; height: 26px; background: Theme.border; } }
+            AskPill {
+                line: root.state.agent-line;
+                clicked => { root.ask-clicked(); }
+            }
+            StatusPill {
+                state: root.state;
+                open: root.panel == 1;
+                clicked => { root.status-clicked(); }
+            }
+            ClockButton {
+                state: root.state;
+                open: root.panel == 2;
+                clicked => { root.clock-clicked(); }
+            }
+        }
+    }
+
+    // 3 · Ask-first
+    if style == 3: Rectangle {
+        background: Theme.bg;
+        Rectangle { y: 0; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 2px;
+                alignment: start;
+                horizontal-stretch: 1;
+                Rectangle { width: 22px; WixzelMark { size: 18px; ink: Theme.fg; } }
+                Rectangle { width: 10px; }
+                for a in root.apps: VerticalLayout { alignment: end; AppTile { app: a; size: 34px; } }
+            }
+            VerticalLayout { alignment: center; AskField { width: 460px; } }
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: end;
+                horizontal-stretch: 1;
+                Workspaces { state: root.state; }
+                Divider { y: (parent.height - self.height) / 2; }
+                Status { state: root.state; }
+                Clock { state: root.state; stacked: true; }
+            }
+        }
+    }
+}

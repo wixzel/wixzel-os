@@ -3,3 +3,6 @@
 /.cache
 /local
 /.claude/worktrees
+
+# dev/settings-run.sh screenshots
+/settings-run-*

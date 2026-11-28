@@ -1,0 +1,31 @@
+{
+  "name": "qwen",
+  "title": "Qwen Code",
+  "maker": "Alibaba",
+  "about": "An agent for Qwen models, in the terminal",
+  "aliases": [
+    "qwen-code"
+  ],
+  "command": [
+    "qwen"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh",
+    "shell": "bash",
+    "bin": ".local/bin/qwen",
+    "paths": [
+      ".local/lib/qwen-code"
+    ]
+  },
+  "hosts": [
+    "chat.qwen.ai"
+  ],
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

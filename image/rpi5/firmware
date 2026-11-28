@@ -1,0 +1,6 @@
+# Raspberry Pi's prebuilt kernel, device trees and overlays for the Pi 5
+# (docs/milestones/m4-rpi5.md): name tag sha256 url
+# The archive's hash was taken when it was pinned, 2026-11-27. Kernel
+# 6.18.50; the Pi 5 kernel is kernel_2712.img (16 KB pages), its modules
+# are modules/6.18.50-v8-16k+.
+raspberrypi-firmware 1.20260915 58751354e5c8289d3660511958e8c7869de010f6719d8e1859820391058a337c https://github.com/raspberrypi/firmware/archive/refs/tags/1.20260915.tar.gz

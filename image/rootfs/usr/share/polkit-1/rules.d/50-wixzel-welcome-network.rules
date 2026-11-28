@@ -1,0 +1,15 @@
+// The welcome setup runs as its own user, wx-welcome, before any account
+// exists. It may scan for Wi-Fi, turn the radio on and join a network
+// (a system connection, as NetworkManager makes on first boot), and nothing
+// else; its other root work goes through wx-welcome-helper (sudoers).
+polkit.addRule(function(action, subject) {
+    if (subject.user != "wx-welcome") return polkit.Result.NOT_HANDLED;
+    switch (action.id) {
+    case "org.freedesktop.NetworkManager.wifi.scan":
+    case "org.freedesktop.NetworkManager.enable-disable-wifi":
+    case "org.freedesktop.NetworkManager.network-control":
+    case "org.freedesktop.NetworkManager.settings.modify.system":
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

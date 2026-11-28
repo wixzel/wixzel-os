@@ -1,0 +1,131 @@
+// Preview for review (R2.14 in docs/milestones/m4-pi-issues.md): a "Make it
+// yours" step in initial setup, after the account and before the agents.
+// Not wired into wx-welcome until Aqeel approves it.
+//   slint-viewer -p ui/slint-project.json ui/previews/setup-look-preview.slint
+import {
+    Theme, Type, Radius, Motion, Control, Icons, Label, Icon, Lockup, Button, ButtonKind,
+} from "../components/wx.slint";
+import { ThemeCard } from "../settings/parts.slint";
+
+global Walls {
+    out property <[{ name: string, thumb: image }]> list: [
+        { name: "Pastel sea", thumb: @image-url("../../design/wallpapers/thumbs/pastel-sea.jpg") },
+        { name: "Lilac peaks", thumb: @image-url("../../design/wallpapers/thumbs/lilac-peaks.jpg") },
+        { name: "Blue ridges", thumb: @image-url("../../design/wallpapers/thumbs/blue-ridges.jpg") },
+        { name: "Golden fog", thumb: @image-url("../../design/wallpapers/thumbs/golden-fog.jpg") },
+        { name: "Haze valley", thumb: @image-url("../../design/wallpapers/thumbs/haze-valley.jpg") },
+        { name: "White sands", thumb: @image-url("../../design/wallpapers/thumbs/white-sands.jpg") },
+        { name: "Dusk shore", thumb: @image-url("../../design/wallpapers/thumbs/dusk-shore.jpg") },
+        { name: "Pink dune", thumb: @image-url("../../design/wallpapers/thumbs/pink-dune.jpg") },
+    ];
+}
+
+component Dots inherits HorizontalLayout {
+    in property <int> count;
+    in property <int> current;
+    spacing: 6px;
+    alignment: center;
+    for i in count: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: i == current ? 20px : 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: i == current ? Theme.fg : i < current ? Theme.fg-subtle : Theme.border-strong;
+        }
+    }
+}
+
+export component SetupLookPreview inherits Window {
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: Theme.bg;
+    default-font-family: Type.sans;
+    in-out property <bool> dark <=> Theme.dark;
+    in-out property <int> wallpaper: 0;
+
+    VerticalLayout {
+        HorizontalLayout {
+            height: 72px;
+            padding-left: 32px;
+            padding-right: 32px;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                VerticalLayout { alignment: center; Lockup { cap: 14px; light-ink: Theme.dark; } }
+            }
+            Dots { count: 7; current: 4; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            VerticalLayout {
+                width: 700px;
+                padding-top: 24px;
+                spacing: 26px;
+                alignment: start;
+                VerticalLayout {
+                    spacing: 8px;
+                    Label { text: "Make it yours"; spec: Type.heading-xl; }
+                    Label { text: "Pick a look. You can change it any time in Settings."; spec: Type.body-lg; color: Theme.fg-muted; }
+                }
+                VerticalLayout {
+                    spacing: 12px;
+                    Label { text: "Theme"; spec: Type.body-sm; font-weight: 600; }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        alignment: start;
+                        ThemeCard { label: "Light"; chosen: !Theme.dark; clicked => { Theme.dark = false; } }
+                        ThemeCard { label: "Dark"; dark: true; chosen: Theme.dark; clicked => { Theme.dark = true; } }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 12px;
+                    HorizontalLayout {
+                        Label { text: "Wallpaper"; spec: Type.body-sm; font-weight: 600; horizontal-stretch: 1; }
+                        Label { text: Walls.list[root.wallpaper].name; spec: Type.body-sm; color: Theme.fg-muted; }
+                    }
+                    for r in [0, 1]: HorizontalLayout {
+                        spacing: 12px;
+                        for k in [0, 1, 2, 3]: Rectangle {
+                            width: 166px;
+                            height: 100px;
+                            border-radius: Radius.md;
+                            clip: true;
+                            Image { width: 100%; height: 100%; source: Walls.list[r * 4 + k].thumb; image-fit: cover; }
+                            Rectangle {
+                                border-radius: Radius.md;
+                                border-width: r * 4 + k == root.wallpaper ? 3px : 0px;
+                                border-color: Theme.accent-edge;
+                            }
+                            if r * 4 + k == root.wallpaper: Rectangle {
+                                x: parent.width - 30px;
+                                y: 8px;
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: Theme.accent;
+                                Icon { source: Icons.check-bold; size: 13px; tint: Theme.accent-fg; }
+                            }
+                            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.wallpaper = r * 4 + k; } }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            height: 88px;
+            padding-left: 32px;
+            padding-right: 32px;
+            padding-bottom: 12px;
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Button { text: "Continue"; size: Control.lg; end-icon: Icons.arrow-right; }
+            }
+        }
+    }
+}

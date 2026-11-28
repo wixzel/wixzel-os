@@ -1,0 +1,35 @@
+{
+  "name": "devin",
+  "title": "Devin",
+  "maker": "Cognition",
+  "about": "Devin, working on your machine",
+  "aliases": [
+    "devin-cli"
+  ],
+  "command": [
+    "devin"
+  ],
+  "prompt": [
+    "{task}"
+  ],
+  "install": {
+    "kind": "script",
+    "url": "https://cli.devin.ai/install.sh",
+    "shell": "bash",
+    "bin": ".local/bin/devin",
+    "paths": [
+      ".local/share/devin"
+    ]
+  },
+  "hosts": [
+    "cli.devin.ai",
+    "static.devin.ai"
+  ],
+  "dev_container": true,
+  "env": {},
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

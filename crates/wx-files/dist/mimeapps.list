@@ -1,0 +1,4 @@
+# Wixzel OS defaults (installed as /etc/xdg/mimeapps.list). A user's own
+# ~/.config/mimeapps.list comes first and can change any of them.
+[Default Applications]
+inode/directory=org.wixzel.Files.desktop;

@@ -1,0 +1,24 @@
+{
+  "name": "crush",
+  "title": "Crush",
+  "maker": "Charm",
+  "about": "A coding agent that works with many models",
+  "command": [
+    "crush"
+  ],
+  "install": {
+    "kind": "npm",
+    "package": "@charmland/crush",
+    "bin": "crush"
+  },
+  "hosts": [],
+  "dev_container": true,
+  "env": {
+    "CRUSH_DISABLE_METRICS": "1"
+  },
+  "limits": {
+    "memory_mb": 4096,
+    "cpu_percent": 200,
+    "tasks": 512
+  }
+}

@@ -1,4 +1,4 @@
-gcc-c++ cmake ninja-build make pkgconf-pkg-config rpm-build curl tar gzip
+gcc-c++ cmake ninja-build make pkgconf-pkg-config rpm-build curl tar gzip patch binutils
 wayland-devel wayland-protocols-devel libxkbcommon-devel libinput-devel libseat-devel
 libdrm-devel mesa-libgbm-devel mesa-libEGL-devel mesa-libGLES-devel mesa-libGL-devel libdisplay-info-devel hwdata-devel systemd-devel
 pixman-devel cairo-devel pango-devel libuuid-devel libXcursor-devel libeis-devel re2-devel muParser-devel lcms2-devel libcanberra-devel glslang-devel glib2-devel

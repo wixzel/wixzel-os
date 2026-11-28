@@ -1,0 +1,40 @@
+#!/bin/sh
+# For each connected HDMI port whose monitor sent no EDID, load Wixzel's
+# fallback EDID through the kernel's debugfs override. Without an EDID the
+# Pi offers only 1024 x 768 and below, and no HDMI sound (its HDMI driver
+# sends sound only to a monitor that says it takes it): Aqeel's MSI monitor
+# on the Pi 5 (docs/milestones/m4-pi-issues.md §2c, §5). A monitor that does
+# send one is left alone. The fallback lists safe 60 Hz modes up to
+# 2560 x 1440 and says it takes sound; Settings offers faster rates on it,
+# each kept only if "Keep" is pressed.
+# Runs at boot (wixzel-edid-fallback.service) and on DRM hotplug (udev).
+set -u
+bin=/usr/lib/firmware/edid/wixzel-fallback.bin
+[ -r "$bin" ] || exit 0
+
+# At boot the ports may not be probed yet: wait up to 5 s for one.
+i=0
+while [ "$i" -lt 10 ]; do
+  for c in /sys/class/drm/card*-HDMI-A-*; do
+    [ -e "$c/status" ] && [ "$(cat "$c/status")" != unknown ] && break 2
+  done
+  i=$((i + 1))
+  sleep 0.5
+done
+
+for c in /sys/class/drm/card*-HDMI-A-*; do
+  [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+  [ -s "$c/edid" ] && continue
+  port=${c##*/}
+  port=${port#card*-}
+  for d in /sys/kernel/debug/dri/*/"$port"; do
+    [ -w "$d/edid_override" ] || continue
+    cat "$bin" > "$d/edid_override" || continue
+    # Read the port again so its modes and sound come from the new EDID.
+    echo detect > "$c/status" 2>/dev/null
+    [ -w "$d/trigger_hotplug" ] && echo 1 > "$d/trigger_hotplug"
+    echo "edid-fallback: $port sent no EDID; using Wixzel's fallback"
+    break
+  done
+done
+exit 0

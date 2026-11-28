@@ -1,0 +1,56 @@
+# Wixzel OS system image (docs/milestones/m4-images.md, architecture §4.13).
+# One definition for x86-64 and arm64-generic: build it on the target
+# architecture (dev/image-build.sh, or CI's image job).
+#   podman build -f image/Containerfile -t localhost/wixzel-os .
+# The desktop is the same as the Pi image's (m4-pi-issues.md R2.18): the
+# packages in image/desktop-packages.txt, image/rootfs, and
+# image/desktop-setup.sh. The compositor, wx-hyprland, is an RPM from
+# .github/workflows/hyprland.yml: put this architecture's in
+# image/extra-rpms/ before building (CI does); without it the image builds
+# with no compositor, and check.sh says so.
+
+ARG FEDORA=44
+
+# Stage 1: our services, compiled and packaged as one RPM.
+FROM registry.fedoraproject.org/fedora:${FEDORA} AS build
+RUN dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ bzip2 curl rpm-build systemd-rpm-macros libxkbcommon-devel fontconfig-devel wayland-devel \
+ && dnf clean all \
+ && curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+ENV PATH=/root/.cargo/bin:$PATH
+WORKDIR /src
+COPY . .
+# Parallel compile jobs (empty: cargo decides). The dev VM passes 2 to fit 3 GB.
+ARG JOBS=
+RUN --mount=type=cache,id=wixzel-cargo-registry,target=/root/.cargo/registry \
+    --mount=type=cache,id=wixzel-target,target=/src/target \
+    image/build-rpm.sh /out
+
+# Stage 2: the bootable image.
+FROM quay.io/fedora/fedora-bootc:${FEDORA}
+COPY --from=build /out/rpms/ /tmp/rpms/
+COPY image/extra-rpms/ /tmp/extra-rpms/
+COPY image/rootfs/ /
+COPY image/os-release /tmp/os-release
+COPY image/desktop-packages.txt image/desktop-setup.sh /tmp/wixzel-image/
+RUN set -eux; \
+    extra=$(ls /tmp/extra-rpms/*.rpm 2>/dev/null | grep -v '\.src\.rpm$' || true); \
+    dnf install -y --setopt=install_weak_deps=False /tmp/rpms/*.rpm $extra nftables zram-generator \
+      $(sed 's/#.*//' /tmp/wixzel-image/desktop-packages.txt); \
+    # Fedora's logos out, the neutral ones Fedora ships for remixes in.
+    dnf swap -y fedora-logos generic-logos; \
+    # architecture §4.18: no firewalld, tuned, abrt or PackageKit.
+    for p in firewalld tuned 'abrt*' 'PackageKit*' gnome-software; do \
+      if rpm -q --quiet $p 2>/dev/null || [ -n "$(rpm -qa "$p")" ]; then dnf remove -y "$p"; fi; \
+    done; \
+    mkdir -p /etc/nftables/wixzel.d; \
+    systemctl enable nftables.service; \
+    # No SSH server by default (architecture §4.18); the dev image turns it on.
+    systemctl disable sshd.service; \
+    systemctl disable avahi-daemon.service avahi-daemon.socket NetworkManager-wait-online.service 2>/dev/null || true; \
+    # The desktop, as in every image.
+    sh /tmp/wixzel-image/desktop-setup.sh; \
+    # Our name, not Fedora's (fedora-release still provides the dnf release).
+    cp /tmp/os-release /usr/lib/os-release; \
+    dnf clean all; \
+    rm -rf /tmp/rpms /tmp/extra-rpms /tmp/wixzel-image /tmp/os-release /var/cache/* /var/log/* /var/lib/dnf /run/dnf
+RUN bootc container lint

@@ -1,0 +1,151 @@
+import { Theme, Radius, Control, Type, Motion, Elevation } from "../tokens.slint";
+import { Label, Icon, FocusEdge, Spinner } from "base.slint";
+
+export { Spinner }
+
+export enum ButtonKind { primary, secondary, ghost, destructive }
+
+// Buttons press in to 96% at once and ease back; hover fills a shade darker.
+// Filled kinds carry a darker rim and a top highlight; secondary is a light
+// raised face; ghost is bare until hovered.
+export component Button {
+    in property <string> text;
+    in property <ButtonKind> kind: primary;
+    in property <image> icon;
+    in property <image> end-icon;
+    in property <bool> enabled: true;
+    in property <bool> loading;
+    in property <length> size: Control.md;
+    in property <string> shortcut;
+    callback clicked();
+
+    property <bool> filled: kind == ButtonKind.primary || kind == ButtonKind.destructive;
+    property <color> base: kind == ButtonKind.primary ? Theme.accent
+        : kind == ButtonKind.destructive ? Theme.danger
+        : kind == ButtonKind.secondary ? Theme.surface
+        : transparent;
+    property <color> hover: kind == ButtonKind.primary ? Theme.accent-hover
+        : kind == ButtonKind.destructive ? Theme.danger.darker(12%)
+        : kind == ButtonKind.secondary ? Theme.bg-muted
+        : Theme.bg-muted;
+    property <color> ink: kind == ButtonKind.primary ? Theme.accent-fg
+        : kind == ButtonKind.destructive ? Theme.danger-fg
+        : Theme.fg;
+
+    height: size;
+    min-width: row.preferred-width;
+    horizontal-stretch: 0;
+    forward-focus: focus;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { if (enabled) { clicked(); } }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
+
+    face := Rectangle {
+        border-radius: Radius.md;
+        background: !enabled ? Theme.bg-muted : touch.has-hover ? hover : base;
+        border-width: filled || kind == ButtonKind.secondary ? 1px : 0px;
+        border-color: filled ? base.darker(28%) : Theme.rim;
+        drop-shadow-blur: kind == ButtonKind.secondary && enabled ? Elevation.sm-blur : 0px;
+        drop-shadow-offset-y: Elevation.sm-y;
+        drop-shadow-color: Theme.shadow;
+        transform-scale: touch.pressed ? Motion.press-scale : 1;
+        opacity: enabled ? 1 : 0.6;
+        animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate transform-scale { duration: Motion.instant; easing: cubic-bezier(0.2, 0, 0, 1); }
+
+        // Top highlight on filled buttons.
+        if filled && enabled: Rectangle {
+            x: Radius.md * 0.6;
+            y: 1px;
+            width: parent.width - Radius.md * 1.2;
+            height: 1px;
+            background: #ffffff.with-alpha(Theme.dark ? 0.35 : 0.18);
+        }
+
+        row := HorizontalLayout {
+            padding-left: size >= Control.lg ? 18px : 14px;
+            padding-right: self.padding-left;
+            spacing: 8px;
+            alignment: center;
+            if loading: Rectangle { width: 18px; Spinner { size: 16px; tint: ink; } }
+            if !loading && icon.width > 0: Rectangle { width: 18px; Icon { source: icon; tint: enabled ? ink : Theme.fg-disabled; } }
+            Label {
+                text: root.text;
+                spec: Type.body-sm;
+                font-weight: 600;
+                color: enabled ? ink : Theme.fg-disabled;
+            }
+            if shortcut != "": Rectangle {
+                width: kc.preferred-width + 10px;
+                Rectangle {
+                    height: 20px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: ink.with-alpha(0.3);
+                    kc := Label { text: shortcut; spec: Type.caption; font-weight: 600; color: ink.with-alpha(0.8); }
+                }
+            }
+            if end-icon.width > 0: Rectangle {
+                width: 18px;
+                Icon {
+                    source: end-icon; tint: ink; size: 16px;
+                    x: touch.has-hover ? 3px : 1px;
+                    animate x { duration: Motion.base; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+                }
+            }
+        }
+        touch := TouchArea {
+            enabled: root.enabled && !loading;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    FocusEdge { show: focus.has-focus && focus.enabled; radius: Radius.md; w: root.width; h: root.height; }
+}
+
+// A square button that holds one icon.
+export component IconButton {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> size: Control.md;
+    in property <bool> enabled: true;
+    in property <bool> selected;
+    in property <color> tint: Theme.fg-muted;
+    callback clicked();
+    width: size;
+    height: size;
+    forward-focus: focus;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { clicked(); }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
+    face := Rectangle {
+        border-radius: size >= Control.md ? Radius.md : Radius.sm;
+        background: selected ? Theme.bg-inverse : touch.has-hover ? Theme.bg-muted : transparent;
+        transform-scale: touch.pressed ? Motion.press-scale : 1;
+        opacity: enabled ? 1 : 0.5;
+        animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
+        animate transform-scale { duration: Motion.instant; easing: cubic-bezier(0.2, 0, 0, 1); }
+        Icon {
+            source: icon;
+            size: root.size * 0.5;
+            tint: selected ? Theme.fg-inverse : touch.has-hover ? Theme.fg : root.tint;
+        }
+        touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    }
+    FocusEdge { show: focus.has-focus; radius: face.border-radius; w: root.width; h: root.height; }
+}

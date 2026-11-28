@@ -1,7 +1,7 @@
 //! The vocabulary lowers WER on names, and changes nothing else
 //! (docs/milestones/m3-voice.md#test-data). Moonshine tiny on the names set
-//! (dev/voice-names-set.sh) and the public recording CI has. Prints the
-//! numbers for docs/milestones/m3-voice.md.
+//! (tests/data/names, made by dev/voice-names-set.sh) and the public
+//! recording CI has. Prints the numbers for docs/milestones/m3-voice.md.
 
 mod common;
 
@@ -50,6 +50,11 @@ fn tallies(engine: &Engine, set: &Path, prefix: &str, vocab: &Vocabulary) -> (Ta
         with.add(&said, &vocab.correct(&heard));
     }
     (without, with)
+}
+
+#[test]
+fn the_names_set_is_the_stored_one() {
+    common::check_hashes(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/names"));
 }
 
 #[test]

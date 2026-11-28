@@ -1,0 +1,6 @@
+# The Pi image's own first boot: grow the root partition to the card.
+# The desktop's first boot (welcome setup, console fallback, iwd) is in
+# image/rootfs/usr/lib/systemd/system-preset/15-wixzel-desktop.preset.
+enable systemd-repart.service
+# A monitor that sends no EDID gets Wixzel's fallback one (m4-pi-issues.md §2c).
+enable wixzel-edid-fallback.service

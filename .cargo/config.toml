@@ -3,3 +3,13 @@
 # missing, instead of downloading it unchecked.
 [env]
 SHERPA_ONNX_ARCHIVE_DIR = { value = ".cache/sherpa-onnx", relative = true }
+# Slint's software renderer bakes glyphs only at font sizes written as literal
+# numbers; ours come from the type tokens (ui/tokens.slint), so the shell
+# names them here: caption 13 to display-lg 44. It scales baked glyphs down
+# but never up, so 88 covers the largest text at output scale 2 (the layer
+# surface draws at the output's scale). At 1.25 (the Pi's monitor; surfaces
+# draw at the exact fractional scale) the sizes become 15, 16.25, 17.5,
+# 18.75, 21.25, 23.75, 30 and 55, so 16, 18, 21, 22, 30 and 55 are baked too:
+# each is then drawn from a glyph its own size or a pixel off, not shrunk
+# from a much bigger one (m4-pi-issues R2.10).
+SLINT_FONT_SIZES = "12,13,14,15,16,17,18,19,21,22,24,30,44,55,88"

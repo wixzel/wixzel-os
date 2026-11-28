@@ -1,0 +1,119 @@
+// What `wx-shell home` shows: Wixzel Home (direction C, approved 2026-11-28),
+// or the quick menu, rising out of the dock's Wixzel mark. The surface covers
+// the screen above the dock; a click outside the panel closes it.
+import { Theme } from "../components/wx.slint";
+import { WixzelHome, HomeMode, QuickMenu, HomeApp, HomeSuggestion, HomeAgent, HomeResult } from "../home/home.slint";
+export { HomeMode, HomeApp, HomeSuggestion, HomeAgent, HomeResult }
+
+export component HomeWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    // The mark's centre, from the screen's left edge (the dock reports it);
+    // below zero when unknown, which puts Home where a v0 dock's mark sits.
+    in property <length> mark-x: -1px;
+    property <length> mx: root.mark-x < 0 ? root.width / 2 - 250px : root.mark-x;
+    // Show the quick menu instead of Home.
+    in-out property <bool> quick;
+    // The power menu over Home's footer.
+    in-out property <bool> power-open <=> home.power-open;
+    // False for the first frame, so the panel animates in.
+    in property <bool> open;
+
+    in-out property <HomeMode> mode <=> home.mode;
+    in-out property <string> query <=> home.query;
+    in-out property <int> selected <=> home.selected;
+    in property <[HomeApp]> pinned;
+    in property <[HomeApp]> apps;
+    in property <[HomeSuggestion]> suggestions;
+    in property <[HomeAgent]> agents;
+    in property <[HomeResult]> results;
+    in property <string> user-name;
+    in property <string> user-initial;
+    // Voice, while the dock's mark is held (mode listening).
+    in property <string> transcript;
+    in property <float> level;
+
+    callback dismiss();
+    callback edited(string);
+    callback submit(string);
+    callback pick-result(int);
+    callback launch(int);
+    callback launch-app(int);
+    callback open-suggestion(int);
+    callback stop-agent(int);
+    callback new-app();
+    callback new-widget();
+    callback settings();
+    callback lock();
+    callback sleep();
+    callback restart();
+    callback log-out();
+    callback shut-down();
+
+    public function focus-field() {
+        if root.quick { keys.focus(); } else { home.focus-field(); }
+    }
+
+    preferred-width: 1600px;
+    preferred-height: 828px;
+    background: transparent;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.dismiss(); return accept; }
+            reject
+        }
+        // A click anywhere outside the panel closes it.
+        TouchArea { clicked => { root.dismiss(); } }
+    }
+
+    home := WixzelHome {
+        visible: !root.quick;
+        // Left edge a little left of the mark, kept on screen.
+        x: max(16px, min(root.width - self.width - 16px, root.mx - 44px));
+        y: root.height - self.height - 12px;
+        origin-x: root.mx - self.x;
+        open: root.open && !root.quick;
+        pinned: root.pinned;
+        apps: root.apps;
+        suggestions: root.suggestions;
+        agents: root.agents;
+        results: root.results;
+        user-name: root.user-name;
+        user-initial: root.user-initial;
+        user-detail: "This device";
+        transcript: root.transcript;
+        level: root.level;
+        // Swallow clicks on the panel itself, so they don't close it.
+        TouchArea { z: -1; }
+        dismiss => { root.dismiss(); }
+        edited(q) => { root.edited(q); }
+        submit(q) => { root.submit(q); }
+        pick-result(i) => { root.pick-result(i); }
+        launch(i) => { root.launch(i); }
+        launch-app(i) => { root.launch-app(i); }
+        open-suggestion(i) => { root.open-suggestion(i); }
+        stop-agent(i) => { root.stop-agent(i); }
+        new-app => { root.new-app(); }
+        new-widget => { root.new-widget(); }
+        account => { root.settings(); }
+        settings => { root.settings(); }
+        lock => { root.lock(); }
+        sleep => { root.sleep(); }
+        restart => { root.restart(); }
+        log-out => { root.log-out(); }
+        shut-down => { root.shut-down(); }
+    }
+
+    if root.quick: QuickMenu {
+        x: max(16px, root.mx - 24px);
+        y: root.height - self.height - 10px;
+        open: root.open;
+        TouchArea { z: -1; }
+        settings => { root.settings(); }
+        lock => { root.lock(); }
+        sleep => { root.sleep(); }
+        restart => { root.restart(); }
+        log-out => { root.log-out(); }
+        shut-down => { root.shut-down(); }
+    }
+}

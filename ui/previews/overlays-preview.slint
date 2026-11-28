@@ -1,0 +1,145 @@
+// Dialogs, popovers and toasts (direction A, card), live.
+//   slint-viewer -p ui --auto-reload ui/previews/overlays-preview.slint
+// Click the window's buttons for the dialog and the toast, and the dock's
+// speaker for the popover. For screenshots: --load-data '{"dialog":true}',
+// '{"popover":true}', '{"toast":true}', plus "dark":true.
+import { Theme, Type, Radius, Icons, Label, Icon, Button, ButtonKind, Slider } from "../components/wx.slint";
+import { Dialog, Popover, Toast } from "../components/overlays.slint";
+import { Wallpaper } from "../shell/wallpaper.slint";
+import { Taskbar } from "../shell/taskbar.slint";
+import { WindowFrame } from "../shell/window-frame.slint";
+
+component DeviceRow inherits Rectangle {
+    in property <string> name;
+    in property <bool> on;
+    callback picked();
+    height: 34px;
+    border-radius: Radius.sm + 2px;
+    background: on || ta.has-hover ? (Theme.dark ? Theme.fg.with-alpha(0.09) : Theme.bg-muted) : transparent;
+    ta := TouchArea { clicked => { root.picked(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Rectangle {
+            width: 16px;
+            if root.on: Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.fg; }
+        }
+        Label { text: root.name; spec: Type.body-sm; font-weight: 500; horizontal-stretch: 1; }
+    }
+}
+
+export component OverlaysPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in-out property <bool> dialog;
+    in-out property <bool> popover;
+    in-out property <bool> toast;
+    property <float> volume: 0.6;
+    property <int> device: 0;
+    property <int> trash: 12;
+    property <string> said: "Nothing yet";
+
+    title: "Wixzel dialogs, popovers and toasts";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+
+    Wallpaper { }
+
+    WindowFrame {
+        x: 140px;
+        y: 70px;
+        width: 760px;
+        height: 460px;
+        title: "Files — Trash";
+        VerticalLayout {
+            padding: 28px;
+            spacing: 14px;
+            alignment: start;
+            Label { text: "Trash"; spec: Type.heading-md; }
+            Label {
+                text: root.trash == 0 ? "The Trash is empty." : root.trash + " items. Items here can still be put back.";
+                spec: Type.body-sm;
+                color: Theme.fg-muted;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Button { text: "Move 3 files to the Trash"; kind: ButtonKind.secondary; clicked => { root.trash += 3; toast-el.show(); } }
+                Button { text: "Empty Trash…"; kind: ButtonKind.destructive; enabled: root.trash > 0; clicked => { dialog-el.show(); } }
+            }
+            Label { text: "Last: " + root.said; spec: Type.caption; color: Theme.fg-subtle; }
+        }
+    }
+
+    tb := Taskbar {
+        x: 0;
+        y: root.height - self.height;
+        width: root.width;
+        style: 2;
+        state: {
+            clock: "11:42", date: "Sat 28 Nov", workspaces: [1, 2, 3], active: 1,
+            wifi: 3, wifi-name: "Home-5G", volume: root.volume, muted: false,
+            battery: -1, charging: false, mic-live: false, agents-busy: 0,
+        };
+        apps: [
+            { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
+            { icon: Icons.folder, name: "Files", running: true, focused: true, ink: false },
+            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+        ];
+    }
+
+    // The dock's speaker (where it sits at 1280×800): click it for the popover.
+    speaker := Rectangle {
+        x: root.width / 2 + 128px;
+        y: root.height - 68px;   // the dock's top edge, so the popover clears it
+        width: 34px;
+        height: 56px;
+        TouchArea { clicked => { if root.popover { pop.close(); } else { pop.show(); } } }
+    }
+
+    toast-el := Toast {
+        x: (root.width - self.width) / 2;
+        y: root.height - tb.reserve - self.height - 14px;
+        open <=> root.toast;
+        text: "Moved 3 files to the Trash";
+        action-text: "Undo";
+        acted => { root.trash -= 3; root.said = "Undo"; }
+        dismissed => { root.said = "Toast went by itself"; }
+    }
+
+    pop := Popover {
+        width: root.width;
+        height: root.height;
+        open <=> root.popover;
+        title: "Sound";
+        trigger-x: speaker.x;
+        trigger-y: speaker.y;
+        trigger-width: speaker.width;
+        trigger-height: speaker.height;
+        HorizontalLayout {
+            spacing: 10px;
+            Icon { source: Icons.speaker-low; size: 18px; tint: Theme.fg-muted; y: (parent.height - self.height) / 2; }
+            Slider { value <=> root.volume; label: "Volume"; horizontal-stretch: 1; }
+            Label { text: round(root.volume * 100) + "%"; spec: Type.caption; color: Theme.fg-subtle; width: 34px; horizontal-alignment: right; }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        VerticalLayout {
+            spacing: 2px;
+            DeviceRow { name: "Speakers"; on: root.device == 0; picked => { root.device = 0; } }
+            DeviceRow { name: "Headphones"; on: root.device == 1; picked => { root.device = 1; } }
+        }
+    }
+
+    dialog-el := Dialog {
+        width: root.width;
+        height: root.height;
+        open <=> root.dialog;
+        title: "Empty the Trash?";
+        body: root.trash + " items will be deleted for good. This can't be undone.";
+        confirm-text: "Empty Trash";
+        destructive: true;
+        confirmed => { root.trash = 0; root.said = "Emptied the Trash"; }
+        cancelled => { root.said = "Cancelled"; }
+    }
+}

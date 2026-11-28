@@ -1,0 +1,59 @@
+// What wx-shell runs: the one dock (direction C, approved 2026-11-28) on a
+// layer surface across the bottom of the screen. The surface is the dock's
+// reserve plus headroom for app names; everything outside the floating pill
+// is transparent, and only the reserve takes clicks.
+import { Theme, Icons } from "../components/wx.slint";
+import { Taskbar, AppItem } from "taskbar.slint";
+import { BarState } from "top-bar.slint";
+export { BarState, AppItem }
+
+export component Dock inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <BarState> state;
+    // wx-shell sets these: the pinned apps, then the open ones. This is the
+    // preview value.
+    in property <[AppItem]> apps: [
+        { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true, badge: 0 },
+    ];
+    out property <length> reserve: tb.reserve;
+    // The surface is this much taller than the reserve: room for app names.
+    out property <length> headroom: tb.headroom;
+    // 0 none, 1 quick settings, 2 the clock's panel (wx-shell status).
+    in property <int> panel;
+    callback status-clicked();
+    callback clock-clicked();
+    out property <length> right-x: tb.right-x;
+    callback right-moved(length);
+    changed right-x => { root.right-moved(self.right-x); }
+    callback app-clicked(int);
+    callback ask-clicked();
+    callback mark-clicked();
+    callback mark-held();
+    callback mark-released();
+    callback mark-menu();
+    in property <bool> home-open;
+    out property <length> mark-x: tb.mark-x;
+    callback mark-moved(length);
+    changed mark-x => { root.mark-moved(self.mark-x); }
+    init => { root.mark-moved(self.mark-x); root.right-moved(self.right-x); }
+    preferred-width: 1280px;
+    preferred-height: 112px;
+    background: transparent;
+    tb := Taskbar {
+        width: root.width;
+        height: root.height;
+        style: 2;
+        state: root.state;
+        apps: root.apps;
+        app-clicked(i) => { root.app-clicked(i); }
+        ask-clicked => { root.ask-clicked(); }
+        home-open: root.home-open;
+        mark-clicked => { root.mark-clicked(); }
+        mark-held => { root.mark-held(); }
+        mark-released => { root.mark-released(); }
+        mark-menu => { root.mark-menu(); }
+        panel: root.panel;
+        status-clicked => { root.status-clicked(); }
+        clock-clicked => { root.clock-clicked(); }
+    }
+}

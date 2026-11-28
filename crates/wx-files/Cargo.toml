@@ -1,0 +1,31 @@
+[package]
+name = "wx-files"
+description = "Wixzel OS Files: places, folders and drives in a Wixzel window, and the file operations behind them"
+version.workspace = true
+edition.workspace = true
+# Slint is used under GPLv3 for the shell binaries (ADR-0006, m4-toolkit.md).
+license = "GPL-3.0-only"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "wx-files"
+path = "src/main.rs"
+
+[dependencies]
+# Same renderer as wx-shell and wx-welcome: software only, images and glyphs
+# baked at build time (build.rs).
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+# Slint's svg feature (not offered by the slint crate itself), so icons are
+# drawn from their SVG at the exact size shown (ui/icons/size.sh).
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+rustix.workspace = true
+
+[build-dependencies]
+slint-build = "1.19"

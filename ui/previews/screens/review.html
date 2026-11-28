@@ -1,0 +1,317 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Wixzel OS Screens</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: a review board in the OS's own tokens. Sticky bar with flows and the
+   theme switch; each flow is a column of screens, dark and light side by side. */
+:root {
+  --bg: #FCFCFB; --bg-subtle: #F1F0ED; --card: #F2F1EE; --muted: #E7E6E3;
+  --border: #DDDCD9; --fg: #191815; --fg-muted: #54524E; --fg-subtle: #676661;
+  --ink: #0A0A0A; --ink-fg: #FAFAF8; --scrim: rgba(18,18,15,.86);
+  --sans: "Manrope", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --r-sm: 6px; --r-md: 10px; --r-lg: 16px;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0F0E0C; --bg-subtle: #151411; --card: #181714; --muted: #24231F;
+  --border: #2C2B27; --fg: #F4F3F2; --fg-muted: #BBBAB7; --fg-subtle: #9C9B97;
+  --ink: #F4F4F2; --ink-fg: #0E0E0D; --scrim: rgba(1,1,1,.9); color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0F0E0C; --bg-subtle: #151411; --card: #181714; --muted: #24231F;
+  --border: #2C2B27; --fg: #F4F3F2; --fg-muted: #BBBAB7; --fg-subtle: #9C9B97;
+  --ink: #F4F4F2; --ink-fg: #0E0E0D; --scrim: rgba(1,1,1,.9); color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font: 15px/1.6 var(--sans); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.wrap { max-width: 1440px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+
+header.top { padding-block: 28px 8px; }
+h1 { font-size: 30px; line-height: 38px; letter-spacing: -.72px; font-weight: 700; margin: 0; text-wrap: balance; }
+.lede { color: var(--fg-muted); margin: 6px 0 0; max-width: 64ch; }
+.meta { color: var(--fg-subtle); font-size: 13px; margin-top: 6px; }
+
+nav.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border); }
+nav.bar .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-block: 10px; }
+.flows { display: flex; gap: 4px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.flows a { color: var(--fg-muted); text-decoration: none; font-size: 14px; font-weight: 600; padding: 5px 10px; border-radius: var(--r-sm); }
+.flows a:hover { background: var(--muted); color: var(--fg); }
+.seg { display: inline-flex; background: var(--muted); border-radius: var(--r-md); padding: 3px; gap: 2px; }
+.seg button { font: 600 13px var(--sans); color: var(--fg-muted); background: transparent; border: 0; border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--ink-fg); }
+button:focus-visible, a:focus-visible, .shot:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+section.flow { padding-block: 36px 8px; scroll-margin-top: 64px; }
+.flow > h2 { font-size: 24px; line-height: 32px; letter-spacing: -.48px; margin: 0; }
+.flow > p { color: var(--fg-muted); margin: 4px 0 0; max-width: 70ch; }
+.screens { display: grid; gap: 28px; margin-top: 20px; }
+
+.screen { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.info { position: sticky; top: 76px; }
+.step { font-size: 12px; font-weight: 600; letter-spacing: .72px; text-transform: uppercase; color: var(--fg-subtle); }
+.info h3 { font-size: 17px; line-height: 24px; margin: 2px 0 4px; letter-spacing: -.2px; }
+.info p { color: var(--fg-muted); font-size: 14px; line-height: 22px; margin: 0; }
+.new { display: inline-block; font-size: 12px; font-weight: 600; background: var(--muted); color: var(--fg); border-radius: 999px; padding: 1px 9px; margin-top: 8px; }
+.pair { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: 12px; }
+.shot { margin: 0; cursor: zoom-in; border-radius: var(--r-md); }
+.shot img { display: block; width: 100%; height: auto; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--card); }
+.shot figcaption { font-size: 12px; color: var(--fg-subtle); margin-top: 6px; }
+body[data-mode="dark"] .t-light, body[data-mode="light"] .t-dark { display: none; }
+body[data-mode="dark"] .pair, body[data-mode="light"] .pair { --cols: 1; }
+.pair.one { --cols: 1; }
+.closeups { grid-column: 2; }
+
+footer { color: var(--fg-subtle); font-size: 13px; padding-block: 40px; }
+
+/* Zoom view */
+.zoom { position: fixed; inset: 0; z-index: 20; background: var(--scrim); display: grid; grid-template-rows: auto 1fr auto; padding: calc(env(safe-area-inset-top, 0px) + 12px) max(12px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 12px) max(12px, env(safe-area-inset-left, 0px)); gap: 10px; }
+.zoom .zbar { display: flex; align-items: center; gap: 10px; color: #F4F3F2; }
+.zoom .zbar .ztitle { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zoom .zbtn { font: 600 13px var(--sans); color: #F4F3F2; background: rgba(255,255,255,.12); border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+.zoom .zbtn:hover { background: rgba(255,255,255,.2); }
+.zoom .zimg { min-height: 0; display: grid; place-items: center; }
+.zoom img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+.zoom .znote { color: #BBBAB7; font-size: 14px; text-align: center; max-width: 80ch; margin: 0 auto; }
+
+@media (max-width: 860px) {
+  .screen { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .info { position: static; }
+  .pair { --cols: 1; }
+  .closeups { grid-column: 1; }
+}
+@media (prefers-reduced-motion: no-preference) { .shot img { transition: transform .15s cubic-bezier(.2,.9,.25,1); } .shot:hover img { transform: translateY(-2px); } }
+</style>
+
+<header class="top wrap">
+  <h1>Wixzel OS screens</h1>
+  <p class="lede">Every screen of the v0 desktop, for your approval before any of it is built. Tap a screen to see it full size; use the arrows to step through.</p>
+  <div class="meta">Branch m4-desktop · 28 Nov 2026 · rendered from the Slint sources · light is the default theme</div>
+</header>
+
+<nav class="bar" aria-label="Flows and theme">
+  <div class="wrap">
+    <div class="flows" id="flows"></div>
+    <div class="seg" role="group" aria-label="Theme">
+      <button type="button" id="m-both" data-mode="both" aria-pressed="true">Both</button>
+      <button type="button" id="m-light" data-mode="light" aria-pressed="false">Light</button>
+      <button type="button" id="m-dark" data-mode="dark" aria-pressed="false">Dark</button>
+    </div>
+  </div>
+</nav>
+
+<main class="wrap" id="main"></main>
+<footer class="wrap">Files: ui/previews/screens/ in the m4-desktop worktree. Fake data throughout (clock, names, files, agents).</footer>
+
+<div class="zoom" id="zoom" hidden role="dialog" aria-modal="true" aria-label="Screen full size">
+  <div class="zbar">
+    <span class="ztitle" id="ztitle"></span>
+    <button class="zbtn" type="button" id="zprev" aria-label="Previous screen">←</button>
+    <button class="zbtn" type="button" id="znext" aria-label="Next screen">→</button>
+    <button class="zbtn" type="button" id="ztheme">Light</button>
+    <button class="zbtn" type="button" id="zclose">Close</button>
+  </div>
+  <div class="zimg"><img id="zimg" alt=""></div>
+  <p class="znote" id="znote"></p>
+</div>
+
+<script>
+const FLOWS = [
+  { id: "boot", name: "Boot", about: "From power-on to the first screen. The firmware splash and kernel text are hidden.", screens: [
+    { file: "00-boot", single: true, title: "Boot screen", note: "The static Wixzel mark, centred on black, from power-on until the welcome or the desktop is ready. No animation, text or progress bar. Black matches the firmware, so nothing flashes before it." },
+  ]},
+  { id: "welcome", name: "Welcome", about: "First boot only. It creates your account and replaces the console prompt. Enter goes forward, Esc goes back.", numbered: true, screens: [
+    { file: "01-welcome-0", title: "Hello", note: "The greeting cycles through eight languages. One button to start." },
+    { file: "01-welcome-1", title: "Language and keyboard", note: "Pick a language and a keyboard layout." },
+    { file: "01-welcome-2", title: "Wi-Fi", note: "Pick a network and join it." },
+    { file: "01-welcome-3", title: "Your account", note: "Name, a username made from it, and any password. No password rules." },
+    { file: "01-welcome-4", title: "AI agents", note: "Choose the agents Wixzel sets up. Sign in now, or later from the terminal." },
+    { file: "01-welcome-5", title: "Ready", note: "The last step before the desktop." },
+  ]},
+  { id: "bar", name: "Bottom bar", about: "The bar moves to the bottom and becomes a taskbar/dock. Four directions, each on the desktop and as a close-up of the bar. You chose C. Apps shown: Terminal (running) and Files, Web and Settings pinned; in v0 only Terminal exists, so the other three are placeholders for apps still to come.", screens: [
+    { file: "12-bar-0", close: "12-barclose-0", title: "A · Taskbar", note: "Full width, 52 px. Mark and workspaces on the left, app tiles in the middle, then agents, Ask, status and the clock on the right. Windows stop above it." },
+    { file: "12-bar-1", close: "12-barclose-1", title: "B · Dock and islands", note: "Three floating pieces: workspaces on the left, the app dock with Ask in the middle, status and clock on the right. The wallpaper shows between them." },
+    { file: "12-bar-2", close: "12-barclose-2", title: "C · One dock", note: "Everything in one floating pill in the middle: mark, apps, Ask, the agents indicator (while agents work), status and clock. The most compact. No workspace buttons; Super 1–9 still switch.", tag: "Chosen" },
+    { file: "12-bar-3", close: "12-barclose-3", title: "D · Ask first", note: "Full width, with a wide ask field in the middle that reads as a place to type. Apps on the left, workspaces, status and clock on the right." },
+  ]},
+  { id: "desktop", name: "Desktop", about: "The one dock at the bottom (direction C), the wallpaper, and windows in Wixzel frames, which Hyprland draws.", screens: [
+    { file: "02-desktop-empty", title: "Empty desktop", note: "Where you land after setup. The terminal no longer opens by itself.", tag: "New: the centred hint" },
+    { file: "03-desktop-windows", title: "Windows", note: "Two terminals side by side, each with a title bar: the app's name, then minimise, maximise and close. 10 px corners, 2 px border; the focused window has the stronger border and title.", tag: "New: title bars" },
+    { file: "03b-window-controls", title: "Window buttons", note: "Direction E, full-height tiles. Every state: focused, not focused, pointer on each button (close fills red, following the window's corner), and maximised, where the middle button restores. Minimise hides the window; type its name in the ask bar to bring it back.", tag: "Chosen: E" },
+  ]},
+  { id: "desktop-place", name: "Arranging the desktop", about: "New, for review. You chose A, and anything can go anywhere, like an Android home screen. Everything sits in an invisible grid (15 × 6 cells on this screen): an icon takes one cell, a widget several. The grid only shows while you move something or edit. Where everything is gets saved, and agents can't change it.", numbered: true, screens: [
+    { file: "20-desktop-normal", title: "Your desktop", note: "Direction A, built on the grid. Here the Note widget has been moved to the middle: anything can sit in any free cell. notes.txt is selected.", tag: "New: for review" },
+    { file: "20-desktop-moving", title: "Moving something", note: "Press and drag any icon or widget, no edit mode needed. The cells fade in, the thing you hold follows the pointer, and the cell it will land in gets an outline. Over a taken cell the outline turns red and letting go puts it back.", tag: "New: for review" },
+    { file: "20-desktop-edit", title: "Edit mode", note: "Long-press an empty spot (or Edit desktop in the right-click menu). Apps and widgets get a remove button; files don't, since removing a file from the desktop would mean deleting it. Click a widget to get handles that resize it cell by cell. The bar above the dock has Add widget and Done; Esc also finishes.", tag: "New: for review" },
+    { file: "20-desktop-picker", title: "Add a widget", note: "Click one to put it in the first free space, or drag it where you want it. More than one of the same is fine (two notes, say). Widgets from other apps come later.", tag: "New: for review" },
+  ]},
+  { id: "desktop-items", name: "Apps, files, widgets", about: "You chose A. The desktop shows your apps, what's in ~/Desktop, and widgets. Three directions with the same contents: four apps (Terminal, Files, Web, Settings), six Desktop files (notes.txt selected), and widgets for the clock, what agents are doing, this device, and a note. Everything sits on the dock's own plate so it reads on any photo. Dragging, right-click menus and adding widgets come after you pick a direction.", screens: [
+    { file: "19-desktop-a", title: "A · Classic", note: "Icons in columns from the top left, apps first, then files. Widgets stacked down the right: clock, agents, this device. The most familiar: like Windows or macOS with widgets.", tag: "Chosen" },
+    { file: "19-desktop-b", title: "B · Widgets left", note: "Widgets down the left (clock, agents, a note); apps and files in columns from the top right, where new files appear. Keeps the middle clear for windows.", tag: "Not chosen" },
+    { file: "19-desktop-c", title: "C · Home", note: "No loose icons. A calm home in the middle: a big clock, a row of widgets, then a panel with Apps and On the Desktop. The most ours; windows cover it while you work, and it's what you see when you close them.", tag: "Not chosen" },
+  ]},
+  { id: "buttons", name: "Window buttons", about: "Five directions for minimise, maximise and close, each in the same states. You chose E. Under each: whether Hyprland's title-bar plugin (hyprbars) can draw it in v0, or it has to wait for our own compositor.", screens: [
+    { file: "03c-buttons-0", title: "A · Ghost icons", note: "Plain icons; a soft square under the pointer, red for close. The current design. v0: the icons yes; the hover square probably not." },
+    { file: "03c-buttons-1", title: "B · Soft circles", note: "Small filled circles with the icons always visible; close fills red under the pointer. v0: yes, hyprbars draws circle buttons natively. The closest fit." },
+    { file: "03c-buttons-2", title: "C · One pill", note: "The three buttons share one rounded pill with thin dividers. v0: no; needs our own compositor (M5) or a custom plugin." },
+    { file: "03c-buttons-3", title: "D · Quiet dots", note: "Small dots that show their icon only under the pointer. Calmest, least obvious. v0: the dots yes; the icon appearing on hover is uncertain." },
+    { file: "03c-buttons-4", title: "E · Full-height tiles", note: "Wide buttons the full height of the title bar, flush with the edge. Biggest targets. v0: stock hyprbars draws only circles, so we patch it to draw tiles and the hover fill.", tag: "Chosen" },
+  ]},
+  { id: "ask", name: "Ask bar", about: "Super Space opens it from anywhere. It finds apps and settings, and runs anything else as a request with wx do.", numbered: true, screens: [
+    { file: "04-ask-suggest", title: "Typing", note: "Matching apps and settings, and a last row that asks Wixzel." },
+    { file: "17-ask-confirm-files", title: "Confirm: changes files", note: "New, for review. A plan that changes something waits for Run; plans that only look run straight away. The steps in full, one plain line on what kind of change it is, then Cancel or Run (Enter runs, Esc cancels).", tag: "Approved" },
+    { file: "17-ask-confirm-email", title: "Confirm: sends an email", note: "New, for review. The address came from an email you received, so that step carries a small flag saying so. The line says plainly that a sent email can't be taken back.", tag: "Approved" },
+    { file: "05-ask-running", title: "Working", note: "The plan's steps tick off as they run. Esc hides the bar and the work carries on." },
+    { file: "06-ask-done", title: "Done", note: "The answer and the result. An Undo button shows when a snapshot was kept." },
+  ]},
+  { id: "voice", name: "Voice", about: "A pill at the bottom of the screen while you speak.", numbered: true, screens: [
+    { file: "07-voice-listening", title: "Listening", note: "The live level and the words so far. Tap the red button to stop." },
+    { file: "08-voice-thinking", title: "Thinking", note: "Working out what to do." },
+    { file: "09-voice-doing", title: "Doing", note: "Says what it is doing." },
+    { file: "09b-voice-plan", title: "A plan waiting", note: "A spoken request whose plan changes something: the steps, what it changes, Cancel and Run, above the pill. Enter runs, Esc cancels. Approved by Aqeel, 2026-11-28.", tag: "New" },
+    { file: "10-voice-done", title: "Done", note: "A check, then it fades away." },
+  ]},
+  { id: "settings", name: "Settings", about: "One window: a sidebar of pages on the left, the page on the right, all built from the same parts (groups of rows, drop-downs, choices, switches). The data is made up. v0 ships the core pages; the rest are designed now so the whole app hangs together.", screens: [
+    { file: "13-settings-00", title: "Wi-Fi & network", note: "The network you're on, other networks, and wired." },
+    { file: "13-settings-01", title: "Bluetooth", note: "Your devices and ones nearby to pair." },
+    { file: "13-settings-02", title: "Display", note: "Resolution, the size of everything, refresh rate, brightness and night light." },
+    { file: "13-settings-03", title: "Sound", note: "Output and input devices, volume, a live mic level, alert sounds." },
+    { file: "13-settings-04", title: "Appearance", note: "Light (the default), Dark or Automatic, the eight photo wallpapers, text size and reduce motion.", tag: "New: photo wallpapers" },
+    { file: "13-settings-05", title: "Voice", note: "The talk key, typing vs doing, clean-up, the mic, words to spell your way. The wake word is off by default." },
+    { file: "13-settings-06", title: "AI & agents", note: "Each agent's state (running, signed in, sign in, install), where AI runs (this device, cloud or both), the local and cloud models, and folders that never leave the device." },
+    { file: "13-settings-07", title: "Permissions", note: "What each agent can open, change and reach, with when it was last used. Turn anything off and it stops at once. Unused for 30 days turns itself off. A 15-minute admin session for system changes." },
+    { file: "13-settings-08", title: "Activity", note: "What each AI read, changed and sent, newest first, with Undo where a snapshot was kept." },
+    { file: "13-settings-09", title: "Context", note: "What Wixzel knows about you, where each item came from, who read it, when it expires. Edit or delete anything." },
+    { file: "13-settings-10", title: "Default apps", note: "Browser, terminal, editor, media and files." },
+    { file: "13-settings-11", title: "Updates", note: "Up to date, install tonight or on restart, early updates, and going back to the previous version." },
+    { file: "13-settings-12", title: "About", note: "Name and version, the device, storage, and the licences (Slint's credit lives here too)." },
+  ]},
+  { id: "wallpapers", name: "Wallpapers", about: "Eight dreamy landscape photos from Unsplash, each marked Free there and used under the Unsplash License (free for any use, including commercial; no credit required, though we credit them in design/wallpapers/CREDITS.md). Settings shows 320 px thumbnails so it stays light.", screens: [
+    { file: "14-wallpapers", ext: "jpg", single: true, title: "All eight on the desktop", note: "Pastel sea, Lilac peaks, Blue ridges, Golden fog / Haze valley, White sands, Dusk shore, Pink dune. Pastel sea is proposed as the default." },
+    { file: "14-wallpaper-windows", title: "With a window", note: "Light: Pastel sea. Dark: Blue ridges." },
+  ]},
+  { id: "icons", name: "Icon set", about: "You chose A. One look for every icon: apps, status, files and folders, and small icons in menus. The same contents in four directions, each shown on its own and on the desktop and dock. All are built from Phosphor shapes (MIT), drawn by us where Phosphor has no shape, and installed as the system icon theme so apps never fall back to the stock Linux icons. The app names are examples: in v0 only Terminal exists.", screens: [
+    { file: "22-icons-0", title: "A · Duotone on quiet tiles", note: "What the screens use today. Two-tone shapes in ink; apps on a muted tile, Terminal in ink. Calm, and it matches Wixzel UI. Apps are told apart by shape alone.", tag: "Chosen" },
+    { file: "22-icons-1", title: "B · Line", note: "One thin line, nothing filled. Apps on paper tiles with a hairline. The lightest and quietest; small status icons are the faintest of the four.", tag: "Not chosen" },
+    { file: "22-icons-2", title: "C · Solid ink", note: "Filled shapes, every app a solid ink tile with the shape cut out. Bold and graphic, reads well over any photo; the dock becomes a row of black tiles, so shape is again the only difference.", tag: "Not chosen" },
+    { file: "22-icons-3", title: "D · Soft colour", note: "Each app and file type gets a soft hue: a pale tile with the shape in the deep tone (Files amber, Web blue, Photos rose…). The fastest to find in the dock and on the desktop. Status icons stay ink. Flat colours, no gradients.", tag: "Not chosen" },
+  ]},
+  { id: "pointer", name: "Pointer", about: "Today the stock Linux cursor would show. This is a Wixzel set: one arrow direction to choose, the rest shared (Phosphor fill shapes, ink with a white edge, so they show on any wallpaper and in both themes). After you choose, it's built as a cursor theme Hyprland and the shell use.", screens: [
+    { file: "15-pointer-0", single: true, title: "A · Classic arrow", note: "The familiar arrow with a tail. Nobody has to learn it. The whole family (link, text, busy, move, resize, grab, not allowed) is approved.", tag: "Approved" },
+    { file: "15-pointer-1", single: true, title: "B · Wixzel wedge", note: "A wedge cut from the Wixzel mark. The most ours; still reads as an arrow." },
+    { file: "15-pointer-2", single: true, title: "C · Tailless arrow", note: "The arrow without its tail. Cleaner, a little less familiar." },
+  ]},
+  { id: "running", name: "Running for real", about: "Not mock-ups: wx-shell, our own Rust program, on a real Wayland compositor (headless Sway in the dev VM). The clock is live.", screens: [
+    { file: "25-voice-listening-sway", single: true, title: "Voice pill, running", note: "wx-shell voice on headless Sway, fed a recording through the real speech engine (there's no microphone in the VM). The waveform follows the recording's level.", tag: "New" },
+    { file: "25b-voice-thinking-sway", single: true, title: "Voice pill: thinking", note: "The words are sent; the last phrase is decoded and the request worked out.", tag: "New" },
+    { file: "25c-voice-plan-sway", single: true, title: "Voice pill: a plan waiting", note: "The request goes through the ask bar's own code (wx do --events, a stand-in plan here). Return ran it; Esc cancelled it in another run.", tag: "New" },
+    { file: "25d-voice-done-sway", single: true, title: "Voice pill: done", note: "The answer for 1.5 s, then the pill closes.", tag: "New" },
+    { file: "26-voice-home-sway", single: true, title: "Holding the mark", note: "Home opens listening, fed live by the voice process; letting go closes it and the pill takes over (started the way the dock's hold does: headless Sway has no pointer).", tag: "New" },
+    { file: "16-shell-dock-sway", single: true, title: "The dock, running", note: "14.7 MB of memory (debug build, VM). Bold text now draws at its real weight. Wi-Fi and volume show placeholder values until they're wired up." },
+    { file: "17-ask-confirm-sway", single: true, title: "Ask bar: a real plan", note: "The whole chain in the dev VM: the request went to a small local model (Qwen 0.5B), the orchestrator proposed a plan, and capd held it for approval. Return ran it; Esc cancelled another (capd's log shows it refused).", tag: "New" },
+    { file: "23b-home-sway", single: true, title: "Wixzel Home, running", note: "wx-shell home over the real desktop and dock: Terminal pinned, the three newest Desktop files under For you, and no agents running. The mark in the dock has its ring while Home is open. Running the command again (Super) closes it.", tag: "New" },
+    { file: "23-home-sway", single: true, title: "Home while typing", note: "Typing \"term\": Terminal first, so Enter opens it, then Ask and Make. Ask runs the request in the ask bar, which shows the plan before anything changes.", tag: "New" },
+    { file: "24-quick-sway", single: true, title: "The quick menu, running", note: "Right-click on the mark. Sleep, Restart and Shut down go straight to the system; Esc closes it.", tag: "New" },
+    { file: "21-desktop-sway", single: true, title: "The desktop, running", note: "wx-shell desktop over the compositor's wallpaper: Terminal, the VM's real ~/Desktop, and live clock, agents and this-device widgets. Two files added while it ran took the next free cells and were saved. Pictures show an icon until thumbnails are built.", tag: "New" },
+    { file: "18-ask-done-sway", single: true, title: "Ask bar: done", note: "After Return: capd ran the plan and ~/Desktop/notes.txt says hello. Steps tick together at the end for now; capd doesn't report each step yet.", tag: "New" },
+  ]},
+  { id: "components", name: "Components", about: "The parts every screen is built from: buttons, fields, switches, sliders, lists and badges.", screens: [
+    { file: "11-components", title: "Component sheet", note: "Wixzel UI's tokens and round corners (controls 10, cards 16, overlays 20)." },
+  ]},
+];
+
+const main = document.getElementById("main");
+const flowsNav = document.getElementById("flows");
+const all = []; // flat list for the zoom view
+
+for (const f of FLOWS) {
+  const a = document.createElement("a"); a.href = "#" + f.id; a.textContent = f.name; flowsNav.append(a);
+  const sec = document.createElement("section"); sec.className = "flow"; sec.id = f.id;
+  sec.innerHTML = `<h2>${f.name}</h2><p>${f.about}</p>`;
+  const list = document.createElement("div"); list.className = "screens";
+  f.screens.forEach((s, i) => {
+    const row = document.createElement("div"); row.className = "screen";
+    const step = f.numbered ? `Step ${i + 1} of ${f.screens.length}` : f.name;
+    row.innerHTML = `<div class="info"><div class="step">${step}</div><h3>${s.title}</h3><p>${s.note}</p>${s.tag ? `<span class="new">${s.tag}</span>` : ""}</div>`;
+    const pair = document.createElement("div"); pair.className = "pair" + (s.single ? " one" : "");
+    const themes = s.single ? [null] : ["light", "dark"];
+    for (const t of themes) {
+      const src = t ? `${s.file}-${t}.png` : `${s.file}.${s.ext || "png"}`;
+      const idx = all.length;
+      all.push({ title: `${f.name} · ${s.title}`, note: s.note, file: s.file, single: !!s.single, ext: s.ext, theme: t });
+      const fig = document.createElement("figure");
+      fig.className = "shot" + (t ? " t-" + t : "");
+      fig.tabIndex = 0;
+      fig.setAttribute("role", "button");
+      fig.setAttribute("aria-label", `${s.title}${t ? ", " + t : ""}: open full size`);
+      fig.innerHTML = `<img src="${src}" alt="${s.title}${t ? " (" + t + ")" : ""}" loading="lazy"><figcaption>${t ? (t === "dark" ? "Dark" : "Light (default)") : "1280 × 800"}</figcaption>`;
+      fig.addEventListener("click", () => openZoom(idx));
+      fig.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openZoom(idx); } });
+      pair.append(fig);
+    }
+    row.append(pair);
+    if (s.close) {
+      const cl = document.createElement("div"); cl.className = "pair closeups";
+      for (const t of ["light", "dark"]) {
+        const idx = all.length;
+        all.push({ title: `${f.name} · ${s.title} · close-up`, note: s.note, file: s.close, single: false, theme: t });
+        const fig = document.createElement("figure");
+        fig.className = "shot t-" + t; fig.tabIndex = 0; fig.setAttribute("role", "button");
+        fig.setAttribute("aria-label", `${s.title} close-up, ${t}: open full size`);
+        fig.innerHTML = `<img src="${s.close}-${t}.png" alt="${s.title} close-up (${t})" loading="lazy"><figcaption>Close-up · ${t === "dark" ? "Dark" : "Light"}</figcaption>`;
+        fig.addEventListener("click", () => openZoom(idx));
+        fig.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openZoom(idx); } });
+        cl.append(fig);
+      }
+      row.append(cl);
+    }
+    list.append(row);
+  });
+  sec.append(list); main.append(sec);
+}
+
+// Theme mode
+function setMode(m) {
+  document.body.dataset.mode = m;
+  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
+  try { localStorage.setItem("wx-review-mode", m); } catch (e) {}
+}
+for (const b of document.querySelectorAll(".seg button")) b.addEventListener("click", () => setMode(b.dataset.mode));
+let saved = "both"; try { saved = localStorage.getItem("wx-review-mode") || "both"; } catch (e) {}
+setMode(saved);
+
+// Zoom view: steps through visible screens; T swaps dark and light.
+const zoom = document.getElementById("zoom"), zimg = document.getElementById("zimg");
+const ztitle = document.getElementById("ztitle"), znote = document.getElementById("znote"), ztheme = document.getElementById("ztheme");
+let cur = 0;
+function visible(i) { const m = document.body.dataset.mode; const s = all[i]; return !s.theme || m === "both" || s.theme === m; }
+function show(i) {
+  cur = i; const s = all[i];
+  zimg.src = s.theme ? `${s.file}-${s.theme}.png` : `${s.file}.${s.ext || "png"}`;
+  zimg.alt = s.title;
+  ztitle.textContent = s.title + (s.theme ? (s.theme === "dark" ? " · Dark" : " · Light") : "");
+  znote.textContent = s.note;
+  ztheme.hidden = !s.theme;
+  ztheme.textContent = s.theme === "dark" ? "Light" : "Dark";
+}
+function openZoom(i) { show(i); zoom.hidden = false; document.getElementById("zclose").focus(); }
+function closeZoom() { zoom.hidden = true; }
+function step(d) { let i = cur; for (let n = 0; n < all.length; n++) { i = (i + d + all.length) % all.length; if (visible(i)) return show(i); } }
+function swap() { const s = all[cur]; if (!s.theme) return; const other = all.findIndex(x => x.file === s.file && x.theme && x.theme !== s.theme); if (other >= 0) show(other); }
+document.getElementById("zprev").onclick = () => step(-1);
+document.getElementById("znext").onclick = () => step(1);
+document.getElementById("zclose").onclick = closeZoom;
+ztheme.onclick = swap;
+zoom.addEventListener("click", e => { if (e.target === zoom || e.target.classList.contains("zimg")) closeZoom(); });
+document.addEventListener("keydown", e => {
+  if (zoom.hidden) return;
+  if (e.key === "Escape") closeZoom();
+  else if (e.key === "ArrowRight") step(1);
+  else if (e.key === "ArrowLeft") step(-1);
+  else if (e.key === "t" || e.key === "T") swap();
+});
+// Swipe on phones
+let sx = null;
+zoom.addEventListener("touchstart", e => { sx = e.touches[0].clientX; }, { passive: true });
+zoom.addEventListener("touchend", e => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); sx = null; });
+</script>
+
+</body></html>

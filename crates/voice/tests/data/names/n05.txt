@@ -1,0 +1,1 @@
+Wixzel OS runs on the Raspberry Pi.

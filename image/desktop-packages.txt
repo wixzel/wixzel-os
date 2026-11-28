@@ -1,0 +1,118 @@
+# The desktop's Fedora packages, the same in every image (m4-pi-issues.md
+# R2.18): image/rpi5/build.sh passes each to mkosi, image/Containerfile to
+# dnf. One package per line; # starts a comment. The base system (systemd,
+# dnf, the kernel side) is per image: image/rpi5/mkosi.conf, or the
+# fedora-bootc base. wixzel-os (our RPM) and wx-hyprland (the compositor,
+# from .github/workflows/hyprland.yml) are installed beside these.
+
+# Networking for the welcome setup and Settings: NetworkManager drives iwd
+# (usr/lib/NetworkManager/conf.d), and asks polkit before a non-root user
+# scans or joins Wi-Fi (rules in usr/share/polkit-1/rules.d).
+NetworkManager-wifi
+iwd
+polkit
+# Plugged-in drives: wx-files --automount mounts them and Eject powers
+# them off through udisks2, which polkit lets the user at the seat use
+# without a password (m4-toolkit.md, "Files").
+udisks2
+# Logins: the PAM setup that lets the login password unlock the keyring.
+authselect
+sudo
+# curl and bash for the welcome setup's agent installers.
+curl
+bash
+
+# The welcome setup's languages (localectl refuses a locale that isn't
+# installed).
+glibc-langpack-en
+glibc-langpack-es
+glibc-langpack-fr
+glibc-langpack-de
+glibc-langpack-pt
+glibc-langpack-it
+glibc-langpack-tr
+# Languages added in R2.15 (setup's language list): their locales, and
+# the Noto fonts that draw each language's name (CJK in one variable file).
+# Each locale is also in the "welcome: locale" loop in image/check.sh.
+glibc-langpack-nl
+glibc-langpack-pl
+glibc-langpack-id
+glibc-langpack-vi
+glibc-langpack-ru
+glibc-langpack-ar
+glibc-langpack-hi
+glibc-langpack-bn
+glibc-langpack-ml
+glibc-langpack-ta
+glibc-langpack-te
+glibc-langpack-kn
+glibc-langpack-zh
+glibc-langpack-ja
+glibc-langpack-ko
+google-noto-sans-arabic-vf-fonts
+google-noto-sans-devanagari-vf-fonts
+google-noto-sans-bengali-vf-fonts
+google-noto-sans-malayalam-vf-fonts
+google-noto-sans-tamil-vf-fonts
+google-noto-sans-telugu-vf-fonts
+google-noto-sans-kannada-vf-fonts
+google-noto-sans-cjk-vf-fonts
+
+foot
+swaybg
+# xdg-open, which apps call to open links and sign-in callbacks (the
+# Claude app's "Continue with Google" failed without it, 2026-11-28),
+# and update-desktop-database for the URL handlers apps register.
+xdg-utils
+desktop-file-utils
+# The desktop plumbing apps expect (Chromium, Electron apps such as
+# Claude; m4-gui-checklist.md, "Desktop plumbing"). Measured against
+# this list plus wx-hyprland on Fedora 44, without weak deps
+# (2026-11-28): the light ones add a few packages each. gnome-keyring
+# and at-spi2-core bring GTK 3, Adwaita's themes (never shown: ours are
+# the defaults) and Python 3, about 130 MB, which any GTK app installed
+# later brings anyway. Not here: xdg-desktop-portal-gtk (a GNOME-looking
+# file chooser; apps fall back to their own), mesa-vulkan-drivers
+# (125 MB, Hyprland draws with GLES), and the Hyprland portal and polkit
+# agent, which Fedora doesn't package.
+shared-mime-info
+xdg-user-dirs
+# Portals: opening links and files from sandboxed apps (OpenURI),
+# screen sharing and screenshots (the wlr backend works on Hyprland).
+xdg-desktop-portal
+xdg-desktop-portal-wlr
+# Saved app logins (org.freedesktop.secrets), unlocked by the login
+# password through PAM, so nothing asks.
+gnome-keyring
+gnome-keyring-pam
+libsecret
+# Sound and the microphone (voice), as user services.
+pipewire
+wireplumber
+pipewire-pulseaudio
+pipewire-alsa
+# GTK apps' settings and file choosers crash without these; glib2's
+# glib-compile-schemas compiles our override (90-wixzel.gschema.override).
+gsettings-desktop-schemas
+glib2
+dconf
+at-spi2-core
+wl-clipboard
+google-noto-color-emoji-fonts
+# Bluetooth (USB adapters on the Pi for now: its own needs Raspberry Pi's
+# firmware, not in Fedora), and screenshots.
+bluez
+grim
+slurp
+fontconfig
+google-noto-sans-fonts
+google-noto-sans-mono-fonts
+dbus-broker
+
+# The browser, pinned in the dock after Terminal, Files and Settings
+# (m4-pi-issues.md R2.16, Aqeel's choice, 2026-11-28). Fedora 44, 158.0
+# (dnf repoquery, 2026-11-28): chromium and chromium-common are about
+# 410 MiB installed on aarch64 and 438 MiB on x86_64; with what they bring
+# that the rest of this list doesn't (GTK 4, ffmpeg-free's codecs, SELinux's
+# Python tools for its scriptlet) at most about 465 and 515 MiB.
+chromium
