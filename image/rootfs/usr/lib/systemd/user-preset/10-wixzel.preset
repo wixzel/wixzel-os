@@ -1,2 +1,4 @@
 # capd for every user session (ADR-0011).
 enable wixzel-capd.service
+# Files: mount drives when they are plugged in (udisks2).
+enable wixzel-automount.service

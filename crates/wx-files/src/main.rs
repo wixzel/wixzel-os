@@ -66,6 +66,9 @@ struct State {
 }
 
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--automount") {
+        wx_files::drives::automount();
+    }
     let start = std::env::args().nth(1).map(|a| arg_path(&a));
     let platform = window::install()?;
     let ui = FilesWindow::new()?;

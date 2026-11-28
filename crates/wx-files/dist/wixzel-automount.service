@@ -1,0 +1,10 @@
+[Unit]
+Description=Mount drives when they're plugged in (Wixzel Files)
+
+[Service]
+ExecStart=/usr/bin/wx-files --automount
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

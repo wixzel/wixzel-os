@@ -80,6 +80,8 @@ install -Dm644 $w/dist/sysusers.conf %{buildroot}%{_sysusersdir}/wixzel-welcome.
 # shared-mime-info's). A user's ~/.config/mimeapps.list still comes first.
 install -Dm644 %{wx_src}/crates/wx-files/dist/org.wixzel.Files.desktop %{buildroot}%{_datadir}/applications/org.wixzel.Files.desktop
 install -Dm644 %{wx_src}/crates/wx-files/dist/mimeapps.list %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
+# Mounts drives when they're plugged in (udisks2), for every user session.
+install -Dm644 %{wx_src}/crates/wx-files/dist/wixzel-automount.service %{buildroot}%{_userunitdir}/wixzel-automount.service
 mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
 cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 
@@ -89,6 +91,7 @@ cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 %{_libexecdir}/wixzel
 %{_datadir}/wixzel
 %{_userunitdir}/wixzel-capd.service
+%{_userunitdir}/wixzel-automount.service
 %{_unitdir}/wixzel-welcome.service
 %attr(0440,root,root) %config(noreplace) %{_sysconfdir}/sudoers.d/wixzel-welcome
 %{_sysusersdir}/wixzel-welcome.conf

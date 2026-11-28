@@ -14,7 +14,7 @@ mkdir -p /etc/nftables/wixzel.d
 # tree is right meanwhile.
 systemctl enable nftables.service NetworkManager.service systemd-resolved.service chronyd.service
 systemctl disable sshd.service avahi-daemon.service avahi-daemon.socket NetworkManager-wait-online.service 2>/dev/null || true
-systemctl --global enable wixzel-capd.service
+systemctl --global enable wixzel-capd.service wixzel-automount.service
 systemctl enable wixzel-welcome.service wixzel-firstboot-user.service systemd-repart.service
 # The welcome setup sets the language and keyboard, and root stays locked:
 # no systemd-firstboot questions on the console before it.

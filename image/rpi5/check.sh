@@ -121,6 +121,11 @@ grep -qx 'Exec=wx-files %U' "$r/usr/share/applications/org.wixzel.Files.desktop"
   && ok "files: its icon" || no "files: no org.wixzel.Files icon in the Wixzel theme"
 grep -qx 'inode/directory=org.wixzel.Files.desktop;' "$r/etc/xdg/mimeapps.list" 2>/dev/null \
   && ok "files: the default for folders" || no "files: not the default for folders (/etc/xdg/mimeapps.list)"
+# Plugged-in drives: udisks2, and the user service that mounts them.
+[ -x "$r/usr/bin/udisksctl" ] && ok "files: udisks2 (udisksctl)" || no "files: udisks2 isn't installed, so drives don't mount"
+[ -f "$r/usr/lib/systemd/user/wixzel-automount.service" ] \
+  && [ -L "$r/etc/systemd/user/default.target.wants/wixzel-automount.service" ] \
+  && ok "files: drives mount when plugged in" || no "files: wixzel-automount.service missing or not enabled"
 # Light and dark (m4-toolkit.md): both themes installed, and new users'
 # Hyprland and foot configs read the stored choice.
 for f in hyprland-theme-light.lua hyprland-theme-dark.lua foot.ini; do
