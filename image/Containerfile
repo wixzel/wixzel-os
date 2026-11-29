@@ -51,6 +51,8 @@ RUN set -eux; \
     sh /tmp/wixzel-image/desktop-setup.sh; \
     # Our name, not Fedora's (fedora-release still provides the dnf release).
     cp /tmp/os-release /usr/lib/os-release; \
+    # When it was built, for Settings, Updates (UTC).
+    echo "BUILD_ID=$(date -u +%Y-%m-%d.%H%M)" >> /usr/lib/os-release; \
     dnf clean all; \
     rm -rf /tmp/rpms /tmp/extra-rpms /tmp/wixzel-image /tmp/os-release /var/cache/* /var/log/* /var/lib/dnf /run/dnf
 RUN bootc container lint

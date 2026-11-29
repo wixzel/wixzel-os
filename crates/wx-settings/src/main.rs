@@ -22,6 +22,7 @@ mod bluetooth;
 // The Slint platform, shared with the shell (crates/wx-platform).
 use wx_platform as layer;
 mod pages;
+mod system_pages;
 #[path = "../../wx-shell/src/theme.rs"]
 #[allow(dead_code)]
 mod theme;
@@ -147,6 +148,9 @@ fn run() -> Result<()> {
     // Agents, Activity and Context: read from `wx` when opened.
     let pages = Rc::new(pages::Pages::new(&ui));
     pages.opened(page);
+    // Permissions, Default apps and Updates: read when opened too.
+    let system = Rc::new(system_pages::SystemPages::new(&ui));
+    system.opened(page);
 
     // Appearance
     ui.set_wallpaper(current_wallpaper());
@@ -193,9 +197,11 @@ fn run() -> Result<()> {
         let bt = bt.clone();
         let tx = tx.clone();
         let pages = pages.clone();
+        let system = system.clone();
         ui.on_page_opened(move |p| {
             let Some(ui) = w.upgrade() else { return };
             pages.opened(p);
+            system.opened(p);
             // Bluetooth searches, and is visible, only while its page is open.
             if p == BT_PAGE {
                 bt_open(&ui, &bt, &tx);
