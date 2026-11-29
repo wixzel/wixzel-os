@@ -373,6 +373,7 @@ The model is the same as on macOS or a phone: **the system can't break, apps are
   - local AI models (§4.8)
   - capability providers
 - Regular apps are **Flatpaks** (Flathub plus a Wixzel remote): sandboxed, portal-based, updated in the background, independent of the base.
+- **Until the Wixzel Store exists (v0, Aqeel 2026-11-29):** every image has Flatpak with Flathub, added system-wide on the first boot with a network (`wixzel-flathub.service`). There's no store window yet: apps are installed with `flatpak install flathub <app>` in the terminal, or by asking an agent. Installed apps show up in Home and the dock like any other, because the shell's app index reads Flatpak's exports.
 - Permissions are shown at install in plain words. If an update asks for more, the user is asked again.
 - Trust labels: verified developer, unverified, made by AI on this device.
 

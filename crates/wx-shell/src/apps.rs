@@ -320,7 +320,7 @@ pub(crate) fn matching(apps: &[App], q: &str) -> Vec<App> {
 }
 
 /// `$XDG_DATA_HOME/applications` first (the user's own entries win), then
-/// each of `$XDG_DATA_DIRS`.
+/// each of `$XDG_DATA_DIRS`, then Flatpak's exports if those didn't have them.
 fn data_dirs() -> Vec<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_default();
     let user = std::env::var("XDG_DATA_HOME")
@@ -331,11 +331,23 @@ fn data_dirs() -> Vec<PathBuf> {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    std::iter::once(user.as_str())
+    let mut dirs: Vec<PathBuf> = std::iter::once(user.as_str())
         .chain(sys.split(':'))
         .filter(|d| !d.is_empty())
         .map(|d| Path::new(d).join("applications"))
-        .collect()
+        .collect();
+    // Flatpak's apps (Flathub, architecture §4.13), even when the session's
+    // XDG_DATA_DIRS wasn't given them.
+    for d in [
+        format!("{home}/.local/share/flatpak/exports/share/applications"),
+        "/var/lib/flatpak/exports/share/applications".to_string(),
+    ] {
+        let d = PathBuf::from(d);
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs
 }
 
 fn collect(dirs: &[PathBuf], lang: &str, desktops: &[String]) -> Vec<App> {

@@ -101,11 +101,21 @@ impl Dirs {
         let data_home = env("XDG_DATA_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".local/share"));
-        let data_dirs: Vec<PathBuf> = env("XDG_DATA_DIRS")
+        let mut data_dirs: Vec<PathBuf> = env("XDG_DATA_DIRS")
             .unwrap_or_else(|| "/usr/local/share:/usr/share".into())
             .split(':')
             .map(PathBuf::from)
             .collect();
+        // Flatpak's apps (Flathub, architecture §4.13), even when the
+        // session's XDG_DATA_DIRS wasn't given them.
+        for d in [
+            home.join(".local/share/flatpak/exports/share"),
+            PathBuf::from("/var/lib/flatpak/exports/share"),
+        ] {
+            if !data_dirs.contains(&d) {
+                data_dirs.push(d);
+            }
+        }
         let desktops: Vec<String> = env("XDG_CURRENT_DESKTOP")
             .unwrap_or_default()
             .split(':')

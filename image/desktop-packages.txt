@@ -21,6 +21,10 @@ sudo
 # The login screen: greetd runs `wx-shell login` on tty1 (etc/greetd,
 # usr/share/wixzel/login), so the Linux text login never shows.
 greetd
+# Apps, until the Wixzel Store exists (architecture §4.13): Flatpak, with
+# Flathub added on the first boot with a network (wixzel-flathub.service).
+# The portals it needs come with it; no GNOME Software.
+flatpak
 # curl and bash for agent installs (`wx agent install`, the vendors' scripts).
 curl
 bash
