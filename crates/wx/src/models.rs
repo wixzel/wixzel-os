@@ -382,10 +382,50 @@ pub fn requests(installed: &Value) -> Value {
         .unwrap_or_default();
     let mut out = json!({ "requests": { "ask": local("orchestrator"), "voice": local("voice") },
         "cloud": cloud });
-    let place = crate::cloud::place(installed);
-    out["where"] = place["where"].clone();
-    out["cloud_model"] = place["cloud_model"].clone();
+    let jobs = crate::cloud::jobs(installed);
+    out["jobs"] = jobs["jobs"].clone();
+    out["offline"] = jobs["offline"].clone();
     out
+}
+
+/// models.json without local model `name`, and its file when it's one of
+/// ours (in `ours`) to delete. A job that used it goes back to the default;
+/// the default moves to another installed model, or none.
+pub fn without_model(text: &str, name: &str, ours: &Path) -> Result<(String, Option<PathBuf>)> {
+    let mut v: Value = serde_json::from_str(text).map_err(|e| format!("models.json: {e}"))?;
+    let Some(m) = v["models"].as_object_mut().and_then(|m| m.remove(name)) else {
+        return Err(format!("{name} isn't on this device"));
+    };
+    let file = m["file"]
+        .as_str()
+        .map(PathBuf::from)
+        .filter(|f| f.parent() == Some(ours));
+    if v["default"] == name {
+        let next = v["models"]
+            .as_object()
+            .and_then(|m| m.keys().next().cloned());
+        match next {
+            Some(n) => v["default"] = n.into(),
+            None => {
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("default");
+                }
+            }
+        }
+    }
+    if let Some(agents) = v["agents"].as_object_mut() {
+        for e in agents.values_mut() {
+            if e["model"] == name
+                && let Some(o) = e.as_object_mut()
+            {
+                o.remove("model");
+            }
+        }
+    }
+    Ok((
+        serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?,
+        file,
+    ))
 }
 
 /// Everything `list` shows: installed models, the catalogue's, and any
@@ -499,8 +539,22 @@ fn list(home: &Path, offers: &[get::Offer]) -> Value {
             .ok()
             .map(|m| m.len())
     });
-    // The cloud accounts with a key here, for Settings' Cloud rows.
+    // Each installed model's size on disk.
+    let have = installed_models(home);
+    if let Some(rows) = v["models"].as_array_mut() {
+        for r in rows.iter_mut().filter(|r| r["state"] == "installed") {
+            let name = r["name"].as_str().unwrap_or("").to_owned();
+            let size = have["models"][&name]["file"]
+                .as_str()
+                .and_then(|f| std::fs::metadata(f).ok())
+                .map(|m| m.len());
+            r["size"] = json!(size);
+        }
+    }
+    // The cloud accounts with a key here, and when each was saved, for
+    // Settings > AI Models.
     v["keys"] = json!(crate::cloud::keyed(home));
+    v["keys_added"] = crate::cloud::keys_added(home);
     v
 }
 
@@ -515,7 +569,9 @@ usage: wx model COMMAND
                        download one, checked against its pinned SHA-256
   add PATH|URL [--sha256 HEX] [--name NAME]
                        your own .gguf, pinned to its SHA-256 when added
-  use NAME             the model the ask bar and others use by default";
+  use NAME             the model the ask bar and others use by default
+  remove NAME          deletes a model from this device (your own file stays
+                       where it is); jobs using it use the default";
 
 /// The whole usage, with the cloud commands.
 fn usage() -> String {
@@ -609,6 +665,21 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 add_file(&home, Path::new(src), &name, 4096)?;
             }
             println!("{name} is added");
+            Ok(0)
+        }
+        Some("remove") if args.len() == 2 => {
+            let name = &args[1];
+            let text = std::fs::read_to_string(get::models_json(&home)).unwrap_or_default();
+            let (text, file) = without_model(&text, name, &get::models_dir(&home))?;
+            write_models(&home, &text)?;
+            if let Some(f) = file {
+                match std::fs::remove_file(&f) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("{}: {e}", f.display())),
+                }
+            }
+            println!("{name} is removed");
             Ok(0)
         }
         Some("use") if args.len() == 2 => {
@@ -728,7 +799,7 @@ mod tests {
         // No agent has access in this models.json, and there's no cloud.
         assert_eq!(v["requests"], json!({ "ask": false, "voice": false }));
         assert_eq!(v["cloud"], json!([]));
-        assert_eq!(v["where"], Value::Null);
+        assert_eq!(v["offline"], Value::Null);
     }
 
     #[test]
@@ -740,7 +811,9 @@ mod tests {
         assert_eq!(
             requests(&both),
             json!({ "requests": { "ask": true, "voice": true }, "cloud": ["anthropic", "openai"],
-                    "where": "device", "cloud_model": null })
+                    "jobs": { "ask": { "kind": "local", "model": "g" },
+                              "voice": { "kind": "local", "model": "g" } },
+                    "offline": null })
         );
         // Access to a model that isn't there is no access.
         let gone = json!({ "default": "x", "agents": { "orchestrator": { "local": true } } });
@@ -765,6 +838,33 @@ mod tests {
         assert_eq!(v["agents"]["voice"]["route"], "local");
         assert_eq!(v["agents"]["orchestrator"]["local"], true);
         assert!(with_default(t, "c").is_err());
+    }
+
+    #[test]
+    fn removing_a_model_moves_its_jobs_and_the_default() {
+        let ours = Path::new("/h/.local/share/wixzel/models");
+        let t = r#"{"default": "a",
+            "models": {"a": {"file": "/h/.local/share/wixzel/models/a.gguf", "sha256": "x"},
+                       "b": {"file": "/elsewhere/b.gguf", "sha256": "y"}},
+            "agents": {"voice": {"local": true, "route": "local", "model": "a"},
+                       "orchestrator": {"local": true, "model": "b"}}}"#;
+        let (out, file) = without_model(t, "a", ours).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(file, Some(ours.join("a.gguf")));
+        assert!(v["models"]["a"].is_null());
+        assert_eq!(v["default"], "b");
+        assert_eq!(
+            v["agents"]["voice"],
+            json!({ "local": true, "route": "local" })
+        );
+        assert_eq!(v["agents"]["orchestrator"]["model"], "b");
+        // Your own file is left where it is; the last model leaves no default.
+        let (out, file) = without_model(&out, "b", ours).unwrap();
+        assert_eq!(file, None);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v["default"].is_null());
+        assert!(v["agents"]["orchestrator"]["model"].is_null());
+        assert!(without_model(&out, "b", ours).is_err());
     }
 
     #[test]

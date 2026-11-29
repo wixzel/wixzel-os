@@ -55,6 +55,7 @@ const PAGES: &[&str] = &[
     "appearance",
     "voice",
     "agents",
+    "models",
     "permissions",
     "activity",
     "context",

@@ -1,6 +1,6 @@
-//! `wx model cloud …`, `wx model where …` and `wx model key …`: cloud models
-//! for the ask bar and voice (Settings > Agents, "Where models run";
-//! docs/milestones/m4-agents.md, "Cloud models").
+//! `wx model cloud …`, `wx model job …`, `wx model offline …` and `wx model
+//! key …`: cloud accounts (Settings > AI Models) and the model each job uses
+//! (Settings > Agents, "Models for each job"; docs/milestones/m4-agents.md).
 //!
 //! Keys live in `~/.config/wixzel/keys/<account>` (folder 0700, file 0600),
 //! where the model service reads them; `~/.config/wixzel` is hidden from
@@ -75,9 +75,9 @@ pub fn account(id: &str) -> Result<&'static Account> {
         .ok_or_else(|| format!("{id} isn't a cloud account Wixzel knows"))
 }
 
-/// The system's own jobs that use the model chosen for your requests: the
-/// ask bar's planner and voice's cleanup.
-const REQUESTERS: &[&str] = &["orchestrator", "voice"];
+/// The system's own jobs that get a model in Settings > Agents, and the
+/// agent entry each one uses: the ask bar's planner and voice's cleanup.
+pub const JOBS: &[(&str, &str)] = &[("ask", "orchestrator"), ("voice", "voice")];
 
 fn keys_dir(home: &Path) -> PathBuf {
     home.join(".config/wixzel/keys")
@@ -212,8 +212,26 @@ pub fn chat_models(a: &Account, v: &Value) -> Vec<String> {
     ids
 }
 
-/// Reads `a`'s model list with the key saved for it.
-fn fetch_models(home: &Path, a: &Account) -> Result<Vec<String>> {
+/// A model's name as its account shows it (Anthropic's `display_name`,
+/// OpenRouter's `name`), or its id.
+pub fn model_name(v: &Value, id: &str) -> String {
+    v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| {
+            m["id"]
+                .as_str()
+                .is_some_and(|x| x.strip_prefix("models/").unwrap_or(x) == id)
+        })
+        .and_then(|m| m["display_name"].as_str().or(m["name"].as_str()))
+        .filter(|n| !n.is_empty() && n.len() <= 120 && !n.contains('\n'))
+        .unwrap_or(id)
+        .to_owned()
+}
+
+/// Reads `a`'s model list with the key saved for it: ids and names.
+fn fetch_models(home: &Path, a: &Account) -> Result<Vec<(String, String)>> {
     let key = std::fs::read_to_string(keys_dir(home).join(a.id))
         .map_err(|_| format!("There's no {} key on this device.", a.name))?;
     let key = check_key(&key)?;
@@ -256,21 +274,21 @@ fn fetch_models(home: &Path, a: &Account) -> Result<Vec<String>> {
     if ids.is_empty() {
         return Err(format!("{} lists no chat models for this key.", a.name));
     }
-    Ok(ids)
+    Ok(ids
+        .into_iter()
+        .map(|id| {
+            let n = model_name(&v, &id);
+            (id, n)
+        })
+        .collect())
 }
 
 fn plain_model(m: &str) -> bool {
     !m.is_empty() && m.len() <= 200 && m.bytes().all(|b| b.is_ascii_graphic() && b != b'"')
 }
 
-/// `models.json` with `a`'s backend offering `model`, and the ask bar and
-/// voice using it when they run in the cloud. Where they run is left as it
-/// was (this device, the first time): choosing a model sends nothing out.
-pub fn with_cloud(text: &str, a: &Account, model: &str) -> Result<String> {
-    if !plain_model(model) {
-        return Err(format!("{model:?} isn't a model name"));
-    }
-    let mut v: Value = if text.trim().is_empty() {
+fn parse(text: &str) -> Result<Value> {
+    let v: Value = if text.trim().is_empty() {
         json!({})
     } else {
         serde_json::from_str(text).map_err(|e| format!("models.json: {e}"))?
@@ -278,92 +296,202 @@ pub fn with_cloud(text: &str, a: &Account, model: &str) -> Result<String> {
     if !v.is_object() {
         return Err("models.json isn't an object".into());
     }
-    let before = place(&v)["where"].as_str().unwrap_or("device").to_owned();
-    if !v["backends"].is_object() {
-        v["backends"] = json!({});
-    }
-    v["backends"][a.id] = json!({ "kind": a.kind, "url": a.url, "key_file": a.id,
-        "models": [model] });
-    if !v["agents"].is_object() {
-        v["agents"] = json!({});
-    }
-    for who in REQUESTERS {
-        let e = &mut v["agents"][*who];
-        if !e.is_object() {
-            *e = json!({ "local": true, "route": "local" });
-        }
-        e["cloud"] = json!([a.id]);
-        e["model"] = model.into();
-    }
-    let text = serde_json::to_string(&v).map_err(|e| e.to_string())?;
-    with_where(&text, &before)
+    Ok(v)
 }
 
-/// `models.json` with the ask bar and voice running `place`: "device",
-/// "cloud" or "both" (cloud first, this device when offline).
-pub fn with_where(text: &str, place: &str) -> Result<String> {
-    let mut v: Value = if text.trim().is_empty() {
-        json!({})
-    } else {
-        serde_json::from_str(text).map_err(|e| format!("models.json: {e}"))?
-    };
-    if !v.is_object() {
-        return Err("models.json isn't an object".into());
-    }
+fn agent_of(job: &str) -> Result<&'static str> {
+    JOBS.iter()
+        .find(|(j, _)| *j == job)
+        .map(|(_, a)| *a)
+        .ok_or_else(|| format!("{job} isn't a job (ask or voice)"))
+}
+
+/// Whether a job's entry sends it to the cloud.
+fn in_cloud(e: &Value) -> bool {
+    e["route"] != "local"
+        && e["model"].is_string()
+        && e["cloud"].as_array().is_some_and(|c| !c.is_empty())
+}
+
+/// Whether jobs in the cloud fall back to this device when it can't be
+/// reached: as the cloud jobs already are, else on.
+fn offline_now(v: &Value) -> bool {
+    !JOBS
+        .iter()
+        .map(|(_, a)| &v["agents"][*a])
+        .any(|e| in_cloud(e) && e["local"] == false)
+}
+
+/// `models.json` with `job` (ask or voice) using `choice`: `local:NAME`, a
+/// model on this device, or `cloud:ACCOUNT/MODEL`, which adds the model to
+/// that account's backend. Other entries are left alone.
+pub fn with_job(text: &str, job: &str, choice: &str) -> Result<String> {
+    let who = agent_of(job)?;
+    let mut v = parse(text)?;
+    let offline = offline_now(&v);
     if !v["agents"].is_object() {
         v["agents"] = json!({});
     }
-    for who in REQUESTERS {
-        let e = &mut v["agents"][*who];
-        if !e.is_object() {
-            *e = json!({});
+    let mut e = v["agents"][who].take();
+    if !e.is_object() {
+        e = json!({});
+    }
+    let o = e.as_object_mut().ok_or("not an object")?;
+    if let Some(name) = choice.strip_prefix("local:") {
+        if !v["models"][name].is_object() {
+            return Err(format!("{name} isn't on this device"));
         }
-        let has_cloud =
-            e["model"].is_string() && e["cloud"].as_array().is_some_and(|c| !c.is_empty());
-        match place {
-            "device" => {
-                e["local"] = true.into();
-                e["route"] = "local".into();
-            }
-            "cloud" | "both" if !has_cloud => {
-                return Err("Choose a cloud model first.".into());
-            }
-            "cloud" => {
-                e["local"] = false.into();
-                e["route"] = "auto".into();
-            }
-            "both" => {
-                e["local"] = true.into();
-                e["route"] = "auto".into();
-            }
-            _ => return Err("where is device, cloud or both".into()),
+        o.remove("cloud");
+        o.insert("local".into(), true.into());
+        o.insert("route".into(), "local".into());
+        o.insert("model".into(), name.into());
+    } else if let Some((id, model)) = choice
+        .strip_prefix("cloud:")
+        .and_then(|c| c.split_once('/'))
+    {
+        let a = account(id)?;
+        if !plain_model(model) {
+            return Err(format!("{model:?} isn't a model name"));
+        }
+        if !v["backends"].is_object() {
+            v["backends"] = json!({});
+        }
+        let b = &mut v["backends"][a.id];
+        if !b.is_object() || b["kind"] != a.kind || b["url"] != a.url {
+            *b = json!({ "kind": a.kind, "url": a.url, "key_file": a.id, "models": [] });
+        }
+        if !b["models"].is_array() {
+            b["models"] = json!([]);
+        }
+        if let Some(ms) = b["models"].as_array_mut()
+            && !ms.iter().any(|m| m == model)
+        {
+            ms.push(model.into());
+        }
+        o.insert("cloud".into(), json!([a.id]));
+        o.insert("local".into(), offline.into());
+        o.insert("route".into(), "auto".into());
+        o.insert("model".into(), model.into());
+    } else {
+        return Err("choose local:NAME or cloud:ACCOUNT/MODEL".into());
+    }
+    v["agents"][who] = e;
+    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
+}
+
+/// `models.json` with every job in the cloud using this device when the
+/// cloud can't be reached (`on`), or not answering then.
+pub fn with_offline(text: &str, on: bool) -> Result<String> {
+    let mut v = parse(text)?;
+    for (_, who) in JOBS {
+        let e = &mut v["agents"][*who];
+        if in_cloud(e) {
+            e["local"] = on.into();
         }
     }
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
 
-/// Where the ask bar's planner runs, from its entry: "device", "cloud",
-/// "both", or null when it has no model at all; and its cloud model.
-pub fn place(installed: &Value) -> Value {
-    let e = &installed["agents"]["orchestrator"];
-    let local = e["local"] == true;
-    let cloud = e["route"] != "local"
-        && e["model"].is_string()
-        && e["cloud"].as_array().is_some_and(|c| !c.is_empty());
-    let place = match (local, cloud) {
-        (true, true) => "both",
-        (false, true) => "cloud",
-        (true, false) => "device",
-        (false, false) => return json!({ "where": null, "cloud_model": cloud_model(e) }),
-    };
-    json!({ "where": place, "cloud_model": cloud_model(e) })
+/// `models.json` without account `id`: its backend goes, every agent loses
+/// it, and a job that used it goes back to the model on this device.
+pub fn without_account(text: &str, id: &str) -> Result<String> {
+    let mut v = parse(text)?;
+    if let Some(b) = v["backends"].as_object_mut() {
+        b.remove(id);
+    }
+    if let Some(agents) = v["agents"].as_object_mut() {
+        for (who, e) in agents.iter_mut() {
+            let Some(c) = e["cloud"].as_array_mut() else {
+                continue;
+            };
+            let had = c.iter().any(|x| x == id);
+            c.retain(|x| x != id);
+            if had && JOBS.iter().any(|(_, a)| a == who) {
+                *e = json!({ "local": true, "route": "local" });
+            } else if had && let Some(o) = e.as_object_mut() {
+                // Its own model was on that account.
+                if !o
+                    .get("cloud")
+                    .and_then(Value::as_array)
+                    .is_some_and(|c| !c.is_empty())
+                {
+                    o.remove("model");
+                }
+            }
+        }
+    }
+    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
 
-fn cloud_model(e: &Value) -> Value {
-    match (e["cloud"][0].as_str(), e["model"].as_str()) {
-        (Some(a), Some(m)) => json!({ "account": a, "model": m }),
-        _ => Value::Null,
+/// `models.json` with the ask bar and voice both on `model` from `a`
+/// (setup's Cloud or Both).
+pub fn with_cloud(text: &str, a: &Account, model: &str) -> Result<String> {
+    let mut t = text.to_owned();
+    for (job, _) in JOBS {
+        t = with_job(&t, job, &format!("cloud:{}/{model}", a.id))?;
     }
+    Ok(t)
+}
+
+/// What each job uses, for Settings: `{ask: {kind, account, model}, voice:
+/// …}` (kind "local" or "cloud", or null with no model at all), and
+/// `offline`: whether jobs in the cloud fall back to this device (null when
+/// none is in the cloud).
+pub fn jobs(installed: &Value) -> Value {
+    let default = installed["default"]
+        .as_str()
+        .filter(|d| installed["models"][*d].is_object());
+    let mut out = serde_json::Map::new();
+    let mut any_cloud = false;
+    for (job, who) in JOBS {
+        let e = &installed["agents"][*who];
+        let row = if in_cloud(e) {
+            any_cloud = true;
+            json!({ "kind": "cloud", "account": e["cloud"][0], "model": e["model"] })
+        } else if e["local"] == true {
+            let own = e["model"]
+                .as_str()
+                .filter(|m| installed["models"][*m].is_object());
+            match own.or(default) {
+                Some(m) => json!({ "kind": "local", "model": m }),
+                None => json!({ "kind": null }),
+            }
+        } else {
+            json!({ "kind": null })
+        };
+        out.insert((*job).into(), row);
+    }
+    let offline = if any_cloud {
+        Value::Bool(offline_now(installed))
+    } else {
+        Value::Null
+    };
+    json!({ "jobs": out, "offline": offline })
+}
+
+/// When each account's key was saved (seconds since 1970).
+pub fn keys_added(home: &Path) -> Value {
+    let mut m = serde_json::Map::new();
+    for id in keyed(home) {
+        let t = std::fs::symlink_metadata(keys_dir(home).join(id))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        m.insert(id.into(), json!(t));
+    }
+    Value::Object(m)
+}
+
+/// Deletes `id`'s key and takes the account out of `models.json`.
+fn remove_key(home: &Path, id: &str) -> Result<()> {
+    match std::fs::remove_file(keys_dir(home).join(id)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let text = std::fs::read_to_string(get::models_json(home)).unwrap_or_default();
+    crate::models::write_models(home, &without_account(&text, id)?)
 }
 
 pub const USAGE: &str = "\
@@ -372,14 +500,16 @@ pub const USAGE: &str = "\
                        the small, fast one first (ACCOUNT: anthropic, openai,
                        gemini, openrouter)
   cloud use ACCOUNT [MODEL]
-                       the ask bar and voice use MODEL (else the small one)
-                       when they run in the cloud
-  where device|cloud|both
-                       where the ask bar and voice run (both: the cloud
-                       first, this device when offline)
-  key ACCOUNT          saves the key read from standard input";
+                       the ask bar and voice both use MODEL (else the small
+                       one) from ACCOUNT
+  job ask|voice local:NAME|cloud:ACCOUNT/MODEL
+                       the model one job uses
+  offline on|off       whether jobs in the cloud use the model on this
+                       device when the cloud can't be reached
+  key ACCOUNT          saves the key read from standard input
+  key ACCOUNT --remove deletes it; jobs using it go back to this device";
 
-/// `wx model cloud|where|key …`; `None` when `args` isn't one of these.
+/// `wx model cloud|job|offline|key …`; `None` when `args` isn't one of these.
 pub fn cli(home: &Path, args: &[String], json_out: bool) -> Option<Result<i32>> {
     let words: Vec<&str> = args
         .iter()
@@ -393,30 +523,42 @@ pub fn cli(home: &Path, args: &[String], json_out: bool) -> Option<Result<i32>> 
             let a = account(id)?;
             let model = match rest.first() {
                 Some(m) => (*m).to_owned(),
-                None => fetch_models(home, a)?.remove(0),
+                None => fetch_models(home, a)?.remove(0).0,
             };
             write(with_cloud(&current(), a, &model)?)?;
-            println!(
-                "The ask bar and voice use {model} from {} in the cloud",
-                a.name
-            );
+            println!("The ask bar and voice use {model} from {}", a.name);
             Ok(0)
         })(),
         ["cloud", id] => (|| -> Result<i32> {
             let a = account(id)?;
             let ids = fetch_models(home, a)?;
             if json_out {
-                println!("{}", json!(ids));
+                let rows: Vec<Value> = ids
+                    .iter()
+                    .map(|(id, name)| json!({ "id": id, "name": name }))
+                    .collect();
+                println!("{}", Value::Array(rows));
             } else {
-                for m in ids {
-                    println!("{m}");
+                for (id, name) in ids {
+                    println!("{id:<40} {name}");
                 }
             }
             Ok(0)
         })(),
-        ["where", place] => (|| -> Result<i32> {
-            write(with_where(&current(), place)?)?;
-            println!("Your requests run: {place}");
+        ["job", job, choice] => (|| -> Result<i32> {
+            write(with_job(&current(), job, choice)?)?;
+            println!("The {job} job uses {choice}");
+            Ok(0)
+        })(),
+        ["offline", on @ ("on" | "off")] => (|| -> Result<i32> {
+            write(with_offline(&current(), *on == "on")?)?;
+            println!("Offline, jobs in the cloud use this device: {on}");
+            Ok(0)
+        })(),
+        ["key", id, "--remove"] => (|| -> Result<i32> {
+            let a = account(id)?;
+            remove_key(home, a.id)?;
+            println!("The {} key is removed", a.name);
             Ok(0)
         })(),
         ["key", id] => (|| -> Result<i32> {
@@ -479,55 +621,96 @@ mod tests {
     }
 
     #[test]
-    fn choosing_a_cloud_model_and_where_requests_run() {
-        let start = r#"{"default": "g", "models": {"g": {"file": "/g", "sha256": "x"}},
-            "agents": {"orchestrator": {"local": true}, "voice": {"local": true, "route": "local"},
+    fn each_job_gets_a_local_or_cloud_model() {
+        let start = r#"{"default": "g", "models": {"g": {"file": "/g", "sha256": "x"},
+                                                  "q": {"file": "/q", "sha256": "y"}},
+            "agents": {"orchestrator": {"local": true, "tokens_per_task": 9},
+                       "voice": {"local": true, "route": "local"},
                        "claude": {"local": true}}}"#;
-        // Before a cloud model, only this device can be chosen.
-        assert!(with_where(start, "cloud").is_err());
-        assert!(with_where(start, "both").is_err());
-        assert!(with_where(start, "elsewhere").is_err());
-        let t = with_cloud(start, account("anthropic").unwrap(), "claude-haiku-5-5").unwrap();
+        let v: Value = serde_json::from_str(start).unwrap();
+        assert_eq!(
+            jobs(&v),
+            json!({ "jobs": { "ask": { "kind": "local", "model": "g" },
+                              "voice": { "kind": "local", "model": "g" } },
+                    "offline": null })
+        );
+        assert!(with_job(start, "ask", "local:nope").is_err());
+        assert!(with_job(start, "terminal", "local:g").is_err());
+        assert!(with_job(start, "ask", "cloud:../x/m").is_err());
+        assert!(with_job(start, "ask", "cloud:openai/bad name").is_err());
+        assert!(with_job(start, "ask", "g").is_err());
+
+        let t = with_job(start, "ask", "cloud:anthropic/claude-haiku-5-5").unwrap();
+        let t = with_job(&t, "voice", "local:q").unwrap();
         let v: Value = serde_json::from_str(&t).unwrap();
         assert_eq!(
             v["backends"]["anthropic"],
             json!({ "kind": "anthropic", "url": "https://api.anthropic.com",
                     "key_file": "anthropic", "models": ["claude-haiku-5-5"] })
         );
-        assert_eq!(v["agents"]["orchestrator"]["model"], "claude-haiku-5-5");
-        assert_eq!(v["agents"]["voice"]["cloud"], json!(["anthropic"]));
-        // Another agent's entry is left alone, and nothing goes to the
-        // cloud until it's chosen.
+        // The rest of the entry stays; offline it falls back to this device.
+        assert_eq!(
+            v["agents"]["orchestrator"],
+            json!({ "local": true, "route": "auto", "cloud": ["anthropic"],
+                    "model": "claude-haiku-5-5", "tokens_per_task": 9 })
+        );
+        assert_eq!(
+            v["agents"]["voice"],
+            json!({ "local": true, "route": "local", "model": "q" })
+        );
         assert_eq!(v["agents"]["claude"], json!({ "local": true }));
-        assert_eq!(place(&v)["where"], "device");
-        assert_eq!(v["agents"]["orchestrator"]["route"], "local");
-        let voice: Value = serde_json::from_str(&with_where(&t, "device").unwrap()).unwrap();
-        assert_eq!(voice["agents"]["voice"]["route"], "local");
-        assert_eq!(place(&voice)["where"], "device");
-        let cloud: Value = serde_json::from_str(&with_where(&t, "cloud").unwrap()).unwrap();
-        assert_eq!(cloud["agents"]["voice"]["local"], false);
-        assert_eq!(place(&cloud)["where"], "cloud");
         assert_eq!(
-            place(&cloud)["cloud_model"],
-            json!({ "account": "anthropic", "model": "claude-haiku-5-5" })
+            jobs(&v),
+            json!({ "jobs": { "ask": { "kind": "cloud", "account": "anthropic",
+                                       "model": "claude-haiku-5-5" },
+                              "voice": { "kind": "local", "model": "q" } },
+                    "offline": true })
         );
-        let both: Value = serde_json::from_str(&with_where(&t, "both").unwrap()).unwrap();
-        assert_eq!(both["agents"]["orchestrator"]["route"], "auto");
-        assert_eq!(place(&both)["where"], "both");
-        // Another model later keeps where they run.
-        let again = with_cloud(
-            &with_where(&t, "cloud").unwrap(),
-            account("openai").unwrap(),
-            "gpt-x-mini",
-        );
-        let again: Value = serde_json::from_str(&again.unwrap()).unwrap();
-        assert_eq!(place(&again)["where"], "cloud");
-        assert_eq!(again["agents"]["voice"]["cloud"], json!(["openai"]));
+
+        // Offline off: the cloud job may not use this device at all; a
+        // second model for the same account joins its backend.
+        let off = with_offline(&t, false).unwrap();
+        let off: Value = serde_json::from_str(&off).unwrap();
+        assert_eq!(off["agents"]["orchestrator"]["local"], false);
+        assert_eq!(off["agents"]["voice"]["local"], true);
+        assert_eq!(jobs(&off)["offline"], false);
+        let two = with_job(&off.to_string(), "voice", "cloud:anthropic/claude-opus-5-5").unwrap();
+        let two: Value = serde_json::from_str(&two).unwrap();
+        assert_eq!(two["agents"]["voice"]["local"], false);
         assert_eq!(
-            again["backends"]["anthropic"]["models"],
-            json!(["claude-haiku-5-5"])
+            two["backends"]["anthropic"]["models"],
+            json!(["claude-haiku-5-5", "claude-opus-5-5"])
         );
-        assert_eq!(place(&json!({}))["where"], Value::Null);
-        assert!(with_cloud(start, account("openai").unwrap(), "bad name").is_err());
+
+        // Removing the account sends its jobs back to this device.
+        let gone: Value =
+            serde_json::from_str(&without_account(&two.to_string(), "anthropic").unwrap()).unwrap();
+        assert!(gone["backends"]["anthropic"].is_null());
+        assert_eq!(
+            gone["agents"]["voice"],
+            json!({ "local": true, "route": "local" })
+        );
+        assert_eq!(
+            jobs(&gone)["jobs"]["ask"],
+            json!({ "kind": "local", "model": "g" })
+        );
+
+        // Setup's Cloud: both jobs on one model.
+        let both = with_cloud(start, account("openai").unwrap(), "gpt-x-mini").unwrap();
+        let both: Value = serde_json::from_str(&both).unwrap();
+        assert_eq!(both["agents"]["voice"]["cloud"], json!(["openai"]));
+        assert_eq!(both["agents"]["orchestrator"]["model"], "gpt-x-mini");
+        assert_eq!(both["backends"]["openai"]["models"], json!(["gpt-x-mini"]));
+        assert_eq!(jobs(&json!({}))["jobs"]["ask"], json!({ "kind": null }));
+    }
+
+    #[test]
+    fn models_show_by_their_own_names() {
+        let v = json!({ "data": [
+            { "id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5" },
+            { "id": "models/gemini-x", "name": "Gemini X" }, { "id": "gpt-x" } ] });
+        assert_eq!(model_name(&v, "claude-haiku-5-5"), "Claude Haiku 5.5");
+        assert_eq!(model_name(&v, "gemini-x"), "Gemini X");
+        assert_eq!(model_name(&v, "gpt-x"), "gpt-x");
     }
 }

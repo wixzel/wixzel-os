@@ -1204,12 +1204,14 @@ pub const LOCAL_MODEL: &str = "gemma";
 
 /// The model unit's script: `$1` the local model's catalogue id, `$2` the
 /// cloud account whose small model the ask bar and voice use, `$3` where
-/// they run ("cloud" or "both"); `-` for none. The cloud step comes first
-/// (it's quick); one that fails leaves the choice to Settings.
+/// they run ("cloud", or "both": this device when the cloud can't be
+/// reached); `-` for none. The cloud step comes first (it's quick); one
+/// that fails leaves the choice to Settings.
 const MODEL_SETUP: &str = "/usr/bin/nm-online -q -t 600 || true; \
      if [ \"$2\" != - ]; then \
      echo \"$(date -Is) $2: choosing a cloud model\"; \
-     /usr/bin/wx model cloud use \"$2\" && /usr/bin/wx model where \"$3\" \
+     o=off; [ \"$3\" = both ] && o=on; \
+     /usr/bin/wx model cloud use \"$2\" && /usr/bin/wx model offline \"$o\" \
      || echo \"$(date -Is) $2: no cloud model chosen; choose one in Settings > Agents\"; \
      fi; \
      if [ \"$1\" != - ]; then \
@@ -1841,7 +1843,7 @@ mod tests {
         assert!(MODEL_SETUP.contains("exec /usr/bin/wx get install \"$1\""));
         assert!(
             MODEL_SETUP
-                .contains("/usr/bin/wx model cloud use \"$2\" && /usr/bin/wx model where \"$3\"")
+                .contains("/usr/bin/wx model cloud use \"$2\" && /usr/bin/wx model offline \"$o\"")
         );
         assert!(
             crate::tests::shipped_catalogue_has(LOCAL_MODEL),

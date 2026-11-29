@@ -9,7 +9,7 @@ import {
     ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, DragArea, Desktop, Frost,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
-import { AgentsPage, ActivityPage, ContextPage, AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, AgCloud, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow } from "agents.slint";
+import { AgentsPage, ModelsPage, ActivityPage, ContextPage, AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, AgCloud, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow } from "agents.slint";
 // For the host: the Agents, Activity and Context pages' data (src/pages.rs).
 export { AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, AgCloud, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow }
 // For the host, which swaps each icon for its SVG (ui/icons/icons.rs).
@@ -736,12 +736,13 @@ export component SettingsApp inherits Window {
                     }
                     if root.page == 5: VoicePage { }
                     if root.page == 6: AgentsPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
-                    if root.page == 7: PermissionsPage { }
-                    if root.page == 8: ActivityPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
-                    if root.page == 9: ContextPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
-                    if root.page == 10: DefaultsPage { }
-                    if root.page == 11: UpdatesPage { version: root.version; }
-                    if root.page == 12: AboutPage {
+                    if root.page == 7: ModelsPage { }
+                    if root.page == 8: PermissionsPage { }
+                    if root.page == 9: ActivityPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
+                    if root.page == 10: ContextPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
+                    if root.page == 11: DefaultsPage { }
+                    if root.page == 12: UpdatesPage { version: root.version; }
+                    if root.page == 13: AboutPage {
                         version: root.version;
                         device: root.device;
                         processor: root.processor;
