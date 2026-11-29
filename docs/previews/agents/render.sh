@@ -44,4 +44,8 @@ want 06-home-get-more  && shot 06-home-get-more 2048x1152
 want 07-setup-models   && shot 07-setup-models 2048x1152
 want 08-activity-context && shot 08-activity-context 1200x1000 ActivityPage 08-activity
 want 08-activity-context && shot 08-activity-context 1200x940 ContextPage 08-context
+want 09-ai-models     && shot 09-ai-models 1200x860 SettingsModels 09-ai-models
+want 09-ai-models     && shot 09-ai-models 1200x860 SettingsModels 09-ai-models-adding-key '"adding":true'
+want 09-ai-models     && shot 09-ai-models 1200x1060 SettingsAgentsNew 09-agents-models
+want 09-ai-models     && shot 09-ai-models 1200x1180 SettingsAgentsNew 09-agents-model-menu '"menu":true'
 true
