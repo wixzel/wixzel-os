@@ -326,6 +326,10 @@ export component WixzelHome inherits Rectangle {
     callback launch(int);             // a pinned app
     callback all-apps();              // switched to the All apps view
     callback launch-app(int);         // an app in the All apps view
+    // Drag and drop (ADR-0018): an app dragged out of the pinned row or All
+    // apps (onto the dock, to pin it).
+    callback drag-pin(int);
+    callback drag-app(int);
     callback get-offer(int);          // Get, in "Get more"
     callback open-offer(int);         // Open, on one that's here
     callback open-suggestion(int);
@@ -474,7 +478,9 @@ export component WixzelHome inherits Rectangle {
                         if row * 8 + c < root.apps.length: AppTileLabeled {
                             app: root.apps[row * 8 + c];
                             size: 46px;
+                            draggable: true;
                             clicked => { root.launch-app(row * 8 + c); }
+                            drag-out => { root.drag-app(row * 8 + c); }
                         }
                     }
                 }
@@ -529,7 +535,7 @@ export component WixzelHome inherits Rectangle {
                     alignment: space-between;
                     padding-left: 0px;
                     padding-right: 0px;
-                    for a[i] in root.pinned: AppTileLabeled { app: a; size: 46px; clicked => { root.launch(i); } }
+                    for a[i] in root.pinned: AppTileLabeled { app: a; size: 46px; draggable: true; clicked => { root.launch(i); } drag-out => { root.drag-pin(i); } }
                 }
 
                 Rectangle { height: 14px; }

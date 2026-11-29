@@ -458,7 +458,13 @@ component FrostApp inherits Rectangle {
     in property <AppItem> app;
     // Drag and drop (ADR-0018): files are over this app, which opens them.
     in property <bool> target;
+    // A pin: press and drag moves it along the dock, or off it. The pointer
+    // is passed up in the window's coordinates.
+    in property <bool> movable;
     callback clicked();
+    callback picked-up();
+    callback drag(length, length);
+    callback let-go(length, length);
     width: Desktop.bar-icon;
     height: Desktop.bar-icon;
     property <length> lift;
@@ -492,7 +498,33 @@ component FrostApp inherits Rectangle {
     NameLabel { y: -self.height - 10px - root.lift; text: root.target ? "Open in \{root.app.name}" : root.app.name; show: ta.has-hover || root.target; }
     ta := TouchArea {
         mouse-cursor: pointer;
+        property <bool> dragging;
+        property <length> px;
+        property <length> py;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.dragging = false;
+                self.px = self.mouse-x;
+                self.py = self.mouse-y;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.dragging {
+                root.let-go(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        moved => {
+            if self.dragging {
+                root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if root.movable && self.pressed && (abs(self.mouse-x - self.px) > 6px || abs(self.mouse-y - self.py) > 6px) {
+                self.dragging = true;
+                root.picked-up();
+                root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
         clicked => {
+            if self.dragging {
+                self.dragging = false;
+                return;
+            }
             if !root.app.running {
                 root.lift = 8px;
                 hop-down.running = true;
@@ -688,6 +720,15 @@ export component Taskbar inherits Rectangle {
     in property <int> lifted: -1;
     in property <int> drop-gap: -1;
     in property <int> drop-app: -1;
+    // How many of `apps` are pins (they come first): only those move.
+    in property <int> pins;
+    callback pin-lifted(int);
+    callback pin-dragged(int, length, length);
+    callback pin-let-go(int, length, length);
+    // The first app's left edge and the step to the next (Frost style), for
+    // working out which slot the pointer is over.
+    out property <length> apps-x: (root.width - dock-width) / 2 + 10px + Desktop.bar-icon + 8px;
+    out property <length> apps-pitch: Desktop.bar-icon + 8px;
     callback app-clicked(int);
     callback ask-clicked();
     // The Wixzel mark (style 2): click opens Home, press and hold opens it
@@ -937,9 +978,25 @@ export component Taskbar inherits Rectangle {
                         background: Theme.accent-subtle;
                     }
                 }
-                if root.lifted != i: VerticalLayout {
+                // The lifted pin keeps its place in the tree (its press is
+                // still held), but takes no room and isn't drawn.
+                VerticalLayout {
                     alignment: center;
-                    FrostApp { app: a; target: root.drop-app == i; clicked => { root.app-clicked(i); } }
+                    Rectangle {
+                        width: root.lifted == i ? 0px : Desktop.bar-icon;
+                        height: Desktop.bar-icon;
+                        FrostApp {
+                            x: 0px;
+                            opacity: root.lifted == i ? 0 : 1;
+                            app: a;
+                            target: root.drop-app == i;
+                            movable: i < root.pins;
+                            clicked => { root.app-clicked(i); }
+                            picked-up => { root.pin-lifted(i); }
+                            drag(x, y) => { root.pin-dragged(i, x, y); }
+                            let-go(x, y) => { root.pin-let-go(i, x, y); }
+                        }
+                    }
                 }
             }
             if root.drop-gap == root.apps.length: Rectangle {

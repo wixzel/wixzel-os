@@ -38,6 +38,7 @@ Foot and Chromium already speak `wl_data_device`, and Hyprland passes drags betw
 
   Files are also offered as plain text (their paths), so a terminal gets the paths. A cut stays a cut for apps that read `x-special/gnome-copied-files`; any other app sees a plain copy.
 - **Built so far (2026-11-29):** `crates/wx-platform/src/data.rs` (what apps call: `copy`, `paste`, `start_drag`, `on_drag`, `set_drop_action`) and `data_surface.rs` (the Wayland side). Not built yet: the drag image's own surface (until then the compositor shows only the pointer), and the middle-click selection.
+- **The shell (steps 4–6, 2026-11-29, branch `m4-dnd-shell`):** the desktop takes dropped files, drags file tiles out and has the rubber band and Ctrl-click; pins live in `pins.json` and move by dragging on the dock; Home's apps drag onto the dock; files dropped on a dock app open in it; Ask attaches dropped files and text. A drop on the desktop or Ask answers *Copy* to the source and does the move itself, so a source never deletes anything after a drop there.
 
 ### What a drop does
 - **Files, between folders:**

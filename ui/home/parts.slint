@@ -41,7 +41,11 @@ export component AppTileLabeled inherits Rectangle {
     in property <HomeApp> app;
     in property <length> size: 48px;
     in property <bool> show-name: true;
+    // Drag and drop (ADR-0018): press and drag takes the app out (Home's
+    // tiles, onto the dock to pin them).
+    in property <bool> draggable;
     callback clicked();
+    callback drag-out();
     width: size + 28px;
     height: show-name ? size + 30px : size;
     tile := Rectangle {
@@ -69,7 +73,26 @@ export component AppTileLabeled inherits Rectangle {
         horizontal-alignment: center;
         overflow: elide;
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        property <bool> out;
+        property <length> px;
+        property <length> py;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.out = false;
+                self.px = self.mouse-x;
+                self.py = self.mouse-y;
+            }
+        }
+        moved => {
+            if root.draggable && !self.out && self.pressed && (abs(self.mouse-x - self.px) > 6px || abs(self.mouse-y - self.py) > 6px) {
+                self.out = true;
+                root.drag-out();
+            }
+        }
+        clicked => { if !self.out { root.clicked(); } }
+    }
 }
 
 // A round avatar: initials on a tint (user or agent).

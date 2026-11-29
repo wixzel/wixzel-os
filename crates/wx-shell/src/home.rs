@@ -123,7 +123,7 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     );
     ui.set_user_name(name.into());
 
-    // Every installed app for All apps; the pinned row is apps::PINNED.
+    // Every installed app for All apps; the pinned row is pins.json's.
     let installed = Rc::new(crate::apps::installed());
     let pinned: Rc<Vec<App>> = Rc::new(crate::apps::pinned(&installed));
     // The default agent's name, once `wx agent list` answers: pinned first.
@@ -394,6 +394,24 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
             open(&Pick::Ask(q.to_string()));
         }
     });
+    // An app dragged out of Home (ADR-0018): onto the dock, it's pinned
+    // there. Home keeps it; the dock only reads which app it is.
+    let drag = |a: Option<&App>| {
+        if let Some(a) = a {
+            let item = crate::pins::item(&crate::apps::pin_id(a));
+            crate::layer::data::start_drag(crate::layer::data::Payload::Items(item), true);
+        }
+    };
+    let (pin, ps) = (agent_pin.clone(), pinned.clone());
+    ui.on_drag_pin(move |i| {
+        let first = usize::from(pin.borrow().is_some());
+        // The default agent isn't an app to pin.
+        if let Some(n) = (i as usize).checked_sub(first) {
+            drag(ps.get(n));
+        }
+    });
+    let all = installed.clone();
+    ui.on_drag_app(move |i| drag(all.get(i as usize)));
     // The default agent, when pinned, is first.
     let pin = agent_pin.clone();
     ui.on_launch(move |i| {
