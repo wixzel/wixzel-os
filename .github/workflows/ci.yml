@@ -41,7 +41,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
       - name: Test and attack suite
         run: cargo test --workspace --no-fail-fast
         env:
