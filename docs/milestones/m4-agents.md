@@ -1,6 +1,6 @@
 # Agents: match Omarchy, then beat it
 
-> **Status:** plan, 2026-11-28. Aqeel's call (2026-11-28): agents are Wixzel's main thing; **first match Omarchy's seven agent features, then go past them.** Nothing here is built yet unless it says so. Every new screen gets a preview Aqeel approves before it's built.
+> **Status:** plan, 2026-11-28. Aqeel's call (2026-11-28): agents are Wixzel's main thing; **first match Omarchy's seven agent features, then go past them.** Nothing here is built yet unless it says so. Every new screen gets a preview Aqeel approves before it's built; the eight agents previews were approved and built on 2026-11-28 (Screens, below).
 > **Source for Omarchy:** omarchy.org/manual/ai/, its dictation and security pages, read 2026-11-28. Their manual changes often; recheck before relying on a detail.
 
 ## What we already have
@@ -94,7 +94,7 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
   - "Running now" (from `wx ps`) with Stop.
   - Refreshed every 15 minutes, and when an agent ends.
 - **Risk to check first:** limits come from each provider's own usage endpoint or the CLI's local files; some aren't documented and may change. Per agent, write down where the number comes from; an agent whose limits can't be read shows sessions and tokens only.
-- **Needs a preview** (the popover, the Settings card) before it's built. Approved 2026-11-28 (screens 2 and 3).
+- **Preview:** approved 2026-11-28 (screens 2 and 3) and built (Screens, below).
 - **Where the numbers come from (researched 2026-11-28, from Omarchy's collectors, the agents' open-source code and their docs; none tried on the Pi).**
   - **Claude Code:** the endpoint behind its `/usage` command, `api.anthropic.com/api/oauth/usage`, with the sign-in in its folder (`.credentials.json`). It isn't documented and refuses frequent calls. The status-line JSON is documented but only exists while a session runs.
   - **Codex:** the `rate_limits` it writes into its session logs (`sessions/**/rollout-*.jsonl`), no network. The fields match its open-source protocol; the line's outer shape is **unverified**, so the reader looks for `rate_limits` anywhere in a line. They are only as fresh as its last answer. `codex app-server`'s documented `account/rateLimits/read` would mean running the agent outside its sandbox, so it isn't used.
@@ -116,8 +116,8 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
 
 - **Omarchy:** several accounts for Claude, Codex and Grok; switch from the panel or a command; auto-switch near a limit (notify at 95%, a click switches to the one with the most room); copy logins to another machine over SSH.
 - **Wixzel:** accounts per agent in the Agents popover and Settings: Add account (signs in through a private browser window so the wrong one isn't picked up), Use, Rename, Remove, and **Switch automatically near the limit** (a notification with Switch, as Omarchy). Done by giving each account its own config folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`) and starting new sessions with the active one; running sessions keep theirs. Copying logins to another machine waits until Wixzel runs on two machines.
-- **Needs a preview.**
-- **Built so far (2026-11-28; CI builds it, not tried on the Pi):** the accounts themselves, without the screens.
+- **Preview:** approved 2026-11-28 (screens 2 and 3) and built: Add, Use, Rename and Remove in Settings > Agents, and the account switch in the Agents popover (Screens, below).
+- **Built (2026-11-28; CI builds it, not tried on the Pi):** the accounts, and their screens.
   - A profile's `accounts` names the agent's documented config-folder variable and the folder it replaces: Claude Code `CLAUDE_CONFIG_DIR` (`.claude`), Codex `CODEX_HOME`, Grok `GROK_HOME`, Copilot `COPILOT_HOME`, Kimi Code `KIMI_CODE_HOME`, Kiro `KIRO_HOME`, Pi `PI_CODING_AGENT_DIR` (`.pi/agent`), and Gemini CLI `GEMINI_CLI_HOME`, a root its `.gemini` goes under. That Kiro's variable replaces `~/.kiro` as a whole is **unverified**.
   - Each account is a folder in the agent's own layer (`~/.agent-accounts/NAME` as the agent sees it), so no other agent sees it and nothing lands in the real home. `wx run` sets the variable for the account in use (`~/.config/wixzel/accounts/<agent>`) and moves os-mcp's entry, the theme and the guide into that folder, so every account gets them. Running sessions keep theirs.
   - `wx agent account ID [add NAME | use NAME | usual | rename OLD NEW | remove NAME]`. Signing in is the agent's own, the first time it starts with a new account; the private browser window for it comes with the screens.
@@ -134,7 +134,7 @@ Seven features, in the order they'll be built. Each lands in the Pi image and is
   - `wx crash help PID` puts `coredumpctl info` in `~/.cache/wixzel/crashes/<app>-<pid>/crash.txt`, trusts that folder for the default agent (Wixzel made it, so there's no question), and starts the agent there with a task to explain the crash in plain words and change nothing outside the folder. The agent is in its usual sandbox, so "read-only" is the sandbox's walls plus that folder; it doesn't read the journal itself.
   - `wx crash mute NAME | unmute NAME | on | off | status`, kept in `~/.config/wixzel/crash-help.json`, for the notification's Mute and the Settings switch.
   - The notification service now keeps a notification's actions (and says it supports them).
-- **Waiting on a preview:** the buttons on a notification in the clock's panel (Ask, Mute), which then invoke the action, and the Settings switch. Until then a crash posts the notification and `wx crash help PID` is how to ask.
+- **Screens (approved and built 2026-11-28, screen 5; not tried on the Pi):** the clock's panel draws the notification's Ask and Mute, which run `wx crash help PID` and `wx crash mute NAME`, and Settings > Agents has the When an app crashes switch.
 
 ### M6. Our look in the agents
 
@@ -189,21 +189,21 @@ After Part 1. Each is something Omarchy doesn't do at all.
 6. **See what they did, and undo it.** Settings > Activity and the Agents popover show each agent's day in plain words (files changed, commands run, sites reached), from capd's timeline, with Undo per change.
 7. **Everything without the terminal.** Picking, signing in, switching accounts, limits, stopping and history are all in setup, the dock and Settings. Nothing in Part 1 or 2 is terminal-only.
 8. **Agents in the dock, live.** The Ask pill already shows what an agent is doing; add a count badge for agents waiting on you and a click-through to that agent's window. Each running agent shows as working, waiting on you, or done, and its session keeps running when its window is closed, so it can be opened again from the dock.
-   - **Built (2026-11-28; CI builds it, not tried on the Pi):** the sessions and their state, without the dock's badge.
+   - **Built (2026-11-28; CI builds it, not tried on the Pi):** the sessions and their state; the dock's badge and the popover came with the screens.
      - `wx agent start` (Super+A, the picker, crash help) now opens the Terminal on `wx session open NAME`. The first open starts a small holder, `wx session serve`, in a session of its own: it keeps the agent on a pseudo-terminal and a socket in `$XDG_RUNTIME_DIR/wixzel/sessions` (folder 0700, peers checked by uid). Closing the window ends only the attach; the agent keeps running. `wx session show NAME`, the dock's click, brings forward the window that's open on it (by its app id, through `hyprctl`) or opens a new one, which redraws the agent's screen. `wx session close NAME` hangs it up. **After the Pi check (Aqeel, 2026-11-28):** the dock groups one agent's session windows under one icon (a click brings its newest window forward), and while an agent isn't installed yet, `wx agent start` brings its open window forward instead of opening another.
      - `wx session list --json` gives each session's agent, project and state. **Working** means it wrote to the screen in the last 5 seconds. **Waiting on you** means it went quiet, or rang the bell since your last key (a window title's BEL doesn't count). **Done** means it exited; it stays listed until it's seen or a day has passed. These states are a guess from the screen, not the agent telling us: an agent that thinks without printing shows as waiting. Whether that's good enough is **unverified** until it's tried with real agents on the Pi.
      - Agents' sandboxes don't have `/run/user`, so one agent can't type into another's session (attack-suite test `another_agents_session_socket_is_out_of_reach`).
      - **Unverified:** that the holder outlives foot under Hyprland (it's in its own session but foot's cgroup). If Hyprland puts foot in a scope it stops on close, the holder needs a scope of its own.
-     - **Waiting on a preview:** the badge, the states in the dock and the popover (screen 3).
+     - **Screens (approved and built 2026-11-28, screen 3; not tried on the Pi):** the Ask pill's amber count of sessions waiting on you, and the Agents popover listing them, waiting first, with Open, Stop and Undo.
 9. **What one agent learns, the others know** (Aqeel, 2026-11-28). Built on the context store (M3 §A, §B, [m3-context.md](m3-context.md); built and tested in the VM, never on the Pi). Today a fact an agent offers (`context_propose`) is readable only by that agent and the orchestrator. The change:
    - A fact an agent learns about a project (its stack, how to run its tests, decisions made, what's left to do) is readable by every agent the user lets into that project. Open Codex where Claude Code worked yesterday, and Codex starts knowing what Claude Code learned. Facts about the user themself (profile, people) still go only to the agents the user picks.
    - Facts keep their source: who offered them, from what, and whether the user entered them or an agent guessed. A guess from a web page or a file is never handed on as if the user said it (the memory-poisoning rule in architecture §4.7).
-   - Each agent's day in Settings > Activity shows what it shared and what it read, and the user can delete or correct any fact, or stop one agent seeing another's. Settings > Context (designed, not built) lists them all.
+   - Each agent's day in Settings > Activity shows what it shared and what it read, and the user can delete or correct any fact, or stop one agent seeing another's. Settings > Context lists them all (built, screen 8).
    - Agents get the project's facts when they start (os-mcp resources, plus a short summary in the Wixzel skill from item 4), so nothing has to be pasted.
    - Neither Omarchy nor T3 Code has this (checked 2026-11-28): Omarchy shares one skill between agents, and T3 Code moves a conversation from one agent to another within a thread; neither keeps facts that every agent reads.
    - Needs a design change first: the readers rule for agent-offered facts, then a preview of the Activity and Context screens.
    - **Built (2026-11-28; CI builds it, not tried on the Pi):** ADR-0013 turned out to be accepted, so the rule is a new decision, [ADR-0015](../decisions/0015-shared-project-facts.md) (proposed), rather than a change to it. `capd` stores the proposing task's project with each fact; another agent reads a `projects` fact when its task is in the same project, it holds the Projects grant, the fact isn't from a tainted task or sensitive, and the user hasn't walled it off from the author (`wx context wall READER SOURCE`). Agents get it through `context.list`/`read` and os-mcp's resources with its `source`, `trust` and `project`. Unit tests in `capd`, attack-suite tests in `context.rs` (same project only, no user facts, no grant no read, walls, sensitive) and `provenance.rs` (a tainted task's fact stays put).
-   - **Waiting on a preview:** Settings > Activity (what each agent shared and read) and Settings > Context (sources, corrections, walls). The Projects grant is still the user's to give per agent; whether letting an agent into a project should give it is a question for Aqeel.
+   - **Screens (approved and built 2026-11-28, screen 8; not tried on the Pi):** Settings > Activity (what each agent shared and read) and Settings > Context (sources, corrections, walls). The Projects grant is still the user's to give per agent; whether letting an agent into a project should give it is a question for Aqeel.
 
 ## Screens (approved 2026-11-28)
 
@@ -246,7 +246,7 @@ What the screens read, all from `wx`, so the screens never reach a network or an
     - `wx model list --json` gives `jobs` (each job's kind, account and model), `offline`, `keys`, `keys_added` (when each was saved) and each installed model's `size`; `wx model cloud ACCOUNT --json` gives `[{"id", "name"}]`.
     - **Setup:** Cloud or Both runs `wx model cloud use ACCOUNT` (both jobs on that account's small model) and `wx model offline on` for Both, `off` for Cloud, before the local download (Setup, above).
     - Prices aren't filled in, so cloud spend shows as nothing; there's no cap (Aqeel).
-    - **Not built, not tried with a real key or on the Pi.** Replaces the Where models run row of earlier the same day (its On this device / Cloud / Both switch and the Cloud model picker).
+    - **Built 2026-11-29 (CI builds it); not tried with a real key or on the Pi.** Replaces the Where models run row of earlier the same day (its On this device / Cloud / Both switch and the Cloud model picker).
   - Activity: each agent's day, with Undo.
   - Context: facts by project and about you, with guesses and web facts marked; Correct, Add, and walls.
 
