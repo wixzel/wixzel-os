@@ -4,8 +4,9 @@
 //! for each choice:
 //! `{"kind": "json", "file": ".gemini/settings.json", "key": ["ui", "theme"],
 //!   "light": "Default Light", "dark": "Default"}`, or `"kind": "toml"` with
-//! a one-key `key` for a top-level TOML setting. The value is written in the
-//! agent's home layer, the copy the agent reads, never the real home: by
+//! a `key` of one plain key for a top-level TOML setting, or a table and a
+//! key (Grok's `["ui", "theme"]`: `theme = …` under `[ui]`). The value is
+//! written in the agent's home layer, the copy the agent reads, never the real home: by
 //! `wx run` at every start, and by `wx agent theme` (which `wx-shell theme`
 //! runs) for every agent with a layer when the choice changes.
 
@@ -59,8 +60,10 @@ impl ThemeSetting {
         if key.is_empty() {
             return Err("theme.key is empty".into());
         }
-        if format == Format::Toml && (key.len() != 1 || !toml_bare_key(&key[0])) {
-            return Err("theme.key: a TOML theme is one plain top-level key".into());
+        if format == Format::Toml && (key.len() > 2 || !key.iter().all(|k| toml_bare_key(k))) {
+            return Err(
+                "theme.key: a TOML theme is one plain top-level key, or a table and a key".into(),
+            );
         }
         let word = |w: &str| -> Result<String> {
             let s = v[w].as_str().ok_or(format!("theme.{w} is missing"))?;
@@ -120,7 +123,12 @@ pub fn apply(home: &Path, upper: &Path, t: &ThemeSetting, dark: bool) -> Result<
         Format::Toml => {
             no_links_below(upper, &t.file)?;
             let text = layer_text(home, upper, &t.file).unwrap_or_default();
-            let out = set_toml_top_key(&text, &t.key[0], value);
+            let out = match t.key.as_slice() {
+                [key] => set_toml_top_key(&text, key, value),
+                [table, key] => set_toml_table_key(&text, table, key, value)
+                    .map_err(|e| format!("~/{}: {e}", t.file))?,
+                _ => return Err("theme.key: too many keys for TOML".into()),
+            };
             if out == text {
                 return Ok(());
             }
@@ -162,7 +170,76 @@ pub fn set_toml_top_key(text: &str, key: &str, value: &str) -> String {
     s
 }
 
-/// The agents' home layers: `~/.local/share/wixzel/agents/<id>/home`.
+/// `text` with `key = "value"` set in `[table]`: an existing line in that
+/// table is replaced, else one is added just under its header, else the
+/// table is added at the end. Every other line stays. A file that sets the
+/// table some other way (`table = {…}` or `table.key = …` at the top, a
+/// quoted header, the header twice) is refused rather than given a second
+/// copy, which would stop the agent reading its config.
+pub fn set_toml_table_key(text: &str, table: &str, key: &str, value: &str) -> Result<String> {
+    let line = format!("{key} = \"{value}\"");
+    let sets = |t: &str, k: &str| {
+        t.strip_prefix(k)
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    };
+    let dotted = format!("{table}.");
+    let mut out: Vec<String> = Vec::new();
+    let mut header_at: Option<usize> = None;
+    let mut done = false;
+    // None before the first header; then whether we're in `[table]`.
+    let mut in_table: Option<bool> = None;
+    for l in text.lines() {
+        let t = l.trim_start();
+        if t.starts_with('[') {
+            let name: String = t
+                .trim_start_matches('[')
+                .split(']')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let bare: String = name.chars().filter(|c| *c != '"' && *c != '\'').collect();
+            if bare != name && (bare == table || bare.starts_with(&dotted)) {
+                return Err(format!("[{table}] is written in a way wx doesn't edit"));
+            }
+            let here = !t.starts_with("[[") && name == table;
+            if here {
+                if header_at.is_some() {
+                    return Err(format!("[{table}] is there twice"));
+                }
+                header_at = Some(out.len());
+            }
+            in_table = Some(here);
+        } else if in_table.is_none() && (sets(t, table) || t.starts_with(&dotted)) {
+            return Err(format!("{table} is set at the top, not as [{table}]"));
+        } else if in_table == Some(true) && sets(t, key) {
+            if !done {
+                out.push(line.clone());
+                done = true;
+            }
+            continue;
+        }
+        out.push(l.to_owned());
+    }
+    if !done {
+        match header_at {
+            Some(i) => out.insert(i + 1, line),
+            None => {
+                if out.last().is_some_and(|l| !l.trim().is_empty()) {
+                    out.push(String::new());
+                }
+                out.push(format!("[{table}]"));
+                out.push(line);
+            }
+        }
+    }
+    let mut s = out.join("\n");
+    s.push('\n');
+    Ok(s)
+}
+
+/// The agents' home layers:`~/.local/share/wixzel/agents/<id>/home`.
 fn layer(home: &Path, id: &str) -> PathBuf {
     home.join(wx_sandbox::LAYERS)
         .join("agents")
@@ -210,7 +287,8 @@ mod tests {
             json!({"kind": "json", "file": "/etc/x", "key": ["t"], "light": "l", "dark": "d"}),
             json!({"kind": "json", "file": "x", "key": [], "light": "l", "dark": "d"}),
             json!({"kind": "json", "file": "x", "key": ["t"], "light": "l"}),
-            json!({"kind": "toml", "file": "x", "key": ["a", "b"], "light": "l", "dark": "d"}),
+            json!({"kind": "toml", "file": "x", "key": ["a", "b", "c"], "light": "l", "dark": "d"}),
+            json!({"kind": "toml", "file": "x", "key": ["a.b", "c"], "light": "l", "dark": "d"}),
             json!({"kind": "toml", "file": "x", "key": ["t"], "light": "l\"\nx = \"y", "dark": "d"}),
         ] {
             assert!(ThemeSetting::parse(&bad).is_err(), "{bad}");
@@ -272,6 +350,74 @@ mod tests {
             set_toml_top_key("themes = 1\n", "theme", "dark"),
             "theme = \"dark\"\nthemes = 1\n"
         );
+    }
+
+    #[test]
+    fn toml_themes_in_a_table_set_that_tables_key() {
+        let set = |text: &str| set_toml_table_key(text, "ui", "theme", "grokday");
+        // No file: the table and the key.
+        assert_eq!(set("").unwrap(), "[ui]\ntheme = \"grokday\"\n");
+        // Grok's config with os-mcp's table: [ui] goes at the end.
+        assert_eq!(
+            set("model = \"x\"\n\n[mcp_servers.wixzel]\ncommand = \"/run/wx/os-mcp\"\n").unwrap(),
+            "model = \"x\"\n\n[mcp_servers.wixzel]\ncommand = \"/run/wx/os-mcp\"\n\n[ui]\ntheme = \"grokday\"\n"
+        );
+        // An existing [ui]: its theme is replaced, other keys and tables stay.
+        assert_eq!(
+            set("theme = \"top\"\n[ui]\nauto_dark_theme = \"tokyonight\"\ntheme = \"auto\"\n[other]\ntheme = \"x\"\n")
+                .unwrap(),
+            "theme = \"top\"\n[ui]\nauto_dark_theme = \"tokyonight\"\ntheme = \"grokday\"\n[other]\ntheme = \"x\"\n"
+        );
+        // [ui] without a theme: added under the header; `themes` is another key.
+        assert_eq!(
+            set("[ui]\nthemes = 1\n[ui.extra]\ntheme = \"y\"\n").unwrap(),
+            "[ui]\ntheme = \"grokday\"\nthemes = 1\n[ui.extra]\ntheme = \"y\"\n"
+        );
+        // Written again: unchanged.
+        let once = set("[ui]\ntheme = \"auto\"\n").unwrap();
+        assert_eq!(set(&once).unwrap(), once);
+        // Ways of setting [ui] that a second copy would break: left alone.
+        for bad in [
+            "ui = { theme = \"auto\" }\n",
+            "ui.theme = \"auto\"\n",
+            "[\"ui\"]\ntheme = \"auto\"\n",
+            "[ui]\ntheme = \"a\"\n[ui]\ntheme = \"b\"\n",
+        ] {
+            assert!(set(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn grok_gets_its_ui_theme_in_the_layer() {
+        let d = capd::dev::temp_dir("agent-theme-grok");
+        let (home, upper) = (d.join("home"), d.join("layer"));
+        std::fs::create_dir_all(home.join(".grok")).unwrap();
+        let real = "[ui]\ntheme = \"tokyonight\"\n";
+        std::fs::write(home.join(".grok/config.toml"), real).unwrap();
+        let grok = ThemeSetting::parse(&json!({"kind": "toml", "file": ".grok/config.toml",
+            "key": ["ui", "theme"], "light": "grokday", "dark": "groknight"}))
+        .unwrap()
+        .unwrap();
+        apply(&home, &upper, &grok, false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(upper.join(".grok/config.toml")).unwrap(),
+            "[ui]\ntheme = \"grokday\"\n"
+        );
+        apply(&home, &upper, &grok, true).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(upper.join(".grok/config.toml")).unwrap(),
+            "[ui]\ntheme = \"groknight\"\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join(".grok/config.toml")).unwrap(),
+            real
+        );
+        // A file that sets ui another way: refused, nothing written.
+        let (home2, upper2) = (d.join("home2"), d.join("layer2"));
+        std::fs::create_dir_all(home2.join(".grok")).unwrap();
+        std::fs::write(home2.join(".grok/config.toml"), "ui.theme = \"auto\"\n").unwrap();
+        assert!(apply(&home2, &upper2, &grok, true).is_err());
+        assert!(!upper2.join(".grok/config.toml").exists());
     }
 
     #[test]

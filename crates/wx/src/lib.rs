@@ -2683,6 +2683,167 @@ mod tests {
         assert!(matches!(&amp.mcp, Mcp::Json { at, .. } if *at == ["amp.mcpServers"]));
     }
 
+    fn shipped(id: &str) -> Profile {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../profiles"));
+        let text = std::fs::read_to_string(dir.join(format!("{id}.json"))).unwrap();
+        Profile::parse(&text).unwrap_or_else(|e| panic!("{id}: {e}"))
+    }
+
+    const ALL_AGENTS: [&str; 16] = [
+        "amp",
+        "antigravity",
+        "claude",
+        "codex",
+        "copilot",
+        "crush",
+        "cursor",
+        "devin",
+        "gemini",
+        "grok",
+        "kimi",
+        "kiro",
+        "opencode",
+        "ori",
+        "pi",
+        "qwen",
+    ];
+
+    #[test]
+    fn os_mcp_reaches_every_agent_but_ori() {
+        for id in ALL_AGENTS {
+            let p = shipped(id);
+            assert_eq!(p.mcp == Mcp::None, id == "ori", "{id}: {:?}", p.mcp);
+        }
+        // The four added from the vendors' own docs and source.
+        let json = |file: &str, at: &str, server: Value| Mcp::Json {
+            file: file.into(),
+            at: vec![at.into()],
+            server,
+        };
+        assert_eq!(
+            shipped("crush").mcp,
+            json(
+                ".config/crush/crush.json",
+                "mcp",
+                json!({"type": "stdio", "command": "{os_mcp}", "args": []})
+            )
+        );
+        for (id, file) in [
+            ("devin", ".config/devin/mcp_config.json"),
+            ("pi", ".pi/agent/mcp.json"),
+        ] {
+            assert_eq!(
+                shipped(id).mcp,
+                json(
+                    file,
+                    "mcpServers",
+                    json!({"command": "{os_mcp}", "args": []})
+                ),
+                "{id}"
+            );
+        }
+        // Crush's entry, written: os-mcp's path filled in, its own servers kept.
+        let d = capd::dev::temp_dir("crush-mcp");
+        let (home, upper) = (d.join("home"), d.join("layer"));
+        std::fs::create_dir_all(home.join(".config/crush")).unwrap();
+        let real = r#"{"mcp":{"mine":{"type":"http","url":"https://e.com/mcp"}}}"#;
+        std::fs::write(home.join(".config/crush/crush.json"), real).unwrap();
+        let Mcp::Json { file, at, server } = shipped("crush").mcp else {
+            unreachable!()
+        };
+        write_json_entry(&home, &upper, &file, &at, &server).unwrap();
+        let got: Value =
+            serde_json::from_str(&std::fs::read_to_string(upper.join(&file)).unwrap()).unwrap();
+        assert_eq!(
+            got["mcp"]["wixzel"],
+            json!({"type": "stdio", "command": INSIDE_OS_MCP, "args": []})
+        );
+        assert_eq!(got["mcp"]["mine"]["type"], "http");
+    }
+
+    #[test]
+    fn shipped_themes_are_the_documented_light_and_dark_values() {
+        let want: &[(&str, &str, &[&str], &str, &str)] = &[
+            (
+                "claude",
+                ".claude/settings.json",
+                &["theme"],
+                "light",
+                "dark",
+            ),
+            (
+                "gemini",
+                ".gemini/settings.json",
+                &["ui", "theme"],
+                "Default Light",
+                "Default",
+            ),
+            (
+                "opencode",
+                ".config/opencode/cli.json",
+                &["theme", "mode"],
+                "light",
+                "dark",
+            ),
+            ("kimi", ".kimi-code/tui.toml", &["theme"], "light", "dark"),
+            (
+                "grok",
+                ".grok/config.toml",
+                &["ui", "theme"],
+                "grokday",
+                "groknight",
+            ),
+            (
+                "qwen",
+                ".qwen/settings.json",
+                &["ui", "theme"],
+                "Qwen Light",
+                "Qwen Dark",
+            ),
+            (
+                "devin",
+                ".config/devin/config.json",
+                &["theme_mode"],
+                "light",
+                "dark",
+            ),
+            ("pi", ".pi/agent/settings.json", &["theme"], "light", "dark"),
+            (
+                "antigravity",
+                ".gemini/antigravity-cli/settings.json",
+                &["colorScheme"],
+                "light",
+                "dark",
+            ),
+            (
+                "crush",
+                ".local/share/crush/crush.json",
+                &["options", "tui", "active_theme"],
+                "rose-pine-dawn",
+                "charmtone-panther",
+            ),
+        ];
+        for id in ALL_AGENTS {
+            let t = shipped(id).theme;
+            match want.iter().find(|w| w.0 == id) {
+                Some((_, file, key, light, dark)) => {
+                    let t = t.unwrap_or_else(|| panic!("{id} has no theme"));
+                    assert_eq!(
+                        (t.file.as_str(), t.light.as_str(), t.dark.as_str()),
+                        (*file, *light, *dark),
+                        "{id}"
+                    );
+                    assert_eq!(t.key, *key, "{id}");
+                    let toml = file.ends_with(".toml");
+                    assert_eq!(t.format == theme::Format::Toml, toml, "{id}");
+                }
+                // Copilot (palettes only), Codex (follows the terminal),
+                // Cursor, Amp, Kiro and Ori: no light/dark setting.
+                None => assert!(t.is_none(), "{id} has a theme nobody checked"),
+            }
+        }
+    }
+
     #[test]
     fn profiles_cant_lift_limits() {
         for bad in [
