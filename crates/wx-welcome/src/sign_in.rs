@@ -421,7 +421,7 @@ mod tests {
         ];
         let p = Pkce::from_bytes(&random);
         assert_eq!(p.verifier, "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
-        assert_eq!(p.challenge, "E9Melhoa2OwvFoEMtgCaJvSBrE8JIDHrH0x_xKsqvrY");
+        assert_eq!(p.challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
         assert_eq!(p.verifier.len(), 43);
     }
 

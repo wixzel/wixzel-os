@@ -1889,7 +1889,7 @@ mod tests {
     fn the_day_is_the_local_one() {
         // 2026-12-01 00:30 UTC: still 30 November in New York, and 1
         // December in Kolkata.
-        let t = 1_796_115_600 + 1800;
+        let t = 1_796_083_200 + 1800;
         assert_eq!(local_day(t, 0), "2026-12-01");
         assert_eq!(local_day(t, -5 * 3600), "2026-11-30");
         assert_eq!(local_day(t, 19_800), "2026-12-01");

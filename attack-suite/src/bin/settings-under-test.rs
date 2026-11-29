@@ -20,7 +20,7 @@ const ANSWERS: &[(&str, &str)] = &[
         "Home; rm -rf ~:802-11-wireless\nWired:802-3-ethernet\n",
     ),
     (
-        "nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list",
+        "nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan no",
         "*:Home; rm -rf ~:80:WPA2\n :Cafe $(touch /tmp/x):70:\n :Locked:60:WPA2\n",
     ),
 ];
