@@ -359,11 +359,14 @@ pub(crate) fn wire(dock: &Dock, sh: &Rc<Shared>) -> Timer {
     t
 }
 
+/// An app's menu that's open: where its pick comes, and the app.
+type OpenMenu = (std::sync::mpsc::Receiver<String>, DockEntry);
+
 /// Right-click on an app: its menu (`wx-shell app-menu`), and what the row
 /// picked does. Returns the timer that waits for the pick.
 pub(crate) fn wire_menu(dock: &Dock, sh: &Rc<Shared>, watcher: Option<Rc<Watcher>>) -> Timer {
     // The menu open now, and the app it's for: one at a time.
-    let open: Rc<RefCell<Option<(std::sync::mpsc::Receiver<String>, DockEntry)>>> = Rc::default();
+    let open: Rc<RefCell<Option<OpenMenu>>> = Rc::default();
     dock.on_app_menu({
         let (w, sh, open) = (dock.as_weak(), sh.clone(), open.clone());
         move |i, x| {
