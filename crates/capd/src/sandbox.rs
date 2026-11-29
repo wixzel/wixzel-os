@@ -38,6 +38,10 @@ pub struct Extras {
     pub model: Option<PathBuf>,
     /// The user's desktop session, for the everyday settings (ADR-0020).
     pub session: Option<Session>,
+    /// Each directory handle's real path (handle name → path), sent with
+    /// the handles for the provider to write down, never to open: the
+    /// sandbox has none of them (ADR-0024).
+    pub paths: BTreeMap<String, String>,
 }
 
 /// What a provider with a `session` resource gets (ADR-0020): the session's
@@ -276,7 +280,7 @@ pub fn run(
         .spawn()
         .map_err(|e| Failure::Sandbox(format!("can't start {BWRAP}: {e}")))?;
 
-    let result = exchange(&ours, input, handles, timeout);
+    let result = exchange(&ours, input, handles, &extras.paths, timeout);
     finish(&mut child, result.is_err());
     result
 }
@@ -285,10 +289,11 @@ fn exchange(
     sock: &OwnedFd,
     input: &Value,
     handles: BTreeMap<String, OwnedFd>,
+    paths: &BTreeMap<String, String>,
     timeout: Duration,
 ) -> Result<Value, Failure> {
     let index: BTreeMap<&String, usize> = handles.keys().enumerate().map(|(i, k)| (k, i)).collect();
-    let request = json!({ "input": input, "handles": index }).to_string();
+    let request = json!({ "input": input, "handles": index, "paths": paths }).to_string();
     let fds: Vec<_> = handles.values().map(AsFd::as_fd).collect();
     wx_ipc::send(sock, request.as_bytes(), &fds)
         .map_err(|e| Failure::Sandbox(format!("can't reach the provider: {e}")))?;

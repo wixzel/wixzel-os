@@ -11,6 +11,7 @@
     { "subject": "uid/@UID@", "capability": "fs.rename" },
     { "subject": "uid/@UID@", "capability": "fs.copy_into" },
     { "subject": "uid/@UID@", "capability": "fs.delete" },
+    { "subject": "uid/@UID@", "capability": "fs.trash" },
     { "subject": "uid/@UID@", "capability": "fs.replace_text_file" },
     { "subject": "uid/@UID@", "capability": "os.system.info" },
     { "subject": "uid/@UID@", "capability": "reader.extract" },

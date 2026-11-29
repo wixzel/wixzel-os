@@ -2,7 +2,7 @@
   "id": "fs.delete",
   "version": "0.1.0",
   "name": "Delete a file",
-  "description": "Deletes one file in one of the user's folders, or in one folder inside it. A copy is kept first, so the user can put it back with `wx undo`. Doesn't delete folders or symlinks.",
+  "description": "Deletes one file in one of the user's folders, or in one folder inside it. A copy is kept first, so the user can put it back with `wx undo`. Doesn't delete folders or symlinks: fs.trash moves those (and files the user may want back) to the Trash.",
   "provider": {
     "exec": "fs-delete",
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"

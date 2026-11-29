@@ -1,0 +1,96 @@
+{
+  "id": "fs.trash",
+  "version": "0.1.0",
+  "name": "Move to the Trash",
+  "description": "Moves one file or folder (with everything in it) from one of the user's folders, or one folder inside it, to the Trash, where the user can put it back from Files. Use this to delete folders, and to delete files the user may want back. Nothing is deleted for good.",
+  "provider": {
+    "exec": "fs-trash",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string",
+        "enum": [
+          "desktop",
+          "documents",
+          "downloads"
+        ],
+        "description": "Which of the user's folders."
+      },
+      "folder": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "Optional: one folder inside the location (a single name) that holds what's moved. Symlinks aren't followed."
+      },
+      "name": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "The file or folder to move to the Trash."
+      }
+    },
+    "required": [
+      "location",
+      "name"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "location": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "file",
+          "directory",
+          "symlink",
+          "other"
+        ]
+      },
+      "trashed_as": {
+        "type": "string",
+        "description": "Its name in the Trash."
+      },
+      "summary": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "location",
+      "path",
+      "kind",
+      "trashed_as",
+      "summary"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "directory",
+      "access": "write",
+      "from_input": "/location",
+      "locations": {
+        "desktop": "~/Desktop",
+        "documents": "~/Documents",
+        "downloads": "~/Downloads"
+      }
+    },
+    {
+      "kind": "trash",
+      "access": "write"
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 5000,
+    "memory_mb": 32
+  }
+}

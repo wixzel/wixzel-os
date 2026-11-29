@@ -26,7 +26,7 @@ An agent stuck retrying the same failing call is **paused**, not killed: it may 
 
 ## 3. Snapshots before destructive writes (T11)
 
-Deleting or overwriting a user's file **outside the project** first keeps a copy that `wx undo` puts back.
+Deleting or overwriting a user's file **outside the project** first keeps a copy that `wx undo` puts back. Folders are never deleted outright: `fs.trash` moves a file or folder to the Trash instead, where the user puts it back from Files ([ADR-0024](../decisions/0024-deletes-go-to-the-trash.md)).
 
 - **Which calls.** A manifest marks a directory resource that a call can destroy something in with `"destroys": "/name"`, the input property naming the file. `capd` refuses `destroys` on anything but a write directory resource, and on a pointer that isn't a required file-name property. Two capabilities use it in M2: `fs.delete` (one file) and `fs.replace_text_file` (overwrite one existing text file). Folders aren't deleted in M2.
 - **Outside the project.** Locations under the user's home (`~/…`) are snapshotted. The task's own `project` location isn't: the project is the agent's workspace, trusted to it, under the user's version control. (An agent's own shell writes outside the project never reach the real home at all: they land in its private home layer, §A.)

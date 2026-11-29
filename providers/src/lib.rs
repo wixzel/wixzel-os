@@ -3,9 +3,11 @@
 //! `capd` starts each provider in a fresh sandbox with its standard input and
 //! output connected to a socket. The request is `{"input", "handles"}`, where
 //! `handles` maps an input pointer (such as `/file`) to a descriptor that came
-//! with the message.
+//! with the message. `paths` gives some handles' real paths, to write down
+//! (a trash entry's), never to open: the sandbox has none of them.
 
 pub mod fs_destroy;
+pub mod fs_trash;
 pub mod git_push;
 pub mod reader;
 
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 pub struct Request {
     pub input: Value,
     pub handles: BTreeMap<String, OwnedFd>,
+    pub paths: BTreeMap<String, String>,
 }
 
 /// An error the provider reports to `capd`: a short code and a plain message.
@@ -178,7 +181,18 @@ fn receive() -> io::Result<Request> {
         }
     }
     let input = request.get("input").cloned().unwrap_or(Value::Null);
-    Ok(Request { input, handles })
+    let paths = request
+        .get("paths")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+        .collect();
+    Ok(Request {
+        input,
+        handles,
+        paths,
+    })
 }
 
 /// Runs `handler` on the request from `capd` and sends back its answer.

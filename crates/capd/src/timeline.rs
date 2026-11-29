@@ -479,6 +479,12 @@ fn act(capability: &str, info: Option<&CapInfo>, input: &Value, project: &str) -
         ),
         "fs.replace_text_file" => a("replaced", "replace", file("name"), None),
         "fs.delete" => a("deleted", "delete", file("name"), None),
+        "fs.trash" => a(
+            "moved",
+            "move",
+            format!("{} to the Trash", file("name")),
+            None,
+        ),
         "fs.rename" if !str_at(input, "to_folder").is_empty() => a(
             "moved",
             "move",

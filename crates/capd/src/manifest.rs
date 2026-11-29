@@ -34,6 +34,11 @@ pub const MAX_APPROVED_CLASS: EffectClass = EffectClass::Consequential;
 
 /// A directory location that means the agent task's project.
 pub const PROJECT: &str = "@project";
+/// The handle name a `trash` resource is passed under (ADR-0024).
+pub const TRASH_HANDLE: &str = "trash";
+/// Where the user's home Trash is, under their home (the freedesktop.org
+/// Trash spec's `$XDG_DATA_HOME/Trash`, at its default).
+pub const TRASH_DIR: &str = ".local/share/Trash";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +58,10 @@ pub enum ResourceKind {
     /// `/sys`, and a short list of the user's settings files (written only
     /// with `write`). No network, and nothing else of the home. No handle.
     Session,
+    /// The user's home Trash (`~/.local/share/Trash`), write only, made by
+    /// `capd` when it's missing and passed as the handle `trash`, never
+    /// through a symlink (ADR-0024). Takes no input.
+    Trash,
 }
 
 /// Whether a capability's output can be trusted like the user's own words.
@@ -456,6 +465,12 @@ fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
         }
         return Ok(());
     }
+    if r.kind == ResourceKind::Trash {
+        if r.access != Access::Write || !r.from_input.is_empty() || !r.locations.is_empty() {
+            return Err("a trash resource is write, with no from_input or locations".into());
+        }
+        return Ok(());
+    }
     let name = r
         .from_input
         .strip_prefix('/')
@@ -502,7 +517,8 @@ fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
         ResourceKind::System
         | ResourceKind::SshAgent
         | ResourceKind::Model
-        | ResourceKind::Session => {
+        | ResourceKind::Session
+        | ResourceKind::Trash => {
             unreachable!("handled above")
         }
         ResourceKind::Directory => {

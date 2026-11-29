@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,7 +17,8 @@ use crate::context;
 use crate::guard::{After, Guard, Limits};
 use crate::identity::{self, Subject};
 use crate::manifest::{
-    AppliedBy, EffectClass, MAX_V0_CLASS, Protocol, Registry, ResourceKind, Trust, class_name,
+    AppliedBy, EffectClass, MAX_V0_CLASS, Protocol, Registry, ResourceKind, TRASH_DIR,
+    TRASH_HANDLE, Trust, class_name,
 };
 use crate::net::{self, Net, Scope, Verdict};
 use crate::plan::{self, Plan};
@@ -1554,6 +1555,9 @@ impl Broker {
         // Gather exactly the handles the manifest declares, and nothing else.
         record.outcome = "invalid";
         let mut granted = BTreeMap::new();
+        // Each directory handle's real path, for a provider that must write
+        // it down (a trash entry's Path=, ADR-0024); never opened by it.
+        let mut paths = BTreeMap::new();
         let mut undo: Option<String> = None;
         let mut handles: Vec<Option<OwnedFd>> = handles.into_iter().map(Some).collect();
         for r in &m.resources {
@@ -1567,6 +1571,17 @@ impl Broker {
             ) {
                 continue; // no handle: the sandbox gets them bound in instead
             }
+            if r.kind == ResourceKind::Trash {
+                record.outcome = "failed";
+                let home = self
+                    .home(who.uid)
+                    .map_err(|e| rpc::Error::new(rpc::PROVIDER_FAILED, e))?;
+                let (fd, path) =
+                    open_trash(&home).map_err(|e| rpc::Error::new(rpc::PROVIDER_FAILED, e))?;
+                paths.insert(TRASH_HANDLE.to_owned(), path);
+                granted.insert(TRASH_HANDLE.to_owned(), fd);
+                continue;
+            }
             let value = input
                 .pointer(&r.from_input)
                 .expect("required by the schema");
@@ -1574,7 +1589,8 @@ impl Broker {
                 ResourceKind::System
                 | ResourceKind::SshAgent
                 | ResourceKind::Model
-                | ResourceKind::Session => {
+                | ResourceKind::Session
+                | ResourceKind::Trash => {
                     unreachable!("skipped above")
                 }
                 ResourceKind::File => {
@@ -1597,6 +1613,9 @@ impl Broker {
                     let fd = self.open_location(who, location).map_err(|e| {
                         rpc::Error::new(rpc::PROVIDER_FAILED, format!("{name}: {e}"))
                     })?;
+                    if let Ok(p) = self.location_path(who, location) {
+                        paths.insert(r.from_input.clone(), p);
+                    }
                     // Outside the project, keep a copy of what the call may
                     // destroy; no copy, no call.
                     if let Some(target) = &r.destroys
@@ -1677,6 +1696,7 @@ impl Broker {
             ssh,
             model,
             session,
+            paths,
         };
         let output = match m.protocol {
             Protocol::Mcp => {
@@ -1903,6 +1923,18 @@ impl Broker {
     /// Opens a named location: `~/…`, or the agent task's project. Writing
     /// happens through the directory handle (`mkdirat` and friends), so it's
     /// opened read-only either way.
+    /// A location's real path: under the caller's home, or the project.
+    fn location_path(&self, who: &Subject, location: &str) -> Result<String, String> {
+        match location.strip_prefix("~/") {
+            Some(rel) => Ok(self.home(who.uid)?.join(rel).display().to_string()),
+            None => self
+                .agent_task(who)
+                .map(|(_, project)| project)
+                .filter(|p| p.starts_with('/'))
+                .ok_or_else(|| "only an agent's task has a project".into()),
+        }
+    }
+
     fn open_location(&self, who: &Subject, location: &str) -> Result<OwnedFd, String> {
         let (dir, shown) = match location.strip_prefix("~/") {
             Some(rel) => (self.home(who.uid)?.join(rel), location.to_owned()),
@@ -2408,6 +2440,32 @@ fn write_json(file: &Path, value: &Value) -> Result<(), String> {
 }
 
 /// A `file:read` handle must be open for reading, not just a path reference.
+/// The user's home Trash, made (0700, with its `files` and `info`) when
+/// it's missing, opened without following a symlink: its handle and path
+/// (ADR-0024).
+fn open_trash(home: &Path) -> Result<(OwnedFd, String), String> {
+    let dir = home.join(TRASH_DIR);
+    let shown = format!("~/{TRASH_DIR}");
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("can't make {shown}: {e}"))?;
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("can't make {shown}: {e}")),
+    }
+    let flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = rustix::fs::open(&dir, flags, Mode::empty())
+        .map_err(|e| format!("can't open {shown} (it must be a folder, not a symlink): {e}"))?;
+    for sub in ["files", "info"] {
+        match rustix::fs::mkdirat(&fd, sub, Mode::from_raw_mode(0o700)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(e) => return Err(format!("can't make {shown}/{sub}: {e}")),
+        }
+    }
+    Ok((fd, dir.display().to_string()))
+}
+
 fn check_readable(fd: &OwnedFd) -> Result<(), String> {
     let flags = rustix::fs::fcntl_getfl(fd).map_err(|e| e.to_string())?;
     if flags.contains(OFlags::PATH) || flags.contains(OFlags::WRONLY) {

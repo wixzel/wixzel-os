@@ -322,6 +322,8 @@ pub fn system_prompt(tools: &[Value]) -> String {
          folder field, written exactly as the user or an earlier step named it; the file's own \
          name goes in the name field.\n\
          - A new text file's name ends in .txt unless the user named another ending.\n\
+         - To delete a folder, or anything the user may want back, use fs.trash when it's \
+         offered; it moves it to the Trash.\n\
          - For \"every\" or \"all\" of something, list or search first, then repeat one step \
          with for_each; never write out the items yourself.\n\n\
          Tools:\n",
