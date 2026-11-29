@@ -19,3 +19,6 @@ rustix = { workspace = true, features = ["pty", "termios"] }
 serde_json.workspace = true
 wx-sandbox = { path = "../sandbox" }
 wx-sys = { path = "../wx-sys" }
+
+[dev-dependencies]
+wx-ipc.workspace = true
