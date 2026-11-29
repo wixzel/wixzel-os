@@ -39,7 +39,14 @@ if [ ! -f "$state/policy.json" ]; then
     { "subject": "$me", "capability": "fs.delete" },
     { "subject": "$me", "capability": "fs.replace_text_file" },
     { "subject": "$me", "capability": "os.system.info" },
-    { "subject": "$me", "capability": "reader.extract" }
+    { "subject": "$me", "capability": "reader.extract" },
+    { "subject": "$me", "capability": "settings.read" },
+    { "subject": "$me", "capability": "settings.sound.set" },
+    { "subject": "$me", "capability": "settings.appearance.set" },
+    { "subject": "$me", "capability": "settings.wifi.set" },
+    { "subject": "$me", "capability": "settings.bluetooth.set" },
+    { "subject": "$me", "capability": "settings.default_apps.set" },
+    { "subject": "$me", "capability": "settings.voice.set" }
   ]
 }
 POLICY

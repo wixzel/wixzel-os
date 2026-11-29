@@ -1,0 +1,67 @@
+{
+  "id": "settings.bluetooth.set",
+  "version": "0.1.0",
+  "name": "Turn Bluetooth on or off",
+  "description": "Turns Bluetooth on or off. Pairing a device is done by the user in Settings › Bluetooth. Answers with the value it replaced (before).",
+  "provider": {
+    "exec": "settings",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "bluetooth_on": {
+        "type": "boolean",
+        "description": "Turn Bluetooth on (true) or off (false)."
+      }
+    },
+    "required": [
+      "bluetooth_on"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "changed": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "bluetooth_on"
+          ]
+        },
+        "maxItems": 1
+      },
+      "before": {
+        "type": "object",
+        "properties": {
+          "bluetooth_on": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 600
+      }
+    },
+    "required": [
+      "changed",
+      "before",
+      "summary"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "session",
+      "access": "write"
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 8000,
+    "memory_mb": 64
+  }
+}

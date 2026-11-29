@@ -505,8 +505,31 @@ fn act(capability: &str, info: Option<&CapInfo>, input: &Value, project: &str) -
             ),
             None,
         ),
-        other => a("used", "use", quoted_name(other, info), Some((None, None))),
+        "settings.read" => a(
+            "checked",
+            "check",
+            "your settings".into(),
+            Some((None, None)),
+        ),
+        other => match settings_area(other) {
+            Some(area) => a(
+                "changed",
+                "change",
+                format!("the {} settings", area.replace('_', " ")),
+                Some((None, None)),
+            ),
+            None => a("used", "use", quoted_name(other, info), Some((None, None))),
+        },
     }
+}
+
+/// The area of an everyday settings capability, `settings.<area>.set`
+/// (ADR-0020).
+fn settings_area(capability: &str) -> Option<&str> {
+    capability
+        .strip_prefix("settings.")?
+        .strip_suffix(".set")
+        .filter(|area| !area.is_empty())
 }
 
 fn quoted_name(capability: &str, info: Option<&CapInfo>) -> String {
@@ -1054,6 +1077,22 @@ impl Story<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everyday_settings_read_as_plain_words() {
+        let read = act("settings.read", None, &json!({ "area": "all" }), "");
+        assert_eq!(
+            (read.past, read.object.as_str()),
+            ("checked", "your settings")
+        );
+        let set = act("settings.default_apps.set", None, &json!({}), "");
+        assert_eq!(
+            (set.past, set.object.as_str()),
+            ("changed", "the default apps settings")
+        );
+        assert_eq!(settings_area("settings..set"), None);
+        assert_eq!(settings_area("settings.read"), None);
+    }
 
     fn caps() -> Caps {
         let docs: BTreeMap<String, String> =

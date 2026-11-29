@@ -48,6 +48,11 @@ pub enum ResourceKind {
     /// A task on the model service, its socket at `/run/wx/model.sock` in the
     /// provider's sandbox, and still no network (m3-provenance.md). No handle.
     Model,
+    /// The user's desktop session, for the everyday settings (ADR-0020):
+    /// PipeWire's, Hyprland's and the system D-Bus sockets, a read-only
+    /// `/sys`, and a short list of the user's settings files (written only
+    /// with `write`). No network, and nothing else of the home. No handle.
+    Session,
 }
 
 /// Whether a capability's output can be trusted like the user's own words.
@@ -190,6 +195,15 @@ impl Manifest {
     /// Whether the provider's sandbox gets a model task.
     pub fn needs_model(&self) -> bool {
         self.resources.iter().any(|r| r.kind == ResourceKind::Model)
+    }
+
+    /// Whether the provider's sandbox gets the user's session, and whether
+    /// it may write the settings files there.
+    pub fn needs_session(&self) -> Option<Access> {
+        self.resources
+            .iter()
+            .find(|r| r.kind == ResourceKind::Session)
+            .map(|r| r.access)
     }
 }
 
@@ -436,6 +450,12 @@ fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
         }
         return Ok(());
     }
+    if r.kind == ResourceKind::Session {
+        if !r.from_input.is_empty() || !r.locations.is_empty() {
+            return Err("session resources take no from_input or locations".into());
+        }
+        return Ok(());
+    }
     let name = r
         .from_input
         .strip_prefix('/')
@@ -479,7 +499,10 @@ fn check_resource(r: &Resource, input_schema: &Value) -> Result<(), String> {
                 ));
             }
         }
-        ResourceKind::System | ResourceKind::SshAgent | ResourceKind::Model => {
+        ResourceKind::System
+        | ResourceKind::SshAgent
+        | ResourceKind::Model
+        | ResourceKind::Session => {
             unreachable!("handled above")
         }
         ResourceKind::Directory => {
@@ -668,6 +691,27 @@ mod tests {
         v["effect_class"] = json!("read");
         assert!(manifest(v.clone()).unwrap().needs_system());
         v["resources"][0]["access"] = json!("write");
+        assert!(manifest(v).is_err());
+    }
+
+    #[test]
+    fn a_session_resource_is_read_or_write_and_writing_is_local_write() {
+        let mut v = create_dir("local_write");
+        v["input_schema"]["properties"] =
+            json!({ "theme": { "type": "string", "enum": ["dark"] } });
+        v["input_schema"]["required"] = json!([]);
+        v["resources"] = json!([{ "kind": "session", "access": "write" }]);
+        let m = manifest(v.clone()).unwrap();
+        assert_eq!(m.needs_session(), Some(Access::Write));
+        v["effect_class"] = json!("read");
+        let err = manifest(v.clone()).unwrap_err();
+        assert!(err.contains("need local_write"), "{err}");
+        v["resources"][0]["access"] = json!("read");
+        assert_eq!(
+            manifest(v.clone()).unwrap().needs_session(),
+            Some(Access::Read)
+        );
+        v["resources"][0]["from_input"] = json!("/theme");
         assert!(manifest(v).is_err());
     }
 

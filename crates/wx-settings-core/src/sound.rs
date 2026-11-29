@@ -203,6 +203,63 @@ pub fn level(bytes: &[u8]) -> f32 {
     ((db + 55.0) / 40.0).clamp(0.0, 1.0)
 }
 
+/// What `wpctl` calls the default output and microphone.
+pub const OUTPUT: &str = "@DEFAULT_AUDIO_SINK@";
+pub const INPUT: &str = "@DEFAULT_AUDIO_SOURCE@";
+
+/// The devices, and each default's volume (0 to 1) and whether it's muted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reading {
+    pub devices: Devices,
+    pub output: Option<(f32, bool)>,
+    pub input: Option<(f32, bool)>,
+}
+
+/// Reads PipeWire: the devices from `pw-dump`, the volumes from `wpctl`.
+pub fn read(run: &dyn crate::Run) -> Result<Reading, String> {
+    let dump = run.run("pw-dump", &[]).map_err(|e| {
+        format!(
+            "Sound isn't answering (PipeWire: {})",
+            crate::first_line(&e)
+        )
+    })?;
+    let volume = |target: &str| {
+        run.run("wpctl", &["get-volume", target])
+            .ok()
+            .and_then(|t| parse_volume(&t))
+    };
+    Ok(Reading {
+        devices: parse_pw_dump(&dump),
+        output: volume(OUTPUT),
+        input: volume(INPUT),
+    })
+}
+
+/// Sets a default device's volume, 0 to 100 %.
+pub fn set_volume(run: &dyn crate::Run, target: &str, percent: u8) -> Result<(), String> {
+    let v = volume_arg(f32::from(percent.min(100)) / 100.0);
+    run.run("wpctl", &["set-volume", target, &v]).map(|_| ())
+}
+
+/// Mutes or unmutes a default device.
+pub fn set_mute(run: &dyn crate::Run, target: &str, muted: bool) -> Result<(), String> {
+    let m = if muted { "1" } else { "0" };
+    run.run("wpctl", &["set-mute", target, m]).map(|_| ())
+}
+
+/// Makes a device the default, by PipeWire's id.
+pub fn set_default(run: &dyn crate::Run, id: u32) -> Result<(), String> {
+    run.run("wpctl", &["set-default", &id.to_string()])
+        .map(|_| ())
+}
+
+/// The device named `wanted` (its `node.name` or its label, as listed).
+pub fn find<'a>(list: &'a [Device], wanted: &str) -> Option<&'a Device> {
+    list.iter()
+        .find(|d| d.name == wanted)
+        .or_else(|| list.iter().find(|d| d.label == wanted))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

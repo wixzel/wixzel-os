@@ -1,0 +1,477 @@
+{
+  "id": "settings.read",
+  "version": "0.1.0",
+  "name": "Read the everyday settings",
+  "description": "Reads the everyday settings: sound (volumes, mute, devices), appearance (dark or light, wallpaper, display scale, brightness), Wi-Fi (on or off, saved and nearby networks), Bluetooth, default apps (with the installed choices), voice, and about this computer (version, model, memory, disk), each also as plain text in summary. area picks one, or all. Permissions, agents, AI models and keys, accounts and updates aren't here: only the user changes them, in Settings.",
+  "provider": {
+    "exec": "settings",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "area": {
+        "type": "string",
+        "enum": [
+          "all",
+          "sound",
+          "appearance",
+          "wifi",
+          "bluetooth",
+          "default_apps",
+          "voice",
+          "about"
+        ],
+        "description": "Which settings to read."
+      }
+    },
+    "required": [
+      "area"
+    ]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "sound": {
+        "type": "object",
+        "properties": {
+          "output_volume": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 150
+          },
+          "output_muted": {
+            "type": "boolean"
+          },
+          "output_device": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "input_volume": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 150
+          },
+          "input_muted": {
+            "type": "boolean"
+          },
+          "input_device": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "default": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "label",
+                "default"
+              ]
+            },
+            "maxItems": 20
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "default": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "label",
+                "default"
+              ]
+            },
+            "maxItems": 20
+          }
+        },
+        "required": [
+          "outputs",
+          "inputs"
+        ]
+      },
+      "appearance": {
+        "type": "object",
+        "properties": {
+          "theme": {
+            "type": "string",
+            "enum": [
+              "dark",
+              "light"
+            ]
+          },
+          "wallpaper": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "wallpapers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "maxItems": 16
+          },
+          "display_scale": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 400
+          },
+          "display_scales": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 8
+          },
+          "monitor": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "brightness": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "theme",
+          "wallpaper",
+          "wallpapers",
+          "display_scales"
+        ]
+      },
+      "wifi": {
+        "type": "object",
+        "properties": {
+          "wifi_on": {
+            "type": "boolean"
+          },
+          "connected": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "saved": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "maxItems": 50
+          },
+          "nearby": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ssid": {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                "signal": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "secure": {
+                  "type": "boolean"
+                },
+                "saved": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ssid",
+                "signal",
+                "secure",
+                "saved"
+              ]
+            },
+            "maxItems": 30
+          }
+        },
+        "required": [
+          "wifi_on",
+          "saved",
+          "nearby"
+        ]
+      },
+      "bluetooth": {
+        "type": "object",
+        "properties": {
+          "bluetooth_on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bluetooth_on"
+        ]
+      },
+      "default_apps": {
+        "type": "object",
+        "properties": {
+          "browser": {
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string",
+                "maxLength": 255
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "app",
+              "name"
+            ]
+          },
+          "code_editor": {
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string",
+                "maxLength": 255
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "app",
+              "name"
+            ]
+          },
+          "music_video": {
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string",
+                "maxLength": 255
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "app",
+              "name"
+            ]
+          },
+          "files": {
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string",
+                "maxLength": 255
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "app",
+              "name"
+            ]
+          },
+          "choices": {
+            "type": "object",
+            "properties": {
+              "browser": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "app": {
+                      "type": "string",
+                      "maxLength": 255
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "app",
+                    "name"
+                  ]
+                },
+                "maxItems": 20
+              },
+              "code_editor": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "app": {
+                      "type": "string",
+                      "maxLength": 255
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "app",
+                    "name"
+                  ]
+                },
+                "maxItems": 20
+              },
+              "music_video": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "app": {
+                      "type": "string",
+                      "maxLength": 255
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "app",
+                    "name"
+                  ]
+                },
+                "maxItems": 20
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "app": {
+                      "type": "string",
+                      "maxLength": 255
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "app",
+                    "name"
+                  ]
+                },
+                "maxItems": 20
+              }
+            },
+            "required": []
+          }
+        },
+        "required": [
+          "choices"
+        ]
+      },
+      "voice": {
+        "type": "object",
+        "properties": {
+          "focused_text_box": {
+            "type": "string",
+            "enum": [
+              "type",
+              "do"
+            ]
+          },
+          "clean_up": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "focused_text_box",
+          "clean_up"
+        ]
+      },
+      "about": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "memory": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "disk": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "version",
+          "model",
+          "memory",
+          "disk"
+        ]
+      },
+      "problems": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "maxItems": 8
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "problems",
+      "summary"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "session",
+      "access": "read"
+    }
+  ],
+  "effect_class": "read",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 10000,
+    "memory_mb": 64
+  }
+}

@@ -72,6 +72,8 @@ pub struct Options {
     pub state: Option<PathBuf>,
     /// Every caller's home folder, instead of one in the test's folder.
     pub home: Option<PathBuf>,
+    /// The session's runtime folder, for `session` providers.
+    pub runtime: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -82,6 +84,7 @@ impl Default for Options {
             confirm_wait: std::time::Duration::from_secs(10),
             state: None,
             home: None,
+            runtime: None,
         }
     }
 }
@@ -133,6 +136,7 @@ impl TestBroker {
             confirm_wait: options.confirm_wait,
             context_key: root.join("context.key"),
             models: options.models,
+            runtime: options.runtime,
         };
         let server = Server::bind(&config).unwrap_or_else(|e| panic!("capd: {e}"));
         let refused = server.refused().to_vec();

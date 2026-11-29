@@ -286,6 +286,7 @@ dependencies = [
  "wx-model",
  "wx-providers",
  "wx-sandbox",
+ "wx-settings-core",
  "wx-sys",
  "wx-voice",
 ]
@@ -5531,6 +5532,7 @@ dependencies = [
  "slint",
  "slint-build",
  "wx-platform",
+ "wx-settings-core",
 ]
 
 [[package]]
@@ -5570,6 +5572,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde_json",
  "wx-ipc",
+ "wx-settings-core",
 ]
 
 [[package]]
@@ -5593,7 +5596,16 @@ dependencies = [
  "slint-build",
  "wx-files",
  "wx-platform",
+ "wx-settings-core",
  "wx-welcome",
+]
+
+[[package]]
+name = "wx-settings-core"
+version = "0.0.1"
+dependencies = [
+ "rustix 1.1.6",
+ "serde_json",
 ]
 
 [[package]]

@@ -623,13 +623,7 @@ fn radio(id: String, label: String, checked: bool) -> MenuItem {
 }
 
 fn write_display(text: &str) -> std::io::Result<()> {
-    let p = display_file();
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &p)?;
+    wx_settings_core::write_whole(&display_file(), text)?;
     if hyprland() {
         let o = Command::new("hyprctl")
             .arg("reload")
@@ -1422,17 +1416,9 @@ fn nmcli(args: &[&str]) -> std::result::Result<String, String> {
 
 // ---------------------------------------------------------------- wallpaper
 
-/// The shipped wallpapers, in app.slint's order (`Thumbs`).
-const WALLPAPERS: &[&str] = &[
-    "pastel-sea",
-    "lilac-peaks",
-    "blue-ridges",
-    "golden-fog",
-    "haze-valley",
-    "white-sands",
-    "dusk-shore",
-    "pink-dune",
-];
+// The shipped wallpapers, in app.slint's order (`Thumbs`), shared with the
+// `settings` provider (ADR-0020).
+use wx_settings_core::appearance::WALLPAPERS;
 
 fn wallpaper_file() -> PathBuf {
     theme::config_dir().join("wixzel/wallpaper")

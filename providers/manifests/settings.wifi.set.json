@@ -1,0 +1,83 @@
+{
+  "id": "settings.wifi.set",
+  "version": "0.1.0",
+  "name": "Change Wi-Fi",
+  "description": "Turns Wi-Fi on or off, joins a saved network or an open one nearby, or forgets a saved network. It never takes a password: for a new secured network, ask the user to join it in Settings › Wi-Fi. Answers with what changed and the values it replaced (before).",
+  "provider": {
+    "exec": "settings",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "wifi_on": {
+        "type": "boolean",
+        "description": "Turn Wi-Fi on (true) or off (false)."
+      },
+      "join": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "description": "Join this network: a saved one, or an open one nearby. A new secured network can't be joined here: its password is typed by the user in Settings › Wi-Fi."
+      },
+      "forget": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "description": "Forget this saved network (its password goes with it)."
+      }
+    },
+    "required": []
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "changed": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "wifi_on",
+            "join",
+            "forget"
+          ]
+        },
+        "maxItems": 3
+      },
+      "before": {
+        "type": "object",
+        "properties": {
+          "wifi_on": {
+            "type": "boolean"
+          },
+          "join": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "required": []
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 600
+      }
+    },
+    "required": [
+      "changed",
+      "before",
+      "summary"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "session",
+      "access": "write"
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 20000,
+    "memory_mb": 64
+  }
+}

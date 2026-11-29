@@ -30,6 +30,9 @@ wx-welcome = { path = "../wx-welcome" }
 # Files' .desktop and mimeapps.list reading, for Default apps: what's set
 # here is what Files (and xdg-open) then use.
 wx-files = { path = "../wx-files" }
+# What Settings reads and applies, shared with the settings provider
+# (ADR-0020).
+wx-settings-core = { path = "../wx-settings-core" }
 
 [build-dependencies]
 slint-build = "1.19"
