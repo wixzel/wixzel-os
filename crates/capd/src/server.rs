@@ -2220,7 +2220,7 @@ impl Broker {
             .map(|r| {
                 json!({ "kind": r["kind"], "agent": r["agent"], "target": r["host"],
                         "where": r["project"], "allowed": r["allowed"],
-                        "expired": r["expired"] })
+                        "last_used": r["used"], "expired": r["expired"] })
             })
             .collect();
         Ok(json!({ "permissions": list }))

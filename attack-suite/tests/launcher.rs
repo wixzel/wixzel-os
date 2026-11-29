@@ -1059,6 +1059,27 @@ fn answers_last_as_long_as_their_scope() {
         s.fetch("demo", &other, "c.invalid", "100")
             .contains("HTTP/1.1 403")
     );
+    // What Settings › Permissions does: the list as JSON, then Turn off
+    // with `wx permissions revoke`, which stops it at once.
+    assert!(s.user(&["allow", "demo", "d.invalid"]).status.success());
+    let out = s.user(&["permissions", "--json"]);
+    let json: serde_json::Value =
+        serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let listed = json["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["kind"] == "net" && p["agent"] == "demo" && p["target"] == "d.invalid");
+    assert!(listed, "{json}");
+    assert!(
+        s.user(&["permissions", "revoke", "net", "demo", "d.invalid"])
+            .status
+            .success()
+    );
+    assert!(
+        s.fetch("demo", &other, "d.invalid", "100")
+            .contains("HTTP/1.1 403")
+    );
 }
 
 #[test]
