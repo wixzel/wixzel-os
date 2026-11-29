@@ -2481,9 +2481,27 @@ fn with_os_mcp(v: &Value) -> Value {
 /// What marks a wrapper, so `wx agent launch` never runs one as the agent.
 pub(crate) const WRAPPER_MARK: &str = "Made by `wx install-wrappers`.";
 
-/// A POSIX sh wrapper that runs the next `program` on PATH through `wx run`,
-/// or, when it isn't installed, `wx agent launch` (which installs it first).
-pub fn wrapper_script(wx: &Path, agent: &str, program: &str, dir: &Path) -> String {
+/// A POSIX sh wrapper for an agent. One in the agents' catalogue goes
+/// through `wx agent launch` (R2.44): it finds the real program past the
+/// wrappers, installs it if missing, keeps it out of the home folder, and
+/// runs it through `wx run` as a session the dock lists. Any other profile
+/// runs the next `program` on PATH through `wx run`, or, when it isn't
+/// installed, `wx agent launch`.
+pub fn wrapper_script(
+    wx: &Path,
+    agent: &str,
+    program: &str,
+    dir: &Path,
+    catalogued: bool,
+) -> String {
+    if catalogued {
+        return format!(
+            "#!/bin/sh\n\
+             # Wixzel OS: runs {program} in {agent}'s sandbox. {WRAPPER_MARK}\n\
+             exec '{wx}' agent launch {agent} -- \"$@\"\n",
+            wx = wx.display(),
+        );
+    }
     format!(
         "#!/bin/sh\n\
          # Wixzel OS: runs {program} in {agent}'s sandbox. {WRAPPER_MARK}\n\
@@ -2515,6 +2533,7 @@ fn install_wrappers(args: &[String]) -> Result<i32> {
     if let Some(extra) = std::env::var_os("WX_PROFILES") {
         dirs.insert(0, extra.into());
     }
+    let cat = crate::agent::catalogue(&dirs);
     let mut made = 0;
     for d in dirs {
         let Ok(entries) = std::fs::read_dir(&d) else {
@@ -2541,21 +2560,69 @@ fn install_wrappers(args: &[String]) -> Result<i32> {
                 continue;
             }
             let path = dir.join(program);
-            std::fs::write(&path, wrapper_script(&wx, &p.name, program, &dir))
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let catalogued = cat.iter().any(|e| e.id == p.name);
+            std::fs::write(
+                &path,
+                wrapper_script(&wx, &p.name, program, &dir, catalogued),
+            )
+            .map_err(|e| format!("{}: {e}", path.display()))?;
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
-            println!("{program} -> wx run {}", p.name);
+            if catalogued {
+                println!("{program} -> wx agent launch {}", p.name);
+            } else {
+                println!("{program} -> wx run {}", p.name);
+            }
             made += 1;
         }
     }
-    println!(
-        "{made} wrappers in {}; put it first on PATH:",
-        dir.display()
-    );
-    println!("  export PATH=\"{}:$PATH\"", dir.display());
+    // The usual folder: keep it first on PATH in every Terminal, past
+    // ~/.bashrc's own `~/.local/bin` (where agents install themselves).
+    if args.is_empty() {
+        let rc = home.join(".bashrc.d");
+        std::fs::create_dir_all(&rc).map_err(|e| format!("{}: {e}", rc.display()))?;
+        let file = rc.join("wixzel-agents.sh");
+        std::fs::write(&file, path_first(&dir)).map_err(|e| format!("{}: {e}", file.display()))?;
+        let bashrc = std::fs::read_to_string(home.join(".bashrc")).unwrap_or_default();
+        if !bashrc.contains(".bashrc.d") {
+            eprintln!(
+                "~/.bashrc doesn't read ~/.bashrc.d: agents typed in a Terminal may run outside their sandbox. Add: . {}",
+                file.display()
+            );
+        }
+        println!(
+            "{made} wrappers in {}, first on PATH in new Terminals",
+            dir.display()
+        );
+    } else {
+        println!(
+            "{made} wrappers in {}; put it first on PATH:",
+            dir.display()
+        );
+        println!("  export PATH=\"{}:$PATH\"", dir.display());
+    }
     Ok(0)
+}
+
+/// sh that moves `dir` to the front of PATH (taking it out wherever else
+/// it is), for ~/.bashrc.d and /etc/profile.d.
+pub fn path_first(dir: &Path) -> String {
+    format!(
+        "# Wixzel OS: agents typed in a Terminal run in their sandbox. {WRAPPER_MARK}\n\
+         wx_dir='{dir}'\n\
+         wx_rest=\n\
+         wx_ifs=$IFS\n\
+         IFS=:\n\
+         for wx_p in $PATH; do\n\
+         \x20 [ \"$wx_p\" = \"$wx_dir\" ] || wx_rest=\"${{wx_rest:+$wx_rest:}}$wx_p\"\n\
+         done\n\
+         IFS=$wx_ifs\n\
+         PATH=\"$wx_dir${{wx_rest:+:$wx_rest}}\"\n\
+         export PATH\n\
+         unset wx_dir wx_rest wx_ifs wx_p\n",
+        dir = dir.display(),
+    )
 }
 
 fn user_manager() -> bool {
@@ -2679,6 +2746,52 @@ fn stop(args: &[String]) -> Result<i32> {
         println!("stopped {}", unit.trim_end_matches(".scope"));
     }
     Ok(if failed { 1 } else { 0 })
+}
+
+#[cfg(test)]
+mod wrapper_tests {
+    use super::*;
+
+    #[test]
+    fn a_catalogued_agent_goes_through_launch() {
+        let s = wrapper_script(
+            Path::new("/usr/bin/wx"),
+            "claude",
+            "claude",
+            Path::new("/w"),
+            true,
+        );
+        assert!(
+            s.contains("exec '/usr/bin/wx' agent launch claude -- \"$@\""),
+            "{s}"
+        );
+        assert!(s.contains(WRAPPER_MARK));
+        let other = wrapper_script(
+            Path::new("/usr/bin/wx"),
+            "tool",
+            "tool",
+            Path::new("/w"),
+            false,
+        );
+        assert!(other.contains("run tool --"), "{other}");
+    }
+
+    #[test]
+    fn the_wrappers_come_first_even_after_local_bin_was_put_first() {
+        let snippet = path_first(Path::new("/h/.local/share/wixzel/bin"));
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("{snippet}\nprintf %s \"$PATH\"")])
+            .env(
+                "PATH",
+                "/h/.local/bin:/usr/bin:/h/.local/share/wixzel/bin:/bin",
+            )
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "/h/.local/share/wixzel/bin:/h/.local/bin:/usr/bin:/bin"
+        );
+    }
 }
 
 #[cfg(test)]

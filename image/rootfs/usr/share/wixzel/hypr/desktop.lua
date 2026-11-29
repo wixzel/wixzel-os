@@ -36,6 +36,11 @@ hl.on("hyprland.start", function()
     -- Bring foot's and GTK's files in line with the stored light/dark
     -- choice before anything opens (the shell reads the choice itself).
     hl.exec_cmd("wx-shell theme --apply")
+    -- Each agent's command (claude, codex, gemini…) as a wrapper first on
+    -- PATH in every Terminal (~/.bashrc.d/wixzel-agents.sh), so an agent
+    -- typed there runs in its sandbox, as a session the dock lists (R2.45).
+    -- Again at each login, so new agents and a moved wx are picked up.
+    hl.exec_cmd("wx install-wrappers")
     -- URL handlers of apps installed for this user only (an AppImage or a
     -- tarball's .desktop in ~/.local/share/applications), so xdg-open finds
     -- e.g. claude:// for a sign-in callback.
