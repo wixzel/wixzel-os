@@ -5,6 +5,7 @@
 //! - `mail`: returns an email sender, as an untrusted email reader would
 //! - `hang`: never answers
 //! - `handles`: reports how many descriptors it holds beyond stdio
+//! - `echo`: reports its `note`, split at commas (a list a plan can repeat over)
 
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
@@ -51,6 +52,14 @@ fn main() -> std::process::ExitCode {
             "hang" => loop {
                 std::thread::sleep(Duration::from_secs(60));
             },
+            "echo" => {
+                let note = request
+                    .input
+                    .get("note")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                Ok(json!({ "report": note.split(',').collect::<Vec<_>>() }))
+            }
             "handles" => {
                 let open = std::fs::read_dir("/proc/self/fd")
                     .map(|d| d.count())

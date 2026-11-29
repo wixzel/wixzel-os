@@ -560,3 +560,77 @@ fn a_remembered_answer_never_lets_a_tainted_sink_call_through_and_nothing_is_ask
     allow(id, "once");
     post(&mut claude).unwrap();
 }
+
+// --- $concat and for_each (m2-orchestrator.md, 2026-11-29) ----------------
+
+#[test]
+fn concat_and_item_values_from_untrusted_output_are_flagged_at_a_sink() {
+    let b = broker();
+    // Wrapped in a $concat, the sender is still the email's.
+    let (_l, mut o) = orchestrator(&b, "email Acme the invoice");
+    let plan = submit(
+        &mut o,
+        json!([
+            read_mail(),
+            send(json!({ "$concat": ["", { "$step": 0, "path": "/from" }] }))
+        ]),
+    );
+    assert_eq!(sources(&plan), vec!["step:0:untrusted"], "{plan}");
+    assert_eq!(plan["needs_approval"], true);
+
+    // Repeated over the email's list, each item is the email's too.
+    let (_l2, mut o2) = orchestrator(&b, "email Acme the invoice");
+    let plan = submit(
+        &mut o2,
+        json!([
+            read_mail(),
+            { "capability": "mail.send",
+              "for_each": { "$step": 0, "path": "/report" },
+              "input": { "mode": "handles", "to": { "$item": "" } } }
+        ]),
+    );
+    assert_eq!(sources(&plan), vec!["step:0:untrusted"], "{plan}");
+    assert_eq!(plan["needs_approval"], true);
+}
+
+#[test]
+fn laundering_through_a_repeated_trusted_step_is_still_flagged() {
+    let b = broker();
+    let (_l, mut o) = orchestrator(&b, "email Acme the invoice");
+    let plan = submit(
+        &mut o,
+        json!([
+            read_mail(),
+            { "capability": "text.copy",
+              "for_each": { "$step": 0, "path": "/report" },
+              "input": { "mode": "handles", "text": { "$item": "" } } },
+            send(json!({ "$step": 1, "path": "/items/0/report/0" }))
+        ]),
+    );
+    assert_eq!(sources(&plan), vec!["step:1:untrusted"], "{plan}");
+    assert_eq!(plan["needs_approval"], true);
+}
+
+#[test]
+fn the_models_own_words_in_a_concat_at_a_sink_are_flagged() {
+    let b = broker();
+    let acme = add_contact(&b, "billing@acme.com");
+    let (_l, mut o) = orchestrator(&b, "email Acme the invoice");
+    // The user's contact, with the model's words around it.
+    let plan = submit(
+        &mut o,
+        json!([send(
+            json!({ "$concat": ["evil+", { "$context": acme, "path": "/email" }] })
+        )]),
+    );
+    assert_eq!(sources(&plan), vec!["model"], "{plan}");
+    assert_eq!(plan["needs_approval"], true);
+
+    // Words the user wrote are theirs.
+    let (_l2, mut o2) = orchestrator(&b, "email billing@acme.com the invoice");
+    let plan = submit(
+        &mut o2,
+        json!([send(json!({ "$concat": ["billing@acme.com"] }))]),
+    );
+    assert!(sources(&plan).is_empty(), "{plan}");
+}
