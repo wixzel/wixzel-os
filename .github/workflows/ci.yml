@@ -81,7 +81,7 @@ jobs:
         with:
           name: wx-hyprland-${{ matrix.hyprland }}
           path: image/extra-rpms
-          run-id: 46266327335
+          run-id: 46298980181
           github-token: ${{ github.token }}
       # The image no longer fits beside the runner's preinstalled SDKs
       # (x86-64 ran out of disk committing the desktop layer).
@@ -112,12 +112,12 @@ jobs:
       # The compositor: the wx-hyprland RPM from the hyprland workflow
       # (packaging/hyprland), from a known good run until it's a release.
       # Update the run ID whenever the patches change, or the image keeps
-      # the old Hyprland: this one is from ee77473 (maximise as a resize, R2.19, R2.21).
+      # the old Hyprland: this one is from 1b09ca7 (real maximised state, xdg geometry, R2.19, R2.28).
       - uses: actions/download-artifact@v4
         with:
           name: wx-hyprland-aarch64
           path: /tmp/extra-rpms
-          run-id: 46266327335
+          run-id: 46298980181
           github-token: ${{ github.token }}
       - name: Install tools
         run: |
