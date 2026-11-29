@@ -82,6 +82,23 @@ impl Service {
     fn log(&self) -> String {
         std::fs::read_to_string(self.dir.join("activity.jsonl")).unwrap_or_default()
     }
+
+    /// Replaces models.json as `wx` does (a new file renamed over it), with
+    /// the same log and keys as at start; `text` as given when it isn't JSON.
+    fn rewrite(&self, config: Result<&Value, &str>) {
+        let text = match config {
+            Ok(c) => {
+                let mut c = c.clone();
+                c["log"] = self.dir.join("activity.jsonl").display().to_string().into();
+                c["keys"] = self.dir.join("keys").display().to_string().into();
+                c.to_string()
+            }
+            Err(t) => t.to_owned(),
+        };
+        let tmp = self.dir.join("models.json.tmp");
+        std::fs::write(&tmp, text).unwrap();
+        std::fs::rename(&tmp, self.dir.join("models.json")).unwrap();
+    }
 }
 
 impl Drop for Service {
@@ -212,6 +229,46 @@ fn an_agent_without_model_access_is_refused_whatever_it_claims() {
         json!([])
     );
     assert!(s.log().contains("\"no_model_access\""), "{}", s.log());
+}
+
+/// Settings adds a model or chooses one for a job by rewriting models.json;
+/// the running service uses the new policy at once, with no restart (the
+/// Pi's ask bar stayed refused after a model was set up, R2.26). A file that
+/// doesn't parse changes nothing: it never opens up what the last good one
+/// refused.
+#[test]
+fn a_changed_models_json_is_used_without_a_restart_and_a_broken_one_opens_nothing() {
+    let standin = StandIn::start();
+    let refused = cloud_config(&standin, json!({ "local": true }));
+    let s = Service::start(&refused);
+    let (_task, socket) = s.open("cloudy", "t1");
+    let (status, v) = post(&socket, "/v1/chat/completions", &chat("hi"));
+    assert_eq!(status, 403, "{v}");
+    assert_eq!(standin.count(), 0);
+
+    // The job is given the cloud model: the same open task may use it now.
+    let granted = cloud_config(&standin, json!({ "cloud": ["standin"] }));
+    s.rewrite(Ok(&granted));
+    let (status, v) = post(&socket, "/v1/chat/completions", &chat("hi"));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(standin.count(), 1);
+    assert!(s.log().contains("\"reloaded\""), "{}", s.log());
+
+    // Taken away again: refused at once, without a restart either.
+    s.rewrite(Ok(&refused));
+    assert_eq!(post(&socket, "/v1/chat/completions", &chat("hi")).0, 403);
+
+    // A broken file keeps the last good policy (still refused), and so does
+    // one the service's checks refuse (an agent naming a model that isn't
+    // anywhere).
+    s.rewrite(Err("{ \"agents\": { \"cloudy\": "));
+    assert_eq!(post(&socket, "/v1/chat/completions", &chat("hi")).0, 403);
+    let mut bad = granted.clone();
+    bad["agents"]["cloudy"]["model"] = "nowhere".into();
+    s.rewrite(Ok(&bad));
+    assert_eq!(post(&socket, "/v1/chat/completions", &chat("hi")).0, 403);
+    assert_eq!(standin.count(), 1);
+    assert!(s.log().contains("\"kept\""), "{}", s.log());
 }
 
 #[test]

@@ -20,7 +20,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use capd::rpc;
 use serde_json::{Value, json};
@@ -237,9 +237,29 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-pub struct Service {
+/// The policy part of the service: `models.json` and the cloud keys, read
+/// again whenever either changes (m4-pi-issues.md R2.26).
+struct Live {
     config: Config,
     keys: BTreeMap<String, String>,
+}
+
+/// When `models.json` and the keys folder last changed, to notice an edit.
+type Stamp = (Option<(SystemTime, u64)>, Option<SystemTime>);
+
+fn stamp(file: &Path, keys: Option<&Path>) -> Stamp {
+    let m = std::fs::metadata(file).ok();
+    (
+        m.and_then(|m| Some((m.modified().ok()?, m.len()))),
+        keys.and_then(|k| std::fs::metadata(k).ok()?.modified().ok()),
+    )
+}
+
+pub struct Service {
+    live: Mutex<Arc<Live>>,
+    /// `models.json`, when the service was started from one (or from where
+    /// one would be), and when it last changed.
+    source: Option<(PathBuf, Mutex<Stamp>)>,
     engine: Mutex<Engine>,
     usage: Mutex<BTreeMap<String, Usage>>,
     log: Option<Mutex<File>>,
@@ -253,6 +273,18 @@ impl Service {
     /// `state` is a folder only the user can enter: task sockets and the
     /// engine's socket go in it.
     pub fn new(config: Config, state: &Path) -> std::io::Result<Arc<Service>> {
+        Service::start(config, state, None)
+    }
+
+    /// Like [`Service::new`], reading `file` again whenever it (or the keys
+    /// folder) changes, so a model added or a job chosen in Settings is used
+    /// at once, without a restart. A file that doesn't parse keeps the last
+    /// good one.
+    pub fn watching(config: Config, state: &Path, file: &Path) -> std::io::Result<Arc<Service>> {
+        Service::start(config, state, Some(file.to_owned()))
+    }
+
+    fn start(config: Config, state: &Path, file: Option<PathBuf>) -> std::io::Result<Arc<Service>> {
         let tasks_dir = state.join("models");
         let engine_dir = state.join("model-engine");
         for d in [&tasks_dir, &engine_dir] {
@@ -275,9 +307,16 @@ impl Service {
             .capd
             .clone()
             .unwrap_or_else(capd::client::default_socket);
+        let source = file.map(|f| {
+            let now = stamp(&f, config.keys_dir().as_deref());
+            (f, Mutex::new(now))
+        });
         let service = Arc::new(Service {
-            keys: config.read_keys(),
-            config,
+            live: Mutex::new(Arc::new(Live {
+                keys: config.read_keys(),
+                config,
+            })),
+            source,
             engine: Mutex::new(engine),
             usage: Mutex::new(BTreeMap::new()),
             log,
@@ -296,6 +335,45 @@ impl Service {
         Ok(service)
     }
 
+    /// The policy now: `models.json` read again first if it changed. Only
+    /// the policy is: the engine, its sandbox, the log and capd's socket stay
+    /// as the service started.
+    fn live(&self) -> Arc<Live> {
+        if let Some((file, last)) = &self.source {
+            let keys = lock(&self.live).config.keys_dir();
+            let now = stamp(file, keys.as_deref());
+            let mut last = lock(last);
+            if now != *last {
+                *last = now;
+                let read = if now.0.is_some() {
+                    Config::load(file)
+                } else {
+                    Config::parse("{}")
+                };
+                match read {
+                    Ok(mut c) => {
+                        let old = lock(&self.live).config.clone();
+                        // Kept from the start: they aren't policy.
+                        c.engine = old.engine;
+                        c.threads = old.threads;
+                        c.sandbox_engine = old.sandbox_engine;
+                        c.log = old.log;
+                        c.capd = old.capd;
+                        c.keys = old.keys;
+                        c.idle_seconds = old.idle_seconds;
+                        c.min_available_mb = old.min_available_mb;
+                        let keys = c.read_keys();
+                        *lock(&self.live) = Arc::new(Live { config: c, keys });
+                        self.record(json!({ "event": "config", "decision": "reloaded" }));
+                    }
+                    Err(e) => self.record(json!({ "event": "config", "decision": "kept",
+                        "message": e })),
+                }
+            }
+        }
+        Arc::clone(&lock(&self.live))
+    }
+
     /// Stops the engine when nothing is in flight and it's been idle long
     /// enough, or memory is short.
     fn unload_if_idle(&self) {
@@ -304,8 +382,9 @@ impl Service {
         if e.in_flight > 0 {
             return;
         }
-        let idle = e.last_used.elapsed() >= Duration::from_secs(self.config.idle_seconds);
-        let low = engine::mem_available_mb().is_some_and(|mb| mb < self.config.min_available_mb);
+        let live = Arc::clone(&lock(&self.live));
+        let idle = e.last_used.elapsed() >= Duration::from_secs(live.config.idle_seconds);
+        let low = engine::mem_available_mb().is_some_and(|mb| mb < live.config.min_available_mb);
         if idle || low {
             e.stop();
             // Logged before anyone can see it unloaded.
@@ -470,7 +549,8 @@ impl Service {
         open.insert(task.to_owned(), Arc::clone(&listener));
         drop(open);
 
-        let policy = self.config.agents.get(agent);
+        let live = self.live();
+        let policy = live.config.agents.get(agent);
         let tokens = limits
             .get("tokens")
             .and_then(Value::as_u64)
@@ -619,16 +699,17 @@ impl Service {
     }
 
     fn visible_models(&self, agent: &str) -> Vec<String> {
-        let Some(p) = self.config.agents.get(agent) else {
+        let live = self.live();
+        let Some(p) = live.config.agents.get(agent) else {
             return vec![];
         };
         let mut out = Vec::new();
         if p.local {
-            out.extend(self.config.models.keys().cloned());
+            out.extend(live.config.models.keys().cloned());
         }
         if p.route != Route::Local {
             for b in &p.cloud {
-                if let Some(b) = self.config.backends.get(b) {
+                if let Some(b) = live.config.backends.get(b) {
                     out.extend(b.models.iter().cloned());
                 }
             }
@@ -646,7 +727,8 @@ impl Service {
         task: &str,
         pid: i32,
     ) -> Result<(String, Value, bool), Refusal> {
-        let target = route(&self.config, agent, &call.model)?;
+        let live = self.live();
+        let target = route(&live.config, agent, &call.model)?;
         if let Some(reason) = self.charge(task) {
             return Err(Refusal::new(
                 429,
@@ -667,9 +749,9 @@ impl Service {
                 ("local".to_owned(), name, reply, false)
             }
             Target::Cloud(backend, model) => {
-                let b = &self.config.backends[&backend];
+                let b = &live.config.backends[&backend];
                 let body = call.body_for(&model);
-                let known: Vec<&str> = self.keys.values().map(String::as_str).collect();
+                let known: Vec<&str> = live.keys.values().map(String::as_str).collect();
                 let found = scan::scan(&body, &known);
                 if !found.is_empty() {
                     return Err(Refusal::new(
@@ -684,18 +766,18 @@ impl Service {
                 }
                 match cloud::complete(
                     b,
-                    self.keys.get(&backend).map(String::as_str),
+                    live.keys.get(&backend).map(String::as_str),
                     call.chat,
                     &body,
                 ) {
                     Ok(reply) => (backend, model, reply, false),
                     Err(cloud::Failure::Unreachable(why)) => {
                         // Offline → local, when the agent may use it.
-                        let fallback = self
+                        let fallback = live
                             .config
                             .default
                             .clone()
-                            .filter(|_| self.config.agents.get(agent).is_some_and(|p| p.local));
+                            .filter(|_| live.config.agents.get(agent).is_some_and(|p| p.local));
                         let Some(name) = fallback else {
                             return Err(Refusal::new(
                                 502,
@@ -720,7 +802,7 @@ impl Service {
         let spend = if backend == "local" {
             0
         } else {
-            let b = &self.config.backends[&backend];
+            let b = &live.config.backends[&backend];
             (prompt as f64 * b.usd_per_mtok_in + completion as f64 * b.usd_per_mtok_out).round()
                 as u64
         };
@@ -741,7 +823,8 @@ impl Service {
     }
 
     fn local(&self, name: &str, call: &Call) -> Result<Value, Refusal> {
-        let model = self.config.models.get(name).ok_or_else(|| {
+        let live = Arc::clone(&lock(&self.live));
+        let model = live.config.models.get(name).ok_or_else(|| {
             Refusal::new(404, "model_not_found", format!("model {name} not found"))
         })?;
         let socket = {
@@ -852,11 +935,11 @@ fn serve(
     let path = config_path.clone().or_else(|| {
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/wixzel/models.json"))
     });
-    let config = match path {
-        Some(p) if p.is_file() => Config::load(&p)?,
+    let config = match &path {
+        Some(p) if p.is_file() => Config::load(p)?,
         Some(p) if config_path.is_some() => return Err(format!("{} doesn't exist", p.display())),
         _ => {
-            eprintln!("wx-model: no models.json; every agent is refused until one exists");
+            eprintln!("wx-model: no models.json yet; every agent is refused until one is written");
             Config::parse("{}")?
         }
     };
@@ -871,7 +954,11 @@ fn serve(
     if capd_socket.is_some() {
         config.capd = capd_socket;
     }
-    let service = Service::new(config, state).map_err(|e| e.to_string())?;
+    let service = match &path {
+        Some(p) => Service::watching(config, state, p),
+        None => Service::new(config, state),
+    }
+    .map_err(|e| e.to_string())?;
     eprintln!("wx-model: listening on {}", socket.display());
     service.serve(listener);
     Ok(())

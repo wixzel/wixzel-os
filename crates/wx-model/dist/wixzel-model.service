@@ -1,7 +1,7 @@
 # The AI model service (docs/milestones/m2-model-service.md), as the user, one
 # per session: wx do and agents reach it at $XDG_RUNTIME_DIR/wixzel/models.sock.
-# It reads ~/.config/wixzel/models.json at start; `wx get install` restarts it
-# after adding a model. The engine (llama.cpp) starts on demand and stops when
+# It reads ~/.config/wixzel/models.json at start and again whenever it changes
+# (`wx` also restarts it after a change). The engine (llama.cpp) starts on demand and stops when
 # idle.
 [Unit]
 Description=Wixzel AI model service

@@ -134,7 +134,7 @@ Every request is also a line in the activity log (`"event": "model"`, with agent
 }
 ```
 
-It's read at start; changes need a restart for now. Settings → Privacy & AI edits it later (M4).
+It's read at start and again whenever it or the keys folder changes (checked on each request), so a model added or a job chosen in Settings is used at once. Only the policy is read again: models, backends, agents, default and keys; the engine, its sandbox, the log and capd's socket stay as the service started. A file that doesn't parse or fails the checks keeps the last good policy (logged as `kept`). Settings > AI Models and Agents edit it (M4).
 
 ## Tests
 
@@ -165,5 +165,5 @@ Measured by hand in the VM: the service's and the engine's memory with the test 
 - No call to a real cloud API: the OpenAI path is tested against a local stand-in, the Anthropic path only by its translation tests.
 - Tool calls go to cloud backends as given and come back as given for OpenAI-shaped backends; the Anthropic translation drops tools.
 - `capd` and §G don't read `model.usage` or call `model.limit` yet: the interface exists and is tested from the control socket.
-- The config is read at start; a change needs a restart.
+- ~~The config is read at start; a change needs a restart.~~ Read again when it changes (m4-pi-issues.md R2.26).
 - CI: the workflow fetches the engine now, but these tests haven't been seen passing there yet.
