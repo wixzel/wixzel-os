@@ -29,6 +29,14 @@ export component AskOverlay inherits Window {
     callback run();
     callback cancel();
     callback stop();
+    // A command offered when no tool fits (ADR-0025).
+    in property <string> command;
+    in property <string> explanation;
+    in property <string> risk;
+    in property <int> risk-level;
+    in property <string> risk-reason;
+    in property <bool> armed;
+    callback run-command();
     preferred-width: 1600px;
     preferred-height: 900px;
     background: transparent;
@@ -60,6 +68,13 @@ export component AskOverlay inherits Window {
         run => { root.run(); }
         cancel => { root.cancel(); }
         stop => { root.stop(); }
+        command: root.command;
+        explanation: root.explanation;
+        risk: root.risk;
+        risk-level: root.risk-level;
+        risk-reason: root.risk-reason;
+        armed: root.armed;
+        run-command => { root.run-command(); }
     }
     init => { bar.focus-field(); }
 }

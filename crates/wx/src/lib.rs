@@ -1392,6 +1392,8 @@ fn do_cmd(args: &[String]) -> Result<i32> {
     // refuses as a project because no agent may see them.
     let work = orchestrator_work(&home()?);
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    // The ask bar also gets an offered command as an event (ADR-0025).
+    let events = run_args.iter().any(|a| a == "--events");
     run_args.extend([
         "--plan-only".into(),
         "--request".into(),
@@ -1403,8 +1405,11 @@ fn do_cmd(args: &[String]) -> Result<i32> {
         work.display().to_string(),
         "--".into(),
         INSIDE_ORCHESTRATOR.into(),
-        request,
     ]);
+    if events {
+        run_args.push("--events".into());
+    }
+    run_args.push(request);
     run(&run_args)
 }
 

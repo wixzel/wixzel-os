@@ -3,7 +3,9 @@
 //! gives a confident one (ADR-0023): a direct command, a decision model's
 //! choice, or an LLM's plan constrained to a JSON schema. It checks the
 //! answer and hands the plan to `capd`, which decides, asks the user when it
-//! must, and runs it.
+//! must, and runs it. When no tool fits, it may offer one shell command
+//! instead (ADR-0025), which it never runs: the shell shows it with its own
+//! risk label and the user runs it in the Terminal.
 
 pub mod decide;
 pub mod direct;
@@ -50,6 +52,36 @@ pub struct Proposal {
     pub how: &'static str,
     pub steps: Vec<Value>,
 }
+
+/// A shell command offered when no plan fits (ADR-0025). The orchestrator
+/// only proposes it: the shell labels its risk itself and runs it only when
+/// the user says so, in the Terminal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Command {
+    pub command: String,
+    /// One plain sentence: what it does.
+    pub explanation: String,
+}
+
+/// Longest command offered.
+pub const MAX_COMMAND: usize = 1000;
+/// Longest explanation offered.
+pub const MAX_EXPLANATION: usize = 200;
+
+/// What a request came to: a plan that `capd` ran, or a command to show.
+#[derive(Debug)]
+pub enum Answer {
+    Ran(Outcome),
+    Command(Command),
+}
+
+/// A plan, or why there's none that can run.
+enum Planned {
+    Plan(Proposal),
+    None(String),
+}
+
+const NO_TOOL: &str = "None of the tools can do that. Nothing was run.";
 
 /// Words of three letters or more, lowercased.
 fn words(text: &str) -> BTreeSet<String> {
@@ -207,12 +239,17 @@ pub fn plan_schema(tools: &[Value]) -> Value {
     json!({
         "type": "object",
         "properties": {
-            "steps": { "type": "array", "minItems": 1, "maxItems": MAX_STEPS,
+            "steps": { "type": "array", "maxItems": MAX_STEPS,
                        "items": { "anyOf": choices } }
         },
         "required": ["steps"],
         "additionalProperties": false,
     })
+}
+
+/// Whether the model's answer is `{"steps": []}`: none of its tools fit.
+pub fn no_tool_fits(content: &str) -> bool {
+    serde_json::from_str::<Value>(unfenced(content)).is_ok_and(|v| v == json!({ "steps": [] }))
 }
 
 /// The model's answer as plan steps, refused unless it's JSON in the plan's
@@ -325,7 +362,9 @@ pub fn system_prompt(tools: &[Value]) -> String {
          - To delete a folder, or anything the user may want back, use fs.trash when it's \
          offered; it moves it to the Trash.\n\
          - For \"every\" or \"all\" of something, list or search first, then repeat one step \
-         with for_each; never write out the items yourself.\n\n\
+         with for_each; never write out the items yourself.\n\
+         - If none of these tools can do what's asked, answer {\"steps\": []}. Never use a tool \
+         for something it doesn't do.\n\n\
          Tools:\n",
     );
     for t in tools {
@@ -440,15 +479,111 @@ pub fn ask_model(
     request: &str,
     tools: &[Value],
 ) -> Result<String, String> {
+    chat(
+        socket,
+        model,
+        &system_prompt(tools),
+        request,
+        "plan",
+        plan_schema(tools),
+    )
+}
+
+/// What the model is told when it may offer a command (ADR-0025).
+pub const COMMAND_PROMPT: &str = "None of the system's tools can do what the user asked. You may \
+suggest one shell command instead, which the user will read and then run themselves in a \
+terminal: Fedora Linux on a Raspberry Pi 5, POSIX sh, run from their home folder with their own \
+rights. Answer with JSON only: {\"command\": \"...\", \"explanation\": \"...\"}.\n\n\
+Rules:\n\
+- The command is one line. Prefer commands that only look at things.\n\
+- Never use sudo, never delete anything (no rm), and never send data to another computer.\n\
+- Write paths with ~, not $HOME.\n\
+- The explanation is one short, plain sentence saying what the command does.\n\
+- If no command would do it safely, answer {\"command\": \"\", \"explanation\": \"\"}.";
+
+/// The JSON schema a command answer is held to.
+pub fn command_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "command": { "type": "string", "maxLength": MAX_COMMAND },
+            "explanation": { "type": "string", "maxLength": MAX_EXPLANATION },
+        },
+        "required": ["command", "explanation"],
+        "additionalProperties": false,
+    })
+}
+
+/// Asks the model for a command to offer; its answer's text.
+pub fn ask_command(socket: &Path, model: &str, request: &str) -> Result<String, String> {
+    chat(
+        socket,
+        model,
+        COMMAND_PROMPT,
+        request,
+        "command",
+        command_schema(),
+    )
+}
+
+/// The model's command, refused unless it's one line of plain text in the
+/// answer's shape. `None` when the model offered none. Its risk isn't the
+/// orchestrator's to judge: the shell checks it.
+pub fn parse_command(content: &str) -> Result<Option<Command>, String> {
+    let v: Value = serde_json::from_str(unfenced(content)).map_err(|_| "it isn't JSON")?;
+    let o = v
+        .as_object()
+        .filter(|o| o.keys().all(|k| k == "command" || k == "explanation"))
+        .ok_or("it isn't {\"command\", \"explanation\"}")?;
+    let command = o
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or("it has no command")?
+        .trim();
+    let explanation = o
+        .get("explanation")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if command.is_empty() {
+        return Ok(None);
+    }
+    if command.chars().count() > MAX_COMMAND {
+        return Err(format!(
+            "the command is longer than {MAX_COMMAND} characters"
+        ));
+    }
+    if command.chars().any(char::is_control) {
+        return Err("the command isn't one line of plain text".into());
+    }
+    if explanation.chars().any(char::is_control) || explanation.chars().count() > MAX_EXPLANATION {
+        return Err("the explanation isn't one short line".into());
+    }
+    Ok(Some(Command {
+        command: command.to_owned(),
+        explanation: explanation.to_owned(),
+    }))
+}
+
+/// One chat request held to `schema`; the answer's text. A cloud provider
+/// that refuses the schema is asked once more for plain JSON.
+fn chat(
+    socket: &Path,
+    model: &str,
+    system: &str,
+    request: &str,
+    name: &str,
+    schema: Value,
+) -> Result<String, String> {
     let mut body = json!({
         "model": model,
         "messages": [
-            { "role": "system", "content": system_prompt(tools) },
+            { "role": "system", "content": system },
             { "role": "user", "content": request },
         ],
         "temperature": 0,
         "response_format": { "type": "json_schema",
-            "json_schema": { "name": "plan", "strict": true, "schema": plan_schema(tools) } },
+            "json_schema": { "name": name, "strict": true, "schema": schema } },
     });
     let (mut status, mut answer) = http(socket, "POST", "/v1/chat/completions", &body)?;
     let why = |answer: &Value| answer["error"]["message"].as_str().unwrap_or("").to_owned();
@@ -477,29 +612,43 @@ pub fn ask_decision(socket: &Path, model: &str, request: &str, questions: &Value
 /// model's one step if it's sure, else the LLM's plan. `all` is what `capd`
 /// offers; nothing else is proposed.
 pub fn propose(o: &Options, request: &str, all: &[Value]) -> Result<Proposal, String> {
+    match plan(o, request, all)? {
+        Planned::Plan(p) => Ok(p),
+        Planned::None(why) => Err(why),
+    }
+}
+
+/// As [`propose`], with no usable plan told apart from not reaching the
+/// model: only the first may offer a command.
+fn plan(o: &Options, request: &str, all: &[Value]) -> Result<Planned, String> {
     let is_offered = |id: &str| all.iter().any(|c| c["id"] == id);
     if let Some((cap, input)) = direct::find(request)
         && is_offered(cap)
     {
-        return Ok(Proposal {
+        return Ok(Planned::Plan(Proposal {
             how: "direct",
             steps: vec![json!({ "capability": cap, "input": input })],
-        });
+        }));
     }
     if let Some((cap, input)) =
         decide::decide(all, |q| ask_decision(&o.models, &o.model, request, q))
     {
-        return Ok(Proposal {
+        return Ok(Planned::Plan(Proposal {
             how: "decide",
             steps: vec![json!({ "capability": cap, "input": input })],
-        });
+        }));
     }
     let tools = choose_tools(request, all, MAX_TOOLS);
     let content = ask_model(&o.models, &o.model, request, &tools)?;
-    let steps = parse_plan(&content, &tools).map_err(|e| {
-        format!("The AI model's answer wasn't a plan that can run ({e}). Nothing was run.")
-    })?;
-    Ok(Proposal { how: "plan", steps })
+    if no_tool_fits(&content) {
+        return Ok(Planned::None(NO_TOOL.into()));
+    }
+    Ok(match parse_plan(&content, &tools) {
+        Ok(steps) => Planned::Plan(Proposal { how: "plan", steps }),
+        Err(e) => Planned::None(format!(
+            "The AI model's answer wasn't a plan that can run ({e}). Nothing was run."
+        )),
+    })
 }
 
 /// Whether a proposal is what an eval case expects: the same one step for
@@ -583,10 +732,37 @@ fn offered(o: &Options) -> Result<Vec<Value>, String> {
 pub fn orchestrate(
     o: &Options,
     request: &str,
-    mut waiting: impl FnMut(u64),
+    waiting: impl FnMut(u64),
 ) -> Result<Outcome, String> {
     let all = offered(o)?;
-    let Proposal { how, steps } = propose(o, request, &all)?;
+    let p = propose(o, request, &all)?;
+    run_plan(o, p, all, waiting)
+}
+
+/// As [`orchestrate`], but when no plan can run the model may offer one
+/// shell command, which comes back to be shown (ADR-0025). Nothing about
+/// it reaches `capd`, and nothing runs it here.
+pub fn ask(o: &Options, request: &str, waiting: impl FnMut(u64)) -> Result<Answer, String> {
+    let all = offered(o)?;
+    match plan(o, request, &all)? {
+        Planned::Plan(p) => run_plan(o, p, all, waiting).map(Answer::Ran),
+        Planned::None(why) => {
+            match ask_command(&o.models, &o.model, request).map(|c| parse_command(&c)) {
+                Ok(Ok(Some(c))) => Ok(Answer::Command(c)),
+                _ => Err(why),
+            }
+        }
+    }
+}
+
+/// Submits a plan to `capd` and runs it, waiting for the user's approval.
+fn run_plan(
+    o: &Options,
+    p: Proposal,
+    all: Vec<Value>,
+    mut waiting: impl FnMut(u64),
+) -> Result<Outcome, String> {
+    let Proposal { how, steps } = p;
     let mut capd = Client::connect(&o.capd)
         .map_err(|e| format!("can't reach capd at {}: {e}", o.capd.display()))?;
     let plan = capd
@@ -927,5 +1103,53 @@ mod tests {
         ] {
             assert!(parse_plan(bad, &tools).is_err(), "{bad}");
         }
+    }
+
+    /// `{"steps": []}` is the model saying no tool fits; nothing else is.
+    #[test]
+    fn an_empty_plan_means_no_tool_fits() {
+        assert!(no_tool_fits(r#"{"steps":[]}"#));
+        assert!(no_tool_fits("```json\n{\"steps\": []}\n```"));
+        assert!(!no_tool_fits(r#"{"steps":[],"x":1}"#));
+        assert!(!no_tool_fits(
+            r#"{"steps":[{"capability":"a","input":{}}]}"#
+        ));
+        assert!(!no_tool_fits("I can't do that"));
+        assert!(system_prompt(&[]).contains(r#"answer {"steps": []}"#));
+    }
+
+    /// A command comes back only as one line of plain text in its shape.
+    #[test]
+    fn a_command_is_one_plain_line_or_none() {
+        let c = parse_command(
+            r#"{"command":"  du -ah ~/Downloads | sort -rh | head -n 5 ","explanation":"Shows the five biggest files in Downloads."}"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(c.command, "du -ah ~/Downloads | sort -rh | head -n 5");
+        assert_eq!(c.explanation, "Shows the five biggest files in Downloads.");
+        assert_eq!(
+            parse_command(r#"{"command":"","explanation":""}"#).unwrap(),
+            None
+        );
+        let long = format!(
+            r#"{{"command":"ls {}","explanation":""}}"#,
+            "a".repeat(MAX_COMMAND)
+        );
+        for bad in [
+            "ls -la",
+            r#"{"command":"ls\nrm -rf ~","explanation":"lists"}"#,
+            r#"{"command":"ls\rrm -rf ~","explanation":"lists"}"#,
+            r#"{"command":"ls","explanation":"lists\nand more"}"#,
+            r#"{"command":"ls","explanation":"lists","run":true}"#,
+            r#"{"command":["ls"],"explanation":""}"#,
+            long.as_str(),
+        ] {
+            assert!(parse_command(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            command_schema()["required"],
+            json!(["command", "explanation"])
+        );
     }
 }

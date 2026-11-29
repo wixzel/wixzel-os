@@ -21,6 +21,9 @@ i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg
 wx-platform.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 serde_json.workspace = true
+# The risk label for a command the ask bar offers (ADR-0025), made here, in
+# the trusted shell, never taken from the orchestrator.
+wx-cmd-risk = { path = "../cmd-risk" }
 rustix.workspace = true
 # Photo thumbnails on the desktop (thumbs.rs): decoders only, no encoders
 # beyond what the formats bring, held to size and memory limits.

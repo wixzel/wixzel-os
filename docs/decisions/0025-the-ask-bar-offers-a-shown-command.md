@@ -1,6 +1,6 @@
 # 0025. When no tool fits, the ask bar offers a command it shows first
 
-- **Status:** Proposed. Aqeel chose the direction on 2026-11-30 ("expand the tools first, then the shown-command fallback"); the user-visible part below waits for his yes.
+- **Status:** Accepted 2026-11-30 (Aqeel: "yes build it"). Built the same day, with the tests written and not yet run (CI builds), and not tried on the Pi.
 - **Date:** 2026-11-30
 - **Builds on:** [architecture §4.19](../architecture.md) (natural-language commands in the terminal), [ADR-0023](0023-the-ask-bar-decides-before-it-plans.md)
 
@@ -22,5 +22,10 @@ When the orchestrator finds no plan that can run (no capability fits, or the mod
 
 ## Consequences
 - The ask bar can help with anything the shell can do, and nothing happens behind the user's back.
-- To build: the risk parser (Rust, shared with §4.19's terminal), the orchestrator's command proposal and its check, the ask bar's command card, and the hand-off to the Terminal. None of this is built.
+- Built (2026-11-30):
+  - **The risk check:** `crates/cmd-risk`, to be shared with §4.19's terminal. It's our own reader of `sh` syntax, not a general shell parser. It's conservative by design. Anything it can't read or doesn't know is Risky. Tools that can both read and change are judged by allow-list. A change aimed at devices, the system, login files, `~/.config`, `~/.local` or keys is Risky. Its attack test, `attack-suite/tests/command_risk.rs`, has about 145 disguised commands that must come out Risky.
+  - **The orchestrator's proposal:** `{"steps": []}` means no tool fits. A second call, held to a `{command, explanation}` schema, proposes the command, and the orchestrator refuses anything but one plain line. Tested in `attack-suite/tests/orchestrator.rs`.
+  - **The card and the hand-off:** the `command` event, the card, and the hand-off to foot, which gets the command as `WX_COMMAND` and runs it as `sh -c`. Risky takes two presses at least 0.4 s apart, and Return doesn't run it. The voice pill never offers Run.
+- Not done: a short list of commands (only one is offered so far), and the "from untrusted content" flag. The ask bar's request is the user's own words, but attached text (ADR-0018) can be untrusted, and the card doesn't say where a command came from yet. Also not done: §4.19's in-terminal typed requests.
+- Honest limits: the label is only as good as the checker's lists. When it's wrong, it leans towards Risky, and the user still reads the command and presses Run. `git` inside a repository whose own config was planted can run commands the label doesn't see. Commands run with the user's rights, outside the agent sandbox, because the user is the one running them.
 - Budgets: the parser runs in milliseconds; the proposal costs one model call, like a plan.

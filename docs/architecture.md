@@ -598,7 +598,7 @@ In the Wixzel Terminal, the user can type or say what they want in plain English
 **How it works:**
 1. The request goes to the local model with context: current folder, shell, OS, installed tools, recent commands and the last error. Never secrets or environment values.
 2. The model proposes a command, or a short plan of several commands, with a one-line explanation.
-3. A **deterministic risk check** parses the command (a real shell parser, not the model) and labels it:
+3. A **deterministic risk check** parses the command (a reader of `sh` syntax, never the model) and labels it. It's [`crates/cmd-risk`](../crates/cmd-risk) (`wx_cmd_risk`), built 2026-11-30 for the ask bar (ADR-0025). It reads quotes, escapes, separators, substitutions, redirections and globs as `sh -c` would, then works conservatively. A command it doesn't know is Risky, as is anything it can't read. Tools that can both read and change (`git`, `curl`, `sed`, `systemctl`, `nmcli`…) are judged by allow-list. Changes that touch devices, the system, login files, `~/.config`, `~/.local` or keys are Risky. Its attack test is `attack-suite/tests/command_risk.rs`. The labels:
 
 | Label | Examples | What happens |
 |---|---|---|
@@ -619,6 +619,8 @@ In the Wixzel Terminal, the user can type or say what they want in plain English
 **Speed:** the model is preloaded as soon as the input looks like English, and suggestions stream in. Budget: first suggestion within 1 s on the Surface, within 2 s on the Pi 5 (to be confirmed by the ADR-0010 benchmark).
 
 **Elsewhere:** the same feature is available in any terminal as `wx do "show the five biggest files"`, and in the intent bar for tasks beyond the shell.
+
+**In the ask bar (ADR-0025, built 2026-11-30, not yet tried on the Pi):** the bar offers a command only when no capability fits. The plan model answers `{"steps": []}` or a plan that can't run, and a second model call proposes one command. The bar shows the command, what it does and the label above. It runs nothing by itself, not even a Safe command. Run in Terminal opens a foot window from home that shows the command and runs it as `sh -c` with the user's rights. Risky takes a second, separate press, and voice can't run a command at all. The Terminal's own typed requests above are still to build.
 
 ## 5. End-to-end examples
 

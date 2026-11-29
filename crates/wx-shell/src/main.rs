@@ -556,6 +556,9 @@ fn ask(args: &[String]) -> Result<()> {
     });
     let j = job.clone();
     ui.on_run(move || j.answer(true));
+    // A command offered when no tool fits (ADR-0025): Run in Terminal.
+    let j = job.clone();
+    ui.on_run_command(move || j.run_command());
     // Cancel denies the plan and closes; wx do then ends by itself.
     let j = job.clone();
     ui.on_cancel(move || {

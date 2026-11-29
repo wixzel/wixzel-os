@@ -1,6 +1,12 @@
 //! A request from the ask bar or the voice pill: `wx do --events "…"` and its
 //! events (m2-orchestrator.md, "wx do --events"). The shell is the trusted
 //! surface that approves: a plan that changes something waits for Run.
+//!
+//! When no tool fits, the orchestrator may offer a shell command (ADR-0025).
+//! The shell shows it with its own risk label (`wx_cmd_risk`, never the
+//! orchestrator's word) and runs it only when the user presses Run in
+//! Terminal, in a Terminal window with the user's rights. A Risky one needs a
+//! second press; the voice pill never runs one.
 
 use std::{
     cell::RefCell,
@@ -9,11 +15,13 @@ use std::{
     process::{Command, Stdio},
     rc::Rc,
     sync::mpsc::channel,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 use slint::{ModelRc, Timer, TimerMode, VecModel, Weak};
+
+use wx_cmd_risk::{Risk, Verdict};
 
 use crate::{AskOverlay, AskPhase, AskStep};
 
@@ -30,6 +38,23 @@ pub trait JobView {
     /// How long it has run so far ("12 s"), every so often while it runs.
     fn elapsed(&self, _took: &str) {}
     fn failed(&self, title: &str, detail: &str, answer: &str);
+    /// Whether this view can show an offered command and run it. The voice
+    /// pill can't: voice alone never runs one, so it points at the bar.
+    fn shows_commands(&self) -> bool {
+        false
+    }
+    /// No tool fits and a command is offered, with the shell's own `risk`.
+    fn command(&self, _command: &str, _explanation: &str, _risk: &Verdict) {
+        self.failed(
+            "No tool can do that",
+            "Open the ask bar to see a command you could run.",
+            "",
+        );
+    }
+    /// A Risky command was pressed once: it waits for the second press.
+    fn command_armed(&self) {}
+    /// The command was handed to a Terminal window.
+    fn command_started(&self) {}
 }
 
 impl JobView for Weak<AskOverlay> {
@@ -77,6 +102,52 @@ impl JobView for Weak<AskOverlay> {
         ui.set_result_title(title.into());
         ui.set_result_detail(detail.into());
     }
+    fn shows_commands(&self) -> bool {
+        true
+    }
+    fn command(&self, command: &str, explanation: &str, risk: &Verdict) {
+        let Some(ui) = self.upgrade() else { return };
+        ui.set_phase(AskPhase::Command);
+        ui.set_answer("None of the tools can do that. This command could:".into());
+        ui.set_steps(ModelRc::default());
+        ui.set_command(command.into());
+        ui.set_explanation(explanation.into());
+        ui.set_risk(risk.risk.label().into());
+        ui.set_risk_level(match risk.risk {
+            Risk::Safe => 0,
+            Risk::Changes => 1,
+            Risk::Risky => 2,
+        });
+        ui.set_risk_reason(sentence(&risk.reason).into());
+        ui.set_armed(false);
+        ui.set_result_title("".into());
+        ui.set_result_detail("".into());
+    }
+    fn command_armed(&self) {
+        if let Some(ui) = self.upgrade() {
+            ui.set_armed(true);
+        }
+    }
+    fn command_started(&self) {
+        let Some(ui) = self.upgrade() else { return };
+        ui.set_phase(AskPhase::Done);
+        ui.set_answer("It's running in the Terminal window.".into());
+        ui.set_result_title("Opened in the Terminal".into());
+        ui.set_result_detail(ui.get_command());
+    }
+}
+
+/// A reason as a sentence: capital first, full stop last.
+fn sentence(reason: &str) -> String {
+    let mut c = reason.chars();
+    let mut s = match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect::<String>(),
+        None => return String::new(),
+    };
+    if !s.ends_with('.') {
+        s.push('.');
+    }
+    s
 }
 
 // ---- The request, on its own (m2-orchestrator.md, "A request outlives the bar")
@@ -87,7 +158,8 @@ pub struct Req {
     /// The runner's pid.
     pub pid: i32,
     pub request: String,
-    /// "planning", "confirm", "running", "done", "failed" or "stopped".
+    /// "planning", "confirm", "running", "done", "failed", "stopped", or
+    /// "command": no tool fit, and `command` is offered (ADR-0025).
     pub phase: String,
     pub answer: String,
     pub steps: Vec<AskStep>,
@@ -100,6 +172,10 @@ pub struct Req {
     pub ended: u64,
     /// The bar has shown how it ended.
     pub shown: bool,
+    /// The command offered when no tool fits, as the orchestrator sent it
+    /// (one line, checked here), and its explanation.
+    pub command: String,
+    pub explanation: String,
 }
 
 impl Req {
@@ -116,6 +192,7 @@ impl Req {
             })).collect::<Vec<_>>(),
             "effect": self.effect, "plan": self.plan, "error": self.error,
             "started": self.started, "ended": self.ended, "shown": self.shown,
+            "command": self.command, "explanation": self.explanation,
         })
     }
 
@@ -142,6 +219,8 @@ impl Req {
             started: v["started"].as_u64().unwrap_or(0),
             ended: v["ended"].as_u64().unwrap_or(0),
             shown: v["shown"].as_bool().unwrap_or(false),
+            command: t("command"),
+            explanation: t("explanation"),
         })
     }
 
@@ -298,6 +377,7 @@ pub fn run(args: &[String]) -> crate::Result<()> {
         });
     }
     let (mut text, mut last_err, mut stopped) = (Vec::<String>::new(), String::new(), false);
+    let mut bad_command = false;
     loop {
         let mut changed = false;
         match rx.recv_timeout(Duration::from_millis(200)) {
@@ -309,6 +389,10 @@ pub fn run(args: &[String]) -> crate::Result<()> {
                     r.phase = "confirm".into();
                     changed = true;
                 }
+                Ok(e) if e["event"] == "command" => match offered_command(&e) {
+                    Some((c, x)) => (r.command, r.explanation) = (c, x),
+                    None => bad_command = true,
+                },
                 Ok(e) if e.get("event").is_some() => {}
                 _ => text.push(line),
             },
@@ -318,14 +402,25 @@ pub fn run(args: &[String]) -> crate::Result<()> {
                 }
             }
             Ok(Msg::Exit(ok)) => {
+                // A command counts only when no plan was shown or run.
+                let command = !stopped && !r.command.is_empty() && r.steps.is_empty();
+                if !command {
+                    r.command.clear();
+                    r.explanation.clear();
+                }
                 r.phase = if stopped {
                     "stopped"
-                } else if ok {
+                } else if command {
+                    "command"
+                } else if ok && !bad_command {
                     "done"
                 } else {
                     "failed"
                 }
                 .into();
+                if bad_command && !command && last_err.is_empty() {
+                    last_err = "The command offered wasn't one line of plain text".into();
+                }
                 r.answer = text.join("\n").trim().to_string();
                 if r.phase == "done" {
                     for s in &mut r.steps {
@@ -334,6 +429,8 @@ pub fn run(args: &[String]) -> crate::Result<()> {
                 }
                 r.error = if stopped {
                     "Stopped".into()
+                } else if command {
+                    String::new()
                 } else if last_err.is_empty() {
                     "wx do stopped without saying why".into()
                 } else {
@@ -389,6 +486,18 @@ pub fn run(args: &[String]) -> crate::Result<()> {
 
 // ---- The bar's side: shows the request in request.json ------------------------
 
+/// A command shown in the bar, waiting for Run in Terminal.
+struct Offered {
+    command: String,
+    risk: Risk,
+    /// When a Risky one was first pressed.
+    armed: Option<Instant>,
+}
+
+/// How soon a Risky command's second press counts: a held key or a
+/// double-click isn't a second, separate yes.
+const SECOND_PRESS: Duration = Duration::from_millis(400);
+
 #[derive(Default)]
 struct Seen {
     phase: String,
@@ -404,6 +513,7 @@ pub struct Job {
     view: Rc<dyn JobView>,
     seen: Rc<RefCell<Seen>>,
     timer: Rc<Timer>,
+    offered: Rc<RefCell<Option<Offered>>>,
 }
 
 impl Job {
@@ -412,11 +522,13 @@ impl Job {
             view: Rc::new(view),
             seen: Rc::default(),
             timer: Rc::new(Timer::default()),
+            offered: Rc::default(),
         }
     }
 
     /// Starts `request`, or, while one runs, shows that one.
     pub fn start(&self, request: &str) {
+        *self.offered.borrow_mut() = None;
         if current().is_some_and(|(_, a)| a) {
             self.attach();
             return;
@@ -529,6 +641,23 @@ impl Job {
                 self.mark_shown(r);
                 return false;
             }
+            "command" => {
+                // The label is made here, from the command itself.
+                let risk = wx_cmd_risk::check(&r.command);
+                if self.view.shows_commands() {
+                    *self.offered.borrow_mut() = Some(Offered {
+                        command: r.command.clone(),
+                        risk: risk.risk,
+                        armed: None,
+                    });
+                    self.view.command(&r.command, &r.explanation, &risk);
+                    self.mark_shown(r);
+                } else {
+                    // Left for the bar to show; voice can't run it.
+                    self.view.command(&r.command, &r.explanation, &risk);
+                }
+                return false;
+            }
             _ => {
                 let why = if r.error.is_empty() {
                     "It stopped without saying why"
@@ -562,6 +691,87 @@ impl Job {
     pub fn stop(&self) {
         control("stop");
     }
+
+    /// Run in Terminal, pressed on the command shown. A Risky command only
+    /// arms on the first press and runs on a second one, at least
+    /// [`SECOND_PRESS`] later. Only the bar calls this, on a click or Return.
+    pub fn run_command(&self) {
+        let mut offered = self.offered.borrow_mut();
+        let Some(o) = offered.as_mut() else { return };
+        if o.risk == Risk::Risky {
+            match o.armed {
+                None => {
+                    o.armed = Some(Instant::now());
+                    drop(offered);
+                    self.view.command_armed();
+                    return;
+                }
+                Some(t) if t.elapsed() < SECOND_PRESS => return,
+                Some(_) => {}
+            }
+        }
+        let command = std::mem::take(&mut o.command);
+        *offered = None;
+        drop(offered);
+        match open_in_terminal(&command) {
+            Ok(()) => self.view.command_started(),
+            Err(e) => self.view.failed("Couldn't open the Terminal", &e, ""),
+        }
+    }
+}
+
+/// The command in a `command` event, if it's one line of plain text no
+/// longer than the orchestrator's own limit, and its explanation, clipped.
+/// The orchestrator is untrusted, so this is checked again here.
+fn offered_command(e: &Value) -> Option<(String, String)> {
+    let c = e["command"].as_str()?.trim();
+    if c.is_empty() || c.chars().count() > 1000 || c.chars().any(char::is_control) {
+        return None;
+    }
+    let x = clip(e["explanation"].as_str().unwrap_or("").trim(), 200);
+    Some((c.to_string(), x))
+}
+
+/// What a Terminal window runs for an offered command: it shows the
+/// command, runs it with `sh -c` exactly as the risk check read it, says how
+/// it ended, and leaves a shell open. The command comes in `WX_COMMAND`,
+/// never in this script, so nothing in it is read twice.
+const TERMINAL_SCRIPT: &str = "printf '\\033[1m$ %s\\033[0m\\n\\n' \"$WX_COMMAND\"; \
+     sh -c \"$WX_COMMAND\"; s=$?; \
+     printf '\\n\\033[2m(it finished with status %s)\\033[0m\\n' \"$s\"; \
+     unset WX_COMMAND; exec \"${SHELL:-/bin/sh}\"";
+
+/// foot's arguments for an offered command, from `home`.
+fn terminal_args(home: &str) -> Vec<String> {
+    [
+        "--working-directory",
+        home,
+        "--",
+        "sh",
+        "-c",
+        TERMINAL_SCRIPT,
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// Runs `command` in a new Terminal window (foot) with the user's own
+/// rights, from their home folder.
+fn open_in_terminal(command: &str) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let mut child = Command::new("foot")
+        .args(terminal_args(&home))
+        .env("WX_COMMAND", command)
+        .current_dir(&home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// Something dropped on Ask (ADR-0018), attached to the request.
@@ -847,6 +1057,114 @@ mod tests {
             "Summarise these\n\nAttached files:\n- /home/a/march.pdf\n- /home/a/b c.txt\n\nAttached text:\nthe quick brown fox jumps over"
         );
         assert_eq!(with_attached("hi", &[]), "hi");
+    }
+
+    #[test]
+    fn an_offered_command_is_one_plain_line() {
+        let e = json!({ "event": "command", "command": " du -sh ~ ", "explanation": "How big home is." });
+        assert_eq!(
+            offered_command(&e),
+            Some(("du -sh ~".into(), "How big home is.".into()))
+        );
+        for bad in [
+            json!({ "event": "command", "command": "ls\nrm -rf ~" }),
+            json!({ "event": "command", "command": "" }),
+            json!({ "event": "command", "command": ["ls"] }),
+            json!({ "event": "command", "command": "a".repeat(1001) }),
+        ] {
+            assert_eq!(offered_command(&bad), None, "{bad}");
+        }
+        let r = Req {
+            pid: 1,
+            phase: "command".into(),
+            command: "du -sh ~".into(),
+            explanation: "How big home is.".into(),
+            ..Req::default()
+        };
+        assert_eq!(Req::from_json(&r.to_json()).unwrap(), r);
+        assert!(!r.live_phase());
+    }
+
+    /// The command never goes into the Terminal's arguments: it's passed in
+    /// the environment and run by `sh -c` as the risk check read it.
+    #[test]
+    fn the_terminal_runs_the_command_from_the_environment() {
+        let a = terminal_args("/home/a");
+        assert_eq!(
+            &a[..5],
+            ["--working-directory", "/home/a", "--", "sh", "-c"]
+        );
+        assert!(a[5].contains(r#"sh -c "$WX_COMMAND""#), "{}", a[5]);
+        assert!(a[5].contains("unset WX_COMMAND"));
+        assert_eq!(sentence("it deletes for good"), "It deletes for good.");
+    }
+
+    /// A view that writes down what it was told.
+    struct Told(Rc<RefCell<Vec<String>>>, bool);
+
+    impl JobView for Told {
+        fn started(&self) {}
+        fn plan(&self, _: &[AskStep], _: &str) {}
+        fn approved(&self) {}
+        fn done(&self, _: &str, _: &[AskStep], _: &str) {}
+        fn failed(&self, title: &str, _: &str, _: &str) {
+            self.0.borrow_mut().push(format!("failed: {title}"));
+        }
+        fn shows_commands(&self) -> bool {
+            self.1
+        }
+        fn command_armed(&self) {
+            self.0.borrow_mut().push("armed".into());
+        }
+        fn command_started(&self) {
+            self.0.borrow_mut().push("started".into());
+        }
+    }
+
+    fn offer(job: &Job, risk: Risk) {
+        *job.offered.borrow_mut() = Some(Offered {
+            command: "true".into(),
+            risk,
+            armed: None,
+        });
+    }
+
+    /// Risky runs only on a second press, and not one that comes at once
+    /// (a held key, a double-click). Safe runs on the first.
+    #[test]
+    fn a_risky_command_runs_only_on_a_second_separate_press() {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let job = Job::new(Told(told.clone(), true));
+        offer(&job, Risk::Risky);
+        job.run_command();
+        assert_eq!(*told.borrow(), ["armed"]);
+        job.run_command();
+        assert_eq!(*told.borrow(), ["armed"], "too soon to count");
+        assert!(job.offered.borrow().is_some());
+        std::thread::sleep(SECOND_PRESS + Duration::from_millis(50));
+        job.run_command();
+        // Handed to foot, or foot isn't here: either way it was tried once.
+        assert_eq!(told.borrow().len(), 2, "{:?}", told.borrow());
+        assert!(job.offered.borrow().is_none());
+        job.run_command();
+        assert_eq!(told.borrow().len(), 2, "nothing is left to run");
+
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let job = Job::new(Told(told.clone(), true));
+        offer(&job, Risk::Safe);
+        job.run_command();
+        assert_eq!(told.borrow().len(), 1);
+        assert_ne!(told.borrow()[0], "armed");
+    }
+
+    /// The voice pill can't run a command: it says to open the bar.
+    #[test]
+    fn voice_never_offers_to_run_a_command() {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let pill = Told(told.clone(), false);
+        assert!(!pill.shows_commands());
+        pill.command("ls", "", &wx_cmd_risk::check("ls"));
+        assert_eq!(*told.borrow(), ["failed: No tool can do that"]);
     }
 
     #[test]

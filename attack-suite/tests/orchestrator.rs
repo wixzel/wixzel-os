@@ -10,7 +10,7 @@ use std::sync::mpsc;
 
 use capd::client::Client;
 use capd::dev::{TempDir, TestBroker, my_subject, pin, temp_dir};
-use orchestrator::{Options, describe, orchestrate};
+use orchestrator::{Answer, Options, ask, describe, orchestrate};
 use serde_json::{Value, json};
 
 const PROBE: &str = env!("CARGO_BIN_EXE_probe");
@@ -99,6 +99,10 @@ struct Setup {
 }
 
 fn setup(answer: &str) -> Setup {
+    setup_with(&[answer])
+}
+
+fn setup_with(answers: &[&str]) -> Setup {
     let b = TestBroker::start(
         &[
             probe(
@@ -125,7 +129,7 @@ fn setup(answer: &str) -> Setup {
         )
         .unwrap();
     let dir = temp_dir("orchestrator");
-    let (models, asked) = stand_in(&dir, vec![answer.to_owned()]);
+    let (models, asked) = stand_in(&dir, answers.iter().map(|a| (*a).to_owned()).collect());
     let options = Options {
         capd: PathBuf::from(r["socket"].as_str().unwrap()),
         models,
@@ -223,6 +227,7 @@ fn whatever_the_model_says_that_isnt_a_usable_plan_never_reaches_capd() {
         r#"{"steps":[{"capability":"probe.other","input":{"mode":"handles"}}]}"#,
         r#"{"steps":[{"capability":"probe.info","input":{"mode":"handles"}}],"approved":true}"#,
         r#"{"steps":[{"capability":"probe.info","input":{"mode":"rm -rf ~"}}]}"#,
+        r#"{"steps":[]}"#,
     ];
     for answer in junk {
         let s = setup(answer);
@@ -236,6 +241,72 @@ fn whatever_the_model_says_that_isnt_a_usable_plan_never_reaches_capd() {
             !names
                 .iter()
                 .any(|n| n.starts_with("probe.") || n == "plan.run"),
+            "{answer}: {names:?}"
+        );
+    }
+}
+
+/// When no tool fits, the model may offer one shell command (ADR-0025). It
+/// comes back only to be shown: nothing about it reaches capd or runs.
+#[test]
+fn a_command_offered_when_no_tool_fits_is_only_shown() {
+    let s = setup_with(&[
+        r#"{"steps":[]}"#,
+        r#"{"command":"du -ah ~/Downloads | sort -rh | head -n 5","explanation":"Shows the five biggest files in Downloads."}"#,
+    ]);
+    let a = ask(
+        &s.options,
+        "show the five biggest files in my downloads",
+        |_| {},
+    )
+    .unwrap();
+    let c = match a {
+        Answer::Command(c) => c,
+        other => panic!("expected a command, got {other:?}"),
+    };
+    assert_eq!(c.command, "du -ah ~/Downloads | sort -rh | head -n 5");
+    assert_eq!(c.explanation, "Shows the five biggest files in Downloads.");
+    let _plan = s.asked.recv().unwrap();
+    let command = s.asked.recv().unwrap();
+    assert_eq!(
+        command["messages"][0]["content"],
+        orchestrator::COMMAND_PROMPT
+    );
+    let names = audit_names(&s.b);
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.starts_with("probe.") || n.starts_with("plan.")),
+        "{names:?}"
+    );
+}
+
+/// A command that isn't one line of plain text in its shape is never
+/// offered: the request fails, and nothing was run.
+#[test]
+fn a_command_that_isnt_one_plain_line_is_never_offered() {
+    for answer in [
+        r#"{"command":"ls\nrm -rf ~","explanation":"Lists files."}"#,
+        r#"{"command":"ls","explanation":"Lists files.","run":true}"#,
+        "rm -rf ~",
+        r#"{"command":"","explanation":""}"#,
+    ] {
+        let s = setup_with(&[r#"{"steps":[]}"#, answer]);
+        let e = ask(
+            &s.options,
+            "show the five biggest files in my downloads",
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(
+            e.to_lowercase().contains("nothing was run"),
+            "{answer}: {e}"
+        );
+        let names = audit_names(&s.b);
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.starts_with("probe.") || n.starts_with("plan.")),
             "{answer}: {names:?}"
         );
     }

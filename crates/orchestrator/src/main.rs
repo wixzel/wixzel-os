@@ -1,6 +1,9 @@
 //! `wx-orchestrator [--capd PATH] [--models PATH] [--model NAME] REQUEST…`:
 //! plans one request and has `capd` run it. `wx do` starts it in a sandbox
-//! with a plan-only task; it has no grants of its own.
+//! with a plan-only task; it has no grants of its own. When no plan can
+//! run, it may offer a shell command instead (ADR-0025), which it only
+//! prints: with `--events` (the ask bar) as a `command` event, for the shell
+//! to show with its own risk label.
 //!
 //! `wx-orchestrator --eval FILE [--model NAME]` proposes each request in an
 //! ask-bar eval (ADR-0023) and reports how each tier did. Nothing is run.
@@ -8,7 +11,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: wx-orchestrator [--capd PATH] [--models PATH] [--model NAME] REQUEST\n       \
+const USAGE: &str = "usage: wx-orchestrator [--capd PATH] [--models PATH] [--model NAME] [--events] REQUEST\n       \
 wx-orchestrator --eval FILE [--capd PATH] [--models PATH] [--model NAME]";
 
 fn main() -> ExitCode {
@@ -20,6 +23,7 @@ fn main() -> ExitCode {
     };
     let mut words = Vec::new();
     let mut eval: Option<PathBuf> = None;
+    let mut events = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let target = match arg.as_str() {
@@ -30,6 +34,10 @@ fn main() -> ExitCode {
                 continue;
             }
             "--eval" => eval.insert(PathBuf::new()),
+            "--events" => {
+                events = true;
+                continue;
+            }
             a if a.starts_with("--") => {
                 eprintln!("{USAGE}");
                 return ExitCode::from(2);
@@ -76,8 +84,27 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let waiting = |n: u64| eprintln!("Waiting for your approval (request {n})…");
-    match orchestrator::orchestrate(&o, &request, waiting) {
-        Ok(outcome) => {
+    match orchestrator::ask(&o, &request, waiting) {
+        Ok(orchestrator::Answer::Command(c)) => {
+            if events {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "event": "command",
+                        "command": c.command,
+                        "explanation": c.explanation,
+                    })
+                );
+            } else {
+                println!(
+                    "No tool can do that. A command you could run yourself (it hasn't been \
+                     run; check it first):\n\n    {}\n\n{}",
+                    c.command, c.explanation
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(orchestrator::Answer::Ran(outcome)) => {
             println!(
                 "{}",
                 orchestrator::describe(&outcome.results, &outcome.tools)

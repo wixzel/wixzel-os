@@ -282,6 +282,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde_json",
  "wx",
+ "wx-cmd-risk",
  "wx-ipc",
  "wx-model",
  "wx-providers",
@@ -5517,6 +5518,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wx-cmd-risk"
+version = "0.0.1"
+
+[[package]]
 name = "wx-design"
 version = "0.0.1"
 dependencies = [
@@ -5622,6 +5627,7 @@ dependencies = [
  "smithay-client-toolkit",
  "wayland-client",
  "wayland-protocols-wlr",
+ "wx-cmd-risk",
  "wx-platform",
  "zbus",
 ]
