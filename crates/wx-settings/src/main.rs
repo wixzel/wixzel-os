@@ -22,6 +22,7 @@ mod bluetooth;
 // The Slint platform, shared with the shell (crates/wx-platform).
 use wx_platform as layer;
 mod pages;
+mod sound_page;
 #[path = "../../wx-shell/src/theme.rs"]
 #[allow(dead_code)]
 mod theme;
@@ -148,6 +149,10 @@ fn run() -> Result<()> {
     let pages = Rc::new(pages::Pages::new(&ui));
     pages.opened(page);
 
+    // Sound and Voice: PipeWire and the voice's settings, read when opened.
+    let sound = Rc::new(sound_page::SoundPage::new(&ui));
+    sound.opened(page);
+
     // Appearance
     ui.set_wallpaper(current_wallpaper());
     ui.on_theme_chosen(|dark| {
@@ -193,9 +198,11 @@ fn run() -> Result<()> {
         let bt = bt.clone();
         let tx = tx.clone();
         let pages = pages.clone();
+        let sound = sound.clone();
         ui.on_page_opened(move |p| {
             let Some(ui) = w.upgrade() else { return };
             pages.opened(p);
+            sound.opened(p);
             // Bluetooth searches, and is visible, only while its page is open.
             if p == BT_PAGE {
                 bt_open(&ui, &bt, &tx);
@@ -337,8 +344,10 @@ fn run() -> Result<()> {
             own_frame: true,
         },
     );
-    // Stop searching and being visible before going.
+    // Stop searching and being visible before going, and the input level's
+    // recorder.
     bt_close(&ui, &bt, true);
+    sound.close();
     drop(ui);
     r?;
     Ok(())

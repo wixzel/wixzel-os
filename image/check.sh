@@ -179,6 +179,11 @@ grep -q 'wixzel/display' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && ok "settings: display and wallpaper read at login" || no "settings: display or wallpaper not read at login"
 grep -q 'isInGroup("wheel")' "$r/usr/share/polkit-1/rules.d/50-wixzel-settings-network.rules" 2>/dev/null \
   && ok "settings: network rule for wheel" || no "settings: no network rule"
+# Sound reads PipeWire with pw-dump and sets it with wpctl; the input level
+# and the voice record with arecord (m4-settings.md, "Sound and Voice").
+for b in pw-dump wpctl arecord; do
+  [ -x "$r/usr/bin/$b" ] && ok "settings: sound: $b" || no "settings: sound: no $b"
+done
 # The first-boot welcome setup (m4-gui-checklist.md §5).
 for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/bin/wx usr/bin/nm-online \
   usr/bin/curl usr/bin/bash; do

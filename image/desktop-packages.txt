@@ -94,6 +94,10 @@ pipewire
 wireplumber
 pipewire-pulseaudio
 pipewire-alsa
+# Settings › Sound lists devices with pw-dump; the voice and the input
+# level record with arecord (m4-settings.md, "Sound and Voice").
+pipewire-utils
+alsa-utils
 # GTK apps' settings and file choosers crash without these; glib2's
 # glib-compile-schemas compiles our override (90-wixzel.gschema.override).
 gsettings-desktop-schemas

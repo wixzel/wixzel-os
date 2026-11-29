@@ -1,6 +1,6 @@
 // Wixzel Settings, the app (crates/wx-settings; docs/milestones/m4-settings.md).
 // The approved design (settings.slint) with real data: Display, Wi-Fi,
-// Appearance and About work; the other pages show their layout with the
+// Appearance and About work, and Sound and Voice (sound.slint); the other pages show their layout with the
 // controls turned off and no example data. Bluetooth works too (R2.13),
 // with the pairing dialog approved as previewed (ui/previews/bt-pair-preview.slint).
 import {
@@ -9,6 +9,9 @@ import {
     ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, MoveArea, Desktop, Frost, Toast,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
+import { SoundPage, VoicePage, SoundData } from "sound.slint";
+// For the host: the Sound and Voice pages' data (src/sound_page.rs).
+export { SoundData }
 import { AgentsPage, ModelsPage, ActivityPage, ContextPage, AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, AgCloud, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow } from "agents.slint";
 // For the host: the Agents, Activity and Context pages' data (src/pages.rs).
 export { AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, AgCloud, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow }
@@ -459,42 +462,7 @@ component PairDialog inherits Rectangle {
     }
 }
 
-component SoundPage inherits VerticalLayout {
-    spacing: 22px;
-    Heading { title: "Sound"; }
-    Group {
-        title: "Output";
-        soon: true;
-        Row { title: "Play sound through"; Select { value: ""; w: 220px; enabled: false; } }
-        Row { art: Icons.mini-sound; title: "Volume"; last: true; Slider { width: 260px; value: 0; enabled: false; } }
-    }
-    Group {
-        title: "Input";
-        soon: true;
-        Row { title: "Microphone"; Select { value: ""; w: 220px; enabled: false; } }
-        Row { title: "Input volume"; last: true; Slider { width: 260px; value: 0; enabled: false; } }
-    }
-    Group {
-        soon: true;
-        Row { soon: true; art: Icons.mini-bell; title: "Alert sounds"; subtitle: "When something needs you"; last: true; Switch { checked: false; enabled: false; } }
-    }
-}
-
-component VoicePage inherits VerticalLayout {
-    spacing: 22px;
-    Heading { title: "Voice"; subtitle: "Talk to type into any app, or say what you want done."; }
-    Group {
-        soon: true;
-        Row { soon: true; art: Icons.mini-mic; title: "Start talking"; subtitle: "Press and hold, or press once to start and again to stop"; }
-        Row { title: "When a text box is focused"; subtitle: "What you say is typed there"; Segmented { options: ["Type it", "Do it"]; selected: 0; enabled: false; } }
-        Row { title: "Clean up what I say"; subtitle: "Removes ums, fixes punctuation, on this device"; Switch { checked: false; enabled: false; } }
-        Row { title: "Microphone"; last: true; Select { value: ""; w: 200px; enabled: false; } }
-    }
-    Group {
-        soon: true;
-        Row { soon: true; title: "Wake word"; subtitle: "Listen for \"Hey Wixzel\" all the time. Off by default."; last: true; Switch { checked: false; enabled: false; } }
-    }
-}
+// Sound and Voice: sound.slint.
 
 component PermissionsPage inherits VerticalLayout {
     spacing: 22px;
@@ -647,13 +615,21 @@ export component SettingsApp inherits Window {
     callback window-minimise();
     callback window-maximise();
     callback window-close();
-    property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device, 3 the agents pages' drop-downs
+    property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device, 3 the agents pages' drop-downs, 4 Sound and Voice's
 
     // A drop-down on the Agents, Activity or Context page: Rust fills its
     // list (AgentsData.pick-open), then it opens under the field.
     function pick-at(what: string, x: length, y: length) {
         root.menu-for = 3;
         AgentsData.pick-open(what);
+        menu.show-at(x, y + Control.sm + 4px);
+    }
+
+    // A drop-down on the Sound or Voice page: Rust fills its list
+    // (SoundData.pick-open), then it opens under the field.
+    function sound-pick-at(what: string, x: length, y: length) {
+        root.menu-for = 4;
+        SoundData.pick-open(what);
         menu.show-at(x, y + Control.sm + 4px);
     }
 
@@ -728,13 +704,13 @@ export component SettingsApp inherits Window {
                         keep => { root.keep-display(); }
                         revert => { root.revert-display(); }
                     }
-                    if root.page == 3: SoundPage { }
+                    if root.page == 3: SoundPage { pick(w, x, y) => { root.sound-pick-at(w, x, y); } }
                     if root.page == 4: AppearancePage {
                         wallpaper: root.wallpaper;
                         theme-chosen(d) => { root.theme-chosen(d); }
                         wallpaper-chosen(i) => { root.wallpaper-chosen(i); }
                     }
-                    if root.page == 5: VoicePage { }
+                    if root.page == 5: VoicePage { pick(w, x, y) => { root.sound-pick-at(w, x, y); } }
                     if root.page == 6: AgentsPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
                     if root.page == 7: ModelsPage { }
                     if root.page == 8: PermissionsPage { }
@@ -792,7 +768,7 @@ export component SettingsApp inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        items: root.menu-for == 0 ? root.size-items : root.menu-for == 1 ? root.rate-items : root.menu-for == 2 ? root.bt-menu-items : AgentsData.pick-items;
+        items: root.menu-for == 0 ? root.size-items : root.menu-for == 1 ? root.rate-items : root.menu-for == 2 ? root.bt-menu-items : root.menu-for == 4 ? SoundData.pick-items : AgentsData.pick-items;
         activated(id) => {
             if (id == "bt-disconnect") {
                 root.bt-disconnect(root.bt-menu-device);
@@ -800,6 +776,8 @@ export component SettingsApp inherits Window {
                 root.bt-forget(root.bt-menu-device);
             } else if (root.menu-for == 3) {
                 AgentsData.picked(id);
+            } else if (root.menu-for == 4) {
+                SoundData.picked(id);
             } else {
                 root.menu-picked(id);
             }

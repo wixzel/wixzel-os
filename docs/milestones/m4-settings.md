@@ -29,8 +29,10 @@ Working end to end:
 | Wi-Fi & network | `nmcli` (the same parsing as the welcome) | Wi-Fi on/off, join (password with show/hide), forget |
 | Appearance | `~/.config/wixzel/theme`, the wallpaper in `~/.config/wixzel/wallpaper` | Light or dark (`wx-shell theme`), wallpaper (swaybg restarted) |
 | About | os-release, `/proc/device-tree/model`, `/proc/meminfo`, `statvfs("/")`, the host name | Nothing |
+| Sound | `pw-dump`: outputs and microphones and which is the default; `wpctl get-volume` for each default's volume; the input level from the voice's recorder while the page is open | Output and microphone (`wpctl set-default`), output volume and input volume (`wpctl set-volume`) |
+| Voice | `~/.config/wixzel/voice/settings` | "When a text box is focused" (Type it, Do it) and "Clean up what I say", stored there; Microphone is Sound's |
 
-The other pages (Bluetooth, Sound, Voice, Agents, Permissions, Activity,
+The other pages (Bluetooth, Agents, Permissions, Activity,
 Context, Default apps, Updates) show their approved layout with the controls
 turned off and the note "Not available yet". Rows in the design that hold
 example data (device names, events, agents' grants) are left out rather than
@@ -63,6 +65,50 @@ along with "Forget" on the connected network, where the design had
   every reload (`/usr/share/wixzel/hypr/display.lua`), falling back to the
   monitor's best mode at scale 1. Brightness and night light stay off: the
   Pi has no backlight control for an HDMI monitor.
+
+## Sound and Voice, in detail
+
+Built 2026-11-29. CI builds and tests it; it hasn't been tried on the Pi,
+so nothing here has played or recorded real sound yet.
+
+- **Devices** come from `pw-dump` (JSON) rather than `wpctl status`, whose
+  tree is drawn for people and changes between versions. Outputs are the
+  `Audio/Sink` nodes, microphones the `Audio/Source` ones, each named by
+  `node.description` (else `node.nick`). The default is the `default`
+  metadata's `default.audio.sink` / `default.audio.source`; without one,
+  the node with the highest `priority.session`, as WirePlumber picks.
+  The parser's tests (`crates/wx-settings/src/sound.rs`) use sample output
+  written down from pw-dump's format, not captured from a device.
+- **Choosing** an output or microphone runs `wpctl set-default ID`;
+  WirePlumber keeps the choice. Volumes go through `wpctl set-volume` on
+  `@DEFAULT_AUDIO_SINK@` / `@DEFAULT_AUDIO_SOURCE@` (0 to 100 %; setting
+  the output's also unmutes it, as the status panel does), sent at most
+  every 80 ms while a slider moves. The design has no mute here.
+- **Input level** ("Speak to test") records with the voice's recorder
+  (`WX_VOICE_RECORDER`, else `arecord` on the default microphone) only while
+  the Sound page is open, and shows its loudness the way the voice pill
+  does. Nothing is kept. It restarts when another microphone is chosen.
+- **Voice's choices** live in `~/.config/wixzel/voice/settings`, one
+  `key=value` a line (`crates/wx-settings/src/voice.rs`):
+  `focused=type|do` is read by `voice-key.sh`: with `do`, the words are a
+  request even with a window in front. Wayland doesn't say whether a text
+  field has the focus, so "a text box is focused" means "a window is in
+  front", as before. `cleanup=off` is read by `wx-voice`
+  (`crates/voice/src/settings.rs`), which then skips the cleanup as
+  `--no-cleanup` does, for typing and requests alike.
+- **Microphone** on the Voice page is Sound's list: the voice records from
+  the default microphone (arecord through PipeWire's ALSA plugin), so one
+  choice serves both.
+- **Start talking**: Super+V, held or pressed once, as the row says.
+  `voice-key.sh` times the press: let go after 0.4 s or more, it sends; a
+  quicker press keeps listening until the next press sends. Changing the
+  key isn't built, so Change stays off.
+- **Not built, so still "Not available yet":** Alert sounds (the system
+  plays no alert sounds to switch), Wake word (not built). The preview.s
+  "Words to know" group (the voice vocabulary file) isn't in the app yet.
+- The image now installs `pipewire-utils` (pw-dump) and `alsa-utils`
+  (arecord, the voice's default recorder, which wasn't installed), and
+  `image/check.sh` looks for both and `wpctl`.
 
 ## Wi-Fi, in detail
 
