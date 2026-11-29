@@ -337,6 +337,10 @@ fn dock() -> Result<()> {
     Ok(())
 }
 
+/// The logical size the dock draws an app's own icon at: FrostApp's Image
+/// in ui/shell/taskbar.slint, which must say the same.
+pub(crate) const DOCK_ICON: u32 = 40;
+
 pub(crate) fn show_apps(
     dock: &Dock,
     entries: &[apps::DockEntry],
@@ -346,7 +350,10 @@ pub(crate) fn show_apps(
     let items: Vec<AppItem> = entries
         .iter()
         .map(|e| {
-            let (icon, own) = apps::image(&icons, &e.app, 34);
+            // The Frost dock draws an app's own icon 40px wide (FrostApp in
+            // taskbar.slint). A PNG made for another size is stretched there
+            // pixel by pixel, which made Chromium's icon jagged (R2.31).
+            let (icon, own) = apps::image(&icons, &e.app, DOCK_ICON);
             AppItem {
                 icon,
                 own,

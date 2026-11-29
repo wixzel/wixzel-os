@@ -483,6 +483,7 @@ component FrostApp inherits Rectangle {
         border-width: root.target ? 2px : 0px;
         border-color: Theme.accent-edge;
         animate background { duration: Motion.fast; }
+        // 40px: wx-shell's DOCK_ICON sizes the picture to exactly this.
         if root.app.own: Image { source: root.app.icon; width: 40px; height: 40px; image-fit: contain; }
         // An app with no drawn icon yet: its glyph, still without a tile.
         if !root.app.own: Icon { source: root.app.icon; size: 26px; tint: Theme.fg; }
