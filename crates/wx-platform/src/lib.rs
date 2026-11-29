@@ -264,6 +264,19 @@ pub fn scale() -> f32 {
     SCALE.with(Cell::get)
 }
 
+thread_local! {
+    /// A layer surface's new layer and keyboard mode, applied on the next
+    /// turn of [`run`]'s loop.
+    static LAYER_ASK: Cell<Option<(Layer, KeyboardInteractivity)>> = const { Cell::new(None) };
+}
+
+/// Move a layer surface to another layer and keyboard mode while it runs:
+/// setup steps aside (bottom, no keyboard) while a browser window it opened
+/// is up, and comes back after. Windows and the lock screen ignore it.
+pub fn set_layer(layer: Layer, keyboard: KeyboardInteractivity) {
+    LAYER_ASK.with(|a| a.set(Some((layer, keyboard))));
+}
+
 /// Close the surface and return from [`run`] (Esc in the ask bar, say).
 pub fn quit() {
     QUIT.store(true, Ordering::Relaxed);
@@ -608,6 +621,13 @@ fn serve(
             break;
         }
         slint::platform::update_timers_and_animations();
+        if let Some((layer, keyboard)) = LAYER_ASK.with(Cell::take)
+            && let Role::Layer(l) = &surface.role
+        {
+            l.set_layer(layer);
+            l.set_keyboard_interactivity(keyboard);
+            l.commit();
+        }
         surface.draw(&qh)?;
         // Sleep until Wayland has something for us or a Slint timer is due;
         // while something animates, wake for the next frame.

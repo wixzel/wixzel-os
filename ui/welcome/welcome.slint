@@ -19,8 +19,10 @@ export { Icons }
 export struct Language { name: string, native: string, font: string }
 export struct Network { name: string, strength: int, secure: bool, connected: bool }
 export struct Agent { id: string, name: string, vendor: string, about: string, selected: bool }
-// A cloud account on "Where should Wixzel think?": `added` once its key is in.
-export struct CloudAccount { id: string, name: string, line: string, added: bool }
+// A cloud account on "Where should Wixzel think?": `added` once its key is
+// in. `sign-in`: it offers Sign in too; `signed-in`: what the row says
+// once a sign-in added the key ("Signed in", or "Signed in as …").
+export struct CloudAccount { id: string, name: string, line: string, sign-in: bool, added: bool, signed-in: string }
 
 // The shipped wallpapers, in Settings' order (ui/settings/app.slint's
 // Thumbs; wx-welcome's WALLPAPERS has the same files).
@@ -225,8 +227,8 @@ component Choice inherits Rectangle {
     }
 }
 
-// A cloud account: its name and maker, then Use a key; once added, Remove.
-// The key field opens under it.
+// A cloud account: its name and maker, then Use a key (and Sign in where
+// the provider has one); once added, Remove. The key field opens under it.
 component CloudRow inherits Rectangle {
     in property <CloudAccount> account;
     in property <bool> key-open;
@@ -234,6 +236,7 @@ component CloudRow inherits Rectangle {
     in property <bool> last;
     in-out property <string> key-text;
     callback open-key();
+    callback sign-in();
     callback add();
     callback remove();
     height: col.preferred-height;
@@ -259,10 +262,11 @@ component CloudRow inherits Rectangle {
                 alignment: center;
                 horizontal-stretch: 1;
                 Label { text: root.account.name; spec: Type.body-sm; font-weight: 600; }
-                Label { text: root.account.added ? "Key added" : root.account.line; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+                Label { text: !root.account.added ? root.account.line : root.account.signed-in != "" ? root.account.signed-in : "Key added"; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
             }
             if root.account.added: VerticalLayout { alignment: center; Button { text: "Remove"; kind: ButtonKind.ghost; size: Control.sm; clicked => { root.remove(); } } }
             if !root.account.added && !root.key-open: VerticalLayout { alignment: center; Button { text: "Use a key"; kind: ButtonKind.ghost; size: Control.sm; icon: Icons.key; clicked => { root.open-key(); } } }
+            if root.account.sign-in && !root.account.added && !root.key-open: VerticalLayout { alignment: center; Button { text: "Sign in"; kind: ButtonKind.secondary; size: Control.sm; end-icon: Icons.arrow-square-out; clicked => { root.sign-in(); } } }
         }
         if root.key-open && !root.account.added: HorizontalLayout {
             padding-left: 44px;
@@ -378,10 +382,10 @@ export component Welcome inherits Window {
     // Where Wixzel thinks: 0 on this device, 1 a cloud account, 2 both.
     in-out property <int> think: 2;
     in-out property <[CloudAccount]> clouds: [
-        { id: "anthropic", name: "Claude", line: "Anthropic", added: true },
-        { id: "openai", name: "OpenAI", line: "An OpenAI API key", added: false },
-        { id: "gemini", name: "Gemini", line: "A Gemini API key", added: false },
-        { id: "openrouter", name: "OpenRouter", line: "One key for many models", added: false },
+        { id: "anthropic", name: "Claude", line: "Anthropic", sign-in: false, added: true, signed-in: "" },
+        { id: "openai", name: "OpenAI", line: "An OpenAI API key", sign-in: false, added: false, signed-in: "" },
+        { id: "gemini", name: "Gemini", line: "A Gemini API key", sign-in: false, added: false, signed-in: "" },
+        { id: "openrouter", name: "OpenRouter", line: "One key for many models", sign-in: true, added: false, signed-in: "" },
     ];
     // The account whose key field is out (-1: none), what's typed in it,
     // and what's wrong with it.
@@ -392,6 +396,10 @@ export component Welcome inherits Window {
     // account's `added`, or `key-error`.
     callback add-key(int, string);
     callback remove-key(int);
+    // Sign in through the browser (OpenRouter): wx-welcome steps aside for
+    // the window, then sets `added` and `signed-in`, or opens the key field
+    // with what went wrong.
+    callback sign-in(int);
 
     // Agents
     in-out property <[Agent]> agents: [
@@ -834,6 +842,7 @@ export component Welcome inherits Window {
                                         open-key => { root.key-open = i; root.key-text = ""; root.key-error = ""; }
                                         add => { root.add-key(i, root.key-text); }
                                         remove => { root.remove-key(i); }
+                                        sign-in => { root.sign-in(i); }
                                     }
                                 }
                             }

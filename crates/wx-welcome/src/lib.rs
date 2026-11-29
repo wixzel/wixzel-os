@@ -16,6 +16,8 @@ use std::process::{Command, Stdio};
 use rustix::fs::{Mode, OFlags};
 use serde_json::{Value, json};
 
+pub mod sign_in;
+
 pub type Result<T> = std::result::Result<T, String>;
 
 /// Written as setup's last step; nothing in setup runs once it's there.
@@ -286,32 +288,39 @@ pub struct CloudInfo {
     pub id: &'static str,
     pub name: &'static str,
     pub line: &'static str,
+    /// Offers Sign in as well as Use a key ([`sign_in`]).
+    pub sign_in: bool,
 }
 
 /// The cloud accounts on "Where should Wixzel think?". wx-model speaks to
 /// each through an `openai` or `anthropic` backend (Gemini and OpenRouter
-/// through their OpenAI-compatible endpoints). Keys only: wx-model has no
-/// account sign-in.
+/// through their OpenAI-compatible endpoints), always with a key. Only
+/// OpenRouter documents a sign-in that gives a third-party app a key, so
+/// only it offers Sign in (docs/milestones/m4-agents.md, Setup).
 pub const CLOUDS: &[CloudInfo] = &[
     CloudInfo {
         id: "anthropic",
         name: "Claude",
         line: "Anthropic",
+        sign_in: false,
     },
     CloudInfo {
         id: "openai",
         name: "OpenAI",
         line: "An OpenAI API key",
+        sign_in: false,
     },
     CloudInfo {
         id: "gemini",
         name: "Gemini",
         line: "A Gemini API key",
+        sign_in: false,
     },
     CloudInfo {
         id: "openrouter",
         name: "OpenRouter",
         line: "One key for many models",
+        sign_in: true,
     },
 ];
 
@@ -1671,8 +1680,8 @@ mod tests {
         for c in CLOUDS {
             let at = slint
                 .find(&format!(
-                    "id: \"{}\", name: \"{}\", line: \"{}\"",
-                    c.id, c.name, c.line
+                    "id: \"{}\", name: \"{}\", line: \"{}\", sign-in: {}",
+                    c.id, c.name, c.line, c.sign_in
                 ))
                 .unwrap_or_else(|| panic!("{}", c.id));
             assert!(at > last, "{}", c.id);

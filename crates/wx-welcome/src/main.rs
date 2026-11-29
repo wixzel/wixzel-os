@@ -3,7 +3,8 @@
 //! Shows the approved screens (ui/welcome/welcome.slint) full screen on a
 //! Wayland layer surface and does each step: the language and keyboard,
 //! Wi-Fi through NetworkManager, the account, the look (theme and
-//! wallpaper), where Wixzel thinks (this device, cloud keys, or both), the
+//! wallpaper), where Wixzel thinks (this device, cloud keys or an
+//! OpenRouter sign-in, or both), the
 //! agents, then hands over
 //! to the desktop. It runs unprivileged; changes that need root go through
 //! `sudo -n wx-welcome-helper`, which checks them again.
@@ -67,6 +68,9 @@ enum Done {
     /// A scan's networks, or why there's no list.
     Networks(std::result::Result<Vec<Wifi>, String>),
     Joined(std::result::Result<(), String>),
+    /// A sign-in ended, for this cloud account: its key, None when the
+    /// window was closed (nothing changes), or why it failed.
+    SignedIn(usize, std::result::Result<Option<String>, String>),
 }
 
 fn run() -> Result<()> {
@@ -113,7 +117,8 @@ fn run() -> Result<()> {
 
     // Where Wixzel thinks: the cloud accounts, none added yet. A key that's
     // added is kept here, in this process, until Ready hands it to the
-    // helper (on stdin), which writes it where wx-model reads it.
+    // helper (on stdin), which writes it where wx-model reads it. A key
+    // from signing in (OpenRouter) is kept and handed over the same way.
     ui.set_clouds(ModelRc::new(VecModel::from(
         CLOUDS
             .iter()
@@ -121,7 +126,9 @@ fn run() -> Result<()> {
                 id: c.id.into(),
                 name: c.name.into(),
                 line: c.line.into(),
+                sign_in: c.sign_in,
                 added: false,
+                signed_in: "".into(),
             })
             .collect::<Vec<_>>(),
     )));
@@ -170,6 +177,37 @@ fn run() -> Result<()> {
     let networks: Rc<RefCell<Vec<Wifi>>> = Rc::default();
     let (tx, rx) = mpsc::channel::<Done>();
     scan(tx.clone());
+
+    // Sign in (OpenRouter): the private browser window opens over setup,
+    // which steps aside (below windows, no keyboard) until it's closed.
+    // One sign-in at a time.
+    let signing_in = Rc::new(std::cell::Cell::new(false));
+    {
+        let w = ui.as_weak();
+        let tx = tx.clone();
+        let signing_in = signing_in.clone();
+        ui.on_sign_in(move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let Some(slot) = usize::try_from(i)
+                .ok()
+                .filter(|i| CLOUDS.get(*i).is_some_and(|c| c.sign_in))
+            else {
+                return;
+            };
+            if signing_in.replace(true) {
+                return;
+            }
+            ui.set_key_open(-1);
+            ui.set_key_error("".into());
+            layer::set_layer(Layer::Bottom, KeyboardInteractivity::None);
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let r =
+                    wx_welcome::sign_in::sign_in(Path::new(wx_welcome::sign_in::PRIVATE_BROWSER));
+                let _ = tx.send(Done::SignedIn(slot, r));
+            });
+        });
+    }
 
     // Language and keyboard: the system's, and live in this session.
     let apply_locale = {
@@ -268,6 +306,7 @@ fn run() -> Result<()> {
     {
         let w = ui.as_weak();
         let root = root.clone();
+        let keys = keys.clone();
         ui.on_finish(move || {
             let Some(ui) = w.upgrade() else { return };
             let picked: Vec<String> = ui
@@ -336,6 +375,27 @@ fn run() -> Result<()> {
             let Some(ui) = w.upgrade() else { return };
             while let Ok(done) = rx.try_recv() {
                 match done {
+                    Done::SignedIn(slot, r) => {
+                        signing_in.set(false);
+                        layer::set_layer(Layer::Overlay, KeyboardInteractivity::Exclusive);
+                        match r {
+                            Ok(Some(key)) => {
+                                keys.borrow_mut()[slot] = Some(key);
+                                // OpenRouter gives a key and a user id, no
+                                // name, so there's no "as …" to show.
+                                set_signed_in(&ui, slot, "Signed in");
+                                ui.invoke_focus_keys();
+                            }
+                            // The window was closed: nothing changes.
+                            Ok(None) => ui.invoke_focus_keys(),
+                            // Say why, with the key field there instead.
+                            Err(why) => {
+                                ui.set_key_text("".into());
+                                ui.set_key_open(slot as i32);
+                                ui.set_key_error(why.into());
+                            }
+                        }
+                    }
                     Done::Networks(Err(why)) => {
                         eprintln!("wx-welcome: Wi-Fi: {why}");
                         if ui.get_wifi_state() != LISTED {
@@ -410,11 +470,23 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-/// Marks a cloud account added (its key is in) or not.
+/// Marks a cloud account added (its key is in) or not. A pasted key, or
+/// Remove, clears what a sign-in said.
 fn set_added(ui: &Welcome, slot: usize, added: bool) {
     let clouds = ui.get_clouds();
     if let Some(mut row) = clouds.row_data(slot) {
         row.added = added;
+        row.signed_in = "".into();
+        clouds.set_row_data(slot, row);
+    }
+}
+
+/// Marks a cloud account added by signing in, with what its row says.
+fn set_signed_in(ui: &Welcome, slot: usize, says: &str) {
+    let clouds = ui.get_clouds();
+    if let Some(mut row) = clouds.row_data(slot) {
+        row.added = true;
+        row.signed_in = says.into();
         clouds.set_row_data(slot, row);
     }
 }

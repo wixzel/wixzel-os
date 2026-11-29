@@ -28,6 +28,8 @@ wx-platform.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 serde_json.workspace = true
 rustix.workspace = true
+# The OpenRouter sign-in's PKCE challenge (sign_in.rs).
+sha2.workspace = true
 
 [build-dependencies]
 slint-build = "1.19"
