@@ -112,9 +112,7 @@ impl Shared {
     /// Save a change to the shown pins, keeping the file's other pins.
     fn save(&self, d: &Dock, after: Vec<String>) {
         let before = self.shown();
-        let path = pins::path();
-        let all = pins::load(&path);
-        if let Err(e) = pins::save(&path, &pins::with_hidden(after, &before, &all)) {
+        if let Err(e) = pins::save_shown(&pins::path(), &before, after) {
             eprintln!("wx-shell: couldn't save the pins: {e}");
         }
         self.stamp.set(stamp());

@@ -5,7 +5,7 @@
 // It grows out of the Wixzel mark: set `origin-x` to the mark's x inside the
 // panel's width and toggle `open`. Esc and a click outside call dismiss().
 import { Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Spinner, SectionHeader, Divider, WixzelMark } from "../components/wx.slint";
-import { HomeApp, HomeSuggestion, HomeAgent, HomeResult, AppTileLabeled, Avatar, Waveform, KeyCap, LinkText, PillButton, AgentRow, SuggestionRow } from "parts.slint";
+import { HomeApp, HomeSuggestion, HomeAgent, HomeResult, AppTileLabeled, PinRow, Avatar, Waveform, KeyCap, LinkText, PillButton, AgentRow, SuggestionRow } from "parts.slint";
 
 export { HomeApp, HomeSuggestion, HomeAgent, HomeResult }
 
@@ -326,10 +326,12 @@ export component WixzelHome inherits Rectangle {
     callback launch(int);             // a pinned app
     callback all-apps();              // switched to the All apps view
     callback launch-app(int);         // an app in the All apps view
-    // Drag and drop (ADR-0018): an app dragged out of the pinned row or All
-    // apps (onto the dock, to pin it).
-    callback drag-pin(int);
+    // Drag and drop (ADR-0018): an app dragged out of All apps (onto the
+    // dock, to pin it), and a pin moved along the pinned row (from, to).
+    // The first `pinned-fixed` pins (the default agent) don't move.
+    in property <int> pinned-fixed;
     callback drag-app(int);
+    callback move-pin(int, int);
     callback get-offer(int);          // Get, in "Get more"
     callback open-offer(int);         // Open, on one that's here
     callback open-suggestion(int);
@@ -531,11 +533,12 @@ export component WixzelHome inherits Rectangle {
                     Label { text: "PINNED"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
                     LinkText { text: "All apps"; clicked => { root.mode = HomeMode.apps; root.all-apps(); } }
                 }
-                HorizontalLayout {
-                    alignment: space-between;
-                    padding-left: 0px;
-                    padding-right: 0px;
-                    for a[i] in root.pinned: AppTileLabeled { app: a; size: 46px; draggable: true; clicked => { root.launch(i); } drag-out => { root.drag-pin(i); } }
+                PinRow {
+                    apps: root.pinned;
+                    fixed: root.pinned-fixed;
+                    size: 46px;
+                    launch(i) => { root.launch(i); }
+                    moved(from, to) => { root.move-pin(from, to); }
                 }
 
                 Rectangle { height: 14px; }

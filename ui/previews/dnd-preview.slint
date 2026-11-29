@@ -7,6 +7,9 @@ import { FilesWindow } from "../files/files.slint";
 import { Taskbar } from "../shell/taskbar.slint";
 import { DesktopSurface, Tile } from "../shell/desktop.slint";
 import { AskBar, AskPhase } from "../shell/ask-bar.slint";
+import { PinRow } from "../home/parts.slint";
+import { FakeHome } from "../home/fake-data.slint";
+import { Label, Type, Radius } from "../components/wx.slint";
 
 // One window over the wallpaper's frost, as in frost.slint.
 component Win inherits Rectangle {
@@ -270,5 +273,43 @@ export component DndAsk inherits Window {
             action: "Attach";
         }
         Dock { y: root.height - self.height; width: root.width; }
+    }
+}
+
+// 8. Home's pinned row: a pin dragged along it opens a gap where it would
+// land, as on the dock. (Music, lifted from the sixth slot, over the second.)
+export component DndHomeReorder inherits Window {
+    in property <bool> dark;
+    width: 900px;
+    height: 360px;
+    init => { Theme.dark = root.dark; Frost.on = true; }
+    changed dark => { Theme.dark = self.dark; }
+    Ground {
+        dark: root.dark;
+        Rectangle {
+            x: 120px; y: 70px; width: 660px; height: 200px;
+            border-radius: Radius.xl;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.rim;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.shadow;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 8px;
+                Label { text: "PINNED"; spec: Type.overline; color: Theme.fg-subtle; }
+                Rectangle { height: 8px; }
+                PinRow {
+                    apps: FakeHome.pinned;
+                    fixed: 0;
+                    size: 46px;
+                    lifted: 5;
+                    gap: 1;
+                    grab-x: 30px;
+                    hold-x: 135px;
+                }
+            }
+        }
     }
 }

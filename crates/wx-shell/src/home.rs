@@ -125,7 +125,8 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
 
     // Every installed app for All apps; the pinned row is pins.json's.
     let installed = Rc::new(crate::apps::installed());
-    let pinned: Rc<Vec<App>> = Rc::new(crate::apps::pinned(&installed));
+    // Pins move along the row (ADR-0018), so the list changes.
+    let pinned: Rc<RefCell<Vec<App>>> = Rc::new(RefCell::new(crate::apps::pinned(&installed)));
     // The default agent's name, once `wx agent list` answers: pinned first.
     let agent_pin: Rc<RefCell<Option<String>>> = Rc::default();
     // The tiles, now and again once the surface's scale is known (or
@@ -152,10 +153,12 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
                 name: name.as_str().into(),
                 ink: true,
             });
+            // The default agent, first when there is one, doesn't move.
+            ui.set_pinned_fixed(i32::from(agent.is_some()));
             ui.set_pinned(ModelRc::new(VecModel::from(
                 agent
                     .into_iter()
-                    .chain(pinned.iter().map(tile))
+                    .chain(pinned.borrow().iter().map(tile))
                     .collect::<Vec<_>>(),
             )));
             ui.set_apps(ModelRc::new(VecModel::from(
@@ -402,13 +405,29 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
             crate::layer::data::start_drag(crate::layer::data::Payload::Items(item), true);
         }
     };
-    let (pin, ps) = (agent_pin.clone(), pinned.clone());
-    ui.on_drag_pin(move |i| {
+    // A pin moved along the row: saved to pins.json (the dock follows it),
+    // and the row shown again from it.
+    let (pin, ps, inst, t) = (
+        agent_pin.clone(),
+        pinned.clone(),
+        installed.clone(),
+        tiles.clone(),
+    );
+    ui.on_move_pin(move |from, to| {
         let first = usize::from(pin.borrow().is_some());
-        // The default agent isn't an app to pin.
-        if let Some(n) = (i as usize).checked_sub(first) {
-            drag(ps.get(n));
+        let (Some(from), Some(to)) = (
+            (from as usize).checked_sub(first),
+            (to as usize).checked_sub(first),
+        ) else {
+            return;
+        };
+        let before: Vec<String> = ps.borrow().iter().map(crate::apps::pin_id).collect();
+        let after = crate::pins::reorder(&before, from, to);
+        if let Err(e) = crate::pins::save_shown(&crate::pins::path(), &before, after) {
+            eprintln!("wx-shell: couldn't save the pins: {e}");
         }
+        *ps.borrow_mut() = crate::apps::pinned(&inst);
+        t();
     });
     let all = installed.clone();
     ui.on_drag_app(move |i| drag(all.get(i as usize)));
@@ -417,7 +436,7 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     ui.on_launch(move |i| {
         let first = usize::from(pin.borrow().is_some());
         match (i as usize).checked_sub(first) {
-            Some(n) => launch(pinned.get(n)),
+            Some(n) => launch(pinned.borrow().get(n)),
             None => {
                 crate::spawn_args(
                     &crate::request::wx_path().display().to_string(),

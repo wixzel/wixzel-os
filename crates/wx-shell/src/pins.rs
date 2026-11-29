@@ -118,6 +118,17 @@ pub(crate) fn with_hidden(after: Vec<String>, before: &[String], all: &[String])
     out
 }
 
+/// Save a change to the shown pins (`before` → `after`) to `path`, keeping
+/// the file's pins that aren't shown.
+pub(crate) fn save_shown(
+    path: &Path,
+    before: &[String],
+    after: Vec<String>,
+) -> std::io::Result<()> {
+    let all = load(path);
+    save(path, &with_hidden(after, before, &all))
+}
+
 /// Where a pin dragged along the dock, or an app dragged onto it, would go:
 /// the pointer at `x`, the first app's left edge at `first`, one app every
 /// `pitch` (its width and the gap after it), `n` pins. Over the left half of
@@ -226,6 +237,17 @@ mod tests {
             with_hidden(remove(&shown, "a.desktop").0, &shown, &all),
             v(&["b.desktop", "gone.desktop"])
         );
+    }
+
+    #[test]
+    fn a_reorder_is_saved_with_the_hidden_pins() {
+        let dir = std::env::temp_dir().join(format!("wx-pins-shown-{}", std::process::id()));
+        let p = dir.join("pins.json");
+        save(&p, &v(&["a.desktop", "gone.desktop", "b.desktop"])).unwrap();
+        let shown = v(&["a.desktop", "b.desktop"]);
+        save_shown(&p, &shown, reorder(&shown, 0, 1)).unwrap();
+        assert_eq!(load(&p), v(&["b.desktop", "a.desktop", "gone.desktop"]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
