@@ -1,0 +1,58 @@
+// Drag and drop (ADR-0018): the image that follows the pointer while
+// something is dragged. The platform draws it on the drag's own surface.
+// Up to three items stacked like cards, a count when there are more than one,
+// and a small pill saying what letting go will do ("Move", "Copy", "Pin").
+import { Theme, Radius, Type } from "../tokens.slint";
+import { Label } from "base.slint";
+
+export component DragGhost inherits Rectangle {
+    // The first three items' icons; the first is drawn on top.
+    in property <[image]> icons;
+    in property <int> count: 1;
+    // What letting go does here; empty for nothing (no target under it).
+    in property <string> action;
+    width: 104px;
+    height: 112px;
+
+    // Drawn back to front, so card i shows item n-1-i and the last drawn,
+    // on top, is the first item; the ones behind peek out up and right.
+    property <int> n: min(root.icons.length, 3);
+    for ic[i] in root.icons: Rectangle {
+        property <int> back: root.n - 1 - i;
+        visible: i < root.n;
+        x: 10px + back * 7px;
+        y: 14px - back * 6px;
+        width: 72px;
+        height: 72px;
+        border-radius: Radius.md;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.rim;
+        drop-shadow-blur: 10px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: Theme.shadow;
+        opacity: back == 0 ? 0.96 : 0.9;
+        Image { source: root.icons[root.n - 1 - i]; width: 52px; height: 52px; image-fit: contain; }
+    }
+    // More than one: how many.
+    if root.count > 1: Rectangle {
+        x: 66px;
+        y: 2px;
+        width: max(24px, cnt.preferred-width + 12px);
+        height: 24px;
+        border-radius: 12px;
+        background: Theme.accent;
+        cnt := Label { text: root.count > 99 ? "99+" : "\{root.count}"; spec: Type.caption; font-weight: 700; color: Theme.dark ? #111318 : #FFFFFF; }
+    }
+    if root.action != "": Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height;
+        width: a.preferred-width + 18px;
+        height: 24px;
+        border-radius: 12px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.rim;
+        a := Label { text: root.action; spec: Type.caption; font-weight: 600; color: Theme.fg; }
+    }
+}

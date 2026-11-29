@@ -456,6 +456,8 @@ component FrostChip inherits Press {
 // that starts it gives a small hop.
 component FrostApp inherits Rectangle {
     in property <AppItem> app;
+    // Drag and drop (ADR-0018): files are over this app, which opens them.
+    in property <bool> target;
     callback clicked();
     width: Desktop.bar-icon;
     height: Desktop.bar-icon;
@@ -466,11 +468,13 @@ component FrostApp inherits Rectangle {
         triggered => { self.running = false; root.lift = 0px; }
     }
     Press {
-        y: -root.lift;
+        y: root.target ? -4px : -root.lift;
         animate y { duration: 170ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
         down: ta.pressed;
         border-radius: Radius.md;
-        background: ta.has-hover ? (Theme.dark ? #ffffff14 : #ffffff99) : transparent;
+        background: root.target ? Theme.accent-subtle : ta.has-hover ? (Theme.dark ? #ffffff14 : #ffffff99) : transparent;
+        border-width: root.target ? 2px : 0px;
+        border-color: Theme.accent-edge;
         animate background { duration: Motion.fast; }
         if root.app.own: Image { source: root.app.icon; width: 40px; height: 40px; image-fit: contain; }
         // An app with no drawn icon yet: its glyph, still without a tile.
@@ -485,7 +489,7 @@ component FrostApp inherits Rectangle {
             n := Label { text: root.app.badge > 9 ? "9+" : "\{root.app.badge}"; spec: Type.overline; letter-spacing: 0px; font-weight: 700; color: Theme.danger-fg; }
         }
     }
-    NameLabel { y: -self.height - 10px - root.lift; text: root.app.name; show: ta.has-hover; }
+    NameLabel { y: -self.height - 10px - root.lift; text: root.target ? "Open in \{root.app.name}" : root.app.name; show: ta.has-hover || root.target; }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {
@@ -678,6 +682,12 @@ export component Taskbar inherits Rectangle {
     in property <int> style: 0;
     in property <BarState> state;
     in property <[AppItem]> apps;
+    // Drag and drop (ADR-0018), Frost style: the pin being dragged (-1 none),
+    // where a gap opens for it or for an app dropped from Home (apps.length
+    // for the end), and an app files are held over.
+    in property <int> lifted: -1;
+    in property <int> drop-gap: -1;
+    in property <int> drop-app: -1;
     callback app-clicked(int);
     callback ask-clicked();
     // The Wixzel mark (style 2): click opens Home, press and hold opens it
@@ -910,9 +920,40 @@ export component Taskbar inherits Rectangle {
                     menu => { root.mark-menu(); }
                 }
             }
-            for a[i] in root.apps: VerticalLayout {
-                alignment: center;
-                FrostApp { app: a; clicked => { root.app-clicked(i); } }
+            for a[i] in root.apps: HorizontalLayout {
+                spacing: 0px;
+                // Reordering pins (ADR-0018): a gap opens where the pin
+                // would land, and the pin being dragged leaves the row.
+                Rectangle {
+                    width: root.drop-gap == i ? Desktop.bar-icon + 8px : 0px;
+                    animate width { duration: 150ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                    if root.drop-gap == i: Rectangle {
+                        x: 0px;
+                        width: Desktop.bar-icon;
+                        height: Desktop.bar-icon;
+                        border-radius: Radius.md;
+                        border-width: 1.5px;
+                        border-color: Theme.accent-edge;
+                        background: Theme.accent-subtle;
+                    }
+                }
+                if root.lifted != i: VerticalLayout {
+                    alignment: center;
+                    FrostApp { app: a; target: root.drop-app == i; clicked => { root.app-clicked(i); } }
+                }
+            }
+            if root.drop-gap == root.apps.length: Rectangle {
+                width: Desktop.bar-icon;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: Desktop.bar-icon;
+                        border-radius: Radius.md;
+                        border-width: 1.5px;
+                        border-color: Theme.accent-edge;
+                        background: Theme.accent-subtle;
+                    }
+                }
             }
             Rectangle { width: 9px; Rectangle { width: 1px; height: 30px; background: Theme.rim; } }
             VerticalLayout { alignment: center; FrostAsk { clicked => { root.ask-clicked(); } } }

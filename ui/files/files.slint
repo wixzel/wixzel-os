@@ -66,12 +66,16 @@ export global Grid {
 component SidebarRow inherits Rectangle {
     in property <PlaceRow> place;
     in property <bool> current;
+    // Drag and drop (ADR-0018): files are held over this place.
+    in property <bool> target;
     callback clicked();
     callback eject();
     height: 32px;
     border-radius: Radius.sm;
+    border-width: target ? 2px : 0px;
+    border-color: Theme.accent-edge;
     // Selected: a tint only, no ink pill or rail (Frost, ADR-0016).
-    background: current ? (Theme.dark ? #ffffff17 : #ffffffcc) : touch.has-hover ? (Theme.dark ? #ffffff0d : #ffffff73) : transparent;
+    background: current || target ? (Theme.dark ? #ffffff17 : #ffffffcc) : touch.has-hover ? (Theme.dark ? #ffffff0d : #ffffff73) : transparent;
     animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
     accessible-role: list-item;
     accessible-label: place.label;
@@ -123,6 +127,8 @@ component Tile inherits Rectangle {
     in property <bool> selected;
     in property <bool> renaming;
     in property <bool> cut;
+    // Drag and drop (ADR-0018): files are held over this folder.
+    in property <bool> target;
     callback clicked();
     callback opened();
     callback menu(length, length);
@@ -130,7 +136,9 @@ component Tile inherits Rectangle {
     callback rename-cancelled();
 
     border-radius: Radius.md;
-    background: selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-subtle : transparent;
+    border-width: target ? 2px : 0px;
+    border-color: Theme.accent-edge;
+    background: selected || target ? Theme.accent-subtle : touch.has-hover ? Theme.bg-subtle : transparent;
     animate background { duration: Motion.instant; easing: cubic-bezier(0.2, 0, 0, 1); }
     opacity: cut ? 0.5 : 1;
     accessible-role: list-item;
@@ -210,6 +218,8 @@ component Row inherits Rectangle {
     in property <bool> cut;
     in property <length> modified-w;
     in property <length> size-w;
+    // Drag and drop (ADR-0018): files are held over this folder.
+    in property <bool> target;
     callback clicked();
     callback opened();
     callback menu(length, length);
@@ -218,7 +228,9 @@ component Row inherits Rectangle {
 
     height: Grid.row-h;
     border-radius: Radius.sm + 2px;
-    background: selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-subtle : transparent;
+    border-width: target ? 2px : 0px;
+    border-color: Theme.accent-edge;
+    background: selected || target ? Theme.accent-subtle : touch.has-hover ? Theme.bg-subtle : transparent;
     animate background { duration: Motion.instant; easing: cubic-bezier(0.2, 0, 0, 1); }
     opacity: cut ? 0.5 : 1;
     accessible-role: list-item;
@@ -345,6 +357,22 @@ export component FilesWindow inherits Window {
     in property <[string]> crumbs;
     in property <[FileItem]> items;
     in-out property <int> selected: -1;
+    // Drag and drop (ADR-0018). The selection beyond the cursor item: one
+    // flag per item, set by Ctrl-click, Shift-click and the rubber band.
+    in-out property <[bool]> picked;
+    // The rubber band while it's drawn, in the folder's own coordinates.
+    in property <bool> band;
+    in property <length> band-x;
+    in property <length> band-y;
+    in property <length> band-w;
+    in property <length> band-h;
+    // Files held over this window: a folder item (-1 none), a sidebar row
+    // (places, then devices; -1 none), or the folder on show itself, with the
+    // line saying what letting go does ("Move to Documents").
+    in property <int> drop-item: -1;
+    in property <int> drop-place: -1;
+    in property <bool> drop-here;
+    in property <string> drop-line;
     // An item whose cut is waiting to be pasted, drawn faded; -1 for none.
     in property <int> cut-item: -1;
     in-out property <bool> list-view;
@@ -465,6 +493,7 @@ export component FilesWindow inherits Window {
             for p[i] in root.places: SidebarRow {
                 place: p;
                 current: root.current == i;
+                target: root.drop-place == i;
                 clicked => { root.place-clicked(i); keys.focus(); }
             }
             Rectangle { height: 14px; }
@@ -472,6 +501,7 @@ export component FilesWindow inherits Window {
             for d[i] in root.devices: SidebarRow {
                 place: d;
                 current: root.current == root.places.length + i;
+                target: root.drop-place == root.places.length + i;
                 clicked => { root.device-clicked(i); keys.focus(); }
                 eject => { root.eject-clicked(i); }
             }
@@ -665,9 +695,10 @@ export component FilesWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 item: it;
-                selected: root.selected == i;
+                selected: root.selected == i || (i < root.picked.length && root.picked[i]);
                 renaming: root.renaming == i;
                 cut: root.cut-item == i;
+                target: root.drop-item == i;
                 clicked => { root.selected = i; root.renaming = -1; keys.focus(); }
                 opened => { root.selected = i; root.opened(i); }
                 menu(x, y) => { root.selected = i; root.menu-requested(i, x, y); }
@@ -678,9 +709,10 @@ export component FilesWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 item: it;
-                selected: root.selected == i;
+                selected: root.selected == i || (i < root.picked.length && root.picked[i]);
                 renaming: root.renaming == i;
                 cut: root.cut-item == i;
+                target: root.drop-item == i;
                 modified-w: 170px;
                 size-w: 90px;
                 clicked => { root.selected = i; root.renaming = -1; keys.focus(); }
@@ -690,6 +722,41 @@ export component FilesWindow inherits Window {
                 rename-cancelled => { root.renaming = -1; keys.focus(); }
             }
         }
+        // The rubber band: everything it touches is picked.
+        if root.band: Rectangle {
+            x: root.band-x;
+            y: root.band-y;
+            width: root.band-w;
+            height: root.band-h;
+            border-radius: 4px;
+            background: Theme.dark ? #F2F3F512 : #1113180d;
+            border-width: 1px;
+            border-color: Theme.dark ? #F2F3F5b3 : #111318b3;
+        }
+    }
+
+    // The folder on show is where files would land: a ring round it, and a
+    // pill saying what letting go does.
+    if root.drop-here: Rectangle {
+        x: Grid.sidebar + 6px;
+        y: root.top - 4px;
+        width: root.width - Grid.sidebar - 12px;
+        height: root.height - root.top - 2px;
+        border-radius: Radius.lg;
+        border-width: 2px;
+        border-color: Theme.accent-edge;
+    }
+    if (root.drop-here || root.drop-item >= 0 || root.drop-place >= 0) && root.drop-line != "": Rectangle {
+        x: Grid.sidebar + (root.width - Grid.sidebar - self.width) / 2;
+        y: root.height - self.height - 20px;
+        width: dl.preferred-width + 28px;
+        height: 34px;
+        border-radius: 17px;
+        background: Theme.accent;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: Theme.shadow;
+        dl := Label { text: root.drop-line; spec: Type.body-sm; font-weight: 600; color: Theme.dark ? #111318 : #FFFFFF; }
     }
 
     // An empty folder: its icon on a muted tile, and what goes in it.

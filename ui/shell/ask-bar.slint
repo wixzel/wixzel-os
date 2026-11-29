@@ -60,6 +60,11 @@ export component AskBar inherits Rectangle {
     // How long the request has run ("12 s"), while it runs.
     in property <string> elapsed;
     in property <bool> open: true;
+    // Drag and drop (ADR-0018): files or text held over Ask, and what was
+    // dropped on it, attached to the request as chips (names; x removes).
+    in property <bool> drop-over;
+    in property <[string]> attached;
+    callback detach(int);
     in-out property <int> selected: 0;
     callback submit(string);
     callback pick(int);
@@ -77,8 +82,8 @@ export component AskBar inherits Rectangle {
     // then the results. Its edge separates it; the shadow only lifts it.
     border-radius: Radius.xl;
     background: Theme.panel;
-    border-width: 1px;
-    border-color: Theme.rim;
+    border-width: drop-over ? 2px : 1px;
+    border-color: drop-over ? Theme.accent-edge : Theme.rim;
     drop-shadow-blur: 24px;
     drop-shadow-offset-y: 8px;
     drop-shadow-color: Theme.shadow;
@@ -158,6 +163,42 @@ export component AskBar inherits Rectangle {
                             esc := Label { text: "esc"; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; }
                         }
                     }
+                }
+            }
+
+            // What was dropped on Ask: a chip each, under the field.
+            if root.attached.length > 0 || root.drop-over: HorizontalLayout {
+                padding-left: 8px;
+                padding-top: 4px;
+                spacing: 6px;
+                alignment: start;
+                for name[k] in root.attached: Rectangle {
+                    height: 30px;
+                    width: chip.preferred-width;
+                    border-radius: 15px;
+                    background: Theme.dark ? #ffffff12 : #ffffffb3;
+                    border-width: 1px;
+                    border-color: Theme.rim;
+                    chip := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 6px;
+                        spacing: 6px;
+                        VerticalLayout { alignment: center; Icon { source: Icons.mini-docs; size: 16px; tint: Theme.fg-muted; } }
+                        Label { text: name; spec: Type.body-sm; font-weight: 600; vertical-alignment: center; }
+                        Rectangle {
+                            width: 18px;
+                            Icon { source: Icons.x; size: 12px; tint: Theme.fg-subtle; }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.detach(k); } }
+                        }
+                    }
+                }
+                if root.drop-over: Rectangle {
+                    height: 30px;
+                    width: hint.preferred-width + 24px;
+                    border-radius: 15px;
+                    border-width: 1.5px;
+                    border-color: Theme.accent-edge;
+                    hint := Label { text: "Drop to attach"; spec: Type.body-sm; font-weight: 600; color: Theme.fg; }
                 }
             }
 

@@ -1,0 +1,274 @@
+// Drag and drop across the system (ADR-0018), in Frost, for review.
+// Every scene uses the real components with their new drag-and-drop states;
+// the data is made up.
+//   dev/render-dnd-previews.sh [out-dir]
+import { Theme, Desktop, Frost, Icons, DragGhost } from "../components/wx.slint";
+import { FilesWindow } from "../files/files.slint";
+import { Taskbar } from "../shell/taskbar.slint";
+import { DesktopSurface, Tile } from "../shell/desktop.slint";
+import { AskBar, AskPhase } from "../shell/ask-bar.slint";
+
+// One window over the wallpaper's frost, as in frost.slint.
+component Win inherits Rectangle {
+    in property <bool> dark;
+    in property <length> screen-w;
+    in property <length> screen-h;
+    border-radius: Desktop.window-radius;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: Theme.shadow;
+    Rectangle {
+        border-radius: Desktop.window-radius;
+        clip: true;
+        Image {
+            x: -root.x; y: -root.y; width: root.screen-w; height: root.screen-h;
+            source: root.dark ? @image-url("frost/texture-dark.png") : @image-url("frost/texture-light.png");
+            image-fit: fill;
+        }
+        @children
+    }
+    Rectangle { border-radius: Desktop.window-radius; border-width: 1px; border-color: Theme.rim; }
+}
+
+component Ground inherits Rectangle {
+    in property <bool> dark;
+    Image { source: @image-url("../../design/wallpapers/pink-dune.jpg"); width: parent.width; height: parent.height; image-fit: cover; }
+    if dark: Rectangle { background: #00000066; }
+    @children
+}
+
+component Dock inherits Taskbar {
+    style: 4;
+    state: {
+        clock: "10:24", date: "Sun 29 Nov", workspaces: [1], active: 1,
+        wifi: 3, wifi-name: "wifi.exe", volume: 0.62, muted: false,
+        battery: -1, charging: false, mic-live: false,
+        agents-busy: 0, agent-line: "", unread: 0, dnd: false,
+    };
+    apps: [
+        { icon: Icons.app-terminal, name: "Terminal", running: true, focused: false, own: true, badge: 0 },
+        { icon: Icons.app-files, name: "Files", running: true, focused: true, own: true, badge: 0 },
+        { icon: Icons.app-web, name: "Web", running: false, focused: false, own: true, badge: 0 },
+        { icon: Icons.app-notes, name: "Notes", running: false, focused: false, own: true, badge: 0 },
+        { icon: Icons.app-music, name: "Music", running: false, focused: false, own: true, badge: 0 },
+        { icon: Icons.app-photos, name: "Photos", running: false, focused: false, own: true, badge: 0 },
+        { icon: Icons.app-settings, name: "Settings", running: false, focused: false, own: true, badge: 0 },
+    ];
+}
+
+component Files inherits FilesWindow {
+    current: 3;
+    crumbs: ["Home", "Documents"];
+    folder-name: "Documents";
+    places: [
+        { label: "Home", icon: Icons.mini-home }, { label: "Recent", icon: Icons.mini-activity },
+        { label: "Downloads", icon: Icons.mini-down }, { label: "Documents", icon: Icons.mini-docs },
+        { label: "Pictures", icon: Icons.mini-pics }, { label: "Music", icon: Icons.mini-music },
+        { label: "Trash", icon: Icons.mini-bin },
+    ];
+    devices: [{ label: "This Pi", icon: Icons.mini-drive }];
+    items: [
+        { name: "Taxes 2026", icon: Icons.doc-folder, icon-large: Icons.doc-folder, folder: true },
+        { name: "Wixzel", icon: Icons.doc-folder, icon-large: Icons.doc-folder, folder: true },
+        { name: "march.pdf", icon: Icons.doc-pdf, icon-large: Icons.doc-pdf },
+        { name: "april.pdf", icon: Icons.doc-pdf, icon-large: Icons.doc-pdf },
+        { name: "Notes.md", icon: Icons.doc-text, icon-large: Icons.doc-text },
+        { name: "beach.jpg", icon: Icons.doc-image, icon-large: Icons.doc-image },
+        { name: "hills.jpg", icon: Icons.doc-image, icon-large: Icons.doc-image },
+        { name: "plan.md", icon: Icons.doc-text, icon-large: Icons.doc-text },
+    ];
+}
+
+// 1. Drag to select: the rubber band over three files, picked as it goes.
+export component DndSelect inherits Window {
+    in property <bool> dark;
+    width: 1600px;
+    height: 900px;
+    init => { Theme.dark = root.dark; Frost.on = true; }
+    changed dark => { Theme.dark = self.dark; }
+    Ground {
+        dark: root.dark;
+        Win {
+            x: 220px; y: 70px; width: 1160px; height: 680px;
+            dark: root.dark; screen-w: root.width; screen-h: root.height;
+            Files {
+                width: 100%; height: 100%; dark: root.dark;
+                picked: [false, false, true, true, true, false, false, false];
+                band: true; band-x: 350px; band-y: 40px; band-w: 420px; band-h: 190px;
+            }
+        }
+        Dock { y: root.height - self.height; width: root.width; }
+    }
+}
+
+// 2. Dragging three files from one Files window into a folder in another.
+export component DndBetween inherits Window {
+    in property <bool> dark;
+    width: 1600px;
+    height: 900px;
+    init => { Theme.dark = root.dark; Frost.on = true; }
+    changed dark => { Theme.dark = self.dark; }
+    Ground {
+        dark: root.dark;
+        Win {
+            x: 30px; y: 40px; width: 760px; height: 640px;
+            dark: root.dark; screen-w: root.width; screen-h: root.height;
+            Files {
+                width: 100%; height: 100%; dark: root.dark;
+                picked: [false, false, true, true, false, true, false, false];
+            }
+        }
+        Win {
+            x: 810px; y: 90px; width: 760px; height: 640px;
+            dark: root.dark; screen-w: root.width; screen-h: root.height;
+            Files {
+                width: 100%; height: 100%; dark: root.dark;
+                current: 0;
+                crumbs: ["Home"];
+                folder-name: "Home";
+                items: [
+                    { name: "Taxes 2026", icon: Icons.doc-folder, icon-large: Icons.doc-folder, folder: true },
+                    { name: "Projects", icon: Icons.doc-folder, icon-large: Icons.doc-folder, folder: true },
+                    { name: "Desktop", icon: Icons.doc-folder, icon-large: Icons.doc-folder, folder: true },
+                    { name: "todo.md", icon: Icons.doc-text, icon-large: Icons.doc-text },
+                ];
+                drop-item: 0;
+                drop-line: "Move 3 items to Taxes 2026";
+            }
+        }
+        DragGhost {
+            x: 1120px; y: 205px;
+            icons: [Icons.doc-pdf, Icons.doc-pdf, Icons.doc-image];
+            count: 3;
+            action: "Move";
+        }
+        Dock { y: root.height - self.height; width: root.width; }
+    }
+}
+
+// 3. Into the sidebar, to another drive: copies, so the line says so.
+export component DndSidebar inherits Window {
+    in property <bool> dark;
+    width: 1600px;
+    height: 900px;
+    init => { Theme.dark = root.dark; Frost.on = true; }
+    changed dark => { Theme.dark = self.dark; }
+    Ground {
+        dark: root.dark;
+        Win {
+            x: 220px; y: 70px; width: 1160px; height: 680px;
+            dark: root.dark; screen-w: root.width; screen-h: root.height;
+            Files {
+                width: 100%; height: 100%; dark: root.dark;
+                devices: [{ label: "This Pi", icon: Icons.mini-drive }, { label: "TRAVEL USB", icon: Icons.mini-drive }];
+                picked: [false, false, false, false, false, true, true, false];
+                drop-place: 8;
+                drop-line: "Copy 2 items to TRAVEL USB";
+            }
+        }
+        DragGhost {
+            x: 250px; y: 470px;
+            icons: [Icons.doc-image, Icons.doc-image];
+            count: 2;
+            action: "Copy";
+        }
+        Dock { y: root.height - self.height; width: root.width; }
+    }
+}
+
+// 4. Files from Files dropped on the desktop: the cell they'd land in.
+export component DndDesktop inherits Window {
+    in property <bool> dark;
+    width: 1600px;
+    height: 900px;
+    init => { Theme.dark = root.dark; Frost.on = true; }
+    changed dark => { Theme.dark = self.dark; }
+    Ground {
+        dark: root.dark;
+        DesktopSurface {
+            width: root.width;
+            height: root.height - 90px;
+            tiles: [
+                { kind: "folder", name: "Projects", icon: Icons.doc-folder, col: 0, row: 0, w: 1, h: 1 },
+                { kind: "file", name: "plan.md", icon: Icons.doc-text, col: 0, row: 1, w: 1, h: 1 },
+                { kind: "file", name: "receipt.pdf", icon: Icons.doc-pdf, col: 0, row: 2, w: 1, h: 1 },
+            ];
+            drop-in: 2;
+            drop-col: 1;
+            drop-row: 1;
+        }
+        Win {
+            x: 700px; y: 120px; width: 820px; height: 560px;
+            dark: root.dark; screen-w: root.width; screen-h: root.height;
+            Files {
+                width: 100%; height: 100%; dark: root.dark;
+                picked: [false, false, false, false, false, true, true, false];
+            }
+        }
+        DragGhost {
+            x: 150px; y: 160px;
+            icons: [Icons.doc-image, Icons.doc-image];
+            count: 2;
+            action: "Move to Desktop";
+        }
+        Dock { y: root.height - self.height; width: root.width; }
+    }
+}
+
+// 5. The dock: a pin dragged along opens a gap where it would land.
+// (Two components rather than one with a switch: the gap animates, and a
+// screenshot taken while it moves would show it half open.)
+export component DndDockReorder inherits Window {
+    in property <bool> dark;
+    width: 1400px;
+    height: 260px;
+    init => { Theme.dark = root.dark; Frost.on = true; }
+    changed dark => { Theme.dark = self.dark; }
+    Ground {
+        dark: root.dark;
+        Dock { y: root.height - self.height; width: root.width; lifted: 4; drop-gap: 1; }
+        DragGhost { x: 520px; y: 70px; icons: [Icons.app-music]; action: ""; }
+    }
+}
+
+// 5b. Files held over an app in the dock: it opens them.
+export component DndDockOpen inherits Window {
+    in property <bool> dark;
+    width: 1400px;
+    height: 260px;
+    init => { Theme.dark = root.dark; Frost.on = true; }
+    changed dark => { Theme.dark = self.dark; }
+    Ground {
+        dark: root.dark;
+        Dock { y: root.height - self.height; width: root.width; drop-app: 2; }
+        DragGhost { x: 640px; y: 40px; icons: [Icons.doc-pdf]; action: "Open"; }
+    }
+}
+
+// 6. Ask: a file held over it, and one already attached.
+export component DndAsk inherits Window {
+    in property <bool> dark;
+    width: 1600px;
+    height: 900px;
+    init => { Theme.dark = root.dark; Frost.on = true; }
+    changed dark => { Theme.dark = self.dark; }
+    Ground {
+        dark: root.dark;
+        Rectangle { background: Theme.dark ? #00000040 : #ffffff26; }
+        AskBar {
+            x: (root.width - self.width) / 2;
+            y: 200px;
+            phase: AskPhase.suggest;
+            query: "Summarise these and draft a reply";
+            attached: ["march.pdf"];
+            drop-over: true;
+            suggestions: [];
+        }
+        DragGhost {
+            x: 860px; y: 250px;
+            icons: [Icons.doc-text];
+            action: "Attach";
+        }
+        Dock { y: root.height - self.height; width: root.width; }
+    }
+}

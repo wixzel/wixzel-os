@@ -356,6 +356,17 @@ export component DesktopSurface inherits Rectangle {
     in-out property <int> drop-col;
     in-out property <int> drop-row;
     in-out property <bool> drop-ok: true;
+    // Drag and drop (ADR-0018): how many files from another app or window
+    // are held over the desktop (0 none); they land at drop-col, drop-row.
+    in property <int> drop-in: 0;
+    // The picked tiles beyond `selected`, one flag each (Ctrl-click and the
+    // rubber band), and the rubber band while it's drawn.
+    in-out property <[bool]> picked;
+    in property <bool> band;
+    in property <length> band-x;
+    in property <length> band-y;
+    in property <length> band-w;
+    in property <length> band-h;
     // Edit: which widget shows its resize frame.
     in-out property <int> resizing: -1;
     // The note being typed in, or -1.
@@ -470,6 +481,31 @@ export component DesktopSurface inherits Rectangle {
         }
     }
 
+    // Where files from elsewhere would land: one cell, the first of them.
+    if root.drop-in > 0: Rectangle {
+        z: 5;
+        x: root.ox + root.drop-col * Grid.cell-w + 3px;
+        y: root.oy + root.drop-row * Grid.cell-h + 3px;
+        width: Grid.cell-w - 6px;
+        height: Grid.cell-h - 6px;
+        border-radius: Radius.lg + 2px;
+        background: Theme.surface-overlay.with-alpha(0.5);
+        border-width: 2px;
+        border-color: Theme.fg;
+    }
+    // The rubber band on empty desktop space.
+    if root.band: Rectangle {
+        z: 6;
+        x: root.band-x;
+        y: root.band-y;
+        width: root.band-w;
+        height: root.band-h;
+        border-radius: 4px;
+        background: #ffffff26;
+        border-width: 1px;
+        border-color: #ffffffb3;
+    }
+
     // Where the moving tile would land.
     if root.moving >= 0 && root.moving < root.tiles.length: Rectangle {
         // Above the other tiles, so a refused cell shows over a widget.
@@ -500,7 +536,7 @@ export component DesktopSurface inherits Rectangle {
             drop-shadow-blur: lifted ? Elevation.lg-blur * 2 : Elevation.md-blur;
             note-edited(text) => { root.note-edited(text); }
         }
-        if t.kind != "widget": DeskIcon { item: t; selected: i == root.selected; }
+        if t.kind != "widget": DeskIcon { item: t; selected: i == root.selected || (i < root.picked.length && root.picked[i]); }
         TouchArea {
             // While typing in the note, clicks go to the text.
             enabled: i != root.note-tile;
