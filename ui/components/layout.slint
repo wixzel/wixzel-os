@@ -141,10 +141,71 @@ export component ListRow inherits Rectangle {
     }
 }
 
-// A scroll area with a thin indicator that shows while it can scroll.
+// A desktop scroll bar for a Flickable, put inside it as its last child:
+//   ScrollBar { flick-width: f.width; flick-height: f.height; content-height: f.content-height; content-y <=> f.content-y; }
+// It stays on the Flickable's right edge as the content moves. Thin at rest,
+// wider under the pointer; drag the thumb, or click the track above or below
+// it to move a page. Hidden while everything fits.
+export component ScrollBar inherits Rectangle {
+    in property <length> flick-width;
+    in property <length> flick-height;
+    in property <length> content-height;
+    in-out property <length> content-y;
+    property <length> range: max(0px, root.content-height - root.flick-height);
+    property <length> thumb-h: max(32px, root.flick-height * root.flick-height / max(1px, root.content-height));
+    property <length> travel: max(1px, root.flick-height - root.thumb-h);
+    property <length> thumb-y: root.range > 0px ? (-root.content-y / root.range) * root.travel : 0px;
+    property <bool> wide: ta.has-hover || ta.pressed;
+    // A Flickable's children move with its content: undo that.
+    x: root.flick-width - self.width;
+    y: -root.content-y;
+    width: 14px;
+    height: root.flick-height;
+    visible: root.range > 0px;
+    // The track, faint, only under the pointer.
+    Rectangle {
+        x: parent.width - 11px;
+        width: 9px;
+        border-radius: 4.5px;
+        background: root.wide ? Theme.fg.with-alpha(0.06) : transparent;
+        animate background { duration: Motion.fast; }
+    }
+    Rectangle {
+        x: parent.width - 2px - self.width - (root.wide ? 0px : 2px);
+        y: root.thumb-y + 2px;
+        width: root.wide ? 9px : 5px;
+        height: root.thumb-h - 4px;
+        border-radius: self.width / 2;
+        background: Theme.fg.with-alpha(ta.pressed ? 0.48 : root.wide ? 0.36 : 0.24);
+        animate width, x, background { duration: Motion.fast; }
+    }
+    ta := TouchArea {
+        // Where in the thumb it was grabbed; below zero for a click on the track.
+        property <length> grab: -1px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                if self.mouse-y >= root.thumb-y && self.mouse-y <= root.thumb-y + root.thumb-h {
+                    self.grab = self.mouse-y - root.thumb-y;
+                } else {
+                    self.grab = -1px;
+                    root.content-y = -clamp(-root.content-y + (self.mouse-y < root.thumb-y ? -0.9 : 0.9) * root.flick-height, 0px, root.range);
+                }
+            }
+        }
+        moved => {
+            if self.pressed && self.grab >= 0px {
+                root.content-y = -clamp((self.mouse-y - self.grab) / root.travel * root.range, 0px, root.range);
+            }
+        }
+    }
+}
+
+// A scroll area with a desktop scroll bar (ScrollBar). Dragging the content
+// with the mouse doesn't pan it (it would fight selections and drag and
+// drop); the wheel, the touchpad, touch and the bar do.
 export component ScrollArea inherits Flickable {
     in property <length> gap: 0px;
-    interactive: true;
+    mouse-drag-pan-enabled: false;
     content-height: inner.preferred-height;
     content-width: self.width;
     inner := VerticalLayout {
@@ -152,12 +213,10 @@ export component ScrollArea inherits Flickable {
         spacing: gap;
         @children
     }
-    if root.content-height > root.height: Rectangle {
-        x: root.width - 6px;
-        y: (-root.content-y) / root.content-height * root.height + 2px;
-        width: 4px;
-        height: max(24px, root.height * root.height / root.content-height - 4px);
-        border-radius: 2px;
-        background: Theme.fg.with-alpha(0.22);
+    ScrollBar {
+        flick-width: root.width;
+        flick-height: root.height;
+        content-height: root.content-height;
+        content-y <=> root.content-y;
     }
 }

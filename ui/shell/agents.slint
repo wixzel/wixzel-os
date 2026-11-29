@@ -9,7 +9,7 @@
 //                      limits and account, and links to Settings.
 //
 // Both cover the screen; a click outside the panel closes it.
-import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon, StatusDot, Tone } from "../components/wx.slint";
+import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon, StatusDot, Tone, ScrollBar } from "../components/wx.slint";
 import { PillButton, KeyCap } from "../home/parts.slint";
 
 // ---- Shared parts -------------------------------------------------------------
@@ -166,6 +166,7 @@ export component AgentPickerWindow inherits Window {
                 height: min(grid.preferred-height, max(76px, root.height - 72px - 32px - 190px));
                 content-width: self.width;
                 content-height: grid.preferred-height;
+                mouse-drag-pan-enabled: false;
                 grid := VerticalLayout {
                     width: list.width;
                     height: self.preferred-height;
@@ -182,6 +183,12 @@ export component AgentPickerWindow inherits Window {
                             }
                         }
                     }
+                }
+                ScrollBar {
+                    flick-width: list.width;
+                    flick-height: list.height;
+                    content-height: list.content-height;
+                    content-y <=> list.content-y;
                 }
             }
             HorizontalLayout {

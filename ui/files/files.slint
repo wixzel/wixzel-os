@@ -15,7 +15,7 @@
 //
 // The host (crates/wx-files) fills the models and does everything; this
 // file only draws and reports clicks and keys.
-import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, DragArea, Desktop, Frost } from "../components/wx.slint";
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, DragArea, Desktop, Frost, ScrollBar } from "../components/wx.slint";
 
 export { Icons, IconsLarge, MenuItem, MenuLeaf, MenuKind, Frost }
 
@@ -626,6 +626,8 @@ export component FilesWindow inherits Window {
         height: root.height - root.top;
         content-height: (root.list-view ? 32px + root.items.length * Grid.row-h
             : ceil(root.items.length / root.cols) * (Grid.tile-h + Grid.gap)) + Grid.pad;
+        // A mouse drag selects and moves files; it doesn't pan the folder.
+        mouse-drag-pan-enabled: false;
 
         // A click on nothing clears the selection; a right-click there
         // opens the folder's own menu (Paste, New folder…).
@@ -689,6 +691,12 @@ export component FilesWindow inherits Window {
                 rename-done(t) => { root.renaming = -1; root.rename-done(i, t); keys.focus(); }
                 rename-cancelled => { root.renaming = -1; keys.focus(); }
             }
+        }
+        ScrollBar {
+            flick-width: flick.width;
+            flick-height: flick.height;
+            content-height: flick.content-height;
+            content-y <=> flick.content-y;
         }
     }
 
