@@ -250,6 +250,22 @@ fn downloading(home: &Path, name: &str) -> bool {
         .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
+/// How far `name`'s download is while it runs: the bytes that have arrived
+/// (the `.part` file's size, as `list` reads it) and the size it's expected
+/// to be, if known. None when no download of it is under way.
+pub(crate) fn progress(home: &Path, name: &str) -> Option<(u64, Option<u64>)> {
+    if !plain(name) || !downloading(home, name) {
+        return None;
+    }
+    let received = std::fs::metadata(get::models_dir(home).join(format!("{name}.gguf.part")))
+        .map_or(0, |m| m.len());
+    let size = std::fs::read_to_string(state_dir(home).join(format!("{name}.json")))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["size"].as_u64());
+    Some((received, size))
+}
+
 fn installed_models(home: &Path) -> Value {
     std::fs::read_to_string(get::models_json(home))
         .ok()
@@ -873,6 +889,25 @@ mod tests {
         assert!(download(&home, "m", "M", "http://x/m.gguf", None, None, 1).is_err());
         assert!(download(&home, "m", "M", "https://x/m.gguf", Some("zz"), None, 1).is_err());
         assert!(download(&home, "../m", "M", "https://x/m.gguf", None, None, 1).is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_download_says_how_much_has_arrived_only_while_it_runs() {
+        let home = std::env::temp_dir().join(format!("wx-progress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(progress(&home, "m"), None);
+        let held = lock(&home, "m").unwrap();
+        // Nothing has arrived yet, and the size isn't known.
+        assert_eq!(progress(&home, "m"), Some((0, None)));
+        note_coming(&home, "m", "M", Some(1000));
+        std::fs::create_dir_all(get::models_dir(&home)).unwrap();
+        std::fs::write(get::models_dir(&home).join("m.gguf.part"), [0u8; 420]).unwrap();
+        assert_eq!(progress(&home, "m"), Some((420, Some(1000))));
+        assert_eq!(progress(&home, "../m"), None);
+        // The download ended: no progress, whatever files are left.
+        drop(held);
+        assert_eq!(progress(&home, "m"), None);
         let _ = std::fs::remove_dir_all(&home);
     }
 }
