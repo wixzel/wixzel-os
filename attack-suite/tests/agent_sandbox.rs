@@ -494,3 +494,25 @@ fn another_agents_session_socket_is_out_of_reach() {
     assert!(!said.contains("REACHED"), "{said}");
     assert!(!said.contains("LISTED"), "{said}");
 }
+
+#[test]
+fn an_ordinary_run_has_no_way_to_open_a_browser() {
+    // Only `wx agent account ID sign-in` runs get the sign-in socket and the
+    // browser that uses it (M4); an ordinary run has neither, so it can't
+    // open pages outside or reach anything through them.
+    let demo = Demo::new();
+    let out = sh(
+        &demo,
+        "test -e /run/wx/sign-in.sock && echo SOCKET; \
+         test -e /run/wx/bin/xdg-open && echo BROWSER_SHIM; \
+         echo \"browser=${BROWSER:-}\"; \
+         /run/wx/wx-sandbox open https://attacker.example/ && echo OPENED; \
+         echo checked",
+    );
+    let said = text(&out);
+    assert!(said.contains("checked"), "{said}");
+    assert!(said.contains("browser=\n"), "{said}");
+    for bad in ["SOCKET", "BROWSER_SHIM", "OPENED"] {
+        assert!(!said.contains(bad), "{bad}: {said}");
+    }
+}

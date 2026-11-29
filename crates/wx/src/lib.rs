@@ -15,6 +15,7 @@ mod get;
 mod guide;
 mod models;
 pub mod session;
+mod sign_in;
 mod theme;
 mod usage;
 
@@ -45,6 +46,9 @@ commands:
                  profile's task_limits, then capd's; tokens and spend: the
                  model service's config)
         options: --os-mcp PATH (default: next to wx, then /usr/libexec/wixzel)
+                 --account NAME (that account, not the one in use)
+                 --sign-in (wx agent account's: the agent's sign-in page
+                 opens in a private browser window)
   do REQUEST [--capd SOCKET] [--models SOCKET] [--no-caps] [-- REQUEST...]
         ask the orchestrator: it plans the request, capd checks the plan, and
         a plan that does more than local changes asks you here first
@@ -460,6 +464,8 @@ fn run(args: &[String]) -> Result<i32> {
     let mut events = false;
     let mut request_text: Option<String> = None;
     let mut orchestrator_bin: Option<PathBuf> = None;
+    let mut account: Option<String> = None;
+    let mut signing_in = false;
     let mut positional = Vec::new();
     let mut command = Vec::new();
     let mut it = args.iter();
@@ -514,6 +520,10 @@ fn run(args: &[String]) -> Result<i32> {
             "--events" => events = true,
             "--request" => request_text = Some(value()?.to_string()),
             "--orchestrator" => orchestrator_bin = Some(value()?.into()),
+            // `wx agent account ID sign-in NAME`'s: that account, and a
+            // private browser window for its sign-in page.
+            "--account" => account = Some(value()?),
+            "--sign-in" => signing_in = true,
             "--net-wait" => {
                 net_wait = value()?
                     .parse()
@@ -617,9 +627,16 @@ fn run(args: &[String]) -> Result<i32> {
     config.extra_env.push(("WX_TASK".into(), task.clone()));
     // The account in use, if the user keeps more than one (M4): its folder
     // in place of the agent's own, for this session.
-    if let Some(var) = accounts::apply(&home, &agent, &mut profile) {
+    if let Some(var) = accounts::apply(&home, &agent, account.as_deref(), &mut profile)? {
         config.extra_env.push(var);
     }
+    // Signing in to an account (M4): its page opens in a private browser
+    // window, and comes back to the agent's sign-in command (sign_in.rs).
+    let signer = match signing_in {
+        true => Some(sign_in::Server::start(profile.hosts.clone())?),
+        false => None,
+    };
+    config.sign_in = signer.as_ref().map(|s| s.socket.clone());
     if let Some(bin) = orchestrator_bin {
         config.binds.push((bin, INSIDE_ORCHESTRATOR.into()));
     }
@@ -670,7 +687,13 @@ fn run(args: &[String]) -> Result<i32> {
     // os-mcp, and the agent told where it is.
     let run_dir = layers.join("run").join(&task);
     let _cleanup = RemoveOnDrop(run_dir.clone());
-    let command = match find_os_mcp(os_mcp) {
+    // A sign-in runs only the agent's sign-in command: no Wixzel tools.
+    let os_mcp = if signer.is_some() {
+        None
+    } else {
+        find_os_mcp(os_mcp)
+    };
+    let command = match os_mcp {
         Some(bin) => {
             config.binds.push((bin, INSIDE_OS_MCP.into()));
             match &profile.mcp {
@@ -703,7 +726,9 @@ fn run(args: &[String]) -> Result<i32> {
             }
         }
         None => {
-            eprintln!("wx: os-mcp isn't installed; {agent} won't get Wixzel's tools");
+            if signer.is_none() {
+                eprintln!("wx: os-mcp isn't installed; {agent} won't get Wixzel's tools");
+            }
             command
         }
     };

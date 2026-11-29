@@ -1,0 +1,39 @@
+#!/bin/sh
+# private-browser URL: opens URL in a private Chromium window for signing in
+# to an agent's account (docs/milestones/m4-agents.md, M4). Incognito, in a
+# profile of its own under $XDG_RUNTIME_DIR, so none of the browser's usual
+# sign-ins are there to be picked up; the profile is deleted when the window
+# closes, or when wx stops it (TERM) after the sign-in.
+set -u
+url=${1:-}
+case $url in
+https://*) ;;
+*)
+  echo "private-browser: only https pages open here" >&2
+  exit 2
+  ;;
+esac
+browser=
+for b in /usr/bin/chromium-browser /usr/bin/chromium; do
+  [ -x "$b" ] && browser=$b && break
+done
+if [ -z "$browser" ]; then
+  echo "private-browser: Chromium isn't installed" >&2
+  exit 1
+fi
+base=${XDG_RUNTIME_DIR:-/tmp}
+profile=$(mktemp -d "$base/wixzel-sign-in.XXXXXX") || exit 1
+pid=
+done_() {
+  [ -n "$pid" ] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null
+  rm -rf "$profile"
+}
+trap 'done_; exit 0' TERM INT HUP
+# A new user-data-dir is its own browser, apart from any running Chromium;
+# "--" ends the switches, so the address is only ever an address.
+"$browser" --incognito --user-data-dir="$profile" --no-first-run \
+  --no-default-browser-check --new-window -- "$url" >/dev/null 2>&1 &
+pid=$!
+wait "$pid"
+pid=
+rm -rf "$profile"

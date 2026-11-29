@@ -254,6 +254,9 @@ done
 # The browser (R2.16): installed, and its entry is the one mimeapps.list names.
 [ -x "$r/usr/bin/chromium-browser" ] && [ -f "$r/usr/share/applications/chromium-browser.desktop" ] \
   && ok "browser: Chromium" || no "browser: Chromium isn't installed"
+# Signing in to an agent's new account opens its page here (M4).
+[ -x "$r/usr/libexec/wixzel/private-browser" ] \
+  && ok "browser: the private window for agents' sign-ins" || no "browser: no /usr/libexec/wixzel/private-browser"
 # bootc images carry their kernel arguments; the Pi's are in cmdline.txt.
 if [ -d /usr/lib/bootc ]; then
   check "quiet boot arguments" grep -q quiet /usr/lib/bootc/kargs.d/10-wixzel.toml

@@ -96,11 +96,29 @@ pub fn redirect(a: &Accounts, name: &str, file: &str) -> String {
     }
 }
 
-/// Points the profile's files at the account in use and returns the
-/// variable to set, or nothing when the agent's usual folder is in use.
-pub fn apply(home: &Path, agent: &str, profile: &mut Profile) -> Option<(String, String)> {
-    let a = profile.accounts.clone()?;
-    let name = active(home, agent)?;
+/// Points the profile's files at the account in use (or `named`, which must
+/// exist) and returns the variable to set, or nothing when the agent's usual
+/// folder is in use.
+pub fn apply(
+    home: &Path,
+    agent: &str,
+    named: Option<&str>,
+    profile: &mut Profile,
+) -> Result<Option<(String, String)>> {
+    let name = match named {
+        Some(n) if plain(n) && folder(home, agent, n).is_dir() => n.to_owned(),
+        Some(n) => return Err(format!("{agent} has no account {n:?}")),
+        None => match active(home, agent) {
+            Some(n) => n,
+            None => return Ok(None),
+        },
+    };
+    let Some(a) = profile.accounts.clone() else {
+        return match named {
+            Some(_) => Err(format!("{agent} doesn't support more than one account")),
+            None => Ok(None),
+        };
+    };
     let r = |f: &mut String| *f = redirect(&a, &name, f);
     match &mut profile.mcp {
         crate::Mcp::Toml(f) => r(f),
@@ -115,7 +133,10 @@ pub fn apply(home: &Path, agent: &str, profile: &mut Profile) -> Option<(String,
     {
         r(f);
     }
-    Some((a.env, home.join(ROOT).join(&name).display().to_string()))
+    Ok(Some((
+        a.env,
+        home.join(ROOT).join(&name).display().to_string(),
+    )))
 }
 
 /// The accounts made for an agent.
@@ -183,7 +204,7 @@ pub fn cli(home: &Path, agent: &str, has_accounts: bool, args: &[String]) -> Res
             }
             std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
             set_active(home, agent, Some(n))?;
-            println!("{n} is added and in use; sign in when {agent} starts");
+            println!("{n} is added and in use");
         }
         [c, n] if c == "use" => {
             check(n)?;
@@ -310,5 +331,40 @@ mod tests {
         cli(&home, "codex", true, &args(&["usual"])).unwrap();
         // Other agents' accounts are apart.
         assert!(list(&home, "claude").is_empty());
+    }
+
+    #[test]
+    fn a_sign_in_uses_the_account_it_names() {
+        let d = capd::dev::temp_dir("agent-accounts-named");
+        let home = d.to_path_buf();
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let profile = || {
+            let mut p = Profile::strict("codex");
+            p.accounts = Some(Accounts {
+                env: "CODEX_HOME".into(),
+                dir: ".codex".into(),
+            });
+            p
+        };
+        assert_eq!(apply(&home, "codex", None, &mut profile()).unwrap(), None);
+        cli(&home, "codex", true, &args(&["add", "work"])).unwrap();
+        cli(&home, "codex", true, &args(&["add", "home"])).unwrap();
+        let (env, dir) = apply(&home, "codex", None, &mut profile())
+            .unwrap()
+            .unwrap();
+        assert_eq!(env, "CODEX_HOME");
+        assert!(dir.ends_with(".agent-accounts/home"), "{dir}");
+        let (_, dir) = apply(&home, "codex", Some("work"), &mut profile())
+            .unwrap()
+            .unwrap();
+        assert!(dir.ends_with(".agent-accounts/work"), "{dir}");
+        for bad in ["nope", "../work", ""] {
+            assert!(
+                apply(&home, "codex", Some(bad), &mut profile()).is_err(),
+                "{bad}"
+            );
+        }
+        let mut no_accounts = Profile::strict("codex");
+        assert!(apply(&home, "codex", Some("work"), &mut no_accounts).is_err());
     }
 }
