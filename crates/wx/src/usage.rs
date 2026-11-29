@@ -1061,7 +1061,7 @@ fn proto(d: &[u8]) -> Fields<'_> {
 
 fn sub<'a>(m: &Fields<'a>, n: u64) -> Fields<'a> {
     match m.get(&n) {
-        Some(Field::Bytes(b)) => proto(*b),
+        Some(Field::Bytes(b)) => proto(b),
         _ => Fields::new(),
     }
 }

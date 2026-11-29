@@ -232,7 +232,7 @@ pub(crate) enum Ask {
 }
 
 /// Reads the current selection offer: given a type, its bytes.
-type Reader = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
+pub(crate) type Reader = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
 /// Reads what's being dragged over the surface.
 pub(crate) type DragReader = Box<dyn Fn() -> Option<Payload>>;
 

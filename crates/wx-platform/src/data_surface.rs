@@ -283,7 +283,7 @@ impl DataDeviceHandler for Surface {
         let conn = self.conn.clone();
         data::set_offer(offer.map(|o| {
             let mimes = o.with_mime_types(|m| m.to_vec());
-            let read: Box<dyn Fn(&str) -> Option<Vec<u8>>> = Box::new(move |mime: &str| {
+            let read: data::Reader = Box::new(move |mime: &str| {
                 let pipe = o.receive(mime.to_owned()).ok()?;
                 let _ = conn.flush();
                 data::read(pipe)

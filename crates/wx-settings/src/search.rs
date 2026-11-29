@@ -599,7 +599,7 @@ pub fn search(query: &str) -> Vec<&'static Entry> {
             ));
         }
     }
-    hits.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    hits.sort_by_key(|h| (h.0, std::cmp::Reverse(h.1), h.2));
     hits.into_iter().map(|(_, _, _, e)| e).collect()
 }
 
