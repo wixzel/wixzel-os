@@ -846,6 +846,63 @@ pub fn describe(results: &Value, tools: &[Value]) -> String {
     lines.join("\n")
 }
 
+/// Words that ask for something to change. A plain word check, not
+/// understanding: it only decides whether to say a plan just looked (R2.49).
+const CHANGE_WORDS: &[&str] = &[
+    "delete",
+    "remove",
+    "trash",
+    "erase",
+    "empty",
+    "clear",
+    "create",
+    "make",
+    "move",
+    "rename",
+    "copy",
+    "duplicate",
+    "set",
+    "turn",
+    "change",
+    "switch",
+    "install",
+    "uninstall",
+    "write",
+    "save",
+    "add",
+    "mute",
+    "unmute",
+    "enable",
+    "disable",
+    "close",
+    "kill",
+    "stop",
+];
+
+/// Whether the request's words ask for a change.
+pub fn asks_for_change(request: &str) -> bool {
+    request
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| CHANGE_WORDS.contains(&w.to_lowercase().as_str()))
+}
+
+/// Whether every step that ran only reads, going by each tool's effect
+/// class as `capd` lists it. A step whose tool isn't listed counts as a
+/// change, so this never claims "only looked" by mistake.
+pub fn only_read(results: &Value, tools: &[Value]) -> bool {
+    let list = results["results"].as_array().cloned().unwrap_or_default();
+    !list.is_empty()
+        && list.iter().all(|r| {
+            tools
+                .iter()
+                .any(|t| t["id"] == r["capability"] && t["effect_class"] == "read")
+        })
+}
+
+/// What's said first when a request asked for a change and the plan only
+/// looked, so the result isn't read as the change being made (R2.49).
+pub const ONLY_LOOKED: &str = "Nothing was changed: the plan only looked.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1052,6 +1109,29 @@ mod tests {
             "Done: List a folder\nbest (folder)\nnotes.txt (file, 12 bytes)\n\
              Failed: fs.delete: it's a folder"
         );
+    }
+
+    /// R2.49: "delete best folder from desktop" ran only a listing and said
+    /// Done. A change asked for and only reads run is told apart.
+    #[test]
+    fn a_change_asked_for_and_only_reads_run_is_noticed() {
+        assert!(asks_for_change("Delete best folder from desktop"));
+        assert!(asks_for_change("please MOVE notes.txt"));
+        assert!(!asks_for_change("what's in my Downloads?"));
+        assert!(!asks_for_change("show the settings"));
+        let tools = [
+            json!({ "id": "fs.list_directory", "effect_class": "read" }),
+            json!({ "id": "fs.trash", "effect_class": "local_write" }),
+        ];
+        let read = json!({ "results": [{ "capability": "fs.list_directory", "ok": true }] });
+        let wrote = json!({ "results": [
+            { "capability": "fs.list_directory", "ok": true },
+            { "capability": "fs.trash", "ok": true } ] });
+        let unknown = json!({ "results": [{ "capability": "x.unlisted", "ok": true }] });
+        assert!(only_read(&read, &tools));
+        assert!(!only_read(&wrote, &tools));
+        assert!(!only_read(&unknown, &tools));
+        assert!(!only_read(&json!({ "results": [] }), &tools));
     }
 
     #[test]

@@ -129,25 +129,31 @@ fn pick_rows(agents: &[Agent]) -> Vec<PickAgent> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Working,
+    /// Needs you: the bell rang, or a plan waits for Run. Only this is
+    /// amber and counted (R2.52).
     Waiting,
+    /// Quiet, sitting at its prompt: not a sign that it needs you.
+    Idle,
     Done,
 }
 
 impl State {
-    /// The popover's order: waiting on you, working, done.
+    /// The popover's order: needs you, working, idle, done.
     fn rank(self) -> u8 {
         match self {
             State::Waiting => 0,
             State::Working => 1,
-            State::Done => 2,
+            State::Idle => 2,
+            State::Done => 3,
         }
     }
-    /// LiveItem's state: 0 working, 1 waiting, 2 done.
+    /// LiveItem's state: 0 working, 1 needs you, 2 done, 3 idle.
     fn index(self) -> i32 {
         match self {
             State::Working => 0,
             State::Waiting => 1,
             State::Done => 2,
+            State::Idle => 3,
         }
     }
 }
@@ -189,6 +195,7 @@ pub fn parse_sessions(v: &Value) -> Vec<Session> {
             let state = match e["state"].as_str()? {
                 "working" => State::Working,
                 "waiting" => State::Waiting,
+                "idle" => State::Idle,
                 "done" => State::Done,
                 _ => return None,
             };
@@ -221,7 +228,7 @@ pub fn sessions() -> Option<Vec<Session>> {
     s
 }
 
-/// Waiting on you first, then working, then done; newest first in each.
+/// Needing you first, then working, idle and done; newest first in each.
 pub fn waiting_first(mut s: Vec<Session>) -> Vec<Session> {
     s.sort_by_key(|x| (x.state.rank(), std::cmp::Reverse(x.started)));
     s
@@ -287,8 +294,8 @@ fn live_item(s: &Session, now: u64, home: &str) -> LiveItem {
         // How long it has run.
         State::Working if s.started > 0 => crate::request::took(now.saturating_sub(s.started)),
         State::Working => String::new(),
-        // How long it has waited: since its last output.
-        State::Waiting => span(now.saturating_sub(s.last_output) / 1000),
+        // How long it has waited or sat quiet: since its last output.
+        State::Waiting | State::Idle => span(now.saturating_sub(s.last_output) / 1000),
         State::Done => {
             let end = if s.ended > 0 { s.ended } else { s.last_output };
             let ago = crate::notify::age(end / 1000, now / 1000).to_lowercase();
@@ -917,6 +924,7 @@ mod tests {
             { "name": "gemini-1", "agent": "gemini", "title": "Gemini CLI", "project": "/home/a/inv", "state": "done", "started": 50, "last_output": 60, "ended": 70, "exited": 0 },
             { "name": "codex-1", "agent": "codex", "title": "Codex", "project": "/srv/shop", "state": "waiting", "started": 10, "last_output": 20 },
             { "name": "codex-2", "agent": "codex", "title": "", "state": "waiting", "started": 30, "last_output": 40 },
+            { "name": "antigravity-1", "agent": "antigravity", "title": "Antigravity", "state": "idle", "started": 200, "last_output": 300 },
             { "name": "odd", "state": "sleeping" },
             { "state": "working" },
         ])
@@ -925,13 +933,23 @@ mod tests {
     #[test]
     fn sessions_parse_and_sort_waiting_first() {
         let s = parse_sessions(&sessions_json());
-        assert_eq!(s.len(), 4);
+        assert_eq!(s.len(), 5);
         let names: Vec<String> = waiting_first(s.clone())
             .into_iter()
             .map(|x| x.name)
             .collect();
-        // Waiting (newest first), then working, then done.
-        assert_eq!(names, ["codex-2", "codex-1", "claude-1", "gemini-1"]);
+        // Needs you (newest first), then working, idle, done.
+        assert_eq!(
+            names,
+            [
+                "codex-2",
+                "codex-1",
+                "claude-1",
+                "antigravity-1",
+                "gemini-1"
+            ]
+        );
+        // R2.52: an idle agent isn't counted as needing you.
         assert_eq!(waiting_count(&s), 2);
         assert_eq!(s[3].shown_name(), "codex");
         assert_eq!(parse_sessions(&json!({"not": "a list"})), vec![]);
@@ -971,6 +989,8 @@ mod tests {
         long.ended = 50 + 18_000;
         let done = live_item(&long, 18_050 + 240_000, "/home/a");
         assert_eq!(done.when.as_str(), "took 18 s · 4 min ago");
+        let idle = live_item(&s[4], 300 + 125_000, "/home/a");
+        assert_eq!((idle.state, idle.when.as_str()), (3, "2 min"));
         assert_eq!(tilde("/home/ab/x", "/home/a"), "/home/ab/x");
         assert_eq!(tilde("/home/a", "/home/a"), "~");
     }

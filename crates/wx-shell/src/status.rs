@@ -425,10 +425,10 @@ fn agent_line(agents: &[(String, String, String)], sessions: &[crate::agents::Se
         ([], [s]) => format!(
             "{} · {}",
             s.shown_name(),
-            if s.state == State::Waiting {
-                "waiting on you"
-            } else {
-                "working"
+            match s.state {
+                State::Waiting => "waiting on you",
+                State::Idle => "idle",
+                _ => "working",
             }
         ),
         _ => format!("{} agents working", agents.len() + live.len()),

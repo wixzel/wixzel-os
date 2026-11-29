@@ -12,9 +12,11 @@
 //! The holder keeps `NAME.json` beside the socket: who the agent is, its
 //! project, when it last wrote to the screen, whether it rang the bell, how
 //! many windows are on it, and its exit. `wx session list --json` turns that
-//! into working (output in the last few seconds), waiting (quiet, or the
-//! bell rang since the last key) or done. That's a guess from the screen,
-//! not the agent telling us; it's marked so in the plan.
+//! into working (output in the last few seconds), idle (quiet), waiting
+//! (the bell rang since the last key: the one sign that it needs you) or
+//! done. Quiet alone isn't waiting: an agent sitting at its prompt reads as
+//! idle (R2.52). That's a guess from the screen, not the agent telling us;
+//! it's marked so in the plan.
 //!
 //! Only this user reaches the sockets: the folder is 0700, the holder checks
 //! each peer's uid, and agents' sandboxes don't have `/run/user` at all.
@@ -149,7 +151,8 @@ pub fn state(v: &Value, now: u64) -> &'static str {
     if now.saturating_sub(last) < QUIET_MS {
         "working"
     } else {
-        "waiting"
+        // Quiet isn't a sign that it needs you (R2.52).
+        "idle"
     }
 }
 
@@ -1087,10 +1090,7 @@ mod tests {
         let now = 100_000;
         let v = |out: u64, bell: bool, exited: Value| json!({"last_output": out, "bell": bell, "exited": exited});
         assert_eq!(state(&v(now - 1000, false, Value::Null), now), "working");
-        assert_eq!(
-            state(&v(now - QUIET_MS, false, Value::Null), now),
-            "waiting"
-        );
+        assert_eq!(state(&v(now - QUIET_MS, false, Value::Null), now), "idle");
         assert_eq!(state(&v(now, true, Value::Null), now), "waiting");
         assert_eq!(state(&v(now, false, json!(0)), now), "done");
     }
@@ -1205,10 +1205,10 @@ mod tests {
         assert_eq!(list[0]["project"], "/home/a/shop");
         assert_eq!(list[0]["state"], "working");
         assert_eq!(list[1]["agent"], "codex");
-        // Quiet a while: waiting on you.
+        // Quiet a while: idle, not waiting on you (R2.52).
         assert_eq!(
             find_loose(&procs, &programs, &[30, 31], 60_000)[0]["state"],
-            "waiting"
+            "idle"
         );
         assert_eq!(loose_pid("pid-12"), Some(12));
         assert_eq!(loose_pid("claude-1"), None);

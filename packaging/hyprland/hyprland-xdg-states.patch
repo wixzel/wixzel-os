@@ -19,8 +19,11 @@ its own buttons.
   ignoring the xdg geometry, so a client-side shadow on the top and left
   was drawn inside the window's box (the see-through band of R2.19). The
   main surface is now cut from its xdg geometry, and its subsurfaces move by
-  the same offset, which is where input already put them
-  (CViewHitTester adds the geometry's offset). Without the real state,
+  the same offset. Input finding the surface under the pointer
+  (CViewHitTester::windowSurfaceAt) didn't add that offset (only
+  surfaceLocalAt does), so in a GTK app with a shadow, such as Firefox,
+  hovers and clicks landed above and left of the pointer (R2.54); it adds
+  it now. Without the real state,
   Chromium's button never asked to restore: told it was maximised, it took
   restore to mean going back to maximised.
 - An app's own maximise button (set_maximized or unset_maximized) toggles
@@ -262,8 +265,8 @@ its own buttons.
 +        // above keeps the buffer's top-left, so the shadow on the top and left
 +        // was drawn inside the window's box (m4-pi-issues.md R2.19, R2.28).
 +        // Start the cut at the geometry instead: the box shows the window
-+        // itself, and the shadow outside it isn't drawn, as input already
-+        // assumes (CViewHitTester adds the geometry's offset). Only when the
++        // itself, and the shadow outside it isn't drawn, which is where
++        // input finds it (windowSurfaceAt, patched below). Only when the
 +        // buffer was cut to the box and has no viewport of its own.
 +        if (wixzelCropped && !pSurface->m_current.viewport.hasSource) {
 +            const auto GEOM = pWindow->backend().geometry().box;
@@ -286,7 +289,7 @@ its own buttons.
          renderdata.surfaceCounter = 0;
 +        // Wixzel: the main surface is drawn from its xdg geometry (see
 +        // IElementRenderer::calculateUVForSurface), so its subsurfaces move by
-+        // the same offset, as popups and input already do.
++        // the same offset, as popups and input do.
 +        const auto WIXZEL_GEOM_POS = pWindow->backend().isX11() ? Vector2D{} : pWindow->backend().geometry().box.pos();
          pWindow->wlSurface()->resource()->breadthfirst(
 -            [this, &ctx, &renderdata, &pWindow](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
@@ -306,3 +309,21 @@ its own buttons.
                  addPassElement(ctx, makeUnique<CSurfacePassElement>(renderdata));
                  renderdata.surfaceCounter++;
              },
+--- a/src/desktop/state/ViewHitTester.cpp
++++ b/src/desktop/state/ViewHitTester.cpp
+@@ -281,8 +281,15 @@
+         return PPOPUP->wlSurface()->resource();
+     }
+ 
+-    auto [surf, local] = window->wlSurface()->resource()->at(pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL), true);
++    // Wixzel: the main surface is drawn from its xdg geometry (see
++    // IElementRenderer::calculateUVForSurface), so the point under the
++    // pointer is that far into the surface. Without this a GTK app's shadow
++    // put every hover and click above and left of the pointer, by the
++    // shadow's width (m4-pi-issues.md R2.54). surfaceLocalAt already adds it.
++    const auto WIXZEL_MAIN = window->wlSurface()->resource();
++    const auto WIXZEL_GEOM = WIXZEL_MAIN && !WIXZEL_MAIN->m_current.viewport.hasSource ? window->backend().geometry().box.pos() : Vector2D{};
++    auto [surf, local]     = window->wlSurface()->resource()->at(pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) + WIXZEL_GEOM, true);
+     if (surf) {
+         surfaceLocal = local;
+         return surf;

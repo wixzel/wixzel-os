@@ -14,14 +14,16 @@ design: ui/shell/window-frame.slint, direction E).
   lets a config check the plugin is loaded before setting its options.
 - No bar on a window that draws its own title bar: a Wayland window that
   asked xdg-decoration for client-side decorations (Chromium, Electron apps
-  such as Claude), or an X11 window that asked for no frame. Their buttons
+  such as Claude), or the older KDE server-decoration protocol for its own
+  (GTK 3 apps such as Firefox, which never use xdg-decoration; R2.53), or an
+  X11 window that asked for no frame. Their buttons
   follow GTK's decoration layout and Wixzel's window-button style instead
   (crates/design, gtk-window-buttons-*.css), as such apps keep the system's
   buttons on macOS. The hyprbars:no_bar rule, when set, still decides.
 
 --- a/hyprbars/barDeco.cpp
 +++ b/hyprbars/barDeco.cpp
-@@ -24,6 +24,14 @@
+@@ -24,6 +24,15 @@
  #include <hyprland/src/layout/LayoutManager.hpp>
  #include <hyprland/src/render/OpenGL.hpp>
  #include <hyprland/src/state/MonitorState.hpp>
@@ -29,6 +31,7 @@ design: ui/shell/window-frame.slint, direction E).
 +#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
 +#include <hyprland/src/render/Context.hpp>
 +#include <hyprland/src/protocols/XDGDecoration.hpp>
++#include <hyprland/src/protocols/ServerDecorationKDE.hpp>
 +#include <hyprland/src/protocols/XDGShell.hpp>
 +#include <hyprland/src/desktop/view/window/WindowBackend.hpp>
 +
@@ -36,7 +39,7 @@ design: ui/shell/window-frame.slint, direction E).
  
  #include "globals.hpp"
  #include "BarPassElement.hpp"
-@@ -32,10 +40,89 @@
+@@ -32,10 +41,105 @@
  
  using namespace Render::GL;
  
@@ -59,24 +62,40 @@ design: ui/shell/window-frame.slint, direction E).
 +    };
 +    SDecoMapTag::type robbed(SDecoMapTag);
 +    template struct SRob<SDecoMapTag, &CXDGDecorationProtocol::m_decorations>;
++
++    // The same for the KDE server-decoration protocol's list.
++    using KdeDecos = std::vector<UP<CServerDecorationKDE>>;
++    struct SKdeDecosTag {
++        using type = KdeDecos CServerDecorationKDEProtocol::*;
++    };
++    SKdeDecosTag::type robbed(SKdeDecosTag);
++    template struct SRob<SKdeDecosTag, &CServerDecorationKDEProtocol::m_decos>;
 +}
 +
 +// Whether the window draws its own title bar: a Wayland window that asked
-+// for client-side decorations (Chromium, Electron apps such as Claude), or an
-+// X11 window that asked for no frame.
++// for client-side decorations (Chromium, Electron apps such as Claude) in
++// xdg-decoration, or in the KDE server-decoration protocol (GTK 3 apps such
++// as Firefox, R2.53), or an X11 window that asked for no frame.
 +static bool drawsOwnTitleBar(const PHLWINDOW& w) {
 +    if (!w)
 +        return false;
 +    if (w->backend().type() == Desktop::View::eBackendType::WINDOW_BACKEND_X11)
 +        return w->backend().traits().suggestsNoBorder;
-+    if (!PROTO::xdgDecoration)
-+        return false;
-+    for (const auto& [res, deco] : (*PROTO::xdgDecoration).*robbed(SDecoMapTag{})) {
-+        if (!res || !deco)
-+            continue;
-+        const auto TOPLEVEL = CXDGToplevelResource::fromResource(res);
-+        if (TOPLEVEL && TOPLEVEL->m_window.lock() == w)
-+            return deco->mostRecentlyRequested == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
++    if (PROTO::xdgDecoration) {
++        for (const auto& [res, deco] : (*PROTO::xdgDecoration).*robbed(SDecoMapTag{})) {
++            if (!res || !deco)
++                continue;
++            const auto TOPLEVEL = CXDGToplevelResource::fromResource(res);
++            if (TOPLEVEL && TOPLEVEL->m_window.lock() == w)
++                return deco->mostRecentlyRequested == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
++        }
++    }
++    if (PROTO::serverDecorationKDE) {
++        const auto SURF = w->resource();
++        for (const auto& deco : (*PROTO::serverDecorationKDE).*robbed(SKdeDecosTag{})) {
++            if (deco && SURF && deco->m_surf == SURF)
++                return deco->m_mostRecentlyRequested == ORG_KDE_KWIN_SERVER_DECORATION_MODE_CLIENT;
++        }
 +    }
 +    return false;
 +}

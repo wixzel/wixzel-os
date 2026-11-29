@@ -544,7 +544,7 @@ impl JobView for Pill {
     fn approved(&self) {
         self.0.borrow_mut().push_back(Input::Approved);
     }
-    fn done(&self, answer: &str, steps: &[AskStep], _took: &str) {
+    fn done(&self, answer: &str, steps: &[AskStep], _took: &str, _looked: bool) {
         self.0.borrow_mut().push_back(Input::JobDone {
             answer: answer.into(),
             steps: steps.to_vec(),

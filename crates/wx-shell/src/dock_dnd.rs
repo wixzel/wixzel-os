@@ -387,8 +387,11 @@ pub(crate) fn wire_menu(dock: &Dock, sh: &Rc<Shared>, watcher: Option<Rc<Watcher
             };
             // Its lower edge where every dock popover ends: the bar's
             // reserve, one bar margin above the Frost bar
-            // (Desktop.popover-bottom).
-            let above = d.get_reserve();
+            // (Desktop.popover-bottom). The menu's surface (exclusive zone
+            // 0) already stops at that reserve, so the menu sits on its
+            // bottom: adding the reserve again put it a dock too high
+            // (R2.47), as Home was before R2.41.
+            let above = 0.0;
             if let Some(rx) = app_menu::open(facts, x, above) {
                 *open.borrow_mut() = Some((rx, entry));
             }

@@ -412,7 +412,7 @@ fn status(cmd: &mut Command, what: &str) -> Result<()> {
 /// Like `status`, but when `quiet` is off and stderr is a terminal, shows
 /// the time so far every few seconds: vendors' installers can download for
 /// minutes without a word, which looks frozen (and a session that says
-/// nothing for 5 s reads as waiting on you).
+/// nothing for 5 s reads as idle).
 fn status_ticking(cmd: &mut Command, what: &str, quiet: bool) -> Result<()> {
     use std::io::{IsTerminal, Write};
     if quiet || !std::io::stderr().is_terminal() {

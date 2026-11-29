@@ -105,6 +105,15 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(orchestrator::Answer::Ran(outcome)) => {
+            // R2.49: a change asked for, and only reads run, isn't "Done".
+            if orchestrator::asks_for_change(&request)
+                && orchestrator::only_read(&outcome.results, &outcome.tools)
+            {
+                if events {
+                    println!("{}", serde_json::json!({ "event": "looked" }));
+                }
+                println!("{}", orchestrator::ONLY_LOOKED);
+            }
             println!(
                 "{}",
                 orchestrator::describe(&outcome.results, &outcome.tools)

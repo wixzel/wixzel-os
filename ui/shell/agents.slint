@@ -5,7 +5,7 @@
 //                      agent in setup's card look. One click makes it the
 //                      default and opens it; Esc closes.
 //   AgentsWindow       the popover over the dock's Ask pill: what's running
-//                      now (waiting on you first), each signed-in agent's
+//                      now (needing you first), each signed-in agent's
 //                      limits and account, and links to Settings.
 //
 // Both cover the screen; a click outside the panel closes it.
@@ -205,8 +205,8 @@ export component AgentPickerWindow inherits Window {
 
 // ---- 3 · The Agents popover ---------------------------------------------------
 
-// A session, as the popover lists it. state: 0 working, 1 waiting on you,
-// 2 done.
+// A session, as the popover lists it. state: 0 working, 1 needs you (the
+// bell, or a plan waiting for Run), 2 done, 3 idle (quiet at its prompt).
 export struct LiveItem {
     name: string,
     state: int,
@@ -283,6 +283,7 @@ component LiveRow inherits Rectangle {
                     height: 12px;
                     border-radius: 6px;
                     background: Theme.surface-overlay;
+                    // Amber only when it needs you (R2.52); idle is neutral.
                     StatusDot { tone: root.it.state == 0 ? Tone.success : root.it.state == 1 ? Tone.warning : Tone.neutral; }
                 }
             }
@@ -295,7 +296,7 @@ component LiveRow inherits Rectangle {
                 spacing: 6px;
                 Label { text: root.it.name; spec: Type.caption; font-weight: 700; horizontal-stretch: 0; }
                 Label {
-                    text: "· " + (root.it.state == 0 ? "working" : root.it.state == 1 ? "waiting on you" : "done") + (root.it.when != "" ? " · " + root.it.when : "");
+                    text: "· " + (root.it.state == 0 ? "working" : root.it.state == 1 ? "needs you" : root.it.state == 3 ? "idle" : "done") + (root.it.when != "" ? " · " + root.it.when : "");
                     spec: Type.caption;
                     font-weight: root.it.state == 1 ? 600 : 400;
                     color: root.it.state == 1 ? Theme.warning-ink : Theme.fg-subtle;
@@ -306,11 +307,32 @@ component LiveRow inherits Rectangle {
             if root.it.task != "": Label { text: root.it.task; spec: Type.body-sm; font-weight: 500; overflow: elide; }
             Label { text: root.it.place; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
         }
-        VerticalLayout {
-            alignment: center;
-            if root.it.state == 0: PillButton { text: "Stop"; icon: Icons.stop; clicked => { root.stop(); } }
-            if root.it.state == 1: PillButton { text: "Open"; strong: true; clicked => { root.open(); } }
-            if root.it.state == 2: PillButton { text: "Undo"; icon: Icons.arrow-counter-clockwise; clicked => { root.undo(); } }
+        // R2.52: a click on the row opens it; Stop (the x) stays in one
+        // place on every live row, whatever its state, so it never moves
+        // under the pointer. Open sits beside it only when the agent
+        // needs you.
+        HorizontalLayout {
+            alignment: end;
+            spacing: 4px;
+            if root.it.state == 1: VerticalLayout {
+                alignment: center;
+                PillButton { text: "Open"; strong: true; clicked => { root.open(); } }
+            }
+            if root.it.state == 2: VerticalLayout {
+                alignment: center;
+                PillButton { text: "Undo"; icon: Icons.arrow-counter-clockwise; clicked => { root.undo(); } }
+            }
+            if root.it.state != 2: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: xt.has-hover ? Theme.bg-muted.darker(Theme.dark ? -8% : 4%) : transparent;
+                    Icon { source: Icons.x; size: 14px; tint: xt.has-hover ? Theme.fg : Theme.fg-muted; }
+                    xt := TouchArea { mouse-cursor: pointer; clicked => { root.stop(); } }
+                }
+            }
         }
     }
 }

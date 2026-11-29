@@ -34,7 +34,8 @@ pub trait JobView {
     /// Run was pressed; the plan is running.
     fn approved(&self);
     /// It finished, in `took` ("18 s"). `steps` are the plan's, all ticked.
-    fn done(&self, answer: &str, steps: &[AskStep], took: &str);
+    /// `looked`: a change was asked for, but the plan only read (R2.49).
+    fn done(&self, answer: &str, steps: &[AskStep], took: &str, looked: bool);
     /// How long it has run so far ("12 s"), every so often while it runs.
     fn elapsed(&self, _took: &str) {}
     fn failed(&self, title: &str, detail: &str, answer: &str);
@@ -78,7 +79,7 @@ impl JobView for Weak<AskOverlay> {
         ui.set_phase(AskPhase::Running);
         ui.set_answer("Running the plan…".into());
     }
-    fn done(&self, answer: &str, steps: &[AskStep], took: &str) {
+    fn done(&self, answer: &str, steps: &[AskStep], took: &str, looked: bool) {
         let Some(ui) = self.upgrade() else { return };
         ui.set_steps(ModelRc::new(VecModel::from(steps.to_vec())));
         ui.set_phase(AskPhase::Done);
@@ -87,7 +88,11 @@ impl JobView for Weak<AskOverlay> {
         } else {
             answer.into()
         });
-        ui.set_result_title(format!("Done in {took}").into());
+        ui.set_result_title(if looked {
+            format!("Nothing changed, {took}").into()
+        } else {
+            format!("Done in {took}").into()
+        });
         ui.set_result_detail("".into());
     }
     fn elapsed(&self, took: &str) {
@@ -176,6 +181,9 @@ pub struct Req {
     /// (one line, checked here), and its explanation.
     pub command: String,
     pub explanation: String,
+    /// A change was asked for and the plan only read (R2.49): the
+    /// orchestrator's `looked` event.
+    pub looked: bool,
 }
 
 impl Req {
@@ -193,6 +201,7 @@ impl Req {
             "effect": self.effect, "plan": self.plan, "error": self.error,
             "started": self.started, "ended": self.ended, "shown": self.shown,
             "command": self.command, "explanation": self.explanation,
+            "looked": self.looked,
         })
     }
 
@@ -221,6 +230,7 @@ impl Req {
             shown: v["shown"].as_bool().unwrap_or(false),
             command: t("command"),
             explanation: t("explanation"),
+            looked: v["looked"].as_bool().unwrap_or(false),
         })
     }
 
@@ -393,6 +403,7 @@ pub fn run(args: &[String]) -> crate::Result<()> {
                     Some((c, x)) => (r.command, r.explanation) = (c, x),
                     None => bad_command = true,
                 },
+                Ok(e) if e["event"] == "looked" => r.looked = true,
                 Ok(e) if e.get("event").is_some() => {}
                 _ => text.push(line),
             },
@@ -632,6 +643,7 @@ impl Job {
                     &r.answer,
                     &r.steps,
                     &took(r.ended.saturating_sub(r.started)),
+                    r.looked,
                 );
                 self.mark_shown(r);
                 return false;
@@ -1079,6 +1091,7 @@ mod tests {
             phase: "command".into(),
             command: "du -sh ~".into(),
             explanation: "How big home is.".into(),
+            looked: true,
             ..Req::default()
         };
         assert_eq!(Req::from_json(&r.to_json()).unwrap(), r);
@@ -1106,7 +1119,7 @@ mod tests {
         fn started(&self) {}
         fn plan(&self, _: &[AskStep], _: &str) {}
         fn approved(&self) {}
-        fn done(&self, _: &str, _: &[AskStep], _: &str) {}
+        fn done(&self, _: &str, _: &[AskStep], _: &str, _: bool) {}
         fn failed(&self, title: &str, _: &str, _: &str) {
             self.0.borrow_mut().push(format!("failed: {title}"));
         }
