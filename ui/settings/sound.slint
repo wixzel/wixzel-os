@@ -1,0 +1,141 @@
+// Settings › Sound and Voice (docs/milestones/m4-settings.md, "Sound and
+// Voice, in detail"), drawn as the approved previews (settings.slint,
+// 2026-11-28). The data and the actions go through the SoundData global;
+// crates/wx-settings/src/sound_page.rs fills it from PipeWire (pw-dump,
+// wpctl) and ~/.config/wixzel/voice/settings. Choices act at once.
+import {
+    Theme, Type, Control, Icons, Label, Button, ButtonKind, Switch, Slider, ProgressBar, MenuItem,
+} from "../components/wx.slint";
+import { Group, Row, Select, Segmented, Keycap, Heading } from "parts.slint";
+
+export global SoundData {
+    // PipeWire answered at least once.
+    in property <bool> ready;
+    // The chosen output and microphone, as named on screen; "" before the
+    // first read, "None found" when there are none.
+    in property <string> output;
+    in property <string> input;
+    in property <bool> has-output;
+    in property <bool> has-input;
+    in-out property <float> volume;
+    in-out property <float> input-volume;
+    // The microphone's loudness while the Sound page is open, 0 to 1.
+    in property <float> level;
+    in property <string> error;
+    // A drop-down's list: Rust fills it (pick-open), then it opens.
+    in property <[MenuItem]> pick-items;
+    callback pick-open(string);            // "output" or "input"
+    callback picked(string);               // a list item's id
+    callback volume-changed(float);
+    callback input-volume-changed(float);
+
+    // Voice
+    in-out property <int> focused;          // 0 Type it, 1 Do it
+    in-out property <bool> cleanup: true;
+    callback focused-chosen(int);
+    callback cleanup-toggled(bool);
+}
+
+export component SoundPage inherits VerticalLayout {
+    // A drop-down was clicked: open its list here.
+    callback pick(string, length, length);
+    spacing: 22px;
+    Heading { title: "Sound"; }
+    Group {
+        title: "Output";
+        Row {
+            title: "Play sound through";
+            Select {
+                value: SoundData.output;
+                w: 220px;
+                enabled: SoundData.has-output;
+                clicked => { root.pick("output", self.absolute-position.x, self.absolute-position.y); }
+            }
+        }
+        Row {
+            art: Icons.mini-sound;
+            title: "Volume";
+            last: true;
+            Slider {
+                width: 260px;
+                value <=> SoundData.volume;
+                enabled: SoundData.has-output;
+                changed(v) => { SoundData.volume-changed(v); }
+            }
+        }
+    }
+    Group {
+        title: "Input";
+        Row {
+            title: "Microphone";
+            Select {
+                value: SoundData.input;
+                w: 220px;
+                enabled: SoundData.has-input;
+                clicked => { root.pick("input", self.absolute-position.x, self.absolute-position.y); }
+            }
+        }
+        Row {
+            art: Icons.mini-mic;
+            title: "Input level";
+            subtitle: "Speak to test";
+            VerticalLayout { alignment: center; ProgressBar { width: 260px; value: SoundData.level; tint: Theme.success; } }
+        }
+        Row {
+            title: "Input volume";
+            last: true;
+            Slider {
+                width: 260px;
+                value <=> SoundData.input-volume;
+                enabled: SoundData.has-input;
+                changed(v) => { SoundData.input-volume-changed(v); }
+            }
+        }
+    }
+    Group {
+        soon: true;
+        Row { soon: true; art: Icons.mini-bell; title: "Alert sounds"; subtitle: "When something needs you"; last: true; Switch { checked: false; enabled: false; } }
+    }
+    if SoundData.error != "": Label { text: SoundData.error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
+}
+
+export component VoicePage inherits VerticalLayout {
+    callback pick(string, length, length);
+    spacing: 22px;
+    Heading { title: "Voice"; subtitle: "Talk to type into any app, or say what you want done."; }
+    Group {
+        // The key is desktop.lua's Super+V, held or pressed once
+        // (voice-key.sh). Changing it isn't built: Change stays off.
+        Row {
+            art: Icons.mini-mic;
+            title: "Start talking";
+            subtitle: "Press and hold, or press once to start and again to stop";
+            HorizontalLayout { spacing: 4px; Keycap { text: "Super"; } Keycap { text: "V"; } }
+            Button { text: "Change"; kind: ButtonKind.ghost; size: Control.sm; enabled: false; }
+        }
+        Row {
+            title: "When a text box is focused";
+            subtitle: "What you say is typed there";
+            Segmented { options: ["Type it", "Do it"]; selected <=> SoundData.focused; picked(i) => { SoundData.focused-chosen(i); } }
+        }
+        Row {
+            title: "Clean up what I say";
+            subtitle: "Removes ums, fixes punctuation, on this device";
+            Switch { checked <=> SoundData.cleanup; toggled(v) => { SoundData.cleanup-toggled(v); } }
+        }
+        Row {
+            title: "Microphone";
+            last: true;
+            Select {
+                value: SoundData.input;
+                w: 200px;
+                enabled: SoundData.has-input;
+                clicked => { root.pick("input", self.absolute-position.x, self.absolute-position.y); }
+            }
+        }
+    }
+    Group {
+        soon: true;
+        Row { soon: true; title: "Wake word"; subtitle: "Listen for \"Hey Wixzel\" all the time. Off by default."; last: true; Switch { checked: false; enabled: false; } }
+    }
+}

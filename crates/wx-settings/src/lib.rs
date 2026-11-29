@@ -7,6 +7,8 @@ use serde_json::Value;
 
 pub mod agents;
 pub mod bt;
+pub mod sound;
+pub mod voice;
 
 // ---------------------------------------------------------------- display
 
