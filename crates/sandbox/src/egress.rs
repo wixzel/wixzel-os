@@ -310,12 +310,14 @@ fn read_head(reader: &mut BufReader<UnixStream>) -> Option<String> {
 }
 
 fn reply(client: &mut UnixStream, status: &str, body: &str) -> io::Result<()> {
-    write!(
-        client,
+    // One write: `write!` on the bare socket sent each piece on its own, so
+    // a client could read "HTTP/1.1 " without the status (a flaky test, CI).
+    let text = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\
          Connection: close\r\n\r\n{body}",
         body.len()
-    )
+    );
+    client.write_all(text.as_bytes())
 }
 
 /// Copies both ways until each side closes.
