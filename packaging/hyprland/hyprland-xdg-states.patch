@@ -6,6 +6,10 @@ buttons, and Hyprland ignored them:
 - Hyprland told every app it was maximised (to stop GTK drawing shadows),
   so Chromium showed "restore" and its maximise did nothing. Apps now get
   their real maximised state, and a maximise request is taken as asked.
+- An app's maximise request went through Hyprland's client-request path,
+  which never resized a floating window (Chromium drew itself maximised
+  in an unchanged box, R2.19). It now does what the title bar's maximise
+  does.
 - xdg_toplevel.set_minimized was dropped. It now fires the window.minimize
   hook, as a foreign-toplevel minimise does; desktop.lua moves the window
   to special:minimized, like the title bar's own minimise. The minimise
@@ -46,7 +50,7 @@ diff -ru a/src/desktop/view/window/WaylandBackend.cpp b/src/desktop/view/window/
 diff -ru a/src/desktop/view/window/Window.cpp b/src/desktop/view/window/Window.cpp
 --- a/src/desktop/view/window/Window.cpp	2026-11-28 19:07:02
 +++ b/src/desktop/view/window/Window.cpp	2026-11-28 19:07:16
-@@ -846,6 +846,11 @@
+@@ -846,7 +846,26 @@
  }
  
  void CWindow::onUpdateState(const SBackendStateRequest& request) {
@@ -55,9 +59,25 @@ diff -ru a/src/desktop/view/window/Window.cpp b/src/desktop/view/window/Window.c
 +    if (request.minimized.value_or(false) && m_isMapped)
 +        Event::bus()->m_events.window.minimize.emit(m_self.lock(), true);
 +
++    // Wixzel: an app's own maximise button (set_maximized, unset_maximized) does
++    // what the title bar's does (hl.dsp.window.fullscreen, mode "maximized"):
++    // the client-request path never resized a floating window, so Chromium drew
++    // itself maximised in an unchanged box (m4-pi-issues.md R2.19).
++    if (request.maximized.has_value() && m_isMapped && !m_fullscreenPolicy->requestSuppression().maximize) {
++        const auto SELF  = m_self.lock();
++        const auto MODES = Fullscreen::controller()->getFullscreenModes(SELF);
++        if (request.maximized.value() && MODES.internal == Fullscreen::FSMODE_NONE)
++            Fullscreen::controller()->setFullscreenMode(SELF, Fullscreen::FSMODE_MAXIMIZED, std::nullopt, true);
++        else if (!request.maximized.value() && MODES.internal == Fullscreen::FSMODE_MAXIMIZED)
++            Fullscreen::controller()->setFullscreenMode(SELF, Fullscreen::FSMODE_NONE, std::nullopt, true);
++    }
++
      requestClientFullscreen({
          .fullscreen        = request.fullscreen,
-         .maximized         = request.maximized,
+-        .maximized         = request.maximized,
++        // Wixzel: a mapped window's maximise is handled above.
++        .maximized         = m_isMapped ? std::optional<bool>{} : request.maximized,
+         .fullscreenMonitor = request.fullscreenMonitor,
 diff -ru a/src/managers/fullscreen/FullscreenController.cpp b/src/managers/fullscreen/FullscreenController.cpp
 --- a/src/managers/fullscreen/FullscreenController.cpp	2026-11-28 19:07:03
 +++ b/src/managers/fullscreen/FullscreenController.cpp	2026-11-28 19:07:16
