@@ -88,7 +88,7 @@ enum Msg {
     ),
     Media(String, Option<Pixels>),
     Installed(Vec<Installed>, Vec<Update>),
-    Progress(u8),
+    Progress(flatpak::Progress),
     /// A job finished: Ok, an error to show, or stopped (None).
     Done(Option<std::result::Result<(), String>>),
 }
@@ -108,11 +108,13 @@ enum Kind {
 }
 
 /// The one flatpak job running: which app (None: every update), what it
-/// does, and how far it is.
+/// does, and how far it is: the part flatpak is on ("2/3": a runtime, its
+/// translations, the app) and that part's percentage.
 struct Job {
     id: Option<String>,
     kind: Kind,
     progress: Option<u8>,
+    part: Option<(u16, u16)>,
     pid: Arc<AtomicI32>,
     stopped: Arc<AtomicBool>,
 }
@@ -785,6 +787,7 @@ fn start(cx: &Ctx, kind: Kind, id: Option<String>) {
             id,
             kind,
             progress: None,
+            part: None,
             pid: pid.clone(),
             stopped: stopped.clone(),
         });
@@ -833,6 +836,7 @@ fn run_flatpak(
         s
     });
     let mut seen = String::new();
+    let mut pending = String::new();
     if let Some(mut out) = child.stdout.take() {
         let mut buf = [0u8; 2048];
         while let Ok(n) = out.read(&mut buf) {
@@ -840,8 +844,11 @@ fn run_flatpak(
                 break;
             }
             let chunk = String::from_utf8_lossy(&buf[..n]);
-            if let Some(p) = flatpak::progress(&chunk) {
-                let _ = tx.send(Msg::Progress(p));
+            for line in flatpak::complete_lines(&mut pending, &chunk) {
+                let p = flatpak::progress(&line);
+                if !p.is_empty() {
+                    let _ = tx.send(Msg::Progress(p));
+                }
             }
             seen.push_str(&chunk);
             if seen.len() > 16_384 {
@@ -860,6 +867,21 @@ fn run_flatpak(
         Ok(())
     } else {
         Err(flatpak::error_line(&format!("{seen}\n{stderr}")))
+    }
+}
+
+/// What the app page says the job is doing: "Installing", or "Installing
+/// 2 of 3" when flatpak fetches more than one part (a runtime, its
+/// translations, the app), as each part's bar starts again from 0.
+fn busy_label(kind: Kind, part: Option<(u16, u16)>) -> String {
+    let verb = match kind {
+        Kind::Install => "Installing",
+        Kind::Update => "Updating",
+        Kind::Remove => "Removing",
+    };
+    match part {
+        Some((n, m)) if m > 1 => format!("{verb} {n} of {m}"),
+        _ => verb.to_owned(),
     }
 }
 
@@ -960,7 +982,16 @@ fn handle(cx: &Ctx, m: Msg) {
         }
         Msg::Progress(p) => {
             if let Some(j) = cx.st.borrow_mut().job.as_mut() {
-                j.progress = Some(p);
+                // A new part starts from nothing, not from the last one's 100%.
+                if let Some(part) = p.part
+                    && j.part != Some(part)
+                {
+                    j.part = Some(part);
+                    j.progress = None;
+                }
+                if let Some(pc) = p.percent {
+                    j.progress = Some(pc);
+                }
             }
         }
         Msg::Done(r) => {
@@ -1273,15 +1304,11 @@ fn show(cx: &Ctx) {
         // The job in progress, on its app's page.
         let (busy, progress, text) = match &st.job {
             Some(j) => (
-                match j.kind {
-                    Kind::Install => "Installing",
-                    Kind::Update => "Updating",
-                    Kind::Remove => "Removing",
-                },
+                busy_label(j.kind, j.part),
                 j.progress.map_or(-1.0, |p| f32::from(p) / 100.0),
                 j.progress.map(|p| format!("{p}%")).unwrap_or_default(),
             ),
-            None => ("", -1.0, String::new()),
+            None => (String::new(), -1.0, String::new()),
         };
         ui.set_d_busy(busy.into());
         ui.set_d_progress(progress);
@@ -1289,4 +1316,18 @@ fn show(cx: &Ctx) {
     }
     let wanted: Vec<(String, u32)> = wanted.into_iter().filter(|(u, _)| !u.is_empty()).collect();
     fetch_media(cx, wanted);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_busy_label_names_the_part_only_when_there_are_several() {
+        assert_eq!(busy_label(Kind::Install, None), "Installing");
+        assert_eq!(busy_label(Kind::Install, Some((1, 1))), "Installing");
+        assert_eq!(busy_label(Kind::Install, Some((2, 3))), "Installing 2 of 3");
+        assert_eq!(busy_label(Kind::Update, Some((1, 4))), "Updating 1 of 4");
+        assert_eq!(busy_label(Kind::Remove, None), "Removing");
+    }
 }

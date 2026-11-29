@@ -39,18 +39,22 @@ user agent.
 
 ## What it does
 
-- **Get** installs with `flatpak install --user --noninteractive -y flathub ID`.
+- **Get** installs with `flatpak install --user -y flathub ID`.
   Installs are per user (Aqeel, 2026-11-29, "no unnecessary friction"): no
   password and no polkit prompt. The Store adds the Flathub remote for the
   user first if it isn't there (`flatpak remote-add --user --if-not-exists`).
   The system-wide remote that `wixzel-flathub.service` adds stays for the
   terminal and agents.
 - While installing, the button becomes the progress: the percentage flatpak
-  prints, and the size. × stops it (the install is killed; flatpak leaves
+  prints for the part it is fetching, and "Installing 2 of 3" when there is
+  more than one part (a runtime, its translations, the app). Not
+  `--noninteractive`: that is flatpak's quiet mode, which prints no
+  percentages (R2.32). `-y` answers its questions, and flatpak answers any
+  it still has with "no" itself, because stdin isn't a terminal. × stops it (the install is killed; flatpak leaves
   nothing half-installed).
 - **Open** starts the app with `flatpak run ID`, through the shell like any
   app.
-- **Update** and **Update all**: `flatpak update --user --noninteractive -y [ID]`,
+- **Update** and **Update all**: `flatpak update --user -y [ID]`,
   for the installation each app is in (system-wide apps update with
   `--system`, which may ask for a password; the image's own apps aren't
   Flatpaks).

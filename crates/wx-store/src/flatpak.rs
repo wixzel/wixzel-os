@@ -128,19 +128,23 @@ pub fn remote_add_args() -> Vec<String> {
 }
 
 /// Install `id` from Flathub for the user. None for an ID that isn't one.
+///
+/// Not `--noninteractive`: that swaps in flatpak's quiet transaction,
+/// which prints no percentages, so the Store could only show a spinner.
+/// `-y` answers its questions, and any it would still ask (two refs
+/// matching one ID) it answers "no" itself, as stdin isn't a terminal.
 pub fn install_args(id: &str) -> Option<Vec<String>> {
     valid_id(id).then(|| {
-        ["install", "--user", "--noninteractive", "-y", REMOTE, id]
+        ["install", "--user", "-y", REMOTE, id]
             .map(String::from)
             .to_vec()
     })
 }
 
-/// Update `id` (or every app, for None) in its installation.
+/// Update `id` (or every app, for None) in its installation. Not
+/// `--noninteractive`, so it prints its percentages ([`install_args`]).
 pub fn update_args(scope: Scope, id: Option<&str>) -> Option<Vec<String>> {
-    let mut a: Vec<String> = ["update", scope.flag(), "--noninteractive", "-y"]
-        .map(String::from)
-        .to_vec();
+    let mut a: Vec<String> = ["update", scope.flag(), "-y"].map(String::from).to_vec();
     if let Some(id) = id {
         if !valid_id(id) {
             return None;
@@ -164,10 +168,32 @@ pub fn run_args(id: &str) -> Option<Vec<String>> {
     valid_id(id).then(|| vec!["run".to_owned(), id.to_owned()])
 }
 
-/// The last percentage in a piece of flatpak's output ("Installing 1/2…
-/// 45%"), if any.
-pub fn progress(text: &str) -> Option<u8> {
-    let b = text.as_bytes();
+/// What a line of flatpak's output says about a download: how far the
+/// current part is, and which part of how many. flatpak prints one line
+/// per update when its output isn't a terminal: "Installing 2/3…
+/// ████▌  45%  1.2 MB/s  00:12".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub percent: Option<u8>,
+    pub part: Option<(u16, u16)>,
+}
+
+impl Progress {
+    pub fn is_empty(&self) -> bool {
+        self.percent.is_none() && self.part.is_none()
+    }
+}
+
+pub fn progress(line: &str) -> Progress {
+    Progress {
+        percent: percent(line),
+        part: part(line),
+    }
+}
+
+/// The last percentage in `line`, if any.
+fn percent(line: &str) -> Option<u8> {
+    let b = line.as_bytes();
     let mut found = None;
     for (i, &c) in b.iter().enumerate() {
         if c != b'%' {
@@ -178,13 +204,63 @@ pub fn progress(text: &str) -> Option<u8> {
             j -= 1;
         }
         if j < i
-            && let Ok(n) = text[j..i].parse::<u16>()
+            && let Ok(n) = line[j..i].parse::<u16>()
             && n <= 100
         {
             found = Some(n as u8);
         }
     }
     found
+}
+
+/// The first "n/m" in `line` with 1 ≤ n ≤ m: the part being downloaded.
+fn part(line: &str) -> Option<(u16, u16)> {
+    let b = line.as_bytes();
+    for (i, _) in line.match_indices('/') {
+        let start = b[..i]
+            .iter()
+            .rposition(|c| !c.is_ascii_digit())
+            .map_or(0, |k| k + 1);
+        let end = b[i + 1..]
+            .iter()
+            .position(|c| !c.is_ascii_digit())
+            .map_or(b.len(), |k| i + 1 + k);
+        if start == i || end == i + 1 {
+            continue;
+        }
+        if let (Ok(n), Ok(m)) = (
+            line[start..i].parse::<u16>(),
+            line[i + 1..end].parse::<u16>(),
+        ) && 1 <= n
+            && n <= m
+        {
+            return Some((n, m));
+        }
+    }
+    None
+}
+
+/// Add `chunk` to `pending` and take out the lines it completes (ended
+/// by "\n" or "\r"), so a read that splits "45%" never reads as "5%".
+/// `pending` keeps at most 4 KiB of an unfinished line.
+pub fn complete_lines(pending: &mut String, chunk: &str) -> Vec<String> {
+    pending.push_str(chunk);
+    let mut lines = Vec::new();
+    while let Some(i) = pending.find(['\n', '\r']) {
+        let line: String = pending.drain(..=i).collect();
+        let line = line.trim_end_matches(['\n', '\r']);
+        if !line.trim().is_empty() {
+            lines.push(line.to_owned());
+        }
+    }
+    if pending.len() > 4096 {
+        let from = pending.len() - 4096;
+        let cut = (from..pending.len())
+            .find(|&i| pending.is_char_boundary(i))
+            .unwrap_or(0);
+        pending.drain(..cut);
+    }
+    lines
 }
 
 /// The line of flatpak's error output worth showing: its last "error:"
@@ -253,20 +329,13 @@ mod tests {
     fn commands_are_per_user_and_checked() {
         assert_eq!(
             install_args("org.videolan.VLC").unwrap(),
-            vec![
-                "install",
-                "--user",
-                "--noninteractive",
-                "-y",
-                "flathub",
-                "org.videolan.VLC"
-            ]
+            vec!["install", "--user", "-y", "flathub", "org.videolan.VLC"]
         );
         assert!(install_args("--system").is_none());
         assert!(install_args("org.x.App; rm -rf /").is_none());
         assert_eq!(
             update_args(Scope::System, None).unwrap(),
-            vec!["update", "--system", "--noninteractive", "-y"]
+            vec!["update", "--system", "-y"]
         );
         assert!(update_args(Scope::User, Some("-y")).is_none());
         assert_eq!(
@@ -287,13 +356,61 @@ mod tests {
     }
 
     #[test]
-    fn progress_is_the_last_percentage() {
-        assert_eq!(progress("Installing 1/2… 12%  3.1 MB/s"), Some(12));
-        assert_eq!(progress("[####    ] 45%\r[#####   ] 57%"), Some(57));
-        assert_eq!(progress("no numbers"), None);
-        assert_eq!(progress("100%"), Some(100));
-        assert_eq!(progress("250%"), None);
-        assert_eq!(progress("%"), None);
+    fn installs_and_updates_print_their_progress() {
+        // --noninteractive is flatpak's quiet mode: no percentages.
+        for a in [
+            install_args("org.videolan.VLC").unwrap(),
+            update_args(Scope::User, Some("org.videolan.VLC")).unwrap(),
+            update_args(Scope::System, None).unwrap(),
+        ] {
+            assert!(!a.iter().any(|x| x == "--noninteractive"), "{a:?}");
+            assert!(a.iter().any(|x| x == "-y"), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn progress_is_the_percentage_and_the_part() {
+        // flatpak 1.16's line when its output isn't a terminal.
+        assert_eq!(
+            progress("Installing 2/3… ████▌                45%  1.2 MB/s  00:12"),
+            Progress {
+                percent: Some(45),
+                part: Some((2, 3))
+            }
+        );
+        assert_eq!(
+            progress("Updating 1/1…"),
+            Progress {
+                percent: None,
+                part: Some((1, 1))
+            }
+        );
+        assert_eq!(progress("[####    ] 45%\r[#####   ] 57%").percent, Some(57));
+        assert!(progress("no numbers").is_empty());
+        assert!(progress("Looking for matches…").is_empty());
+        assert_eq!(progress("100%").percent, Some(100));
+        assert_eq!(progress("250%").percent, None);
+        assert_eq!(progress("%").percent, None);
+        // Speeds and sizes aren't parts.
+        assert_eq!(progress("12%  3.1 MB/s").part, None);
+        assert_eq!(progress("0/3 3/2 /4 5/").part, None);
+    }
+
+    #[test]
+    fn lines_are_whole_before_they_are_read() {
+        let mut p = String::new();
+        assert!(complete_lines(&mut p, "Installing 1/2… ██ 4").is_empty());
+        assert_eq!(
+            complete_lines(&mut p, "5%\nInstalling 1/2… ███ 5"),
+            vec!["Installing 1/2… ██ 45%"]
+        );
+        assert_eq!(
+            complete_lines(&mut p, "0%\r\n"),
+            vec!["Installing 1/2… ███ 50%"]
+        );
+        assert!(p.is_empty());
+        complete_lines(&mut p, &"é".repeat(5000));
+        assert!(p.len() <= 4096);
     }
 
     #[test]
