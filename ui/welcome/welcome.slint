@@ -1,7 +1,8 @@
 // Welcome setup: the full-screen flow that runs once on first boot, after
 // the boot animation. Hello → language and keyboard → Wi-Fi → account →
-// make it yours (theme and wallpaper) → AI agents → ready. Every screen but
-// the account can be skipped.
+// make it yours (theme and wallpaper) → where Wixzel thinks (this device,
+// cloud accounts, or both) → agents → ready. Every screen but the account
+// can be skipped.
 // wx-welcome feeds it real data and does the work; the defaults here are
 // fake data for the preview:
 //   slint-viewer --auto-reload ui/welcome/welcome.slint
@@ -18,19 +19,21 @@ export { Icons }
 export struct Language { name: string, native: string, font: string }
 export struct Network { name: string, strength: int, secure: bool, connected: bool }
 export struct Agent { id: string, name: string, vendor: string, about: string, selected: bool }
+// A cloud account on "Where should Wixzel think?": `added` once its key is in.
+export struct CloudAccount { id: string, name: string, line: string, added: bool }
 
 // The shipped wallpapers, in Settings' order (ui/settings/app.slint's
 // Thumbs; wx-welcome's WALLPAPERS has the same files).
 global Walls {
-    out property <[{ name: string, file: string, thumb: image }]> list: [
-        { name: "Pastel sea", file: "pastel-sea", thumb: @image-url("../../design/wallpapers/thumbs/pastel-sea.jpg") },
-        { name: "Lilac peaks", file: "lilac-peaks", thumb: @image-url("../../design/wallpapers/thumbs/lilac-peaks.jpg") },
-        { name: "Blue ridges", file: "blue-ridges", thumb: @image-url("../../design/wallpapers/thumbs/blue-ridges.jpg") },
-        { name: "Golden fog", file: "golden-fog", thumb: @image-url("../../design/wallpapers/thumbs/golden-fog.jpg") },
-        { name: "Haze valley", file: "haze-valley", thumb: @image-url("../../design/wallpapers/thumbs/haze-valley.jpg") },
-        { name: "White sands", file: "white-sands", thumb: @image-url("../../design/wallpapers/thumbs/white-sands.jpg") },
-        { name: "Dusk shore", file: "dusk-shore", thumb: @image-url("../../design/wallpapers/thumbs/dusk-shore.jpg") },
-        { name: "Pink dune", file: "pink-dune", thumb: @image-url("../../design/wallpapers/thumbs/pink-dune.jpg") },
+    out property <[{ name: string, file: string, thumb: image, full: image }]> list: [
+        { name: "Pastel sea", file: "pastel-sea", thumb: @image-url("../../design/wallpapers/thumbs/pastel-sea.jpg"), full: @image-url("../../design/wallpapers/pastel-sea.jpg") },
+        { name: "Lilac peaks", file: "lilac-peaks", thumb: @image-url("../../design/wallpapers/thumbs/lilac-peaks.jpg"), full: @image-url("../../design/wallpapers/lilac-peaks.jpg") },
+        { name: "Blue ridges", file: "blue-ridges", thumb: @image-url("../../design/wallpapers/thumbs/blue-ridges.jpg"), full: @image-url("../../design/wallpapers/blue-ridges.jpg") },
+        { name: "Golden fog", file: "golden-fog", thumb: @image-url("../../design/wallpapers/thumbs/golden-fog.jpg"), full: @image-url("../../design/wallpapers/golden-fog.jpg") },
+        { name: "Haze valley", file: "haze-valley", thumb: @image-url("../../design/wallpapers/thumbs/haze-valley.jpg"), full: @image-url("../../design/wallpapers/haze-valley.jpg") },
+        { name: "White sands", file: "white-sands", thumb: @image-url("../../design/wallpapers/thumbs/white-sands.jpg"), full: @image-url("../../design/wallpapers/white-sands.jpg") },
+        { name: "Dusk shore", file: "dusk-shore", thumb: @image-url("../../design/wallpapers/thumbs/dusk-shore.jpg"), full: @image-url("../../design/wallpapers/dusk-shore.jpg") },
+        { name: "Pink dune", file: "pink-dune", thumb: @image-url("../../design/wallpapers/thumbs/pink-dune.jpg"), full: @image-url("../../design/wallpapers/pink-dune.jpg") },
     ];
 }
 
@@ -44,7 +47,8 @@ component LanguageRow inherits Rectangle {
     callback clicked();
     min-height: 56px;
     border-radius: Radius.md;
-    background: selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : transparent;
+    // Frost (ADR-0016): selection is a light tint.
+    background: selected ? (Theme.dark ? #ffffff17 : #ffffffcc) : touch.has-hover ? Theme.frame-hover : transparent;
     animate background { duration: Motion.fast; easing: cubic-bezier(0.2, 0, 0, 1); }
     accessible-role: list-item;
     accessible-label: language.name;
@@ -111,9 +115,10 @@ component AgentCard inherits Rectangle {
     callback toggle();
     height: 76px;
     border-radius: Radius.lg;
-    background: agent.selected ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : Theme.card;
-    border-width: agent.selected ? 2px : 0px;
-    border-color: Theme.accent-edge;
+    // Frost (ADR-0016): a tint when chosen, the rim edge always.
+    background: agent.selected ? (Theme.dark ? #ffffff17 : #ffffffcc) : touch.has-hover ? Theme.frame-hover : transparent;
+    border-width: 1px;
+    border-color: Theme.rim;
     animate background { duration: Motion.fast; }
     accessible-role: checkbox;
     accessible-label: agent.name;
@@ -130,8 +135,10 @@ component AgentCard inherits Rectangle {
                 width: 40px;
                 height: 40px;
                 border-radius: Radius.md;
-                background: agent.selected ? Theme.accent : Theme.bg-muted;
-                Icon { source: Icons.robot; size: 22px; tint: agent.selected ? Theme.accent-fg : Theme.fg; }
+                background: Theme.bg;
+                border-width: 1px;
+                border-color: Theme.rim;
+                Image { source: Icons.mini-agent; width: 24px; height: 24px; image-fit: contain; }
             }
         }
         VerticalLayout {
@@ -160,6 +167,132 @@ component AgentCard inherits Rectangle {
     }
 }
 
+// A choice on "Where should Wixzel think?", in AgentCard's look: tinted,
+// ink edge when picked.
+component Choice inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> line;
+    in property <string> badge;
+    in property <bool> picked;
+    callback clicked();
+    // Three equal cards, whatever their text.
+    horizontal-stretch: 1;
+    preferred-width: 100px;
+    min-height: col.preferred-height;
+    border-radius: Radius.lg;
+    background: picked ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : Theme.card;
+    border-width: picked ? 2px : 0px;
+    border-color: Theme.accent-edge;
+    animate background { duration: Motion.fast; }
+    accessible-role: checkbox;
+    accessible-label: title;
+    accessible-checked: picked;
+    accessible-checkable: true;
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    col := VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        HorizontalLayout {
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: Radius.md;
+                background: root.picked ? Theme.accent : Theme.bg-muted;
+                Icon { source: root.icon; size: 22px; tint: root.picked ? Theme.accent-fg : Theme.fg; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.picked ? Theme.accent : transparent;
+                border-width: root.picked ? 0px : 2px;
+                border-color: Theme.border-strong;
+                if root.picked: Icon { source: Icons.check-bold; size: 13px; tint: Theme.accent-fg; }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: root.title; spec: Type.body-md; font-weight: 700; horizontal-stretch: 0; }
+                if root.badge != "": Badge { text: root.badge; tone: Tone.success; }
+                Rectangle { }
+            }
+            Label { text: root.line; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; }
+        }
+    }
+}
+
+// A cloud account: its name and maker, then Use a key; once added, Remove.
+// The key field opens under it.
+component CloudRow inherits Rectangle {
+    in property <CloudAccount> account;
+    in property <bool> key-open;
+    in property <string> key-error;
+    in property <bool> last;
+    in-out property <string> key-text;
+    callback open-key();
+    callback add();
+    callback remove();
+    height: col.preferred-height;
+    col := VerticalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: Radius.sm;
+                    background: root.account.added ? Theme.success-subtle : Theme.bg-muted;
+                    Icon { source: root.account.added ? Icons.check-bold : Icons.cloud; size: 17px; tint: root.account.added ? Theme.success-ink : Theme.fg; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: root.account.name; spec: Type.body-sm; font-weight: 600; }
+                Label { text: root.account.added ? "Key added" : root.account.line; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+            }
+            if root.account.added: VerticalLayout { alignment: center; Button { text: "Remove"; kind: ButtonKind.ghost; size: Control.sm; clicked => { root.remove(); } } }
+            if !root.account.added && !root.key-open: VerticalLayout { alignment: center; Button { text: "Use a key"; kind: ButtonKind.ghost; size: Control.sm; icon: Icons.key; clicked => { root.open-key(); } } }
+        }
+        if root.key-open && !root.account.added: HorizontalLayout {
+            padding-left: 44px;
+            spacing: 8px;
+            TextField {
+                placeholder: "Paste your " + root.account.name + " key";
+                text <=> root.key-text;
+                password: true;
+                icon: Icons.key;
+                size: Control.sm;
+                horizontal-stretch: 1;
+                accepted => { root.add(); }
+            }
+            Button { text: "Add"; size: Control.sm; clicked => { root.add(); } }
+        }
+        if root.key-open && !root.account.added && root.key-error != "": HorizontalLayout {
+            padding-left: 44px;
+            Label { text: root.key-error; spec: Type.caption; color: Theme.danger-ink; wrap: word-wrap; }
+        }
+        // True by wx-model's design: keys live in ~/.config/wixzel/keys, a
+        // protected location hidden from every agent's sandbox, and the
+        // service adds the key to the outgoing request itself.
+        if root.key-open && !root.account.added: HorizontalLayout {
+            padding-left: 44px;
+            Label { text: "Kept on this device. Agents never see it."; spec: Type.caption; color: Theme.fg-subtle; wrap: word-wrap; }
+        }
+    }
+    if !root.last: Rectangle { x: 60px; y: root.height - 1px; width: root.width - 74px; height: 1px; background: Theme.border; }
+}
+
 export component Welcome inherits Window {
     title: "Welcome to Wixzel OS";
     preferred-width: 1280px;
@@ -175,8 +308,10 @@ export component Welcome inherits Window {
     // that scroll when they don't fit. Widths never pass the window's.
     property <bool> compact: self.width < 900px || self.height < 640px;
     property <length> side: compact ? 16px : 32px;
+    property <length> panel-w: compact ? self.width : min(1040px, self.width - 96px);
+    property <length> panel-h: compact ? self.height : min(740px, self.height - 64px);
     property <int> came-from: 0;
-    property <int> pages: 7;
+    property <int> pages: 8;
 
     // Language and keyboard
     in property <[Language]> languages: [
@@ -240,6 +375,24 @@ export component Welcome inherits Window {
     // wallpaper an index into Walls.
     in-out property <int> wallpaper: 0;
 
+    // Where Wixzel thinks: 0 on this device, 1 a cloud account, 2 both.
+    in-out property <int> think: 2;
+    in-out property <[CloudAccount]> clouds: [
+        { id: "anthropic", name: "Claude", line: "Anthropic", added: true },
+        { id: "openai", name: "OpenAI", line: "An OpenAI API key", added: false },
+        { id: "gemini", name: "Gemini", line: "A Gemini API key", added: false },
+        { id: "openrouter", name: "OpenRouter", line: "One key for many models", added: false },
+    ];
+    // The account whose key field is out (-1: none), what's typed in it,
+    // and what's wrong with it.
+    in-out property <int> key-open: 3;
+    in-out property <string> key-text;
+    in-out property <string> key-error;
+    // wx-welcome checks the key and keeps it until Ready; it sets the
+    // account's `added`, or `key-error`.
+    callback add-key(int, string);
+    callback remove-key(int);
+
     // Agents
     in-out property <[Agent]> agents: [
         { id: "claude-code", name: "Claude Code", vendor: "Anthropic", about: "Writes and runs code with you, in the terminal", selected: true },
@@ -282,7 +435,7 @@ export component Welcome inherits Window {
     property <string> next-label: page == 0 ? "Get started"
         : page == 2 && !online ? "Skip for now"
         : page == 3 ? "Create account"
-        : page == 6 ? "Start using Wixzel"
+        : page == 7 ? "Start using Wixzel"
         : "Continue";
 
     keys := FocusScope {
@@ -293,13 +446,31 @@ export component Welcome inherits Window {
             reject
         }
 
+        // Frost (ADR-0016): the wallpaper picked on "Make it yours" fills
+        // the screen, and the flow sits in one frosted panel over it. On a
+        // small screen the panel is the whole screen.
+        Image { width: root.width; height: root.height; source: Walls.list[root.wallpaper].full; image-fit: cover; }
+        if Theme.dark: Rectangle { background: #00000066; }
+        Rectangle {
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: root.panel-w;
+            height: root.panel-h;
+            border-radius: root.compact ? 0 : Radius.xl;
+            background: Theme.panel;
+            border-width: root.compact ? 0 : 1px;
+            border-color: Theme.rim;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.shadow;
+        }
         // Placed, not sized from: the window's size comes from the screen,
         // and `compact` reads it.
         VerticalLayout {
-            x: 0;
-            y: 0;
-            width: root.width;
-            height: root.height;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: root.panel-w;
+            height: root.panel-h;
             // Top: wordmark and progress
             HorizontalLayout {
                 height: compact ? 52px : 72px;
@@ -363,13 +534,17 @@ export component Welcome inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         VerticalLayout {
-                            width: min(760px, root.width - 2 * root.side);
+                            width: min(760px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             Title { compact: root.compact; title: "Language and keyboard"; subtitle: "Pick what Wixzel speaks and how you type."; }
                             HorizontalLayout {
                                 spacing: 16px;
                                 vertical-stretch: 1;
                                 Card {
+                                    // Frost: see-through on the panel, with the rim edge.
+                                    background: Theme.dark ? #ffffff0d : #ffffff80;
+                                    border-width: 1px;
+                                    border-color: Theme.rim;
                                     pad: 8px;
                                     SectionHeader { title: "  LANGUAGE"; }
                                     ScrollArea {
@@ -383,6 +558,10 @@ export component Welcome inherits Window {
                                     }
                                 }
                                 Card {
+                                    // Frost: see-through on the panel, with the rim edge.
+                                    background: Theme.dark ? #ffffff0d : #ffffff80;
+                                    border-width: 1px;
+                                    border-color: Theme.rim;
                                     pad: 8px;
                                     SectionHeader { title: "  KEYBOARD"; }
                                     ScrollArea {
@@ -412,7 +591,7 @@ export component Welcome inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         VerticalLayout {
-                            width: min(560px, root.width - 2 * root.side);
+                            width: min(560px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             padding-bottom: 8px;
                             alignment: start;
@@ -422,6 +601,10 @@ export component Welcome inherits Window {
                                 subtitle: wired ? "You're connected by cable. You can add Wi-Fi now or later." : "Pick your Wi-Fi network. You can also do this later.";
                             }
                             Card {
+                                // Frost: see-through on the panel, with the rim edge.
+                                background: Theme.dark ? #ffffff0d : #ffffff80;
+                                border-width: 1px;
+                                border-color: Theme.rim;
                                 pad: 8px;
                                 if root.wifi-state == 0: HorizontalLayout {
                                     padding: 12px;
@@ -487,7 +670,7 @@ export component Welcome inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         VerticalLayout {
-                            width: min(480px, root.width - 2 * root.side);
+                            width: min(480px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             padding-bottom: 8px;
                             alignment: start;
@@ -544,7 +727,7 @@ export component Welcome inherits Window {
                             property <length> gap: 12px;
                             // Four thumbs a row; narrower on small screens.
                             property <length> thumb: (self.width - 3 * gap) / 4;
-                            width: min(700px, root.width - 2 * root.side);
+                            width: min(700px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             padding-bottom: 8px;
                             alignment: start;
@@ -603,7 +786,7 @@ export component Welcome inherits Window {
                     }
                 }
 
-                // 5 · AI agents
+                // 5 · Where Wixzel thinks
                 Page {
                     index: 5; current: page; came-from: came-from;
                     ScrollArea {
@@ -612,7 +795,63 @@ export component Welcome inherits Window {
                     HorizontalLayout {
                         alignment: center;
                         VerticalLayout {
-                            width: min(620px, root.width - 2 * root.side);
+                            width: min(760px, root.panel-w - 2 * root.side);
+                            padding-top: root.compact ? 8px : 24px;
+                            padding-bottom: 8px;
+                            alignment: start;
+                            spacing: 14px;
+                            Title {
+                                compact: root.compact;
+                                title: "Where should Wixzel think?";
+                                subtitle: "Wixzel answers questions and does what you ask. It can work on this device, with no internet, or use a cloud account for bigger jobs.";
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Choice { icon: Icons.cpu; title: "On this device"; line: "Private, and works offline."; picked: root.think == 0; clicked => { root.think = 0; } }
+                                Choice { icon: Icons.cloud; title: "Cloud account"; line: "Faster and smarter on big jobs. Uses your own account."; picked: root.think == 1; clicked => { root.think = 1; } }
+                                Choice { icon: Icons.stack; title: "Both"; badge: "Suggested"; line: "This device first; the cloud only for big jobs."; picked: root.think == 2; clicked => { root.think = 2; } }
+                            }
+                            // On this device only: no accounts to add.
+                            if root.think != 0: HorizontalLayout {
+                                padding-top: 10px;
+                                padding-left: 4px;
+                                Label { text: "Your cloud accounts"; spec: Type.body-sm; font-weight: 700; horizontal-stretch: 1; }
+                                Label { text: "Add one or more"; spec: Type.caption; color: Theme.fg-subtle; }
+                            }
+                            if root.think != 0: Rectangle {
+                                border-radius: Radius.lg;
+                                background: Theme.card;
+                                height: list.preferred-height;
+                                list := VerticalLayout {
+                                    padding-top: 4px;
+                                    padding-bottom: 4px;
+                                    for c[i] in root.clouds: CloudRow {
+                                        account: c;
+                                        key-open: i == root.key-open;
+                                        key-error: i == root.key-open ? root.key-error : "";
+                                        last: i == root.clouds.length - 1;
+                                        key-text <=> root.key-text;
+                                        open-key => { root.key-open = i; root.key-text = ""; root.key-error = ""; }
+                                        add => { root.add-key(i, root.key-text); }
+                                        remove => { root.remove-key(i); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+                }
+
+                // 6 · Agents
+                Page {
+                    index: 6; current: page; came-from: came-from;
+                    ScrollArea {
+                    width: parent.width;
+                    height: parent.height;
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            width: min(620px, root.panel-w - 2 * root.side);
                             padding-top: root.compact ? 8px : 24px;
                             padding-bottom: 8px;
                             alignment: start;
@@ -627,9 +866,9 @@ export component Welcome inherits Window {
                     }
                 }
 
-                // 6 · Ready
+                // 7 · Ready
                 Page {
-                    index: 6; current: page; came-from: came-from;
+                    index: 7; current: page; came-from: came-from;
                     VerticalLayout {
                         alignment: center;
                         spacing: 18px;
@@ -642,7 +881,7 @@ export component Welcome inherits Window {
                                 background: Theme.success-subtle;
                                 Icon {
                                     source: Icons.check-bold;
-                                    size: page == 6 ? 38px : 10px;
+                                    size: page == 7 ? 38px : 10px;
                                     tint: Theme.success-ink;
                                     animate size { duration: Motion.enter; delay: 120ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
                                 }

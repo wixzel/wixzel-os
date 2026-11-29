@@ -71,8 +71,56 @@ pub fn choose_tools(request: &str, capabilities: &[Value], max: usize) -> Vec<Va
         .collect()
 }
 
+/// A `$step` value: a later step's input taken from an earlier step's
+/// output (docs/milestones/m2-orchestrator.md). `capd` checks that it points
+/// back, at a string.
+fn reference_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "$step": { "type": "integer", "minimum": 0, "maximum": MAX_STEPS - 1 },
+            "path": { "type": "string", "pattern": "^/", "maxLength": 256 },
+        },
+        "required": ["$step", "path"],
+        "additionalProperties": false,
+    })
+}
+
+/// `schema` with every free string (one that isn't an `enum`) also taking a
+/// `$step` value.
+fn with_references(schema: &Value) -> Value {
+    let Some(s) = schema.as_object() else {
+        return schema.clone();
+    };
+    match s.get("type").and_then(Value::as_str) {
+        Some("string") if !s.contains_key("enum") => {
+            json!({ "anyOf": [schema, reference_schema()] })
+        }
+        Some("object") => {
+            let mut out = s.clone();
+            if let Some(props) = s.get("properties").and_then(Value::as_object) {
+                let props = props
+                    .iter()
+                    .map(|(k, v)| (k.clone(), with_references(v)))
+                    .collect();
+                out.insert("properties".into(), Value::Object(props));
+            }
+            Value::Object(out)
+        }
+        Some("array") => {
+            let mut out = s.clone();
+            if let Some(items) = s.get("items") {
+                out.insert("items".into(), with_references(items));
+            }
+            Value::Object(out)
+        }
+        _ => schema.clone(),
+    }
+}
+
 /// The JSON schema the model's answer is held to: a list of steps, each one
-/// of `tools` with that tool's own input schema.
+/// of `tools` with that tool's own input schema, whose free strings may also
+/// be `$step` values.
 pub fn plan_schema(tools: &[Value]) -> Value {
     let choices: Vec<Value> = tools
         .iter()
@@ -81,7 +129,7 @@ pub fn plan_schema(tools: &[Value]) -> Value {
                 "type": "object",
                 "properties": {
                     "capability": { "type": "string", "enum": [t["id"]] },
-                    "input": os_mcp::mcp_schema(&t["input_schema"]),
+                    "input": with_references(&os_mcp::mcp_schema(&t["input_schema"])),
                 },
                 "required": ["capability", "input"],
                 "additionalProperties": false,
@@ -130,11 +178,41 @@ pub fn parse_plan(content: &str, tools: &[Value]) -> Result<Vec<Value>, String> 
     Ok(steps.clone())
 }
 
-fn system_prompt(tools: &[Value]) -> String {
+/// The string fields of an output schema, as JSON pointers: what a `$step`
+/// value may name.
+fn string_paths(schema: &Value, at: &str, out: &mut Vec<String>) {
+    match schema.get("type").and_then(Value::as_str) {
+        Some("string") => out.push(at.to_owned()),
+        Some("object") => {
+            for (k, v) in schema["properties"].as_object().into_iter().flatten() {
+                string_paths(v, &format!("{at}/{k}"), out);
+            }
+        }
+        Some("array") => string_paths(&schema["items"], &format!("{at}/0"), out),
+        _ => {}
+    }
+}
+
+/// What the model is told: the plan's shape, how one step feeds the next,
+/// a few plain rules, and each tool with its input and output.
+pub fn system_prompt(tools: &[Value]) -> String {
     let mut text = String::from(
         "You turn the user's request into a plan: a JSON object {\"steps\": [...]}, where each \
-         step is {\"capability\": ID, \"input\": {...}} using only these tools. Use as few steps \
-         as the request needs. Answer with the JSON only.\n\nTools:\n",
+         step is {\"capability\": ID, \"input\": {...}} using only these tools. Steps run in \
+         order. Use as few steps as the request needs. Answer with the JSON only.\n\n\
+         To use what an earlier step returns, put {\"$step\": N, \"path\": \"/field\"} where a \
+         text value goes: N is the earlier step's number, counting from 0, and the path names \
+         one of its text fields listed below. For example, to save the system information in \
+         a file: step 0 is os.system.info with {}, and step 1's text is \
+         {\"$step\": 0, \"path\": \"/summary\"}.\n\n\
+         Rules:\n\
+         - Never make up content, placeholders or examples. When a tool can supply it, run that \
+         tool first and refer to its output.\n\
+         - A folder inside a location (\"the sample folder on the desktop\") goes in the \
+         folder field, written exactly as the user or an earlier step named it; the file's own \
+         name goes in the name field.\n\
+         - A new text file's name ends in .txt unless the user named another ending.\n\n\
+         Tools:\n",
     );
     for t in tools {
         text.push_str(&format!(
@@ -143,6 +221,11 @@ fn system_prompt(tools: &[Value]) -> String {
             t["description"].as_str().unwrap_or(""),
             os_mcp::mcp_schema(&t["input_schema"])
         ));
+        let mut paths = Vec::new();
+        string_paths(&t["output_schema"], "", &mut paths);
+        if !paths.is_empty() {
+            text.push_str(&format!("  text fields it returns: {}\n", paths.join(", ")));
+        }
     }
     text
 }
@@ -312,9 +395,69 @@ mod tests {
             json!(["fs.create_directory"])
         );
         assert_eq!(
-            items[0]["properties"]["input"]["properties"]["name"]["pattern"],
+            items[0]["properties"]["input"]["properties"]["name"]["anyOf"][0]["pattern"],
             "^[^/]+$"
         );
+    }
+
+    fn info() -> Value {
+        json!({ "id": "os.system.info", "name": "System information", "description": "",
+                "input_schema": { "type": "object", "properties": {} },
+                "output_schema": { "type": "object", "properties": {
+                    "os": { "type": "string" }, "cpu_count": { "type": "integer" },
+                    "summary": { "type": "string" } } } })
+    }
+
+    fn create_file() -> Value {
+        json!({ "id": "fs.create_text_file", "name": "Create a text file", "description": "",
+                "input_schema": { "type": "object", "properties": {
+                    "location": { "type": "string", "enum": ["desktop", "documents"] },
+                    "folder": { "type": "string", "x-filename": true },
+                    "name": { "type": "string", "x-filename": true },
+                    "text": { "type": "string" } },
+                    "required": ["location", "name", "text"] },
+                "output_schema": { "type": "object", "properties": {
+                    "path": { "type": "string" }, "bytes": { "type": "integer" } } } })
+    }
+
+    #[test]
+    fn free_text_inputs_may_take_an_earlier_steps_output() {
+        let s = plan_schema(&[info(), create_file()]);
+        let input = &s["properties"]["steps"]["items"]["anyOf"][1]["properties"]["input"];
+        let text = &input["properties"]["text"]["anyOf"];
+        assert_eq!(text[0]["type"], "string");
+        assert_eq!(text[1]["required"], json!(["$step", "path"]));
+        assert_eq!(text[1]["additionalProperties"], false);
+        let name = &input["properties"]["name"]["anyOf"];
+        assert_eq!(name[0]["pattern"], "^[^/]+$", "the file name rule stays");
+        assert_eq!(
+            input["properties"]["location"]["enum"],
+            json!(["desktop", "documents"]),
+            "a fixed choice takes no reference"
+        );
+        assert!(input["properties"]["location"].get("anyOf").is_none());
+    }
+
+    #[test]
+    fn the_prompt_teaches_references_and_lists_what_tools_return() {
+        let p = system_prompt(&[info(), create_file()]);
+        assert!(p.contains("{\"$step\": 0, \"path\": \"/summary\"}"));
+        assert!(p.contains("text fields it returns: /os, /summary"), "{p}");
+        assert!(!p.contains("/cpu_count"), "only strings can be referred to");
+        assert!(p.contains("text fields it returns: /path"));
+        assert!(p.contains("folder field") && p.contains(".txt"));
+        assert!(p.contains("Never make up content"));
+    }
+
+    #[test]
+    fn a_plan_that_chains_steps_is_accepted() {
+        let tools = [info(), create_file()];
+        let plan = r#"{"steps":[{"capability":"os.system.info","input":{}},
+            {"capability":"fs.create_text_file","input":{"location":"desktop",
+             "folder":"sample_folder","name":"system-info.txt",
+             "text":{"$step":0,"path":"/summary"}}}]}"#;
+        let steps = parse_plan(plan, &tools).unwrap();
+        assert_eq!(steps[1]["input"]["text"]["$step"], 0);
     }
 
     #[test]

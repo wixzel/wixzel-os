@@ -20,7 +20,11 @@ Each record captures one important decision: its context, the choice made and it
 | [0012](0012-agents-and-root.md) | Agents and root: approved, fenced steps, never unfenced root | Accepted |
 | [0013](0013-context-store.md) | The context store lives in `capd`, encrypted with a key in a protected file | Accepted |
 | [0014](0014-shell-processes-and-events.md) | One shell process, a separate approval panel, and an event stream from `capd` | Proposed |
-| [0015](0015-agent-made-apps-and-widgets.md) | Agents make installable apps and desktop widgets through os-mcp | Accepted |
+| [0015](0015-shared-project-facts.md) | Facts an agent learns about a project are readable by the other agents working in it | Proposed |
+| [0016](0016-frost-design-system.md) | Frost: the Wixzel OS design system (frosted frames, one glass bar, drawn icons) | Accepted |
+| [0017](0017-frost-texture.md) | The Frost texture comes from Hyprland's cached wallpaper blur | Proposed |
+| [0018](0018-drag-and-drop-and-clipboard.md) | Drag and drop and the clipboard work across the whole system | Accepted |
+| [0019](0019-agent-made-apps-and-widgets.md) | Agents make installable apps and desktop widgets through os-mcp | Accepted |
 
 ## Template
 

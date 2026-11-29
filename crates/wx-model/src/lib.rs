@@ -83,6 +83,16 @@ pub fn route(config: &Config, agent: &str, model: &str) -> Result<Target, Refusa
         ));
     };
     let model = model.strip_suffix(":latest").unwrap_or(model);
+    // The agent's own default: a local model, or a cloud one it may use.
+    let model = match &policy.model {
+        Some(own)
+            if (model == "default" || model == "auto")
+                && (config.models.contains_key(own) || policy.route != Route::Local) =>
+        {
+            own.as_str()
+        }
+        _ => model,
+    };
     let local_refused = || {
         Refusal::new(
             403,
@@ -864,12 +874,16 @@ mod tests {
     fn config() -> Config {
         Config::parse(
             r#"{ "default": "tiny",
-            "models": { "tiny": { "file": "/m", "sha256": "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d" } },
+            "models": { "tiny": { "file": "/m", "sha256": "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d" },
+                        "big": { "file": "/b", "sha256": "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d" } },
             "backends": { "anthropic": { "kind": "anthropic", "url": "https://a", "models": ["claude-x"] },
                           "openai": { "kind": "openai", "url": "https://o", "models": ["gpt-x"] } },
             "agents": { "claude": { "local": true, "cloud": ["anthropic"] },
                         "cloudy": { "cloud": ["anthropic"] },
-                        "homebody": { "local": true, "cloud": ["anthropic"], "route": "local" } } }"#,
+                        "homebody": { "local": true, "cloud": ["anthropic"], "route": "local" },
+                        "asker": { "local": true, "cloud": ["anthropic"], "model": "claude-x" },
+                        "stayer": { "local": true, "cloud": ["anthropic"], "model": "claude-x", "route": "local" },
+                        "picker": { "local": true, "route": "local", "model": "big" } } }"#,
         )
         .unwrap()
     }
@@ -890,6 +904,19 @@ mod tests {
         assert_eq!(kind("stranger", "tiny"), "no_model_access");
         assert_eq!(kind("cloudy", "tiny"), "no_model_access");
         assert_eq!(kind("homebody", "claude-x"), "local_only");
+        // An agent's own default goes to its cloud model, unless it's set
+        // to stay local; a local model named outright stays local.
+        let cloud = || Ok(Target::Cloud("anthropic".into(), "claude-x".into()));
+        assert_eq!(route(&c, "asker", "default"), cloud());
+        assert_eq!(route(&c, "asker", "auto"), cloud());
+        assert_eq!(route(&c, "asker", "tiny"), local());
+        assert_eq!(route(&c, "stayer", "default"), local());
+        // A job's own model may be a local one, even set to stay local.
+        assert_eq!(
+            route(&c, "picker", "default"),
+            Ok(Target::Local("big".into()))
+        );
+        assert_eq!(route(&c, "picker", "tiny"), local());
     }
 
     #[test]

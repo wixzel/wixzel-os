@@ -10,6 +10,9 @@
   "command": [
     "agent"
   ],
+  "free": [
+    "--force"
+  ],
   "prompt": [
     "{task}"
   ],
@@ -27,6 +30,17 @@
     "cursor.com",
     "api2.cursor.sh"
   ],
+  "mcp": {
+    "kind": "json",
+    "file": ".cursor/mcp.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {},
   "limits": {

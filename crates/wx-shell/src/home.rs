@@ -9,9 +9,15 @@
 //! With `--listen` it opens listening, for `wx-shell voice --home`, which
 //! starts it and writes the words and level to its stdin as JSON lines.
 //! Stdin closing (the words were sent) closes Home.
+//!
+//! The default agent is pinned first (a click runs `wx agent start`), and
+//! All apps ends with "Get more" (agents plan, screen 6): assistant apps and
+//! models for this device from `wx get list --json`, one click each with
+//! `wx get install ID`. Without `wx get` the section stays hidden.
 
 use std::{
     cell::RefCell,
+    collections::HashSet,
     path::{Path, PathBuf},
     process::Command,
     rc::Rc,
@@ -23,7 +29,9 @@ use slint::{ComponentHandle, ModelRc, Timer, VecModel};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 
 use crate::apps::App;
-use crate::{HomeAgent, HomeApp, HomeMode, HomeResult, HomeSuggestion, HomeWindow, Icons};
+use crate::{
+    HomeAgent, HomeApp, HomeMode, HomeOffer, HomeResult, HomeSuggestion, HomeWindow, Icons,
+};
 
 /// What a row in Home opens.
 #[derive(Clone)]
@@ -115,14 +123,18 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
     );
     ui.set_user_name(name.into());
 
-    // Every installed app for All apps; the pinned row is apps::PINNED.
+    // Every installed app for All apps; the pinned row is pins.json's.
     let installed = Rc::new(crate::apps::installed());
-    let pinned: Rc<Vec<App>> = Rc::new(crate::apps::pinned(&installed));
+    // Pins move along the row (ADR-0018), so the list changes.
+    let pinned: Rc<RefCell<Vec<App>>> = Rc::new(RefCell::new(crate::apps::pinned(&installed)));
+    // The default agent's name, once `wx agent list` answers: pinned first.
+    let agent_pin: Rc<RefCell<Option<String>>> = Rc::default();
     // The tiles, now and again once the surface's scale is known (or
     // changes): apps' own icons are scaled to the pixels they take.
     let tiles = {
         let (ui, installed, pinned) = (ui.as_weak(), installed.clone(), pinned.clone());
-        move || {
+        let pin = agent_pin.clone();
+        Rc::new(move || {
             let Some(ui) = ui.upgrade() else { return };
             let icons = ui.global::<Icons>();
             let tile = |a: &App| {
@@ -135,16 +147,28 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
                     ink: a.ink(),
                 }
             };
+            let agent = pin.borrow().as_ref().map(|name| HomeApp {
+                icon: icons.get_robot(),
+                own: false,
+                name: name.as_str().into(),
+                ink: true,
+            });
+            // The default agent, first when there is one, doesn't move.
+            ui.set_pinned_fixed(i32::from(agent.is_some()));
             ui.set_pinned(ModelRc::new(VecModel::from(
-                pinned.iter().map(tile).collect::<Vec<_>>(),
+                agent
+                    .into_iter()
+                    .chain(pinned.borrow().iter().map(tile))
+                    .collect::<Vec<_>>(),
             )));
             ui.set_apps(ModelRc::new(VecModel::from(
                 installed.iter().map(tile).collect::<Vec<_>>(),
             )));
-        }
+        })
     };
     tiles();
-    crate::layer::on_scale(move |_| tiles());
+    let t = tiles.clone();
+    crate::layer::on_scale(move |_| t());
 
     let desk = crate::desktop::desktop_dir();
     let recent = recent_files(&desk, 3);
@@ -184,6 +208,131 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
             }
         },
     );
+
+    // The default agent and "Get more", also off the UI thread; installs
+    // report back on the same channel.
+    let (gtx, grx) = std::sync::mpsc::channel::<Fetched>();
+    let t = gtx.clone();
+    std::thread::spawn(move || {
+        let agents = crate::agents::wx_json(&["agent", "list", "--json"], 5)
+            .map(|v| crate::agents::parse_agents(&v))
+            .unwrap_or_default();
+        let _ = t.send(Fetched::Default(
+            crate::agents::default_agent(&agents).map(|a| a.title.clone()),
+        ));
+    });
+    let fetch_offers = {
+        let t = gtx.clone();
+        move || {
+            let t = t.clone();
+            std::thread::spawn(move || {
+                let _ = t.send(Fetched::Offers(offers_now()));
+            });
+        }
+    };
+    fetch_offers();
+    let offers: Rc<RefCell<Vec<Offer>>> = Rc::default();
+    let getting: Rc<RefCell<HashSet<String>>> = Rc::default();
+    let failed: Rc<RefCell<HashSet<String>>> = Rc::default();
+    let show_offers = {
+        let (w, o, g, f, all) = (
+            ui.as_weak(),
+            offers.clone(),
+            getting.clone(),
+            failed.clone(),
+            installed.clone(),
+        );
+        Rc::new(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let icons = ui.global::<Icons>();
+            let rows: Vec<HomeOffer> = o
+                .borrow()
+                .iter()
+                .map(|x| HomeOffer {
+                    icon: if x.model {
+                        icons.get_cpu()
+                    } else {
+                        icons.get_chat_circle()
+                    },
+                    name: x.title.as_str().into(),
+                    line: if f.borrow().contains(&x.id) {
+                        "Couldn't get it. Try again.".into()
+                    } else {
+                        x.line().into()
+                    },
+                    note: x.note.as_str().into(),
+                    model: x.model,
+                    state: offer_state(x, g.borrow().contains(&x.id), offer_app(&all, x).is_some()),
+                })
+                .collect();
+            ui.set_offers(ModelRc::new(VecModel::from(rows)));
+        })
+    };
+    let fetched_timer = Timer::default();
+    let (pin, t, o, g, f, so) = (
+        agent_pin.clone(),
+        tiles.clone(),
+        offers.clone(),
+        getting.clone(),
+        failed.clone(),
+        show_offers.clone(),
+    );
+    let refetch = fetch_offers.clone();
+    fetched_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(40),
+        move || {
+            while let Ok(msg) = grx.try_recv() {
+                match msg {
+                    Fetched::Default(name) => {
+                        *pin.borrow_mut() = name;
+                        t();
+                    }
+                    Fetched::Offers(list) => {
+                        *o.borrow_mut() = list;
+                        so();
+                    }
+                    Fetched::Got(id, ok) => {
+                        g.borrow_mut().remove(&id);
+                        if ok {
+                            f.borrow_mut().remove(&id);
+                            refetch();
+                        } else {
+                            f.borrow_mut().insert(id);
+                        }
+                        so();
+                    }
+                }
+            }
+        },
+    );
+    let (o, g, so) = (offers.clone(), getting.clone(), show_offers.clone());
+    ui.on_get_offer(move |i| {
+        let Some(id) = o.borrow().get(i as usize).map(|x| x.id.clone()) else {
+            return;
+        };
+        if !g.borrow_mut().insert(id.clone()) {
+            return;
+        }
+        so();
+        // Runs on after Home closes: it's wx's own process.
+        let t = gtx.clone();
+        std::thread::spawn(move || {
+            let ok = Command::new(crate::request::wx_path())
+                .args(["get", "install", &id])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            let _ = t.send(Fetched::Got(id, ok));
+        });
+    });
+    let (o, all) = (offers.clone(), installed.clone());
+    ui.on_open_offer(move |i| {
+        let app = o.borrow().get(i as usize).and_then(|x| offer_app(&all, x));
+        launch(app.as_ref());
+    });
 
     // Listening: the words and level arrive on stdin, read off the UI
     // thread and picked up by a timer (the layer platform has no event-loop
@@ -248,7 +397,55 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
             open(&Pick::Ask(q.to_string()));
         }
     });
-    ui.on_launch(move |i| launch(pinned.get(i as usize)));
+    // An app dragged out of Home (ADR-0018): onto the dock, it's pinned
+    // there. Home keeps it; the dock only reads which app it is.
+    let drag = |a: Option<&App>| {
+        if let Some(a) = a {
+            let item = crate::pins::item(&crate::apps::pin_id(a));
+            crate::layer::data::start_drag(crate::layer::data::Payload::Items(item), true);
+        }
+    };
+    // A pin moved along the row: saved to pins.json (the dock follows it),
+    // and the row shown again from it.
+    let (pin, ps, inst, t) = (
+        agent_pin.clone(),
+        pinned.clone(),
+        installed.clone(),
+        tiles.clone(),
+    );
+    ui.on_move_pin(move |from, to| {
+        let first = usize::from(pin.borrow().is_some());
+        let (Some(from), Some(to)) = (
+            (from as usize).checked_sub(first),
+            (to as usize).checked_sub(first),
+        ) else {
+            return;
+        };
+        let before: Vec<String> = ps.borrow().iter().map(crate::apps::pin_id).collect();
+        let after = crate::pins::reorder(&before, from, to);
+        if let Err(e) = crate::pins::save_shown(&crate::pins::path(), &before, after) {
+            eprintln!("wx-shell: couldn't save the pins: {e}");
+        }
+        *ps.borrow_mut() = crate::apps::pinned(&inst);
+        t();
+    });
+    let all = installed.clone();
+    ui.on_drag_app(move |i| drag(all.get(i as usize)));
+    // The default agent, when pinned, is first.
+    let pin = agent_pin.clone();
+    ui.on_launch(move |i| {
+        let first = usize::from(pin.borrow().is_some());
+        match (i as usize).checked_sub(first) {
+            Some(n) => launch(pinned.borrow().get(n)),
+            None => {
+                crate::spawn_args(
+                    &crate::request::wx_path().display().to_string(),
+                    &["agent", "start"],
+                );
+                crate::layer::quit();
+            }
+        }
+    });
     let all = installed.clone();
     ui.on_launch_app(move |i| launch(all.get(i as usize)));
     ui.on_open_suggestion(move |i| {
@@ -512,6 +709,95 @@ fn agents_from(v: &Value) -> Vec<(String, String, String)> {
         .unwrap_or_default()
 }
 
+/// What Home's background reads send back.
+enum Fetched {
+    /// The default agent's name, if one is set.
+    Default(Option<String>),
+    Offers(Vec<Offer>),
+    /// An install finished: its id, and whether it worked.
+    Got(String, bool),
+}
+
+/// Something "Get more" offers, from `wx get list --json`.
+#[derive(Clone, Debug, PartialEq)]
+struct Offer {
+    id: String,
+    title: String,
+    maker: String,
+    about: String,
+    /// A model for this device; else an assistant app.
+    model: bool,
+    installed: bool,
+    available: bool,
+    note: String,
+}
+
+impl Offer {
+    fn line(&self) -> &str {
+        if self.about.is_empty() {
+            &self.maker
+        } else {
+            &self.about
+        }
+    }
+}
+
+/// The offers, apps and models; anything of another kind, or without an
+/// id or a title, is left out.
+fn parse_offers(v: &Value) -> Vec<Offer> {
+    let text = |e: &Value, k: &str| e[k].as_str().unwrap_or_default().to_string();
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let model = match e["kind"].as_str()? {
+                "model" => true,
+                "app" => false,
+                _ => return None,
+            };
+            Some(Offer {
+                id: e["id"].as_str().filter(|i| !i.is_empty())?.to_string(),
+                title: e["title"].as_str().filter(|t| !t.is_empty())?.to_string(),
+                maker: text(e, "maker"),
+                about: text(e, "about"),
+                model,
+                installed: e["installed"].as_bool() == Some(true),
+                available: e["available"].as_bool() != Some(false),
+                note: text(e, "note"),
+            })
+        })
+        .collect()
+}
+
+/// `wx get list --json` now; empty (the section hides) when it fails.
+fn offers_now() -> Vec<Offer> {
+    crate::agents::wx_json(&["get", "list", "--json"], 10)
+        .map(|v| parse_offers(&v))
+        .unwrap_or_default()
+}
+
+/// HomeOffer's state: 0 to get, 1 getting it, 2 here and opens, 3 here,
+/// 4 not for this device.
+fn offer_state(o: &Offer, getting: bool, has_app: bool) -> i32 {
+    match (getting, o.installed, has_app, o.available) {
+        (true, ..) => 1,
+        (false, true, true, _) => 2,
+        (false, true, false, _) => 3,
+        (false, false, _, false) => 4,
+        (false, false, _, true) => 0,
+    }
+}
+
+/// The installed app an assistant app offer stands for, by name.
+fn offer_app(apps: &[App], o: &Offer) -> Option<App> {
+    if o.model || !o.installed {
+        return None;
+    }
+    apps.iter()
+        .find(|a| a.name.eq_ignore_ascii_case(&o.title))
+        .cloned()
+}
+
 /// The account's full name from /etc/passwd, when it has one.
 fn full_name(user: &str) -> Option<String> {
     let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
@@ -542,6 +828,31 @@ mod tests {
         let mut t = v.clone();
         t["tampered"] = json!(true);
         assert!(agents_from(&t).is_empty());
+    }
+
+    #[test]
+    fn get_more_lists_apps_and_models_and_says_what_a_click_does() {
+        let v = json!([
+            { "id": "claude-desktop", "title": "Claude", "maker": "Anthropic", "about": "Anthropic's desktop app", "kind": "app", "installed": false, "available": true, "note": "180 MB" },
+            { "id": "gemma-e2b", "title": "Gemma 4 E2B", "maker": "Google", "about": "", "kind": "model", "installed": true, "available": true, "note": "" },
+            { "id": "big", "title": "Big model", "kind": "model", "installed": false, "available": false, "note": "Needs 16 GB" },
+            { "id": "x", "title": "Something else", "kind": "game" },
+            { "title": "No id", "kind": "app" },
+        ]);
+        let o = parse_offers(&v);
+        assert_eq!(o.len(), 3);
+        assert!(!o[0].model && o[1].model);
+        assert_eq!(o[1].line(), "Google");
+        assert_eq!(offer_state(&o[0], false, false), 0);
+        assert_eq!(offer_state(&o[0], true, false), 1);
+        assert_eq!(offer_state(&o[1], false, false), 3);
+        assert_eq!(offer_state(&o[2], false, false), 4);
+        let mut here = o[0].clone();
+        here.installed = true;
+        assert_eq!(offer_state(&here, false, true), 2);
+        // A model is never matched to an app.
+        assert_eq!(offer_app(&[], &o[1]), None);
+        assert_eq!(parse_offers(&json!({"error": "no"})), vec![]);
     }
 
     #[test]

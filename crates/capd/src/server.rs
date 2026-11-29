@@ -382,7 +382,8 @@ impl Broker {
             "undo.list" => self
                 .owner_only(who, "undo.list")
                 .map(|()| self.snapshots.list()),
-            "context.add" | "context.update" | "context.delete" | "context.all" => {
+            "context.add" | "context.update" | "context.delete" | "context.all"
+            | "context.wall" | "context.walls" => {
                 self.context_user(who, &request.method, &request.params)
             }
             "context.list" | "context.read" | "context.propose" => {
@@ -1321,7 +1322,7 @@ impl Broker {
             let granted = |category: &str| self.context_granted(who, category, now);
             let item = self
                 .context
-                .read(&reader, id, &granted, now)
+                .read(reader.as_str(), id, &granted, now)
                 .map_err(|_| format!("context item {id} is gone or no longer readable"))?;
             self.log(
                 Record::new(
@@ -1874,6 +1875,12 @@ impl Broker {
                     json!({ "id": id_of(params), "category": category }),
                 )
             }),
+            "context.wall" => self.context.wall(params, now).map(|()| {
+                let logged = json!({ "reader": params.get("reader"), "source": params.get("source"),
+                    "walled": params.get("walled") });
+                (json!({}), logged)
+            }),
+            "context.walls" => Ok((json!({ "walls": self.context.wall_list() }), json!({}))),
             _ => {
                 let category = params.get("category").and_then(Value::as_str);
                 self.context
@@ -1902,11 +1909,21 @@ impl Broker {
         };
         let now = now();
         let granted = |category: &str| self.context_granted(who, category, now);
+        // The task's project, as the launcher gave it: project facts are
+        // shared there (ADR-0015).
+        let project = self
+            .agent_task(who)
+            .map(|(_, p)| p)
+            .filter(|p| !p.is_empty());
+        let reader = context::Reader {
+            agent,
+            project: project.as_deref(),
+        };
         let result = match method {
             "context.list" => {
                 let category = params.get("category").and_then(Value::as_str);
                 self.context
-                    .list(agent, category, &granted, now)
+                    .list(reader, category, &granted, now)
                     .map(|items| {
                         if context::Store::any_untrusted(&items) {
                             self.taint(who, "untrusted context items");
@@ -1918,7 +1935,7 @@ impl Broker {
             }
             "context.read" => {
                 let id = params.get("id").and_then(Value::as_str).unwrap_or("");
-                self.context.read(agent, id, &granted, now).map(|item| {
+                self.context.read(reader, id, &granted, now).map(|item| {
                     if item["trust"] == "untrusted_content" {
                         self.taint(who, &format!("context item {id}"));
                     }
@@ -1927,7 +1944,13 @@ impl Broker {
             }
             _ => self
                 .context
-                .propose(agent, params, &granted, self.tainted_by(who).is_some(), now)
+                .propose(
+                    reader,
+                    params,
+                    &granted,
+                    self.tainted_by(who).is_some(),
+                    now,
+                )
                 .map(|(id, category)| {
                     (
                         json!({ "id": id }),

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><defs><linearGradient id="tm1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4d5361"/><stop offset="1" stop-color="#16181d"/></linearGradient><linearGradient id="tm2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6fe3ff"/><stop offset="1" stop-color="#3d8bff"/></linearGradient><linearGradient id="tm3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7b8292"/><stop offset="1" stop-color="#5d6473"/></linearGradient></defs>
+<rect x="6" y="14" width="88" height="72" rx="3" fill="url(#tm1)"/>
+<path d="M9 14 H91 Q94 14 94 17 V26 H6 V17 Q6 14 9 14Z" fill="url(#tm3)"/>
+<rect x="10" y="17" width="30" height="9" rx="2" fill="url(#tm1)"/>
+<rect x="14" y="20.5" width="14" height="2.5" rx="1" fill="#8c93a3"/>
+<g fill="#59606e"><rect x="14" y="34" width="34" height="3.5" rx="1"/><rect x="52" y="34" width="16" height="3.5" rx="1"/><rect x="14" y="42" width="24" height="3.5" rx="1"/><rect x="42" y="42" width="30" height="3.5" rx="1"/></g>
+<path d="M15 53 L27 61 L15 69" fill="none" stroke="url(#tm2)" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="33" y="66" width="20" height="6" rx="1" fill="#e8ecf3"/>
+<rect x="6" y="83" width="88" height="3" fill="#000" opacity=".25"/></svg>

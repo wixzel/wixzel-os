@@ -11,6 +11,8 @@ src=$(cd "$(dirname "$0")/.." && pwd)
 out=$1
 cd "$src"
 dev/fetch-sherpa-onnx.sh
+# The model service's engine (llama.cpp, pinned and hash-checked).
+dev/fetch-llama.sh
 [ -z "${JOBS:-}" ] || export CARGO_BUILD_JOBS="$JOBS"
 cargo build --release --locked \
   -p capd -p wxctl -p os-mcp -p wx -p wx-sys -p wx-sandbox -p orchestrator \

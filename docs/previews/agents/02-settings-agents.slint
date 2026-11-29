@@ -1,0 +1,16 @@
+// 2 · Settings › Agents (M2, M3, M4): the default agent, a limits block per
+// signed-in agent with its accounts, installed agents with update and remove.
+// Rendered twice: the whole page (tall) and the window as it opens.
+//   slint-viewer -p ui/slint-project.json --size 1200x2280 docs/previews/agents/02-settings-agents.slint
+import { Theme, Type } from "../../../ui/components/wx.slint";
+import { SettingsFrame } from "settings-frame.slint";
+import { AgentsPage } from "agents-page.slint";
+
+export component SettingsAgents inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    SettingsFrame { page: 6; AgentsPage { } }
+}

@@ -1,0 +1,109 @@
+// 4 · Opening the default agent from Files and Home (M2).
+//   FilesFolderMenu: the real Files window (ui/files/files.slint) with a
+//     folder right-clicked; "Open in Claude Code" (the default agent's name)
+//     sits at the top, in the menu's own-actions group.
+//   HomePinned: Wixzel Home (ui/home/home.slint) with the default agent
+//     pinned first in its apps.
+//   slint-viewer -p ui/slint-project.json --size 1200x760 --component FilesFolderMenu docs/previews/agents/04-files-home.slint
+import { Theme, Type, Radius, Icons, IconsLarge, ContextMenu, MenuItem, MenuKind } from "../../../ui/components/wx.slint";
+import { FilesWindow } from "../../../ui/files/files.slint";
+import { Wallpaper } from "../../../ui/shell/wallpaper.slint";
+import { WixzelHome, HomeMode } from "../../../ui/home/home.slint";
+import { FakeHome } from "../../../ui/home/fake-data.slint";
+import { Dock, DockApps } from "common.slint";
+
+global Extra {
+    out property <image> scissors: @image-url("../../../ui/icons/scissors.svg");
+    out property <image> copy: @image-url("../../../ui/icons/copy.svg");
+    out property <image> pencil: @image-url("../../../ui/icons/pencil-simple.svg");
+    out property <image> open-out: @image-url("../../../ui/icons/arrow-square-out.svg");
+}
+
+export component FilesFolderMenu inherits FilesWindow {
+    // FilesWindow's own `dark` is applied in a changed handler, which a
+    // screenshot doesn't wait for; this binds the theme directly.
+    in-out property <bool> theme-dark <=> Theme.dark;
+    dark: Theme.dark;
+    places: [
+        { label: "Home", icon: Icons.house },
+        { label: "Recent", icon: Icons.clock },
+        { label: "Documents", icon: Icons.file-text },
+        { label: "Downloads", icon: Icons.download-simple },
+        { label: "Pictures", icon: Icons.image },
+        { label: "Projects", icon: Icons.folder },
+        { label: "Trash", icon: Icons.trash },
+    ];
+    devices: [ { label: "This Pi", icon: Icons.hard-drive } ];
+    current: 5;
+    crumbs: ["Home", "Projects"];
+    folder-name: "Projects";
+    selected: 1;
+    items: [
+        { name: "ai-native-os", icon: Icons.folder, icon-large: IconsLarge.folder, folder: true, modified: "Today, 11:40", size: "" },
+        { name: "invoices", icon: Icons.folder, icon-large: IconsLarge.folder, folder: true, modified: "Yesterday", size: "" },
+        { name: "web-shop", icon: Icons.folder, icon-large: IconsLarge.folder, folder: true, modified: "26 Nov", size: "" },
+        { name: "wixzel-voice", icon: Icons.folder, icon-large: IconsLarge.folder, folder: true, modified: "20 Nov", size: "" },
+        { name: "notes.md", icon: Icons.file-text, icon-large: IconsLarge.file-text, folder: false, modified: "18 Nov", size: "4 KB" },
+        { name: "pi-setup.sh", icon: Icons.terminal-window, icon-large: IconsLarge.terminal-window, folder: false, modified: "12 Nov", size: "2 KB" },
+    ];
+    // The menu the host would hand over for a folder, with the agent item.
+    ContextMenu {
+        width: root.width;
+        height: root.height;
+        open: true;
+        anchor-x: 520px;
+        anchor-y: 150px;
+        preview-current: 0;
+        items: [
+            { id: "agent", label: "Open in Claude Code", icon: Icons.robot, shortcut: "Super A", ai: true },
+            { kind: MenuKind.separator },
+            { id: "open", label: "Open", icon: Extra.open-out },
+            { kind: MenuKind.submenu, id: "with", label: "Open with…", icon: Icons.app-window },
+            { kind: MenuKind.separator },
+            { id: "rename", label: "Rename", icon: Extra.pencil, shortcut: "F2" },
+            { id: "copy", label: "Copy", icon: Extra.copy, shortcut: "Ctrl C" },
+            { id: "cut", label: "Cut", icon: Extra.scissors, shortcut: "Ctrl X" },
+            { kind: MenuKind.separator },
+            { id: "trash", label: "Move to Trash", icon: Icons.trash, shortcut: "Del", destructive: true },
+        ];
+    }
+}
+
+export component HomePinned inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 2048px;
+    preferred-height: 1152px;
+    default-font-family: Type.sans;
+    Wallpaper { }
+    dock := Dock {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 12px;
+        apps: DockApps.usual;
+        agent-line: "Claude Code · editing 3 files";
+        home-open: true;
+    }
+    Rectangle { background: Theme.dark ? #00000040 : #12120F12; }
+    WixzelHome {
+        x: dock.x - 34px;
+        y: dock.y - self.height - 12px;
+        origin-x: 63px;
+        mode: HomeMode.home;
+        // The default agent first, in ink; the rest as Home has them.
+        pinned: [
+            { icon: Icons.robot, name: "Claude Code", ink: true },
+            { icon: Icons.terminal-window, name: "Terminal", ink: true },
+            { icon: Icons.globe, name: "Web", ink: false },
+            { icon: Icons.folder, name: "Files", ink: false },
+            { icon: Icons.note, name: "Notes", ink: false },
+            { icon: Icons.music-notes, name: "Music", ink: false },
+            { icon: Icons.timer, name: "Focus Timer", ink: false },
+            { icon: Icons.gear, name: "Settings", ink: false },
+        ];
+        apps: FakeHome.all-apps;
+        suggestions: FakeHome.suggestions;
+        agents: FakeHome.agents;
+        results: FakeHome.results;
+        user-name: "Aqeel";
+        user-initial: "A";
+    }
+}

@@ -561,6 +561,231 @@ fn the_agent_gets_os_mcp_on_its_own_task_without_any_setup() {
     );
 }
 
+fn json_profile(s: &Setup, name: &str, file: &str, at: &str, server: &str) {
+    std::fs::write(
+        s.profiles.join(format!("{name}.json")),
+        format!(
+            r#"{{"name":"{name}","mcp":{{"kind":"json","file":"{file}","at":{at},"server":{server}}},
+               "limits":{{"memory_mb":512,"cpu_percent":100,"tasks":64}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn json_settings_get_os_mcp_in_the_agents_layer_and_never_the_real_home() {
+    let s = Setup::new();
+    // Like Gemini CLI's: the agent's own servers carry over, the real file
+    // isn't touched.
+    let real = r#"{"mcpServers":{"mine":{"command":"mine"}},"ui":{"theme":"x"}}"#;
+    std::fs::create_dir_all(s.home.join(".gemini")).unwrap();
+    std::fs::write(s.home.join(".gemini/settings.json"), real).unwrap();
+    json_profile(
+        &s,
+        "jsoned",
+        ".gemini/settings.json",
+        r#"["mcpServers"]"#,
+        r#"{"command":"{os_mcp}","args":[]}"#,
+    );
+    let out = s.run(
+        "jsoned",
+        &[ROGUE, "mcp-json", ".gemini/settings.json", "mcpServers"],
+    );
+    let said = text(&out);
+    assert!(said.contains("\"mine\""), "{said}");
+    assert!(said.contains("\"/run/wx/os-mcp\""), "{said}");
+    assert!(said.contains("wixzel-os"), "os-mcp didn't answer: {said}");
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".gemini/settings.json")).unwrap(),
+        real
+    );
+
+    // Like OpenCode's: no file yet, servers two keys down, the command a list.
+    json_profile(
+        &s,
+        "nested",
+        ".config/opencode/opencode.json",
+        r#"["mcp","servers"]"#,
+        r#"{"type":"local","command":["{os_mcp}"]}"#,
+    );
+    let out = s.run(
+        "nested",
+        &[
+            ROGUE,
+            "mcp-json",
+            ".config/opencode/opencode.json",
+            "mcp",
+            "servers",
+        ],
+    );
+    assert!(text(&out).contains("wixzel-os"), "{}", text(&out));
+    assert!(!s.home.join(".config/opencode").exists());
+
+    // The agent swaps its layer's file for a link to one of the user's real
+    // files; the next start doesn't write through it.
+    let victim = s.home.join("notes.json");
+    std::fs::write(&victim, "{}").unwrap();
+    let inside = s.home.join(".gemini/settings.json");
+    let out = s.run(
+        "jsoned",
+        &[
+            "/bin/ln",
+            "-sf",
+            victim.to_str().unwrap(),
+            inside.to_str().unwrap(),
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let out = s.run("jsoned", &["/bin/true"]);
+    assert!(text(&out).contains("is a link"), "{}", text(&out));
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "{}");
+}
+
+#[test]
+fn a_json_settings_file_with_comments_is_left_alone() {
+    let s = Setup::new();
+    let jsonc = "{\n  // the user's own\n  \"mcpServers\": {}\n}\n";
+    std::fs::create_dir_all(s.home.join(".kiro/settings")).unwrap();
+    std::fs::write(s.home.join(".kiro/settings/mcp.json"), jsonc).unwrap();
+    json_profile(
+        &s,
+        "commented",
+        ".kiro/settings/mcp.json",
+        r#"["mcpServers"]"#,
+        r#"{"command":"{os_mcp}"}"#,
+    );
+    let out = s.run("commented", &["/bin/true"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("isn't plain JSON"), "{}", text(&out));
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".kiro/settings/mcp.json")).unwrap(),
+        jsonc
+    );
+    let layer = s
+        .home
+        .join(".local/share/wixzel/agents/commented/home/.kiro/settings/mcp.json");
+    assert!(!layer.exists());
+}
+
+#[test]
+fn the_agents_theme_follows_wixzels_in_its_layer_only() {
+    let s = Setup::new();
+    std::fs::create_dir_all(s.home.join(".config/wixzel")).unwrap();
+    std::fs::write(s.home.join(".config/wixzel/theme"), "dark\n").unwrap();
+    let real = r#"{"ui":{"theme":"Dracula"}}"#;
+    std::fs::create_dir_all(s.home.join(".gemini")).unwrap();
+    std::fs::write(s.home.join(".gemini/settings.json"), real).unwrap();
+    std::fs::write(
+        s.profiles.join("themed.json"),
+        r#"{"name":"themed","theme":{"kind":"json","file":".gemini/settings.json","key":["ui","theme"],
+            "light":"Default Light","dark":"Default"},
+            "limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let out = s.run("themed", &["/bin/sh", "-c", "cat ~/.gemini/settings.json"]);
+    let said = text(&out);
+    assert!(said.contains("\"theme\": \"Default\""), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".gemini/settings.json")).unwrap(),
+        real
+    );
+    // A theme file outside the home is refused like any other profile path.
+    std::fs::write(
+        s.profiles.join("escaping.json"),
+        r#"{"name":"escaping","theme":{"kind":"toml","file":"../x.toml","key":["theme"],
+            "light":"l","dark":"d"},"limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let out = s.run("escaping", &["/bin/true"]);
+    assert_eq!(out.status.code(), Some(125), "{}", text(&out));
+}
+
+#[test]
+fn the_wixzel_guide_reaches_the_agent_but_not_the_real_home() {
+    let s = Setup::new();
+    std::fs::create_dir_all(s.home.join(".codex")).unwrap();
+    std::fs::write(s.home.join(".codex/AGENTS.md"), "My own rules.\n").unwrap();
+    std::fs::write(
+        s.profiles.join("guided.json"),
+        r#"{"name":"guided","guide":{"kind":"section","file":".codex/AGENTS.md"},
+            "limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let out = s.run("guided", &["/bin/sh", "-c", "cat ~/.codex/AGENTS.md"]);
+    let said = text(&out);
+    assert!(said.contains("My own rules."), "{said}");
+    assert!(said.contains("os_permission_request"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(s.home.join(".codex/AGENTS.md")).unwrap(),
+        "My own rules.\n"
+    );
+}
+
+#[test]
+fn an_account_is_its_own_folder_and_other_agents_dont_see_it() {
+    let s = Setup::new();
+    std::fs::write(
+        s.profiles.join("multi.json"),
+        r#"{"name":"multi","accounts":{"env":"MULTI_HOME","dir":".multi"},
+            "theme":{"kind":"json","file":".multi/settings.json","key":["theme"],"light":"l","dark":"d"},
+            "limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+    )
+    .unwrap();
+    let layer = s.home.join(".local/share/wixzel/agents/multi/home");
+    std::fs::create_dir_all(layer.join(".agent-accounts/work")).unwrap();
+    std::fs::create_dir_all(s.home.join(".config/wixzel/accounts")).unwrap();
+    std::fs::write(s.home.join(".config/wixzel/accounts/multi"), "work\n").unwrap();
+    let out = s.run(
+        "multi",
+        &[
+            "/bin/sh",
+            "-c",
+            "echo \"at $MULTI_HOME\"; cat \"$MULTI_HOME/settings.json\"",
+        ],
+    );
+    let said = text(&out);
+    let inside = s.home.join(".agent-accounts/work");
+    assert!(said.contains(&format!("at {}", inside.display())), "{said}");
+    assert!(said.contains("\"theme\": \"l\""), "{said}");
+    assert!(
+        !s.home.join(".agent-accounts").exists(),
+        "it reached the real home"
+    );
+    assert!(!s.home.join(".multi").exists());
+    // Another agent's sandbox has no such folder.
+    let out = s.run(
+        "demo",
+        &["/bin/sh", "-c", "ls ~/.agent-accounts 2>&1 || true"],
+    );
+    assert!(!text(&out).contains("work"), "{}", text(&out));
+}
+
+#[test]
+fn a_json_settings_path_outside_the_home_is_refused() {
+    let s = Setup::new();
+    let outside = s.home.parent().unwrap().join("escape.json");
+    for (name, file) in [
+        ("climber", "../escape.json".to_owned()),
+        ("absolute", outside.to_str().unwrap().to_owned()),
+    ] {
+        json_profile(
+            &s,
+            name,
+            &file,
+            r#"["mcpServers"]"#,
+            r#"{"command":"{os_mcp}"}"#,
+        );
+        let out = s.run(name, &["/bin/true"]);
+        assert_eq!(out.status.code(), Some(125), "{name}: {}", text(&out));
+        assert!(
+            text(&out).contains("inside the home"),
+            "{name}: {}",
+            text(&out)
+        );
+    }
+    assert!(!outside.exists());
+}
+
 #[test]
 fn wrappers_run_the_real_program_through_wx() {
     use std::os::unix::fs::PermissionsExt;

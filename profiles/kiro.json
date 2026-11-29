@@ -10,6 +10,9 @@
     "kiro-cli",
     "chat"
   ],
+  "free": [
+    "--trust-all-tools"
+  ],
   "prompt": [
     "{task}"
   ],
@@ -23,6 +26,21 @@
     "cli.kiro.dev",
     "prod.download.cli.kiro.dev"
   ],
+  "accounts": {
+    "env": "KIRO_HOME",
+    "dir": ".kiro"
+  },
+  "mcp": {
+    "kind": "json",
+    "file": ".kiro/settings/mcp.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {},
   "limits": {

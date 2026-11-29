@@ -5,9 +5,70 @@
 // It grows out of the Wixzel mark: set `origin-x` to the mark's x inside the
 // panel's width and toggle `open`. Esc and a click outside call dismiss().
 import { Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Spinner, SectionHeader, Divider, WixzelMark } from "../components/wx.slint";
-import { HomeApp, HomeSuggestion, HomeAgent, HomeResult, AppTileLabeled, Avatar, Waveform, KeyCap, LinkText, PillButton, AgentRow, SuggestionRow } from "parts.slint";
+import { HomeApp, HomeSuggestion, HomeAgent, HomeResult, AppTileLabeled, PinRow, Avatar, Waveform, KeyCap, LinkText, PillButton, AgentRow, SuggestionRow } from "parts.slint";
 
 export { HomeApp, HomeSuggestion, HomeAgent, HomeResult }
+
+// Something to get from All apps' "Get more" (agents plan, screen 6): an
+// assistant app or a model for this device, one click each.
+export struct HomeOffer {
+    icon: image,
+    name: string,
+    line: string,       // what it is, or "Already here"
+    note: string,       // shown beside Get ("5.1 GB"), or empty
+    model: bool,        // under "Models for this device"; else "Assistant apps"
+    state: int,         // 0 to get, 1 getting it, 2 here (Open), 3 here, 4 not for this device
+}
+
+// One row of "Get more".
+component OfferRow inherits Rectangle {
+    in property <HomeOffer> it;
+    callback get();
+    callback open();
+    height: 54px;
+    border-radius: Radius.md;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                Icon { source: root.it.icon; size: 18px; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label { text: root.it.name; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+            Label {
+                text: root.it.state == 1 ? "Getting it…" : root.it.line;
+                spec: Type.caption;
+                color: Theme.fg-subtle;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.it.state == 0: HorizontalLayout {
+                spacing: 8px;
+                if root.it.note != "": Label { text: root.it.note; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
+                PillButton { text: "Get"; icon: Icons.download-simple; clicked => { root.get(); } }
+            }
+            if root.it.state == 1: Spinner { size: 16px; tint: Theme.fg-muted; }
+            if root.it.state == 2: PillButton { text: "Open"; clicked => { root.open(); } }
+            if root.it.state == 3: Label { text: "Installed"; spec: Type.caption; color: Theme.fg-subtle; }
+            if root.it.state == 4: Label { text: root.it.note != "" ? root.it.note : "Not for this device"; spec: Type.caption; color: Theme.fg-subtle; }
+        }
+    }
+}
 
 export enum HomeMode { home, typing, listening, apps }
 
@@ -23,7 +84,10 @@ component AskField inherits Rectangle {
     public function focus-input() { input.focus(); }
     height: 60px;
     border-radius: Radius.lg;
-    background: listening ? Theme.bg-inverse : Theme.bg-muted;
+    // Frost (ADR-0016): a see-through field with the rim; white while it listens.
+    background: listening ? Theme.bg : (Theme.dark ? #ffffff0d : #ffffff80);
+    border-width: 1px;
+    border-color: Theme.rim;
     animate background { duration: Motion.base; easing: cubic-bezier(0.2, 0, 0, 1); }
     HorizontalLayout {
         padding-left: 18px;
@@ -31,7 +95,7 @@ component AskField inherits Rectangle {
         spacing: 14px;
         Rectangle {
             width: 20px;
-            WixzelMark { size: 18px; ink: root.listening ? Theme.fg-inverse : Theme.fg; }
+            WixzelMark { size: 18px; ink: Theme.fg; }
         }
         Rectangle {
             horizontal-stretch: 1;
@@ -65,11 +129,11 @@ component AskField inherits Rectangle {
                     text: root.transcript == "" ? "Listening…" : root.transcript;
                     spec: Type.body-lg;
                     font-weight: 500;
-                    color: root.transcript == "" ? Theme.fg-inverse.with-alpha(0.6) : Theme.fg-inverse;
+                    color: root.transcript == "" ? Theme.fg-muted : Theme.fg;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
-                Waveform { level: root.level; tint: Theme.fg-inverse; bars: 18; tall: 22px; }
+                Waveform { level: root.level; tint: Theme.fg; bars: 18; tall: 22px; }
             }
         }
         if !root.listening && root.query == "": VerticalLayout { alignment: center; KeyCap { text: "Super"; } }
@@ -98,7 +162,7 @@ component ResultRow inherits Rectangle {
     property <bool> ai: r.kind == "ask" || r.kind == "make";
     height: 48px;
     border-radius: Radius.md;
-    background: selected ? Theme.bg-muted : ta.has-hover ? Theme.bg-subtle : transparent;
+    background: selected ? (Theme.dark ? #ffffff17 : #ffffffcc) : ta.has-hover ? Theme.frame-hover : transparent;
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     HorizontalLayout {
         padding-left: 10px;
@@ -110,10 +174,10 @@ component ResultRow inherits Rectangle {
                 width: 30px;
                 height: 30px;
                 border-radius: Radius.sm;
-                background: root.r.own ? transparent : root.ai ? Theme.bg-inverse : Theme.surface;
+                background: root.r.own ? transparent : root.ai ? Theme.accent : Theme.bg;
                 border-width: root.ai || root.r.own ? 0 : 1px;
-                border-color: Theme.border;
-                if !root.r.own: Icon { source: root.r.icon; size: 16px; tint: root.ai ? Theme.fg-inverse : Theme.fg; }
+                border-color: Theme.rim;
+                if !root.r.own: Icon { source: root.r.icon; size: 16px; tint: root.ai ? Theme.accent-fg : Theme.fg; }
                 if root.r.own: Image { source: root.r.icon; width: 30px; height: 30px; image-fit: contain; }
             }
         }
@@ -140,7 +204,9 @@ component MakeTile inherits Rectangle {
     callback clicked();
     height: 64px;
     border-radius: Radius.md;
-    background: ta.has-hover ? Theme.bg-muted : Theme.card;
+    background: ta.has-hover ? Theme.frame-hover : (Theme.dark ? #ffffff0d : #ffffff80);
+    border-width: 1px;
+    border-color: Theme.rim;
     transform-scale: ta.pressed ? 0.985 : 1;
     animate background { duration: Motion.fast; }
     animate transform-scale { duration: Motion.instant; }
@@ -155,9 +221,9 @@ component MakeTile inherits Rectangle {
                 width: 34px;
                 height: 34px;
                 border-radius: Radius.sm;
-                background: Theme.surface;
+                background: Theme.bg;
                 border-width: 1px;
-                border-color: Theme.border;
+                border-color: Theme.rim;
                 Icon { source: root.icon; }
                 Rectangle {
                     x: 22px;
@@ -165,8 +231,8 @@ component MakeTile inherits Rectangle {
                     width: 16px;
                     height: 16px;
                     border-radius: 8px;
-                    background: Theme.bg-inverse;
-                    Icon { source: Icons.plus; size: 10px; tint: Theme.fg-inverse; }
+                    background: Theme.accent;
+                    Icon { source: Icons.plus; size: 10px; tint: Theme.accent-fg; }
                 }
             }
         }
@@ -246,6 +312,8 @@ export component WixzelHome inherits Rectangle {
     in property <[HomeSuggestion]> suggestions;
     in property <[HomeAgent]> agents;
     in property <[HomeResult]> results;
+    // "Get more", under All apps; hidden while empty.
+    in property <[HomeOffer]> offers;
     in property <string> user-name: "You";
     in property <string> user-initial: "Y";
     in property <string> user-detail: "Account and settings";
@@ -258,6 +326,14 @@ export component WixzelHome inherits Rectangle {
     callback launch(int);             // a pinned app
     callback all-apps();              // switched to the All apps view
     callback launch-app(int);         // an app in the All apps view
+    // Drag and drop (ADR-0018): an app dragged out of All apps (onto the
+    // dock, to pin it), and a pin moved along the pinned row (from, to).
+    // The first `pinned-fixed` pins (the default agent) don't move.
+    in property <int> pinned-fixed;
+    callback drag-app(int);
+    callback move-pin(int, int);
+    callback get-offer(int);          // Get, in "Get more"
+    callback open-offer(int);         // Open, on one that's here
     callback open-suggestion(int);
     callback stop-agent(int);
     callback undo-agent(int);
@@ -341,7 +417,9 @@ export component WixzelHome inherits Rectangle {
                         height: 30px;
                         width: hl.preferred-width + 24px;
                         border-radius: 15px;
-                        background: Theme.bg-subtle;
+                        background: (Theme.dark ? #ffffff0d : #ffffff80);
+                        border-width: 1px;
+                        border-color: Theme.rim;
                         hl := Label { text: h; spec: Type.caption; font-weight: 500; color: Theme.fg-muted; }
                     }
                 }
@@ -402,7 +480,43 @@ export component WixzelHome inherits Rectangle {
                         if row * 8 + c < root.apps.length: AppTileLabeled {
                             app: root.apps[row * 8 + c];
                             size: 46px;
+                            draggable: true;
                             clicked => { root.launch-app(row * 8 + c); }
+                            drag-out => { root.drag-app(row * 8 + c); }
+                        }
+                    }
+                }
+
+                // Get more: assistant apps and models for this device, one
+                // click each (they install to the home folder: no password).
+                if root.offers.length > 0: VerticalLayout {
+                    Divider { }
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        padding-top: 14px;
+                        padding-bottom: 8px;
+                        Label { text: "GET MORE"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                        Label { text: "One click, no password"; spec: Type.caption; color: Theme.fg-subtle; }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        for side[k] in 2: VerticalLayout {
+                            width: (root.width - 24px - 12px) / 2;
+                            spacing: 2px;
+                            alignment: start;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-bottom: 2px;
+                                Label { text: k == 0 ? "Assistant apps" : "Models for this device"; spec: Type.caption; font-weight: 700; }
+                            }
+                            for o[i] in root.offers: VerticalLayout {
+                                if o.model == (k == 1): OfferRow {
+                                    it: o;
+                                    get => { root.get-offer(i); }
+                                    open => { root.open-offer(i); }
+                                }
+                            }
                         }
                     }
                 }
@@ -419,11 +533,12 @@ export component WixzelHome inherits Rectangle {
                     Label { text: "PINNED"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
                     LinkText { text: "All apps"; clicked => { root.mode = HomeMode.apps; root.all-apps(); } }
                 }
-                HorizontalLayout {
-                    alignment: space-between;
-                    padding-left: 0px;
-                    padding-right: 0px;
-                    for a[i] in root.pinned: AppTileLabeled { app: a; size: 46px; clicked => { root.launch(i); } }
+                PinRow {
+                    apps: root.pinned;
+                    fixed: root.pinned-fixed;
+                    size: 46px;
+                    launch(i) => { root.launch(i); }
+                    moved(from, to) => { root.move-pin(from, to); }
                 }
 
                 Rectangle { height: 14px; }
@@ -495,7 +610,9 @@ export component WixzelHome inherits Rectangle {
             Rectangle {
                 height: 56px;
                 border-radius: Radius.md;
-                background: Theme.bg-subtle;
+                background: (Theme.dark ? #ffffff0d : #ffffff80);
+                border-width: 1px;
+                border-color: Theme.rim;
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 8px;
@@ -503,7 +620,7 @@ export component WixzelHome inherits Rectangle {
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: Radius.sm;
-                        background: me.has-hover ? Theme.bg-muted : transparent;
+                        background: me.has-hover ? Theme.frame-hover : transparent;
                         me := TouchArea { mouse-cursor: pointer; clicked => { root.account(); } }
                         HorizontalLayout {
                             padding-left: 4px;
@@ -523,10 +640,10 @@ export component WixzelHome inherits Rectangle {
                             width: 38px;
                             height: 38px;
                             border-radius: Radius.md;
-                            background: on ? Theme.bg-inverse : bt.has-hover ? Theme.bg-muted : transparent;
+                            background: on ? Theme.accent : bt.has-hover ? Theme.frame-hover : transparent;
                             transform-scale: bt.pressed ? Motion.press-scale : 1;
                             animate transform-scale { duration: Motion.instant; }
-                            Icon { source: b; size: 19px; tint: on ? Theme.fg-inverse : bt.has-hover ? Theme.fg : Theme.fg-muted; }
+                            Icon { source: b; size: 19px; tint: on ? Theme.accent-fg : bt.has-hover ? Theme.fg : Theme.fg-muted; }
                             bt := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { if (i == 0) { root.settings(); } else if (i == 1) { root.lock(); } else { root.power-open = !root.power-open; } }

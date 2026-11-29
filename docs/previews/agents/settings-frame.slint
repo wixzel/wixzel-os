@@ -1,0 +1,27 @@
+// The Settings window as ui/settings/app.slint lays it out (the sidebar,
+// then a 680 px page column), for the agents previews. `scroll` moves the
+// page up, to show a part lower down at the window's own size.
+import { Theme, Type } from "../../../ui/components/wx.slint";
+import { Nav } from "../../../ui/settings/parts.slint";
+
+export component SettingsFrame inherits Rectangle {
+    in property <int> page;
+    in property <length> scroll;
+    background: Theme.bg;
+    HorizontalLayout {
+        Nav { page: root.page; }
+        Rectangle {
+            clip: true;
+            col := VerticalLayout {
+                x: (parent.width - self.width) / 2;
+                y: -root.scroll;
+                width: min(680px, root.width - 248px - 64px);
+                height: self.preferred-height;
+                padding-top: 28px;
+                padding-bottom: 40px;
+                alignment: start;
+                @children
+            }
+        }
+    }
+}

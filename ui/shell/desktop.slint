@@ -18,6 +18,7 @@ export struct Tile {
     icon: image,
     thumb: image,      // photos
     ink: bool,         // apps: the solid tile, as in the dock
+    own: bool,         // a drawn Frost icon (ADR-0016): shown in colour, no tile
     col: int,
     row: int,
     w: int,            // cells wide and high (icons 1 × 1)
@@ -50,20 +51,22 @@ export global Grid {
     out property <length> margin: 24px;
 }
 
-// The plate everything sits on: the dock's surface.
+// The plate everything sits on: a frosted panel with the rim edge, like the
+// bar (Frost, ADR-0016).
 component Plate inherits Rectangle {
     border-radius: Radius.xl;
-    background: Theme.surface-overlay;
+    background: Theme.panel;
     border-width: 1px;
-    border-color: Theme.border;
-    drop-shadow-blur: Elevation.md-blur;
-    drop-shadow-offset-y: Elevation.md-y;
+    border-color: Theme.rim;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.shadow;
 }
 
-// One icon. Apps use the dock's tile, folders and files a light tile, photos
-// the picture. The name sits on a small plate so it reads on any photo.
-// Selected: an ink block, the name reversed out.
+// One icon. Frost (ADR-0016): apps, folders and files are their drawn icons
+// in colour with no tile; photos the picture, rounded, with the rim edge. The
+// name sits on a small frosted plate so it reads on any wallpaper. Selected:
+// a light tint behind the icon, the name plate brighter.
 export component DeskIcon inherits Rectangle {
     in property <Tile> item;
     in property <bool> selected;
@@ -71,23 +74,32 @@ export component DeskIcon inherits Rectangle {
     width: 92px;
     height: 116px;
     Rectangle {
-        y: 2px;
-        width: root.tile + 12px;
-        height: root.tile + 12px;
-        border-radius: Radius.lg + 2px;
-        background: root.selected ? Theme.fg.with-alpha(0.14) : transparent;
+        y: 0;
+        width: root.tile + 20px;
+        height: root.tile + 16px;
+        border-radius: Radius.lg;
+        background: root.selected ? (Theme.dark ? #ffffff26 : #ffffff59) : transparent;
+        border-width: root.selected ? 1px : 0;
+        border-color: #ffffff40;
     }
-    Rectangle {
+    if root.item.own && root.item.kind != "photo": Image {
         y: 8px;
         width: root.tile;
         height: root.tile;
-        border-radius: root.tile * 0.26;
+        source: root.item.icon;
+        image-fit: contain;
+    }
+    if !root.item.own || root.item.kind == "photo": Rectangle {
+        y: 8px;
+        width: root.tile;
+        height: root.tile;
+        border-radius: root.item.kind == "photo" ? Radius.md : root.tile * 0.26;
         clip: root.item.kind == "photo";
-        background: root.item.ink ? Theme.bg-inverse : Theme.surface-overlay;
+        background: root.item.ink ? Theme.bg-inverse : Theme.panel;
         border-width: root.item.ink ? 0 : 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: Elevation.sm-blur * 2;
-        drop-shadow-offset-y: Elevation.sm-y;
+        border-color: Theme.rim;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 2px;
         drop-shadow-color: Theme.shadow;
         if root.item.kind != "photo": Icon {
             source: root.item.icon;
@@ -105,15 +117,15 @@ export component DeskIcon inherits Rectangle {
         y: root.tile + 20px;
         width: min(root.width - 4px, name.preferred-width + 14px);
         height: name.height + 4px;
-        border-radius: 8px;
-        background: root.selected ? Theme.bg-inverse : Theme.surface-overlay.with-alpha(0.86);
+        border-radius: Radius.sm;
+        background: root.selected ? Theme.bg : Theme.panel;
         name := Label {
             width: min(root.width - 18px, self.preferred-width);
             height: min(self.preferred-height, 36px);
             text: root.item.name;
             spec: Type.caption;
             font-weight: 600;
-            color: root.selected ? Theme.fg-inverse : Theme.fg;
+            color: Theme.fg;
             horizontal-alignment: center;
             vertical-alignment: top;
             wrap: word-wrap;
@@ -128,8 +140,8 @@ component WidgetHead inherits HorizontalLayout {
     in property <string> aside;
     spacing: 8px;
     height: 22px;
-    Icon { source: root.icon; size: 16px; tint: Theme.fg-muted; y: (parent.height - self.height) / 2; }
-    Label { text: root.title; spec: Type.caption; font-weight: 700; color: Theme.fg-muted; horizontal-stretch: 1; }
+    Image { source: root.icon; width: 18px; height: 18px; image-fit: contain; y: (parent.height - self.height) / 2; }
+    Label { text: root.title; spec: Type.caption; font-weight: 700; color: Theme.fg; horizontal-stretch: 1; }
     if root.aside != "": Label { text: root.aside; spec: Type.caption; color: Theme.fg-subtle; }
 }
 
@@ -189,7 +201,7 @@ export component Widget inherits Plate {
         padding: 18px;
         spacing: 12px;
         alignment: start;
-        WidgetHead { icon: Icons.robot; title: "Agents"; aside: root.data.working != "" ? "1 working" : "All quiet"; }
+        WidgetHead { icon: Icons.mini-agent; title: "Agents"; aside: root.data.working != "" ? "1 working" : "All quiet"; }
         if root.data.working != "": HorizontalLayout {
             spacing: 10px;
             VerticalLayout { alignment: center; StatusDot { tone: Tone.success; pulse: true; } }
@@ -210,7 +222,7 @@ export component Widget inherits Plate {
         padding: 18px;
         spacing: 12px;
         alignment: start;
-        WidgetHead { icon: Icons.hard-drives; title: "This device"; aside: root.data.device; }
+        WidgetHead { icon: Icons.mini-drive; title: "This device"; aside: root.data.device; }
         Meter { label: "Storage"; value: root.data.storage; fill: root.data.storage-fill; }
         Meter { label: "Memory"; value: root.data.memory; fill: root.data.memory-fill; }
         if root.data.model != "": HorizontalLayout {
@@ -223,7 +235,7 @@ export component Widget inherits Plate {
         padding: 18px;
         spacing: 8px;
         alignment: start;
-        WidgetHead { icon: Icons.note-pencil; title: "Note"; aside: ""; }
+        WidgetHead { icon: Icons.mini-text; title: "Note"; aside: ""; }
         if !root.editing: VerticalLayout {
             spacing: 8px;
             for line in root.data.note: Label { text: "·  " + line; spec: Type.body-sm; overflow: elide; }
@@ -313,15 +325,8 @@ export component WidgetPicker inherits Plate {
                     padding: 16px;
                     spacing: 6px;
                     alignment: start;
-                    Rectangle {
-                        width: 44px;
-                        height: 44px;
-                        border-radius: 12px;
-                        background: Theme.surface-overlay;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        Icon { source: w.icon; size: 24px; }
-                    }
+                    // The widget's drawn icon, in colour, no tile (Frost).
+                    HorizontalLayout { alignment: start; Image { source: w.icon; width: 36px; height: 36px; image-fit: contain; } }
                     Rectangle { height: 4px; }
                     Label { text: w.title; spec: Type.body-md; font-weight: 700; }
                     Label { text: w.about; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; height: 54px; vertical-alignment: top; }
@@ -351,6 +356,33 @@ export component DesktopSurface inherits Rectangle {
     in-out property <int> drop-col;
     in-out property <int> drop-row;
     in-out property <bool> drop-ok: true;
+    // Drag and drop (ADR-0018): how many files from another app or window
+    // are held over the desktop (0 none); they land at drop-col, drop-row.
+    in-out property <int> drop-in: 0;
+    // The picked tiles beyond `selected`, one flag each (Ctrl-click and the
+    // rubber band), and the rubber band while it's drawn.
+    in-out property <[bool]> picked;
+    in-out property <bool> band;
+    in-out property <length> band-x;
+    in-out property <length> band-y;
+    in-out property <length> band-w;
+    in-out property <length> band-h;
+    // A file tile carried past the screen's edge, or held still over a
+    // window, becomes a drag to other apps (the host starts it and sets
+    // `gone`, so letting go doesn't also arrange it).
+    in-out property <bool> gone;
+    callback drag-out(int);
+    callback held-still(int);
+    // Ctrl-click picks or unpicks a tile; the band reports its corners as
+    // it's drawn, and whether Ctrl was held when it started.
+    callback toggled(int);
+    callback band-moved(length, length, length, length, bool);
+    callback band-done();
+    // Where the grid starts, for the host's drop and band maths.
+    out property <length> grid-x: ox;
+    out property <length> grid-y: oy;
+    out property <length> cell-w: Grid.cell-w;
+    out property <length> cell-h: Grid.cell-h;
     // Edit: which widget shows its resize frame.
     in-out property <int> resizing: -1;
     // The note being typed in, or -1.
@@ -395,9 +427,33 @@ export component DesktopSurface inherits Rectangle {
         root.drop-col = clamp(round((x - root.grab-x - root.ox) / Grid.cell-w), 0, max(0, root.cols - root.tiles[i].w));
         root.drop-row = clamp(round((y - root.grab-y - root.oy) / Grid.cell-h), 0, max(0, root.rows - root.tiles[i].h));
         root.drop-ok = root.can-place(i, root.drop-col, root.drop-row, root.tiles[i].w, root.tiles[i].h);
+        // A file past the edge goes out to other apps; one held still is
+        // checked for a window under it.
+        if root.tiles[i].kind != "widget" && root.tiles[i].kind != "app" && !root.gone {
+            if x < 0 || y < 0 || x >= root.width || y >= root.height {
+                root.drag-out(i);
+            } else {
+                still.running = false;
+                still.running = true;
+            }
+        }
+    }
+    still := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if root.moving >= 0 && !root.gone { root.held-still(root.moving); }
+        }
     }
     // Let go: it lands if the cell is free, and goes back if not.
     public function let-go(i: int) {
+        if root.gone {
+            // It went to another app as a drag; nothing lands here.
+            root.gone = false;
+            root.moving = -1;
+            return;
+        }
         if root.drop-ok {
             root.dropped(i, root.drop-col, root.drop-row);
         } else {
@@ -410,6 +466,9 @@ export component DesktopSurface inherits Rectangle {
     property <length> press-x;
     property <length> press-y;
     property <bool> long-pressed;
+    // The rubber band: drawn while pressing on empty space and dragging.
+    property <bool> banding;
+    property <bool> band-ctrl;
     hold-timer := Timer {
         interval: 500ms;
         running: false;
@@ -421,7 +480,9 @@ export component DesktopSurface inherits Rectangle {
     }
     TouchArea {
         clicked => {
-            if root.long-pressed {
+            if root.banding {
+                root.banding = false;
+            } else if root.long-pressed {
                 root.long-pressed = false;
             } else if root.mode >= 2 {
                 root.resizing = -1;
@@ -436,17 +497,27 @@ export component DesktopSurface inherits Rectangle {
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.long-pressed = false;
+                root.banding = false;
+                root.band-ctrl = e.modifiers.control;
                 root.press-x = self.mouse-x;
                 root.press-y = self.mouse-y;
                 hold-timer.running = root.mode < 2;
             }
             if e.kind == PointerEventKind.up {
                 hold-timer.running = false;
+                if root.banding { root.band-done(); }
             }
         }
         moved => {
             if abs(self.mouse-x - root.press-x) > 6px || abs(self.mouse-y - root.press-y) > 6px {
                 hold-timer.running = false;
+                // Not in edit mode, where a drag on empty space does nothing.
+                if self.pressed && root.mode < 2 && !root.long-pressed {
+                    root.banding = true;
+                }
+            }
+            if root.banding && self.pressed {
+                root.band-moved(root.press-x, root.press-y, self.mouse-x, self.mouse-y, root.band-ctrl);
             }
         }
     }
@@ -463,6 +534,31 @@ export component DesktopSurface inherits Rectangle {
             border-width: 1px;
             border-color: Theme.surface-overlay.with-alpha(Theme.dark ? 0.10 : 0.22);
         }
+    }
+
+    // Where files from elsewhere would land: one cell, the first of them.
+    if root.drop-in > 0: Rectangle {
+        z: 5;
+        x: root.ox + root.drop-col * Grid.cell-w + 3px;
+        y: root.oy + root.drop-row * Grid.cell-h + 3px;
+        width: Grid.cell-w - 6px;
+        height: Grid.cell-h - 6px;
+        border-radius: Radius.lg + 2px;
+        background: Theme.surface-overlay.with-alpha(0.5);
+        border-width: 2px;
+        border-color: Theme.fg;
+    }
+    // The rubber band on empty desktop space.
+    if root.band: Rectangle {
+        z: 6;
+        x: root.band-x;
+        y: root.band-y;
+        width: root.band-w;
+        height: root.band-h;
+        border-radius: 4px;
+        background: #ffffff26;
+        border-width: 1px;
+        border-color: #ffffffb3;
     }
 
     // Where the moving tile would land.
@@ -495,11 +591,12 @@ export component DesktopSurface inherits Rectangle {
             drop-shadow-blur: lifted ? Elevation.lg-blur * 2 : Elevation.md-blur;
             note-edited(text) => { root.note-edited(text); }
         }
-        if t.kind != "widget": DeskIcon { item: t; selected: i == root.selected; }
+        if t.kind != "widget": DeskIcon { item: t; selected: i == root.selected || (i < root.picked.length && root.picked[i]); }
         TouchArea {
             // While typing in the note, clicks go to the text.
             enabled: i != root.note-tile;
             property <bool> dragging;
+            property <bool> ctrl;
             property <length> px;
             property <length> py;
             pointer-event(e) => {
@@ -507,6 +604,7 @@ export component DesktopSurface inherits Rectangle {
                     root.menu-requested(i, parent.x + self.mouse-x, parent.y + self.mouse-y);
                 }
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.ctrl = e.modifiers.control;
                     self.dragging = false;
                     self.px = self.mouse-x;
                     self.py = self.mouse-y;
@@ -529,6 +627,8 @@ export component DesktopSurface inherits Rectangle {
                     // A drag, not a click.
                 } else if root.mode >= 2 {
                     root.resizing = t.kind == "widget" ? i : -1;
+                } else if self.ctrl && t.kind != "widget" {
+                    root.toggled(i);
                 } else if t.widget == "note" {
                     root.selected = -1;
                     root.note-tile = i;
@@ -658,6 +758,26 @@ export component DesktopWindow inherits Window {
     in-out property <int> resizing <=> surface.resizing;
     out property <int> cols: surface.cols;
     out property <int> rows: surface.rows;
+    // Drag and drop (ADR-0018), passed through from the surface.
+    in-out property <int> drop-in <=> surface.drop-in;
+    in-out property <int> drop-col <=> surface.drop-col;
+    in-out property <int> drop-row <=> surface.drop-row;
+    in-out property <[bool]> picked <=> surface.picked;
+    in-out property <bool> band <=> surface.band;
+    in-out property <length> band-x <=> surface.band-x;
+    in-out property <length> band-y <=> surface.band-y;
+    in-out property <length> band-w <=> surface.band-w;
+    in-out property <length> band-h <=> surface.band-h;
+    in-out property <bool> gone <=> surface.gone;
+    out property <length> grid-x: surface.grid-x;
+    out property <length> grid-y: surface.grid-y;
+    out property <length> cell-w: surface.cell-w;
+    out property <length> cell-h: surface.cell-h;
+    callback drag-out(int);
+    callback held-still(int);
+    callback toggled(int);
+    callback band-moved(length, length, length, length, bool);
+    callback band-done();
     callback clicked(int);
     callback opened(int);
     callback background-clicked();
@@ -724,6 +844,11 @@ export component DesktopWindow inherits Window {
         opened(i) => { root.opened(i); }
         background-clicked => { root.background-clicked(); }
         menu-requested(i, x, y) => { root.menu-requested(i, x, y); }
+        drag-out(i) => { root.drag-out(i); }
+        held-still(i) => { root.held-still(i); }
+        toggled(i) => { root.toggled(i); }
+        band-moved(x0, y0, x1, y1, ctrl) => { root.band-moved(x0, y0, x1, y1, ctrl); }
+        band-done => { root.band-done(); }
         can-place(i, c, r, w, h) => { return root.can-place(i, c, r, w, h); }
         dropped(i, c, r) => { root.dropped(i, c, r); }
         drag-cancelled(i) => { root.drag-cancelled(i); }

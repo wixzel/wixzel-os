@@ -96,6 +96,11 @@ pub struct AgentPolicy {
     pub cloud: Vec<String>,
     #[serde(default)]
     pub route: Route,
+    /// What `default` means for this agent: a local model in `models` (which
+    /// needs `local`), or a model in one of its `cloud` backends (ignored with
+    /// `route: local`). Unset, `default` is the config's local default.
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub tokens_per_task: Option<u64>,
     #[serde(default)]
@@ -164,6 +169,23 @@ impl Config {
                     return Err(format!("agent {agent}: no backend {b}"));
                 }
             }
+            if let Some(m) = &p.model {
+                if self.models.contains_key(m) {
+                    if !p.local {
+                        return Err(format!(
+                            "agent {agent}: {m} is a local model, but local isn't allowed"
+                        ));
+                    }
+                } else if !p
+                    .cloud
+                    .iter()
+                    .any(|b| self.backends[b].models.iter().any(|x| x == m))
+                {
+                    return Err(format!(
+                        "agent {agent}: {m} isn't a local model or in its cloud backends"
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -220,6 +242,10 @@ mod tests {
             r#"{ "backends": { "b": { "kind": "openai", "url": "http://evil.example", "models": [] } } }"#,
             r#"{ "backends": { "b": { "kind": "openai", "url": "https://x", "key_file": "../../.ssh/id", "models": [] } } }"#,
             r#"{ "agents": { "a": { "cloud": ["nowhere"] } } }"#,
+            r#"{ "backends": { "b": { "kind": "openai", "url": "https://x", "models": ["m"] } },
+                 "agents": { "a": { "cloud": ["b"], "model": "other" } } }"#,
+            r#"{ "models": { "tiny": { "file": "/m", "sha256": "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d" } },
+                 "agents": { "a": { "model": "tiny" } } }"#,
             r#"{ "surprise": 1 }"#,
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");

@@ -7,6 +7,9 @@
 //!                     --quick for the quick menu
 //!   wx-shell ask --run TEXT    the ask bar, running TEXT at once
 //!   wx-shell ask --text TEXT   the ask bar with TEXT typed in
+//!   wx-shell pick-agent  pick the agent Super+A opens (agents.rs)
+//!   wx-shell agents   the Agents popover over the Ask pill (agents.rs);
+//!                     again: closes it
 //!   wx-shell status --panel quick|clock  quick settings, or the calendar
 //!                     and notifications, above the dock (status.rs)
 //!   wx-shell voice    the voice pill, listening until --send (voice.rs)
@@ -15,6 +18,8 @@
 //!   wx-shell lock     the lock screen (lock.rs), until the password; the
 //!                     dock also starts it on loginctl lock-session and
 //!                     before sleep (logind.rs)
+//!   wx-shell unpinned --id ID --at N --name NAME  the Undo toast for a pin
+//!                     dragged off the dock (dock_dnd.rs)
 //!   wx-shell theme [light|dark]  print or set the light/dark choice, and
 //!                     update the desktop (--apply: update without setting)
 //!
@@ -31,15 +36,20 @@
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
+mod agents;
 mod app_icons;
 mod apps;
+mod desk_drop;
 mod desktop;
 mod desktop_menu;
+mod dock_dnd;
 mod home;
-mod layer;
+// The Slint platform, shared with Settings and Files (crates/wx-platform).
+use wx_platform as layer;
 mod lock;
 mod logind;
 mod notify;
+mod pins;
 mod request;
 mod status;
 mod switch;
@@ -79,15 +89,19 @@ fn run() -> Result<()> {
     match args.first().map(String::as_str) {
         None => dock(),
         Some("ask") => ask(&args[1..]),
+        Some("request-run") => request::run(&args[1..]),
         Some("desktop") => desktop::run(),
         Some("home") => home::run(&args[1..]),
+        Some("pick-agent") => agents::pick(&args[1..]),
+        Some("agents") => agents::popover(&args[1..]),
         Some("status") => status::run(&args[1..]),
         Some("voice") => voice::run(&args[1..]),
         Some("switch") => switch::run(&args[1..]),
         Some("lock") => lock::run(&args[1..]),
         Some("theme") => theme::cli(&args[1..]),
+        Some("unpinned") => dock_dnd::unpinned(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, desktop, home, lock, status, switch, voice or theme"
+            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, pick-agent, status, switch, voice or theme"
         )
         .into()),
     }
@@ -106,22 +120,20 @@ fn dock() -> Result<()> {
     logind::watch();
     let counts: Rc<std::cell::RefCell<std::collections::HashMap<String, i32>>> = Rc::default();
 
-    // The apps: the pinned ones, then whatever else is open, from the
-    // compositor's window list. A click brings an open app forward, or
-    // starts it.
+    // The apps: the pinned ones (pins.json), then whatever else is open,
+    // from the compositor's window list. A click brings an open app
+    // forward, or starts it. Pins move by dragging (dock_dnd).
     let installed = Rc::new(apps::installed());
-    let pinned = Rc::new(apps::pinned(&installed));
-    let entries: Rc<std::cell::RefCell<Vec<apps::DockEntry>>> = Rc::new(std::cell::RefCell::new(
-        apps::dock_entries(&pinned, &installed, &[]),
-    ));
-    show_apps(&dock, &entries.borrow(), &counts.borrow());
+    let shared = dock_dnd::Shared::new(installed, counts.clone());
+    shared.rebuild(&dock);
+    let _pins_timer = dock_dnd::wire(&dock, &shared);
     // Again once the surface's scale is known (or changes): apps' own icons
     // are scaled to the pixels they take.
     layer::on_scale({
-        let (d, e, c) = (dock.as_weak(), entries.clone(), counts.clone());
+        let (d, sh) = (dock.as_weak(), shared.clone());
         move |_| {
             if let Some(d) = d.upgrade() {
-                show_apps(&d, &e.borrow(), &c.borrow());
+                sh.rebuild(&d);
             }
         }
     });
@@ -131,38 +143,45 @@ fn dock() -> Result<()> {
     }
     let windows_timer = Timer::default();
     if let Some(wt) = watcher.clone() {
-        let (w, e, i, p, c) = (
-            dock.as_weak(),
-            entries.clone(),
-            installed.clone(),
-            pinned.clone(),
-            counts.clone(),
-        );
+        let (w, sh) = (dock.as_weak(), shared.clone());
         windows_timer.start(TimerMode::Repeated, Duration::from_millis(120), move || {
             let Some(wins) = wt.latest() else { return };
-            let next = apps::dock_entries(&p, &i, &wins);
-            if *e.borrow() != next {
-                if let Some(d) = w.upgrade() {
-                    show_apps(&d, &next, &c.borrow());
-                }
-                *e.borrow_mut() = next;
+            if let Some(d) = w.upgrade() {
+                sh.windows(&d, wins);
             }
         });
     }
-    let e = entries.clone();
+    let sh = shared.clone();
     dock.on_app_clicked(move |i| {
-        let Some(entry) = e.borrow().get(i as usize).cloned() else {
+        let Some(entry) = sh.entries.borrow().get(i as usize).cloned() else {
             return;
         };
         match (&watcher, entry.running) {
-            (Some(wt), true) => wt.activate(|w| match &entry.window_id {
-                Some(id) => *id == w.app_id,
-                None => entry.app.owns(&w.app_id),
-            }),
+            // An agent's grouped sessions: its newest window.
+            (Some(wt), true) => {
+                wt.activate(entry.window_id.is_some(), |w| match &entry.window_id {
+                    Some(id) => *id == apps::group_id(&w.app_id),
+                    None => entry.app.owns(&w.app_id),
+                })
+            }
             _ => entry.app.launch(),
         }
     });
-    dock.on_ask_clicked(|| me(&["ask"]));
+    // The Ask pill opens Ask while no agent has run today, then the Agents
+    // popover (agents::Today); Super+Space is always Ask.
+    let agents_today = Rc::new(std::cell::Cell::new(false));
+    let t = agents_today.clone();
+    dock.on_ask_clicked(move || {
+        if t.get() {
+            me(&["agents"]);
+        } else {
+            me(&["ask"]);
+        }
+    });
+    dock.on_ask_moved(|x| {
+        let _ = std::fs::create_dir_all(home::runtime_dir());
+        let _ = std::fs::write(agents::pill_file(), format!("{x}"));
+    });
     dock.on_status_clicked(|| me(&["status", "--panel", "quick"]));
     dock.on_clock_clicked(|| me(&["status", "--panel", "clock"]));
     dock.on_right_moved(|x| {
@@ -210,7 +229,11 @@ fn dock() -> Result<()> {
             if d.get_home_open() != open {
                 d.set_home_open(open);
             }
-            let panel = status::open_panel();
+            let panel = if agents::popover_open() {
+                3
+            } else {
+                status::open_panel()
+            };
             if d.get_panel() != panel {
                 d.set_panel(panel);
             }
@@ -220,10 +243,12 @@ fn dock() -> Result<()> {
     // Notifications: the clock's red dot and the apps' counts follow the
     // list (a stat a second; it's read again only when it changes).
     let notes_timer = Timer::default();
-    let (w, e, c) = (dock.as_weak(), entries.clone(), counts.clone());
+    let (w, sh, c) = (dock.as_weak(), shared.clone(), counts.clone());
     // None until the first read; then the file's time (None: no file yet).
     let seen: std::cell::Cell<Option<Option<SystemTime>>> = std::cell::Cell::new(None);
     let notes_tick = move || {
+        // Buttons pressed in the clock's panel go back to their senders.
+        notify::deliver_actions();
         let Some(d) = w.upgrade() else { return };
         let stamp = std::fs::metadata(notify::path())
             .and_then(|m| m.modified())
@@ -242,7 +267,7 @@ fn dock() -> Result<()> {
         s.unread = notes.len() as i32;
         d.set_state(s);
         *c.borrow_mut() = notify::counts(&notes);
-        show_apps(&d, &e.borrow(), &c.borrow());
+        show_apps(&d, &sh.entries.borrow(), &c.borrow());
     };
     notes_tick();
     notes_timer.start(TimerMode::Repeated, Duration::from_secs(1), notes_tick);
@@ -252,8 +277,9 @@ fn dock() -> Result<()> {
     // picks them up).
     let (btx, brx) = std::sync::mpsc::channel::<status::Bar>();
     std::thread::spawn(move || {
+        let mut today = agents::Today::default();
         loop {
-            if btx.send(status::bar()).is_err() {
+            if btx.send(status::bar(&mut today)).is_err() {
                 return;
             }
             std::thread::sleep(Duration::from_secs(3));
@@ -273,7 +299,9 @@ fn dock() -> Result<()> {
         s.muted = b.muted;
         s.agents_busy = b.agents;
         s.agent_line = b.agent_line.into();
+        s.waiting = b.waiting;
         d.set_state(s);
+        agents_today.set(b.ran_today);
     });
 
     // Keep the clock right: update now, then on each minute boundary.
@@ -302,7 +330,7 @@ fn dock() -> Result<()> {
     Ok(())
 }
 
-fn show_apps(
+pub(crate) fn show_apps(
     dock: &Dock,
     entries: &[apps::DockEntry],
     counts: &std::collections::HashMap<String, i32>,
@@ -369,6 +397,7 @@ fn bar_state() -> BarState {
         agent_line: "".into(),
         unread: 0,
         dnd: false,
+        waiting: 0,
     }
 }
 
@@ -430,7 +459,63 @@ fn ask(args: &[String]) -> Result<()> {
         }
     });
     let job = request::Job::new(ui.as_weak());
-    let (w, j, all) = (ui.as_weak(), job.clone(), installed.clone());
+    // Files or text dropped on Ask (ADR-0018): chips under the field, and
+    // part of the request when it's sent.
+    let attached: Rc<std::cell::RefCell<Vec<request::Attached>>> = Rc::default();
+    let show_chips = {
+        let (w, a) = (ui.as_weak(), attached.clone());
+        move || {
+            if let Some(ui) = w.upgrade() {
+                let chips: Vec<slint::SharedString> =
+                    a.borrow().iter().map(|x| x.chip().into()).collect();
+                ui.set_attached(ModelRc::new(VecModel::from(chips)));
+            }
+        }
+    };
+    layer::data::on_drag({
+        let (w, a, show) = (ui.as_weak(), attached.clone(), show_chips.clone());
+        move |e| {
+            let Some(ui) = w.upgrade() else { return };
+            use layer::data::{Action, DragEvent, Kind};
+            match e {
+                DragEvent::Enter { kind, .. } => {
+                    let takes = matches!(kind, Kind::Files | Kind::Text);
+                    ui.set_drop_over(takes);
+                    // A copy: nothing moves, Ask only reads the paths.
+                    layer::data::set_drop_action(if takes { Action::Copy } else { Action::None });
+                }
+                DragEvent::Motion { .. } | DragEvent::Done { .. } => {}
+                DragEvent::Leave => ui.set_drop_over(false),
+                DragEvent::Drop { payload, .. } => {
+                    ui.set_drop_over(false);
+                    let mut list = a.borrow_mut();
+                    for x in request::attachments(payload) {
+                        if !list.contains(&x) {
+                            list.push(x);
+                        }
+                    }
+                    drop(list);
+                    show();
+                }
+            }
+        }
+    });
+    ui.on_detach({
+        let (a, show) = (attached.clone(), show_chips.clone());
+        move |i| {
+            let i = i as usize;
+            if i < a.borrow().len() {
+                a.borrow_mut().remove(i);
+            }
+            show();
+        }
+    });
+    let (w, j, all, a) = (
+        ui.as_weak(),
+        job.clone(),
+        installed.clone(),
+        attached.clone(),
+    );
     ui.on_pick(move |i| {
         let Some(ui) = w.upgrade() else { return };
         let q = ui.get_query();
@@ -439,13 +524,13 @@ fn ask(args: &[String]) -> Result<()> {
                 app.launch();
                 layer::quit();
             }
-            None => j.start(&q),
+            None => j.start(&request::with_attached(&q, &a.borrow())),
         }
     });
-    let j = job.clone();
+    let (j, a) = (job.clone(), attached.clone());
     ui.on_submit(move |q| {
         if !q.trim().is_empty() {
-            j.start(&q);
+            j.start(&request::with_attached(&q, &a.borrow()));
         }
     });
     let j = job.clone();
@@ -456,8 +541,11 @@ fn ask(args: &[String]) -> Result<()> {
         j.answer(false);
         layer::quit();
     });
-    // Esc while a request runs only hides the bar: wx do carries on, and a
-    // plan it asks about later is denied because nobody is here to answer.
+    let j = job.clone();
+    ui.on_stop(move || j.stop());
+    // Esc or a click outside only hides the bar: the request runs on its
+    // own (request-run), the dock shows it, and opening the bar shows it
+    // again. A plan waiting for Run keeps waiting.
     ui.on_dismiss(layer::quit);
 
     // From Home: run a request at once, or start with some text typed in.
@@ -473,6 +561,9 @@ fn ask(args: &[String]) -> Result<()> {
     } else if let Some(text) = flag("--run") {
         ui.set_query(text.as_str().into());
         job.start(&text);
+    } else if let Some(text) = job.attach() {
+        // A request running, or one that ended while the bar was closed.
+        ui.set_query(text.as_str().into());
     }
 
     ui.show()?;

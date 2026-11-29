@@ -92,13 +92,13 @@ Locations are `desktop`, `documents` and `downloads`. Where a capability takes a
 |---|---|---|---|
 | `os.fs.metadata.read` | read | Kind, size and modification time of a file handle | |
 | `fs.create_directory` | local_write | Make one folder in a location | Never replaces |
-| `fs.list_directory` | read | What's in a location, or in one folder inside it | 500 entries |
-| `fs.search` | read | Files and folders whose name contains some text, anywhere in a location | 5 levels deep, 200 matches, 20,000 entries scanned, never through symlinks |
+| `fs.list_directory` | read | What's in a location, or in one folder inside it, and the same as plain lines (`summary`) | 500 entries; `summary` up to 16,000 characters, so it fits a new text file |
+| `fs.search` | read | Files and folders whose name contains some text, anywhere in a location, and the same as plain lines (`summary`) | 5 levels deep, 200 matches, 20,000 entries scanned, never through symlinks |
 | `fs.read_text` | read | The text of a file handle. Output is labelled untrusted | 32 KiB; refuses binary files |
 | `fs.create_text_file` | local_write | Write a new text file in a location | 16,384 characters; never replaces |
 | `fs.rename` | local_write | Rename something inside a location or folder | Never replaces; doesn't move between folders |
 | `fs.copy_into` | local_write | Copy a file handle into a location | 512 MiB; never replaces; a partial copy is removed |
-| `os.system.info` | read | OS name, CPU count, memory, disk, uptime, load, battery | |
+| `os.system.info` | read | OS name, CPU count, memory, disk, uptime, load, battery, and all of it as plain text (`summary`) | |
 
 Deleting, moving to the trash and overwriting are left out on purpose: they need the undo snapshots from the guardrails (architecture §4.15) first.
 

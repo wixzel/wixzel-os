@@ -10,13 +10,13 @@ export component DockPreview inherits Window {
     in property <bool> busy: true;
     in property <int> panel;
     in property <bool> home-open;
-    width: 1100px;
-    height: 160px;
-    background: dark ? #2B3A4F : #BFD3EA;
+    width: 1400px;
+    height: 170px;
+    background: dark ? #3A2A24 : #E9A37E;
     Taskbar {
         y: root.height - self.height;
         width: root.width;
-        style: 2;
+        style: 4;
         panel: root.panel;
         home-open: root.home-open;
         state: {
@@ -28,10 +28,14 @@ export component DockPreview inherits Window {
             unread: 2, dnd: false,
         };
         apps: [
-            { icon: Icons.terminal-window, name: "Terminal", running: true, focused: true, ink: false, badge: 0 },
-            { icon: Icons.folder, name: "Files", running: true, focused: false, ink: false, badge: 0 },
-            { icon: Icons.globe, name: "Chromium", running: false, focused: false, ink: false, badge: 3 },
-            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false, badge: 0 },
+            { icon: Icons.app-terminal, name: "Terminal", running: true, focused: true, own: true, badge: 0 },
+            { icon: Icons.app-files, name: "Files", running: true, focused: false, own: true, badge: 0 },
+            { icon: Icons.app-web, name: "Web", running: false, focused: false, own: true, badge: 3 },
+            { icon: Icons.app-notes, name: "Notes", running: false, focused: false, own: true, badge: 0 },
+            { icon: Icons.app-music, name: "Music", running: false, focused: false, own: true, badge: 0 },
+            { icon: Icons.app-photos, name: "Photos", running: false, focused: false, own: true, badge: 0 },
+            { icon: Icons.app-settings, name: "Settings", running: false, focused: false, own: true, badge: 0 },
+            { icon: Icons.calculator, name: "Calculator", running: false, focused: false, own: false, badge: 0 },
         ];
     }
 }

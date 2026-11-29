@@ -7,7 +7,16 @@
 //! `capd`, inside a systemd user scope that caps its memory, CPU and
 //! processes.
 
+mod accounts;
 mod agent;
+mod cloud;
+mod crash;
+mod get;
+mod guide;
+mod models;
+pub mod session;
+mod theme;
+mod usage;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -46,6 +55,19 @@ commands:
   agent list|install|update|remove|default|start|launch
         the agent catalogue: install into your home on first use, the
         default agent (Super+A), and opening one in a Terminal (wx agent)
+  crash watch|help PID|mute NAME|unmute NAME|on|off|status
+        crash help: a notification when a program crashes, and the
+        default agent asked what happened (wx crash)
+  session list [--json] | show NAME | close NAME | open NAME [-- COMMAND...]
+        agent sessions that keep running when their window closes, and
+        whether each is working, waiting on you or done (wx session)
+  get list [--json] | install ID
+        Home's Get more: assistant apps and models for this device, from
+        /usr/share/wixzel/get-more.json; a model's file is checked by hash
+  model list [--json] | latest [--json] | get ID|hf:OWNER/REPO
+        | add PATH|URL [--sha256 HEX] [--name NAME] | use NAME
+        the models on this device (Settings > Agents): how far a download
+        is, the newest from Hugging Face, your own, and the default
   install-wrappers [DIR]
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
@@ -102,6 +124,10 @@ pub fn cli_main() -> ExitCode {
         Some("ps") => ps(),
         Some("install-wrappers") => install_wrappers(&args[1..]),
         Some("agent") => agent::cli(&args[1..]),
+        Some("crash") => crash::cli(&args[1..]),
+        Some("session") => session::cli(&args[1..]),
+        Some("get") => get::cli(&args[1..]),
+        Some("model") => models::cli(&args[1..]),
         Some("stop") => stop(&args[1..]),
         Some("requests") => requests(&args[1..]),
         Some("allow") => answer(&args[1..], true),
@@ -158,6 +184,25 @@ pub enum Mcp {
     /// A `[mcp_servers.wixzel]` table in a TOML file in the agent's home
     /// layer (Codex's `~/.codex/config.toml`).
     Toml(String),
+    /// A `wixzel` entry in a JSON settings file in the agent's home layer
+    /// (Gemini CLI's `~/.gemini/settings.json`). `at` is the key path to the
+    /// servers object (`["mcpServers"]`, OpenCode's `["mcp", "servers"]`,
+    /// Amp's one literal key `["amp.mcpServers"]`); `server` is the entry,
+    /// with the string `{os_mcp}` standing for where os-mcp is.
+    Json {
+        file: String,
+        at: Vec<String>,
+        server: Value,
+    },
+}
+
+/// A profile's path for a file in the home: relative, and never climbing out.
+pub(crate) fn home_path(key: &str, file: &str) -> Result<String> {
+    let p = Path::new(file);
+    if file.is_empty() || p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
+        return Err(format!("{key} must be a path inside the home"));
+    }
+    Ok(file.to_owned())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -200,6 +245,12 @@ pub struct Profile {
     pub limits: Limits,
     /// `task_limits`: actions, seconds, repeats, tokens and spend_usd, checked by capd.
     pub task_limits: serde_json::Map<String, Value>,
+    /// Where the agent keeps its light or dark theme (M6).
+    pub theme: Option<theme::ThemeSetting>,
+    /// Where the agent reads the Wixzel guide (Part 2 item 4).
+    pub guide: Option<guide::Guide>,
+    /// How the agent keeps accounts apart (M4).
+    pub accounts: Option<accounts::Accounts>,
 }
 
 impl Profile {
@@ -258,13 +309,35 @@ impl Profile {
             ),
             Some("toml") => {
                 let file = v["mcp"]["file"].as_str().ok_or("mcp.file is missing")?;
-                let p = Path::new(file);
-                if p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
-                    return Err("mcp.file must be a path inside the home".into());
-                }
-                Mcp::Toml(file.to_owned())
+                Mcp::Toml(home_path("mcp.file", file)?)
             }
-            Some(k) => return Err(format!("mcp.kind {k:?} isn't flag or toml")),
+            Some("json") => {
+                let file = v["mcp"]["file"].as_str().ok_or("mcp.file is missing")?;
+                let at = v["mcp"]["at"]
+                    .as_array()
+                    .ok_or("mcp.at is missing")?
+                    .iter()
+                    .map(|k| {
+                        k.as_str()
+                            .filter(|k| !k.is_empty())
+                            .map(str::to_owned)
+                            .ok_or("mcp.at: not a key")
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                if at.is_empty() {
+                    return Err("mcp.at is empty".into());
+                }
+                let server = &v["mcp"]["server"];
+                if !server.is_object() {
+                    return Err("mcp.server: not an object".into());
+                }
+                Mcp::Json {
+                    file: home_path("mcp.file", file)?,
+                    at,
+                    server: server.clone(),
+                }
+            }
+            Some(k) => return Err(format!("mcp.kind {k:?} isn't flag, toml or json")),
         };
         let level = match v["level"].as_str() {
             None => Level::Balanced,
@@ -279,6 +352,9 @@ impl Profile {
         };
         Ok(Profile {
             task_limits,
+            theme: theme::ThemeSetting::parse(&v["theme"])?,
+            guide: guide::Guide::parse(&v["guide"])?,
+            accounts: accounts::Accounts::parse(&v["accounts"])?,
             name: v["name"].as_str().ok_or("name is missing")?.to_owned(),
             dev_container: v["dev_container"].as_bool().unwrap_or(false),
             level,
@@ -305,6 +381,9 @@ impl Profile {
             env: Vec::new(),
             limits: STRICT_LIMITS,
             task_limits: serde_json::Map::new(),
+            theme: None,
+            guide: None,
+            accounts: None,
         }
     }
 }
@@ -456,7 +535,7 @@ fn run(args: &[String]) -> Result<i32> {
         [agent, project] => (agent.clone(), PathBuf::from(project)),
         _ => return Err(USAGE.into()),
     };
-    let profile = match load_profile(&profile_dirs, &agent)? {
+    let mut profile = match load_profile(&profile_dirs, &agent)? {
         Some(p) => p,
         None if !command.is_empty() => Profile::strict(&agent),
         None => return Err(format!("no profile for {agent}; give the command after --")),
@@ -536,6 +615,11 @@ fn run(args: &[String]) -> Result<i32> {
     }
     .check()?;
     config.extra_env.push(("WX_TASK".into(), task.clone()));
+    // The account in use, if the user keeps more than one (M4): its folder
+    // in place of the agent's own, for this session.
+    if let Some(var) = accounts::apply(&home, &agent, &mut profile) {
+        config.extra_env.push(var);
+    }
     if let Some(bin) = orchestrator_bin {
         config.binds.push((bin, INSIDE_ORCHESTRATOR.into()));
     }
@@ -607,6 +691,15 @@ fn run(args: &[String]) -> Result<i32> {
                     write_toml_entry(&config.home, &layer.join("home"), file)?;
                     command
                 }
+                Mcp::Json { file, at, server } => {
+                    let layer = config.home_layer.clone().ok_or("no home layer")?;
+                    if let Err(why) =
+                        write_json_entry(&config.home, &layer.join("home"), file, at, server)
+                    {
+                        eprintln!("wx: {why}; {agent} runs without Wixzel's tools");
+                    }
+                    command
+                }
             }
         }
         None => {
@@ -614,6 +707,19 @@ fn run(args: &[String]) -> Result<i32> {
             command
         }
     };
+    // The Wixzel guide, where the agent reads its instructions (item 4).
+    if let (Some(g), Some(layer)) = (&profile.guide, &config.home_layer)
+        && let Err(e) = guide::apply(&config.home, &layer.join("home"), g)
+    {
+        eprintln!("wx: {agent}'s Wixzel guide: {e}");
+    }
+    // The agent in Wixzel's light or dark (M6).
+    if let (Some(t), Some(layer)) = (&profile.theme, &config.home_layer) {
+        let dark = theme::dark_now(&config.home);
+        if let Err(e) = theme::apply(&config.home, &layer.join("home"), t, dark) {
+            eprintln!("wx: {agent}'s theme: {e}");
+        }
+    }
     if caps {
         if !user_manager() {
             return Err(
@@ -1219,6 +1325,17 @@ fn do_cmd(args: &[String]) -> Result<i32> {
         }
     }
     .ok_or("wx-orchestrator isn't installed")?;
+    // Planning needs the model service; say so plainly rather than let the
+    // planner fail on a socket path inside its sandbox.
+    if !run_args.iter().any(|a| a == "--models")
+        && std::os::unix::net::UnixStream::connect(default_models_socket()).is_err()
+    {
+        return Err(
+            "the model service isn't running, so requests can't be planned \
+             (systemctl --user start wixzel-model.service)"
+                .into(),
+        );
+    }
     // Its own empty folder to work in: plans act through capd, not files.
     // Not under the home layers (~/.local/share/wixzel), which the sandbox
     // refuses as a project because no agent may see them.
@@ -1803,7 +1920,9 @@ const CONTEXT_USAGE: &str = "usage: wx context [CATEGORY]
        wx context add CATEGORY JSON [--readers A,B|*] [--sensitivity normal|personal|sensitive]
                                     [--expires-days N]
        wx context show ID | rm ID | edit ID JSON | readers ID A,B|*|none
-       wx context export FILE";
+       wx context export FILE
+       wx context walls | wall READER SOURCE | unwall READER SOURCE
+           (READER doesn't get SOURCE's shared project facts; ADR-0015)";
 
 /// What the OS knows about you (docs/milestones/m3-context.md).
 fn context(args: &[String]) -> Result<i32> {
@@ -1824,8 +1943,14 @@ fn context(args: &[String]) -> Result<i32> {
     };
     match args {
         [] => context_print(&call("context.all", json!({}))?),
+        // For Settings > Context: the store's answers as they are.
+        [j] if j == "--json" => println!("{}", call("context.all", json!({}))?),
+        [cmd, j] if cmd == "walls" && j == "--json" => {
+            println!("{}", call("context.walls", json!({}))?)
+        }
         [c] if !c.starts_with('-')
-            && !["add", "show", "rm", "edit", "readers", "export"].contains(&c.as_str()) =>
+            && !["add", "show", "rm", "edit", "readers", "export", "walls"]
+                .contains(&c.as_str()) =>
         {
             context_print(&call("context.all", json!({ "category": c }))?)
         }
@@ -1879,6 +2004,34 @@ fn context(args: &[String]) -> Result<i32> {
                 json!({ "id": id, "readers": readers(list) }),
             )?;
             println!("updated {id}");
+        }
+        [cmd] if cmd == "walls" => {
+            let w = call("context.walls", json!({}))?;
+            let walls = w["walls"].as_array().cloned().unwrap_or_default();
+            if walls.is_empty() {
+                println!("no walls: agents in the same project share project facts");
+            }
+            for x in walls {
+                println!(
+                    "{} doesn't get {}'s project facts",
+                    x["reader"].as_str().unwrap_or("?"),
+                    x["source"].as_str().unwrap_or("?")
+                );
+            }
+        }
+        [cmd, reader, source] if cmd == "wall" || cmd == "unwall" => {
+            call(
+                "context.wall",
+                json!({ "reader": reader, "source": source, "walled": cmd == "wall" }),
+            )?;
+            println!(
+                "{reader} {} {source}'s project facts",
+                if cmd == "wall" {
+                    "no longer gets"
+                } else {
+                    "gets"
+                }
+            );
         }
         [cmd, file] if cmd == "export" => {
             use std::io::Write;
@@ -2122,6 +2275,7 @@ pub fn with_mcp_args(
 /// Adds `[mcp_servers.wixzel]` to `file` in the agent's home layer, starting
 /// from the real home's copy so the agent's own settings stay.
 fn write_toml_entry(home: &Path, upper: &Path, file: &str) -> Result<()> {
+    no_links_below(upper, file)?;
     let target = upper.join(file);
     let mut text = match std::fs::read_to_string(&target) {
         Ok(t) => t,
@@ -2140,6 +2294,106 @@ fn write_toml_entry(home: &Path, upper: &Path, file: &str) -> Result<()> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     std::fs::write(&target, text).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// Refuses when `file`, or a folder on the way to it, is a symbolic link in
+/// the agent's layer: the agent made it, and following it would let `wx`
+/// write outside the layer for it.
+pub(crate) fn no_links_below(upper: &Path, file: &str) -> Result<()> {
+    let mut at = upper.to_path_buf();
+    for part in Path::new(file).components() {
+        at.push(part);
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("{} is a link in the agent's home", at.display()));
+        }
+    }
+    Ok(())
+}
+
+/// The layer's copy of `file`, else the real home's.
+pub(crate) fn layer_text(home: &Path, upper: &Path, file: &str) -> Option<String> {
+    std::fs::read_to_string(upper.join(file))
+        .or_else(|_| std::fs::read_to_string(home.join(file)))
+        .ok()
+}
+
+/// Writes `text` as `file` in the layer: a new file renamed over the old,
+/// so a link the agent leaves there between the check and the write is
+/// replaced, not followed.
+pub(crate) fn write_in_layer(upper: &Path, file: &str, text: &str) -> Result<()> {
+    let target = upper.join(file);
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = target.with_file_name(format!(".wixzel-{}.tmp", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))
+}
+
+/// Edits the JSON file `file` in the agent's home layer `upper`, starting
+/// from the layer's copy, else the real home's, else `{}`, so the agent's
+/// own settings stay. A file that isn't plain JSON (JSONC with comments,
+/// say) is left as it is: the error says so, and nothing is written. The
+/// real home is only read, and links in the layer aren't followed.
+pub(crate) fn edit_json_in_layer(
+    home: &Path,
+    upper: &Path,
+    file: &str,
+    edit: impl FnOnce(&mut Value) -> Result<()>,
+) -> Result<()> {
+    no_links_below(upper, file)?;
+    let mut doc = match layer_text(home, upper, file) {
+        Some(t) if !t.trim().is_empty() => serde_json::from_str::<Value>(&t)
+            .map_err(|_| format!("~/{file} isn't plain JSON, so it was left alone"))?,
+        _ => json!({}),
+    };
+    if !doc.is_object() {
+        return Err(format!(
+            "~/{file} isn't a JSON object, so it was left alone"
+        ));
+    }
+    edit(&mut doc)?;
+    let out = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n";
+    write_in_layer(upper, file, &out)
+}
+
+/// Puts the `wixzel` entry, `server` with `{os_mcp}` filled in, at the key
+/// path `at` in the JSON file `file` in the agent's home layer
+/// ([`edit_json_in_layer`]).
+fn write_json_entry(
+    home: &Path,
+    upper: &Path,
+    file: &str,
+    at: &[String],
+    server: &Value,
+) -> Result<()> {
+    edit_json_in_layer(home, upper, file, |doc| {
+        let mut servers = doc;
+        for key in at {
+            let Value::Object(map) = servers else {
+                return Err(format!("~/{file} has something else where its servers go"));
+            };
+            servers = map.entry(key.clone()).or_insert_with(|| json!({}));
+        }
+        let Value::Object(servers) = servers else {
+            return Err(format!("~/{file}: {} isn't an object", at.join(".")));
+        };
+        servers.insert("wixzel".into(), with_os_mcp(server));
+        Ok(())
+    })
+}
+
+/// `server` with every `{os_mcp}` in its strings replaced by where os-mcp is
+/// inside the sandbox.
+fn with_os_mcp(v: &Value) -> Value {
+    match v {
+        Value::String(s) => Value::String(s.replace("{os_mcp}", INSIDE_OS_MCP)),
+        Value::Array(a) => Value::Array(a.iter().map(with_os_mcp).collect()),
+        Value::Object(m) => {
+            Value::Object(m.iter().map(|(k, v)| (k.clone(), with_os_mcp(v))).collect())
+        }
+        other => other.clone(),
+    }
 }
 
 /// What marks a wrapper, so `wx agent launch` never runs one as the agent.
@@ -2418,6 +2672,15 @@ mod tests {
         assert!(p.hosts.contains(&"api.anthropic.com".to_owned()));
         let codex = Profile::parse(include_str!("../../../profiles/codex.json")).unwrap();
         assert_eq!(codex.name, "codex");
+        let opencode = Profile::parse(include_str!("../../../profiles/opencode.json")).unwrap();
+        assert!(
+            matches!(&opencode.mcp, Mcp::Json { at, server, .. }
+                if *at == ["mcp", "servers"] && server["command"] == json!(["{os_mcp}"])),
+            "{:?}",
+            opencode.mcp
+        );
+        let amp = Profile::parse(include_str!("../../../profiles/amp.json")).unwrap();
+        assert!(matches!(&amp.mcp, Mcp::Json { at, .. } if *at == ["amp.mcpServers"]));
     }
 
     #[test]
@@ -2480,6 +2743,136 @@ mod tests {
         assert_eq!(p.mcp, Mcp::Flag(args));
         let bad = r#"{"name":"x","mcp":{"kind":"toml","file":"../../etc/x"},"limits":{"memory_mb":1,"cpu_percent":1,"tasks":1}}"#;
         assert!(Profile::parse(bad).is_err());
+    }
+
+    fn json_profile(mcp: &str) -> String {
+        format!(
+            r#"{{"name":"x","mcp":{mcp},"limits":{{"memory_mb":1,"cpu_percent":1,"tasks":1}}}}"#
+        )
+    }
+
+    #[test]
+    fn json_mcp_entries_parse() {
+        let p = Profile::parse(&json_profile(
+            r#"{"kind":"json","file":".config/opencode/opencode.json","at":["mcp","servers"],
+                "server":{"type":"local","command":["{os_mcp}"]}}"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            p.mcp,
+            Mcp::Json {
+                file: ".config/opencode/opencode.json".into(),
+                at: vec!["mcp".into(), "servers".into()],
+                server: json!({ "type": "local", "command": ["{os_mcp}"] }),
+            }
+        );
+        // Amp's key has a dot in it, and stays one key.
+        let amp = Profile::parse(&json_profile(
+            r#"{"kind":"json","file":".config/amp/settings.json","at":["amp.mcpServers"],"server":{}}"#,
+        ))
+        .unwrap();
+        assert!(matches!(amp.mcp, Mcp::Json { ref at, .. } if *at == ["amp.mcpServers"]));
+    }
+
+    #[test]
+    fn json_mcp_files_stay_inside_the_home() {
+        for bad in [
+            r#"{"kind":"json","file":"../.ssh/x.json","at":["mcpServers"],"server":{}}"#,
+            r#"{"kind":"json","file":".gemini/../../x.json","at":["mcpServers"],"server":{}}"#,
+            r#"{"kind":"json","file":"/etc/x.json","at":["mcpServers"],"server":{}}"#,
+            r#"{"kind":"json","file":"","at":["mcpServers"],"server":{}}"#,
+            r#"{"kind":"json","file":"x.json","at":[],"server":{}}"#,
+            r#"{"kind":"json","file":"x.json","at":[""],"server":{}}"#,
+            r#"{"kind":"json","file":"x.json","server":{}}"#,
+            r#"{"kind":"json","file":"x.json","at":["mcpServers"],"server":"os-mcp"}"#,
+        ] {
+            assert!(Profile::parse(&json_profile(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_json_entry_keeps_the_agents_own_servers_and_fills_in_os_mcp() {
+        let d = capd::dev::temp_dir("json-mcp");
+        let (home, upper) = (d.join("home"), d.join("layer"));
+        std::fs::create_dir_all(home.join(".config/opencode")).unwrap();
+        let real =
+            r#"{"theme":"dark","mcp":{"servers":{"mine":{"type":"local","command":["mine"]}}}}"#;
+        std::fs::write(home.join(".config/opencode/opencode.json"), real).unwrap();
+        let file = ".config/opencode/opencode.json";
+        let at = vec!["mcp".to_owned(), "servers".to_owned()];
+        let server = json!({ "type": "local", "command": ["{os_mcp}"], "note": "at {os_mcp}" });
+        write_json_entry(&home, &upper, file, &at, &server).unwrap();
+        let got: Value =
+            serde_json::from_str(&std::fs::read_to_string(upper.join(file)).unwrap()).unwrap();
+        assert_eq!(got["theme"], "dark");
+        assert_eq!(got["mcp"]["servers"]["mine"]["command"], json!(["mine"]));
+        assert_eq!(
+            got["mcp"]["servers"]["wixzel"],
+            json!({ "type": "local", "command": [INSIDE_OS_MCP], "note": format!("at {INSIDE_OS_MCP}") })
+        );
+        // The real home's file is only read.
+        assert_eq!(std::fs::read_to_string(home.join(file)).unwrap(), real);
+        // Next time it starts from the layer's copy, and adds nothing twice.
+        write_json_entry(&home, &upper, file, &at, &server).unwrap();
+        let again: Value =
+            serde_json::from_str(&std::fs::read_to_string(upper.join(file)).unwrap()).unwrap();
+        assert_eq!(again, got);
+        // No file anywhere: a new one with just the entry.
+        let at = vec!["amp.mcpServers".to_owned()];
+        write_json_entry(
+            &home,
+            &upper,
+            "a/settings.json",
+            &at,
+            &json!({"command": "{os_mcp}"}),
+        )
+        .unwrap();
+        let new: Value =
+            serde_json::from_str(&std::fs::read_to_string(upper.join("a/settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            new,
+            json!({ "amp.mcpServers": { "wixzel": { "command": INSIDE_OS_MCP } } })
+        );
+    }
+
+    #[test]
+    fn a_file_that_isnt_plain_json_is_left_alone() {
+        let d = capd::dev::temp_dir("json-mcp-bad");
+        let (home, upper) = (d.join("home"), d.join("layer"));
+        std::fs::create_dir_all(home.join(".gemini")).unwrap();
+        let jsonc = "{\n  // mine\n  \"mcpServers\": {}\n}\n";
+        std::fs::write(home.join(".gemini/settings.json"), jsonc).unwrap();
+        let at = vec!["mcpServers".to_owned()];
+        let e =
+            write_json_entry(&home, &upper, ".gemini/settings.json", &at, &json!({})).unwrap_err();
+        assert!(e.contains("isn't plain JSON"), "{e}");
+        assert!(!upper.join(".gemini/settings.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(home.join(".gemini/settings.json")).unwrap(),
+            jsonc
+        );
+        // Servers where something else is: left alone too.
+        std::fs::write(home.join(".gemini/settings.json"), r#"{"mcpServers":[1]}"#).unwrap();
+        assert!(write_json_entry(&home, &upper, ".gemini/settings.json", &at, &json!({})).is_err());
+        assert!(!upper.join(".gemini/settings.json").exists());
+    }
+
+    #[test]
+    fn links_the_agent_left_in_its_layer_arent_followed() {
+        let d = capd::dev::temp_dir("json-mcp-link");
+        let (home, upper) = (d.join("home"), d.join("layer"));
+        std::fs::create_dir_all(home.join(".config")).unwrap();
+        std::fs::create_dir_all(upper.join(".gemini")).unwrap();
+        let victim = home.join(".config/other.json");
+        std::fs::write(&victim, "{}").unwrap();
+        std::os::unix::fs::symlink(&victim, upper.join(".gemini/settings.json")).unwrap();
+        let at = vec!["mcpServers".to_owned()];
+        assert!(write_json_entry(&home, &upper, ".gemini/settings.json", &at, &json!({})).is_err());
+        std::os::unix::fs::symlink(home.join(".config"), upper.join(".kiro")).unwrap();
+        assert!(write_json_entry(&home, &upper, ".kiro/other.json", &at, &json!({})).is_err());
+        assert!(write_toml_entry(&home, &upper, ".kiro/other.json").is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "{}");
     }
 
     #[test]

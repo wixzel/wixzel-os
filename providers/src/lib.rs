@@ -81,6 +81,45 @@ impl Request {
 /// space for `capd`'s reply around it.
 pub const OUTPUT_BUDGET: usize = 48 * 1024;
 
+/// Longest `summary` a listing returns: it fits in a new text file
+/// (`fs.create_text_file` takes up to 16,384 characters).
+pub const SUMMARY_MAX: usize = 16_000;
+
+/// Lines as one text, a line each, for a listing's `summary`: the string a
+/// plan's later step can use. Stops before `SUMMARY_MAX` and says so, as it
+/// does when `more` (the listing itself stopped early).
+pub fn summary(lines: &[String], more: bool, empty: &str) -> String {
+    const NOTE: &str = "(more not shown)\n";
+    if lines.is_empty() && !more {
+        return format!("{empty}\n");
+    }
+    let mut text = String::new();
+    let mut cut = more;
+    for line in lines {
+        if text.len() + line.len() + 1 > SUMMARY_MAX - NOTE.len() {
+            cut = true;
+            break;
+        }
+        text.push_str(line);
+        text.push('\n');
+    }
+    if cut {
+        text.push_str(NOTE);
+    }
+    text
+}
+
+/// A size in plain words: "4 bytes", "1.2 KB", "3.4 MB", "2.1 GB".
+pub fn size_text(bytes: u64) -> String {
+    let b = bytes as f64;
+    match bytes {
+        0..1_000 => format!("{bytes} bytes"),
+        1_000..1_000_000 => format!("{:.1} KB", b / 1e3),
+        1_000_000..1_000_000_000 => format!("{:.1} MB", b / 1e6),
+        _ => format!("{:.1} GB", b / 1e9),
+    }
+}
+
 /// Whether `name` is a single, ordinary file name. `capd` checks this too;
 /// providers check again because they don't trust their input.
 pub fn is_filename(name: &str) -> bool {
@@ -154,5 +193,38 @@ pub fn serve(handler: impl FnOnce(Request) -> Result<Value, Error>) -> ExitCode 
     match wx_ipc::send(io::stdout().as_fd(), reply.to_string().as_bytes(), &[]) {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_summary_is_a_line_each_and_says_when_its_cut() {
+        let lines = vec!["Projects/".to_owned(), "todo.txt (4 bytes)".to_owned()];
+        assert_eq!(
+            summary(&lines, false, "Empty."),
+            "Projects/\ntodo.txt (4 bytes)\n"
+        );
+        assert_eq!(
+            summary(&lines, true, "Empty."),
+            "Projects/\ntodo.txt (4 bytes)\n(more not shown)\n"
+        );
+        assert_eq!(
+            summary(&[], false, "The folder is empty."),
+            "The folder is empty.\n"
+        );
+        let many = vec!["x".repeat(100); 400];
+        let text = summary(&many, false, "");
+        assert!(text.len() <= SUMMARY_MAX && text.ends_with("(more not shown)\n"));
+    }
+
+    #[test]
+    fn sizes_read_plainly() {
+        assert_eq!(size_text(4), "4 bytes");
+        assert_eq!(size_text(1_234), "1.2 KB");
+        assert_eq!(size_text(3_400_000), "3.4 MB");
+        assert_eq!(size_text(2_100_000_000), "2.1 GB");
     }
 }

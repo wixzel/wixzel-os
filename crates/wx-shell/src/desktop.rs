@@ -6,6 +6,12 @@
 //! press and drag moves anything; edit mode (long press, or Edit desktop in
 //! the menu) removes apps and widgets and resizes widgets a cell at a time;
 //! the widget picker adds one by a click or a drag.
+//!
+//! Drag and drop (ADR-0018, `dnd` below): files dropped from other apps
+//! land in ~/Desktop at the cell under the pointer; a file tile carried past
+//! the screen's edge, or held still over a window, is dragged out to other
+//! apps; a drag on empty space draws the rubber band, and Ctrl-click picks
+//! tiles one by one.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -20,8 +26,11 @@ use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::{
-    AgentRow, DeskData, DesktopWindow, Icons, IconsLarge, PickerItem, Tile, desktop_menu as menu,
+    AgentRow, DeskData, DesktopWindow, Icons, IconsLarge, PickerItem, Tile,
+    desk_drop::{self, Landed},
+    desktop_menu as menu,
 };
+use wx_platform::data::{self, Action, DragEvent, Kind, Payload};
 
 /// One thing on the desktop, before it becomes a Slint tile.
 #[derive(Clone, Debug, PartialEq)]
@@ -291,6 +300,23 @@ struct State {
     tick: u32,
     /// Photo thumbnails, decoded off the UI thread.
     thumbs: crate::thumbs::Thumbs,
+    /// The picked tiles (Ctrl-click and the rubber band), one flag each.
+    picked: Rc<VecModel<bool>>,
+    /// What was picked when the band started with Ctrl held: it adds to it.
+    band_base: Option<Vec<bool>>,
+    /// Files dropped from elsewhere, being moved or copied in off the UI
+    /// thread: the answer, and the cell each was dropped for.
+    landing: Vec<Landing>,
+}
+
+/// A drop's files being put on the desktop: each one's outcome, once
+/// they're all done, and the cells they were dropped for.
+type Landing = (Receiver<Vec<Result<Landed, String>>>, Vec<Cell>);
+
+/// What the toast's Undo puts back.
+enum Undo {
+    Trash(menu::Trashed),
+    Drop(Vec<Landed>),
 }
 
 /// The widgets v0 offers: kind, title, what it shows, and its icon.
@@ -359,22 +385,28 @@ pub fn run() -> crate::Result<()> {
         agents_last: Agents::default(),
         tick: 0,
         thumbs: crate::thumbs::Thumbs::new(),
+        picked: Rc::new(VecModel::default()),
+        band_base: None,
+        landing: Vec::new(),
     }));
+    ui.set_picked(ModelRc::from(st.borrow().picked.clone()));
 
     ui.on_clicked({
-        let ui = ui.as_weak();
+        let (ui, st) = (ui.as_weak(), st.clone());
         move |i| {
             if let Some(u) = ui.upgrade() {
                 u.set_selected(i);
             }
+            unpick(&st.borrow());
         }
     });
     ui.on_background_clicked({
-        let ui = ui.as_weak();
+        let (ui, st) = (ui.as_weak(), st.clone());
         move || {
             if let Some(u) = ui.upgrade() {
                 u.set_selected(-1);
             }
+            unpick(&st.borrow());
         }
     });
     ui.on_opened({
@@ -438,7 +470,7 @@ pub fn run() -> crate::Result<()> {
             );
         }
     });
-    let trashed: Rc<std::cell::RefCell<Option<menu::Trashed>>> = Rc::default();
+    let trashed: Rc<std::cell::RefCell<Option<Undo>>> = Rc::default();
     ui.on_menu_activated({
         let (ui, st, target, trashed) = (ui.as_weak(), st.clone(), target.clone(), trashed.clone());
         move |id| {
@@ -457,23 +489,36 @@ pub fn run() -> crate::Result<()> {
                     u.invoke_show_toast();
                     u.set_selected(-1);
                 }
-                *trashed.borrow_mut() = Some(gone);
+                *trashed.borrow_mut() = Some(Undo::Trash(gone));
             }
             refresh(&st);
         }
     });
     ui.on_toast_acted({
-        let st = st.clone();
+        let (st, trashed) = (st.clone(), trashed.clone());
         move || {
-            let gone = trashed.borrow_mut().take();
-            if let Some(Err(e)) = gone.as_ref().map(menu::Trashed::undo) {
-                eprintln!("wx-shell: couldn't put it back: {e}");
+            match trashed.borrow_mut().take() {
+                Some(Undo::Trash(gone)) => {
+                    if let Err(e) = gone.undo() {
+                        eprintln!("wx-shell: couldn't put it back: {e}");
+                    }
+                }
+                Some(Undo::Drop(landed)) => {
+                    // Last in, first back.
+                    for l in landed.iter().rev() {
+                        if let Err(e) = l.undo() {
+                            eprintln!("wx-shell: couldn't put {} back: {e}", l.name());
+                        }
+                    }
+                }
+                None => {}
             }
             refresh(&st);
         }
     });
 
     arrange(&ui, &st);
+    let _landing = dnd(&ui, &st, &trashed);
 
     // Files, the grid's size and the widgets: now, then every 2 s. The
     // clock's minute is checked at the same time, so one timer does it all.
@@ -700,6 +745,332 @@ fn arrange(ui: &DesktopWindow, st: &Shared) {
     });
 }
 
+/// Nothing picked.
+fn unpick(s: &State) {
+    let n = s.picked.row_count();
+    if (0..n).any(|k| s.picked.row_data(k) == Some(true)) {
+        s.picked.set_vec(vec![false; n]);
+    }
+}
+
+/// The paths a drag out of the desktop carries, starting from tile `i`:
+/// it and every picked file or folder (the one clicked counts too).
+fn drag_paths(s: &State, ui: &DesktopWindow, i: usize) -> Vec<PathBuf> {
+    let sel = ui.get_selected();
+    let path = |k: usize| match s.opens.get(k) {
+        Some(Open::File(p) | Open::Folder(p)) => Some(p.clone()),
+        _ => None,
+    };
+    let mut out: Vec<PathBuf> = path(i).into_iter().collect();
+    if out.is_empty() {
+        return out;
+    }
+    for k in 0..s.opens.len() {
+        let picked = s.picked.row_data(k) == Some(true) || k as i32 == sel;
+        if k != i
+            && picked
+            && let Some(p) = path(k)
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The grid's corner and cell size, for the drop and band maths.
+fn grid(ui: &DesktopWindow) -> (f32, f32, f32, f32) {
+    (
+        ui.get_grid_x(),
+        ui.get_grid_y(),
+        ui.get_cell_w(),
+        ui.get_cell_h(),
+    )
+}
+
+/// Tile `i` goes out to other apps as a drag of its file (and the other
+/// picked ones). The compositor has the pointer from here.
+fn drag_out(ui: &DesktopWindow, st: &Shared, i: i32) {
+    let paths = drag_paths(&st.borrow(), ui, i as usize);
+    if paths.is_empty() {
+        return;
+    }
+    ui.set_gone(true);
+    // Back to its cell while it's away; the desktop shows what's left when
+    // the drag ends.
+    ui.set_moving(-1);
+    data::start_drag(Payload::Files { paths, cut: false }, false);
+}
+
+/// Drag and drop and picking (ADR-0018). Returns the timer that picks up
+/// files landing from a drop.
+fn dnd(ui: &DesktopWindow, st: &Shared, undo: &Rc<std::cell::RefCell<Option<Undo>>>) -> Timer {
+    ui.on_drag_out({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |i| {
+            if let Some(u) = ui.upgrade() {
+                drag_out(&u, &st, i);
+            }
+        }
+    });
+    // Held still over a window: only Hyprland can say where windows are.
+    ui.on_held_still({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |i| {
+            if let Some(u) = ui.upgrade()
+                && desk_drop::window_under_pointer()
+            {
+                drag_out(&u, &st, i);
+            }
+        }
+    });
+    ui.on_toggled({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |i| {
+            let Some(u) = ui.upgrade() else { return };
+            let s = st.borrow();
+            let i = i as usize;
+            if s.picked.row_count() < s.tiles.row_count() {
+                s.picked.set_vec(vec![false; s.tiles.row_count()]);
+            }
+            // The one already clicked joins the picks.
+            let sel = u.get_selected();
+            if sel >= 0 && sel as usize != i {
+                s.picked.set_row_data(sel as usize, true);
+            }
+            u.set_selected(-1);
+            let now = s.picked.row_data(i).unwrap_or(false);
+            s.picked.set_row_data(i, !now);
+        }
+    });
+    ui.on_band_moved({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |x0, y0, x1, y1, ctrl| {
+            let Some(u) = ui.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let (ox, oy, cw, ch) = grid(&u);
+            let band = desk_drop::band_rect(x0, y0, x1, y1);
+            if !u.get_band() {
+                u.set_band(true);
+                u.set_selected(-1);
+                let base: Vec<bool> = (0..s.picked.row_count())
+                    .map(|k| s.picked.row_data(k) == Some(true))
+                    .collect();
+                s.band_base = ctrl.then_some(base);
+            }
+            u.set_band_x(band.0);
+            u.set_band_y(band.1);
+            u.set_band_w(band.2);
+            u.set_band_h(band.3);
+            // Icons are drawn 92 × 116 from their cell's corner (4 px in);
+            // widgets aren't picked.
+            let rects: Vec<Option<(f32, f32, f32, f32)>> = (0..s.tiles.row_count())
+                .filter_map(|k| s.tiles.row_data(k))
+                .map(|t| {
+                    (t.kind != "widget").then(|| {
+                        (
+                            ox + t.col as f32 * cw + 4.0,
+                            oy + t.row as f32 * ch,
+                            92.0,
+                            116.0,
+                        )
+                    })
+                })
+                .collect();
+            let mut hits = desk_drop::band_hits(band, &rects);
+            if let Some(base) = &s.band_base {
+                for (h, b) in hits.iter_mut().zip(base) {
+                    *h |= *b;
+                }
+            }
+            let now: Vec<bool> = (0..s.picked.row_count())
+                .map(|k| s.picked.row_data(k) == Some(true))
+                .collect();
+            if now != hits {
+                s.picked.set_vec(hits);
+            }
+        }
+    });
+    ui.on_band_done({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move || {
+            if let Some(u) = ui.upgrade() {
+                u.set_band(false);
+            }
+            st.borrow_mut().band_base = None;
+        }
+    });
+
+    // Drags from other apps (and a tile coming back), over the desktop.
+    data::on_drag({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |e| {
+            let Some(u) = ui.upgrade() else { return };
+            let at = |x: f32, y: f32| {
+                let c = desk_drop::drop_cell(x, y, grid(&u), u.get_cols(), u.get_rows());
+                u.set_drop_col(c.col);
+                u.set_drop_row(c.row);
+            };
+            match e {
+                DragEvent::Enter { kind, x, y } => {
+                    if kind == Kind::Files {
+                        u.set_drop_in(1);
+                        at(x, y);
+                        // A copy as far as the source knows: the desktop
+                        // moves or copies the files itself (by drive), so
+                        // the source never deletes anything.
+                        data::set_drop_action(Action::Copy);
+                    } else {
+                        data::set_drop_action(Action::None);
+                    }
+                }
+                DragEvent::Motion { x, y } => {
+                    if u.get_drop_in() > 0 {
+                        at(x, y);
+                    }
+                }
+                DragEvent::Leave => u.set_drop_in(0),
+                DragEvent::Drop { payload, x, y, .. } => {
+                    u.set_drop_in(0);
+                    if let Payload::Files { paths, .. } = payload {
+                        take_drop(&u, &st, paths, x, y);
+                    }
+                }
+                // A drag out of here ended: show what's left.
+                DragEvent::Done { .. } => {
+                    st.borrow_mut().dirty = true;
+                    refresh(&st);
+                }
+            }
+        }
+    });
+
+    let t = Timer::default();
+    let (ui, st, undo) = (ui.as_weak(), st.clone(), undo.clone());
+    t.start(TimerMode::Repeated, Duration::from_millis(100), move || {
+        let Some(u) = ui.upgrade() else { return };
+        landed(&u, &st, &undo);
+    });
+    t
+}
+
+/// Files dropped at (`x`, `y`): they land from the cell under the pointer.
+/// Tiles of ~/Desktop coming back just move to there; anything else is
+/// moved or copied in off the UI thread, and `landed` places it.
+fn take_drop(ui: &DesktopWindow, st: &Shared, paths: Vec<PathBuf>, x: f32, y: f32) {
+    let mut s = st.borrow_mut();
+    let (cols, rows) = (ui.get_cols(), ui.get_rows());
+    let start = desk_drop::drop_cell(x, y, grid(ui), cols, rows);
+    let desk = s.desk.clone();
+    let ours = |p: &PathBuf| p.parent().is_some_and(|d| d == desk);
+    // The dropped tiles' own cells are free for them.
+    let own: HashSet<String> = paths
+        .iter()
+        .filter(|p| ours(p))
+        .filter_map(|p| p.file_name())
+        .map(|n| format!("file:{}", n.to_string_lossy()))
+        .collect();
+    let others: Vec<(i32, i32, i32, i32)> = (0..s.tiles.row_count())
+        .filter(|&k| s.ids.get(k).is_none_or(|id| !own.contains(id)))
+        .filter_map(|k| s.tiles.row_data(k))
+        .map(|t| (t.col, t.row, t.w, t.h))
+        .collect();
+    let cells = desk_drop::land_cells(paths.len(), start, &others, cols, rows);
+    let mut l = load_layout(&s.layout);
+    let mut from_elsewhere = Vec::new();
+    let mut their_cells = Vec::new();
+    for (k, p) in paths.into_iter().enumerate() {
+        let cell = cells.get(k).copied();
+        if ours(&p) {
+            if let (Some(c), Some(n)) = (cell, p.file_name()) {
+                l.cells.insert(format!("file:{}", n.to_string_lossy()), c);
+            }
+        } else if let Some(c) = cell {
+            from_elsewhere.push(p);
+            their_cells.push(c);
+        } else {
+            // No room on the grid: it still goes into ~/Desktop.
+            from_elsewhere.push(p);
+            their_cells.push(Cell { col: -1, row: -1 });
+        }
+    }
+    save_layout(&s.layout, &l);
+    s.dirty = true;
+    if !from_elsewhere.is_empty() {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let done: Vec<Result<Landed, String>> = from_elsewhere
+                .iter()
+                .map(|p| {
+                    desk_drop::land(p, &desk, false).map_err(|e| {
+                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                        format!("{}: {e}", name.unwrap_or_default())
+                    })
+                })
+                .collect();
+            let _ = tx.send(done);
+        });
+        s.landing.push((rx, their_cells));
+    }
+    drop(s);
+    refresh(st);
+}
+
+/// Files from a drop have landed: put each at its cell, and say what
+/// happened, with Undo.
+fn landed(ui: &DesktopWindow, st: &Shared, undo: &Rc<std::cell::RefCell<Option<Undo>>>) {
+    let mut s = st.borrow_mut();
+    let mut answer = None;
+    for (k, (rx, _)) in s.landing.iter().enumerate() {
+        match rx.try_recv() {
+            Ok(done) => answer = Some((k, done)),
+            // Its thread ended without an answer.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => answer = Some((k, Vec::new())),
+            Err(std::sync::mpsc::TryRecvError::Empty) => continue,
+        }
+        break;
+    }
+    let Some((k, done)) = answer else { return };
+    let (_, cells) = s.landing.remove(k);
+    let mut l = load_layout(&s.layout);
+    let mut ok = Vec::new();
+    let mut failed = Vec::new();
+    for (r, c) in done.into_iter().zip(cells) {
+        match r {
+            Ok(landed) => {
+                if c.col >= 0 {
+                    l.cells.insert(format!("file:{}", landed.name()), c);
+                }
+                ok.push(landed);
+            }
+            Err(e) => failed.push(e),
+        }
+    }
+    save_layout(&s.layout, &l);
+    s.dirty = true;
+    drop(s);
+    refresh(st);
+    let text = match (&failed[..], &ok[..]) {
+        ([e, ..], _) => format!("Couldn't put {e}"),
+        ([], [one]) if one.moved => format!("Moved {} to the Desktop", one.name()),
+        ([], [one]) => format!("Copied {} to the Desktop", one.name()),
+        ([], all) if all.iter().all(|x| x.moved) => {
+            format!("Moved {} items to the Desktop", all.len())
+        }
+        ([], all) if all.iter().all(|x| !x.moved) => {
+            format!("Copied {} items to the Desktop", all.len())
+        }
+        ([], all) => format!("Put {} items on the Desktop", all.len()),
+    };
+    if !ok.is_empty() || !failed.is_empty() {
+        ui.set_toast_text(text.into());
+        ui.set_toast_action(if ok.is_empty() { "" } else { "Undo" }.into());
+        ui.invoke_show_toast();
+    }
+    if !ok.is_empty() {
+        *undo.borrow_mut() = Some(Undo::Drop(ok));
+    }
+}
+
 fn open_it(open: &Open) {
     match open {
         Open::App(cmd) => crate::spawn(cmd),
@@ -819,8 +1190,10 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
         save_layout(&s.layout, &saved);
     }
 
-    // Tiles draw their icon at 30 px: the 64 px set (ui/icons/size.sh).
+    // Frost's drawn icons (ADR-0016) for our apps and files, in colour; the
+    // 64 px line set (ui/icons/size.sh) for anything without one.
     let icons = ui.global::<IconsLarge>();
+    let drawn = ui.global::<Icons>();
     let mut tiles = Vec::new();
     let mut opens = Vec::new();
     let mut ids = Vec::new();
@@ -845,8 +1218,16 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
             "app" => {
                 t.kind = "app".into();
                 t.name = rest.into();
-                t.ink = true;
-                t.icon = icons.get_terminal_window();
+                match rest {
+                    "Terminal" => {
+                        t.own = true;
+                        t.icon = drawn.get_app_terminal();
+                    }
+                    _ => {
+                        t.ink = true;
+                        t.icon = icons.get_terminal_window();
+                    }
+                }
                 APPS.iter()
                     .find(|(n, _)| *n == rest)
                     .map_or(Open::Nothing, |(_, cmd)| Open::App(cmd))
@@ -856,14 +1237,15 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
                 let fk = file_kind(rest, dir);
                 t.kind = if dir { "folder".into() } else { "file".into() };
                 t.name = rest.into();
+                t.own = true;
                 t.icon = match fk {
-                    "folder" => icons.get_folder_simple(),
-                    "image" => icons.get_file_image(),
-                    "pdf" => icons.get_file_pdf(),
-                    "text" => icons.get_file_text(),
-                    "zip" => icons.get_file_zip(),
-                    "music" => icons.get_music_notes(),
-                    _ => icons.get_file(),
+                    "folder" => drawn.get_doc_folder(),
+                    "image" => drawn.get_doc_image(),
+                    "pdf" => drawn.get_doc_pdf(),
+                    "text" => drawn.get_doc_text(),
+                    "zip" => drawn.get_doc_zip(),
+                    "music" => drawn.get_doc_music(),
+                    _ => drawn.get_doc_file(),
                 };
                 let p = s.desk.join(rest);
                 if !dir && crate::thumbs::readable(rest) {
@@ -881,6 +1263,7 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
     }
     s.thumbs.keep_only(&pictures);
     ui.set_selected(-1);
+    s.picked.set_vec(vec![false; tiles.len()]);
     s.tiles.set_vec(tiles);
     s.opens = opens;
     s.ids = ids;
@@ -908,10 +1291,11 @@ fn picker_items(ui: &DesktopWindow, ids: &[String]) -> ModelRc<PickerItem> {
                 w,
                 h,
                 icon: match *kind {
-                    "clock" => icons.get_clock(),
-                    "agents" => icons.get_robot(),
-                    "device" => icons.get_hard_drives(),
-                    _ => icons.get_note_pencil(),
+                    // Frost's drawn icons (ADR-0016), shown in colour.
+                    "clock" => icons.get_mini_activity(),
+                    "agents" => icons.get_mini_agent(),
+                    "device" => icons.get_mini_drive(),
+                    _ => icons.get_mini_text(),
                 },
                 on_desk: ids.iter().any(|i| i == &format!("widget:{kind}")),
             }

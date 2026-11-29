@@ -22,8 +22,6 @@ pub type Result<T> = std::result::Result<T, String>;
 pub const MARKER: &str = "var/lib/wixzel/welcome-done";
 /// What the helper remembers between its runs (root's, not the UI's).
 pub const STATE: &str = "var/lib/wixzel/welcome.json";
-/// Agent installers that ship with the OS, one POSIX sh script per agent id.
-pub const INSTALLERS: &str = "usr/libexec/wixzel/agent-install";
 /// One-boot autologin for the new user, so Ready goes straight to the desktop.
 pub const AUTOLOGIN: &str = "run/systemd/system/getty@tty1.service.d/wixzel-welcome.conf";
 /// The autologin's ticket: tty1's login takes it (removes it) the one time
@@ -180,7 +178,7 @@ const fn kb(name: &'static str, layout: &'static str, variant: &'static str) -> 
 }
 
 /// Keyboard layouts, as xkeyboard-config names them (`evdev.lst`).
-pub const LAYOUTS: &[LayoutInfo] = &[
+pub static LAYOUTS: &[LayoutInfo] = &[
     kb("US", "us", ""),
     kb("UK", "gb", ""),
     kb("Spanish", "es", ""),
@@ -240,9 +238,8 @@ pub struct AgentInfo {
     pub default: bool,
 }
 
-/// Agents on the agents screen. Installers for them are separate files in
-/// [`INSTALLERS`]; an agent without one is saved as picked and installed
-/// later from Settings.
+/// Agents on the agents screen. Each is a catalogue entry (`profiles/`),
+/// installed with `wx agent install` (setup's ids are profile aliases).
 pub const AGENTS: &[AgentInfo] = &[
     AgentInfo {
         id: "claude-code",
@@ -276,6 +273,119 @@ pub const AGENTS: &[AgentInfo] = &[
 
 pub fn is_agent(id: &str) -> bool {
     AGENTS.iter().any(|a| a.id == id)
+}
+
+// ---------------------------------------------------------------- models
+
+pub struct CloudInfo {
+    /// The key's file name in wx-model's keys folder (`~/.config/wixzel/keys`),
+    /// which a backend in `models.json` names as its `key_file`.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub line: &'static str,
+}
+
+/// The cloud accounts on "Where should Wixzel think?". wx-model speaks to
+/// each through an `openai` or `anthropic` backend (Gemini and OpenRouter
+/// through their OpenAI-compatible endpoints). Keys only: wx-model has no
+/// account sign-in.
+pub const CLOUDS: &[CloudInfo] = &[
+    CloudInfo {
+        id: "anthropic",
+        name: "Claude",
+        line: "Anthropic",
+    },
+    CloudInfo {
+        id: "openai",
+        name: "OpenAI",
+        line: "An OpenAI API key",
+    },
+    CloudInfo {
+        id: "gemini",
+        name: "Gemini",
+        line: "A Gemini API key",
+    },
+    CloudInfo {
+        id: "openrouter",
+        name: "OpenRouter",
+        line: "One key for many models",
+    },
+];
+
+/// wx-model's keys folder, inside the user's home. `~/.config/wixzel` is a
+/// protected location, hidden from every agent's sandbox.
+pub const KEYS_DIR: &str = "keys";
+
+/// Where Wixzel thinks, as picked in setup: "device", "cloud" or "both",
+/// in the order the cards are drawn.
+pub const THINK: &[&str] = &["device", "cloud", "both"];
+
+/// A pasted key, as wx-model sends it: printable ASCII with no spaces
+/// (wx-model trims the file, and a header can't carry anything else).
+/// The message is shown under the field; it never repeats the key.
+pub fn check_key(key: &str) -> Result<()> {
+    let k = key.trim();
+    if k.is_empty() {
+        return Err("Paste the key first.".into());
+    }
+    if k.len() < 8 || k.len() > 512 || !k.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("That doesn't look like a key. Copy it again and paste it here.".into());
+    }
+    Ok(())
+}
+
+/// The choice on "Where should Wixzel think?", and the keys added there.
+#[derive(Debug, PartialEq)]
+pub struct Models {
+    pub think: &'static str,
+    /// (cloud id, key), in [`CLOUDS`]' order. Empty for "device".
+    pub keys: Vec<(&'static str, String)>,
+}
+
+impl Models {
+    /// `think` one of [`THINK`] (left out: nothing recorded), `keys` an
+    /// object of [`CLOUDS`] ids to keys. Keys are kept only when the cloud
+    /// is in use; anything unknown or malformed is refused.
+    pub fn from_input(input: &Value) -> Result<Option<Models>> {
+        let think = match input.get("think") {
+            None | Some(Value::Null) => return Ok(None),
+            Some(v) => THINK
+                .iter()
+                .copied()
+                .find(|t| v.as_str() == Some(*t))
+                .ok_or("think must be device, cloud or both")?,
+        };
+        let given = match input.get("keys") {
+            None | Some(Value::Null) => serde_json::Map::new(),
+            Some(Value::Object(m)) => m.clone(),
+            Some(_) => return Err("keys must name cloud accounts".into()),
+        };
+        if given
+            .keys()
+            .any(|k| !CLOUDS.iter().any(|c| c.id == k.as_str()))
+        {
+            return Err("keys must name cloud accounts".into());
+        }
+        let mut keys = Vec::new();
+        for c in CLOUDS {
+            let Some(v) = given.get(c.id) else { continue };
+            let k = v.as_str().ok_or("keys must be text")?;
+            check_key(k).map_err(|_| format!("the {} key isn't one", c.name))?;
+            if think != "device" {
+                keys.push((c.id, k.trim().to_owned()));
+            }
+        }
+        Ok(Some(Models { think, keys }))
+    }
+
+    /// What setup's record says (never the keys themselves).
+    pub fn record(&self) -> Value {
+        json!({
+            "think": self.think,
+            "local": self.think != "cloud",
+            "cloud": self.keys.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        })
+    }
 }
 
 // ---------------------------------------------------------------- account
@@ -660,7 +770,14 @@ pub fn helper(sys: &Sys, action: &str, input: &Value) -> Result<Value> {
                 Ok(ids)
             };
             let look = Look::from_input(input)?;
-            finish(sys, &ids("agents")?, &ids("sign_in")?, &look)
+            let models = Models::from_input(input)?;
+            finish(
+                sys,
+                &ids("agents")?,
+                &ids("sign_in")?,
+                &look,
+                models.as_ref(),
+            )
         }
         other => Err(format!("{other:?} isn't a setup step")),
     }
@@ -868,13 +985,25 @@ fn put_user_file(
     name: &str,
     content: &str,
 ) -> Result<()> {
+    put_user_file_mode(sys, dir, user, name, content, 0o644)
+}
+
+/// [`put_user_file`] with the file's mode.
+fn put_user_file_mode(
+    sys: &Sys,
+    dir: &OwnedFd,
+    user: &PasswdEntry,
+    name: &str,
+    content: &str,
+    mode: u32,
+) -> Result<()> {
     let tmp = format!(".{name}.wx-new");
     let _ = rustix::fs::unlinkat(dir, tmp.as_str(), rustix::fs::AtFlags::empty());
     let fd = rustix::fs::openat(
         dir,
         tmp.as_str(),
         OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o644),
+        Mode::from_raw_mode(mode),
     )
     .map_err(|e| format!("{name}: {e}"))?;
     chown(sys, &fd, user)?;
@@ -919,24 +1048,58 @@ impl Look {
     }
 }
 
-fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Result<Value> {
+/// The keys added on "Where should Wixzel think?", where wx-model reads
+/// them: `~/.config/wixzel/keys/<id>`, the folder 0700 and each file 0600,
+/// both the user's (wx-model runs as the user). Opened one folder at a time,
+/// never through a symlink.
+fn save_keys(sys: &Sys, config: &OwnedFd, user: &PasswdEntry, models: &Models) -> Result<()> {
+    if models.keys.is_empty() {
+        return Ok(());
+    }
+    let flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match rustix::fs::mkdirat(config, KEYS_DIR, Mode::from_raw_mode(0o700)) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(e) => return Err(format!("{KEYS_DIR}: {e}")),
+    }
+    let dir = rustix::fs::openat(config, KEYS_DIR, flags, Mode::empty())
+        .map_err(|e| format!("{KEYS_DIR}: {e}"))?;
+    chown(sys, &dir, user)?;
+    rustix::fs::fchmod(&dir, Mode::from_raw_mode(0o700)).map_err(|e| format!("{KEYS_DIR}: {e}"))?;
+    for (id, key) in &models.keys {
+        put_user_file_mode(sys, &dir, user, id, &format!("{key}\n"), 0o600)?;
+    }
+    Ok(())
+}
+
+fn finish(
+    sys: &Sys,
+    agents: &[String],
+    sign_in: &[String],
+    look: &Look,
+    models: Option<&Models>,
+) -> Result<Value> {
     let username = sys.state()["user"]
         .as_str()
         .map(str::to_owned)
         .ok_or("Make your account first.")?;
     let user = user_entry(sys, &username)?;
 
-    // The picks, for Settings and for the first login (sign-ins).
-    let (with, without): (Vec<&String>, Vec<&String>) = agents
-        .iter()
-        .partition(|id| sys.path(&format!("{INSTALLERS}/{id}")).is_file());
-    let record = json!({
+    // The picks, for Settings and for the first login (sign-ins). Every
+    // pick is installed.
+    // Where Wixzel thinks goes in too ("models": local, and the cloud
+    // accounts given a key), never the keys.
+    let mut record = json!({
         "picked": agents,
-        "installing": with,
-        "install_later": without,
+        "installing": agents,
         "sign_in": sign_in.iter().filter(|s| agents.contains(*s)).collect::<Vec<_>>(),
     });
+    if let Some(m) = models {
+        record["models"] = m.record();
+    }
     let dir = open_home_dir(sys, &user, ".config/wixzel", true)?;
+    if let Some(m) = models {
+        save_keys(sys, &dir, &user, m)?;
+    }
     put_user_file(sys, &dir, &user, "agents.json", &format!("{record:#}\n"))?;
 
     // The look, where Settings > Appearance keeps it: one word in each file,
@@ -950,13 +1113,26 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
     }
 
     // Installs run as the user in their own transient units, so they outlive
-    // the setup session; the log is the user's.
-    if !with.is_empty() {
+    // the setup session; the log is the user's. Each waits up to 10 minutes
+    // for the network first, then `wx agent install` does the rest (the
+    // vendor's installer, or Node and npm, into the home). One that fails is
+    // installed on first launch instead.
+    // "On this device" (or both) also gets the local model, the same way:
+    // `wx get install` downloads it, checks its pinned SHA-256 and adds it
+    // to models.json (crates/wx/get-more.json).
+    let local_model = models.is_some_and(|m| m.think != "cloud");
+    // Cloud or Both with a key: the first account's small model is chosen
+    // in the same job, before the local download.
+    let cloud = models
+        .filter(|m| m.think != "device")
+        .and_then(|m| m.keys.first().map(|(id, _)| *id));
+    let model_job = local_model || cloud.is_some();
+    if !agents.is_empty() || model_job {
         let cache = open_home_dir(sys, &user, ".cache/wixzel", true)?;
         put_user_file(sys, &cache, &user, "agent-install.log", "")?;
     }
     let log = format!("{}/.cache/wixzel/agent-install.log", user.home);
-    for id in &with {
+    for id in agents {
         let unit = format!("--unit=wixzel-agent-install-{id}");
         let uid = format!("--uid={}", user.uid);
         let gid = format!("--gid={}", user.gid);
@@ -964,7 +1140,6 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
         let name = format!("--setenv=USER={username}");
         let out = format!("--property=StandardOutput=append:{log}");
         let err = format!("--property=StandardError=append:{log}");
-        let script = format!("/{INSTALLERS}/{id}");
         sys.command(
             "/usr/bin/systemd-run",
             &[
@@ -979,7 +1154,37 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
                 &out,
                 &err,
                 "/bin/sh",
-                &script,
+                "-c",
+                INSTALL,
+                "sh",
+                id,
+            ],
+            None,
+        )?;
+    }
+
+    if model_job {
+        let think = models.map_or("device", |m| m.think);
+        sys.command(
+            "/usr/bin/systemd-run",
+            &[
+                "--no-block",
+                "--collect",
+                "--unit=wixzel-model-install",
+                &format!("--uid={}", user.uid),
+                &format!("--gid={}", user.gid),
+                &format!("--setenv=HOME={}", user.home),
+                &format!("--setenv=USER={username}"),
+                "--setenv=PATH=/usr/local/bin:/usr/bin",
+                &format!("--property=StandardOutput=append:{log}"),
+                &format!("--property=StandardError=append:{log}"),
+                "/bin/sh",
+                "-c",
+                MODEL_SETUP,
+                "sh",
+                if local_model { LOCAL_MODEL } else { "-" },
+                cloud.unwrap_or("-"),
+                think,
             ],
             None,
         )?;
@@ -992,6 +1197,32 @@ fn finish(sys: &Sys, agents: &[String], sign_in: &[String], look: &Look) -> Resu
     write_root_file(&sys.path(MARKER), "")?;
     Ok(record)
 }
+
+/// The local model setup installs for "On this device": its id in Home's
+/// Get more catalogue.
+pub const LOCAL_MODEL: &str = "gemma";
+
+/// The model unit's script: `$1` the local model's catalogue id, `$2` the
+/// cloud account whose small model the ask bar and voice use, `$3` where
+/// they run ("cloud", or "both": this device when the cloud can't be
+/// reached); `-` for none. The cloud step comes first (it's quick); one
+/// that fails leaves the choice to Settings.
+const MODEL_SETUP: &str = "/usr/bin/nm-online -q -t 600 || true; \
+     if [ \"$2\" != - ]; then \
+     echo \"$(date -Is) $2: choosing a cloud model\"; \
+     o=off; [ \"$3\" = both ] && o=on; \
+     /usr/bin/wx model cloud use \"$2\" && /usr/bin/wx model offline \"$o\" \
+     || echo \"$(date -Is) $2: no cloud model chosen; choose one in Settings > Agents\"; \
+     fi; \
+     if [ \"$1\" != - ]; then \
+     echo \"$(date -Is) $1: installing\"; \
+     exec /usr/bin/wx get install \"$1\"; \
+     fi";
+
+/// The install unit's script: `$1` is the agent's setup id.
+const INSTALL: &str = "/usr/bin/nm-online -q -t 600 || true; \
+     echo \"$(date -Is) $1: installing\"; \
+     exec /usr/bin/wx agent install \"$1\"";
 
 /// tty1's login for the boot setup finishes on: the new user, once (while
 /// the ticket is there), then the usual login.
@@ -1007,6 +1238,12 @@ fn autologin_conf(username: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Whether Home's Get more catalogue has `id` (setup installs it by id).
+    pub(crate) fn shipped_catalogue_has(id: &str) -> bool {
+        let v: Value = serde_json::from_str(include_str!("../../wx/get-more.json")).unwrap();
+        v.as_array().unwrap().iter().any(|e| e["id"] == id)
+    }
+
     use super::*;
 
     fn temp_root(label: &str) -> Sys {
@@ -1224,6 +1461,26 @@ mod tests {
     }
 
     #[test]
+    fn every_setup_agent_is_in_the_catalogue() {
+        // `wx agent install` finds them by profile name or alias.
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../profiles"));
+        let mut known = Vec::new();
+        for f in std::fs::read_dir(dir).unwrap().flatten() {
+            if f.path().extension().is_some_and(|x| x == "json") {
+                let v: Value =
+                    serde_json::from_str(&std::fs::read_to_string(f.path()).unwrap()).unwrap();
+                known.push(v["name"].as_str().unwrap().to_owned());
+                for a in v["aliases"].as_array().into_iter().flatten() {
+                    known.push(a.as_str().unwrap().to_owned());
+                }
+            }
+        }
+        for a in AGENTS {
+            assert!(known.iter().any(|k| k == a.id), "{} has no profile", a.id);
+        }
+    }
+
+    #[test]
     fn finish_saves_agents_installs_and_hands_over_once() {
         let sys = temp_root("finish");
         assert!(
@@ -1231,8 +1488,6 @@ mod tests {
             "no account yet"
         );
         make(&sys, "alex", "pw").unwrap();
-        std::fs::create_dir_all(sys.root.join(INSTALLERS)).unwrap();
-        std::fs::write(sys.root.join(INSTALLERS).join("claude-code"), "#!/bin/sh\n").unwrap();
         assert!(
             helper(
                 &sys,
@@ -1259,8 +1514,7 @@ mod tests {
             &json!({ "agents": ["claude-code", "codex"], "sign_in": ["codex", "opencode"] }),
         )
         .unwrap();
-        assert_eq!(r["installing"], json!(["claude-code"]));
-        assert_eq!(r["install_later"], json!(["codex"]));
+        assert_eq!(r["installing"], json!(["claude-code", "codex"]));
         assert_eq!(r["sign_in"], json!(["codex"]), "only picked agents sign in");
         let saved: Value = serde_json::from_str(
             &std::fs::read_to_string(sys.root.join("home/alex/.config/wixzel/agents.json"))
@@ -1270,11 +1524,20 @@ mod tests {
         assert_eq!(saved, r);
         let l = log(&sys);
         assert!(l.contains("/usr/bin/systemd-run --no-block --collect --unit=wixzel-agent-install-claude-code --uid=1000 --gid=1000 --setenv=HOME=/home/alex"), "{l}");
-        assert!(
-            l.contains("/bin/sh /usr/libexec/wixzel/agent-install/claude-code\n"),
-            "{l}"
-        );
-        assert!(!l.contains("install-codex"), "{l}");
+        for id in ["claude-code", "codex"] {
+            assert!(
+                l.contains(&format!(
+                    "--unit=wixzel-agent-install-{id} --uid=1000 --gid=1000 --setenv=HOME=/home/alex"
+                )),
+                "{l}"
+            );
+            assert!(
+                l.contains(&format!("/bin/sh -c {INSTALL} sh {id}\n")),
+                "{l}"
+            );
+        }
+        assert!(INSTALL.contains("exec /usr/bin/wx agent install \"$1\""));
+        assert!(!l.contains("install-opencode"), "only picked agents: {l}");
         assert!(
             sys.root
                 .join("home/alex/.cache/wixzel/agent-install.log")
@@ -1369,6 +1632,18 @@ mod tests {
                 "{}",
                 a.id
             );
+        }
+        // "Where should Wixzel think?": the accounts, in the screen's order.
+        let mut last = 0;
+        for c in CLOUDS {
+            let at = slint
+                .find(&format!(
+                    "id: \"{}\", name: \"{}\", line: \"{}\"",
+                    c.id, c.name, c.line
+                ))
+                .unwrap_or_else(|| panic!("{}", c.id));
+            assert!(at > last, "{}", c.id);
+            last = at;
         }
     }
 
@@ -1471,6 +1746,143 @@ mod tests {
             hypr.ends_with("hl.config({ input = { kb_layout = \"us,in\", kb_variant = \",mal\", kb_options = \"grp:alt_space_toggle\" } })\n"),
             "{hypr}"
         );
+    }
+
+    #[test]
+    fn finish_records_where_wixzel_thinks_and_keeps_keys_from_agents() {
+        use std::os::unix::fs::PermissionsExt;
+        let sys = temp_root("models");
+        make(&sys, "alex", "pw").unwrap();
+        let key = "sk-or-v1-8f2c0000000000000000";
+        for bad in [
+            json!({ "agents": [], "think": "everywhere" }),
+            json!({ "agents": [], "think": 2 }),
+            json!({ "agents": [], "think": "both", "keys": ["openrouter"] }),
+            json!({ "agents": [], "think": "both", "keys": { "../../.ssh/id": key } }),
+            json!({ "agents": [], "think": "both", "keys": { "openrouter": "short" } }),
+            json!({ "agents": [], "think": "both", "keys": { "openrouter": "sk with spaces in it" } }),
+            json!({ "agents": [], "think": "both", "keys": { "openrouter": 42 } }),
+        ] {
+            let e = helper(&sys, "finish", &bad).unwrap_err();
+            assert!(!e.contains(key), "the key is never echoed: {e}");
+            assert!(!sys.done(), "{bad}");
+        }
+        let r = helper(
+            &sys,
+            "finish",
+            &json!({ "agents": [], "think": "both", "keys": { "openrouter": format!(" {key}\n") } }),
+        )
+        .unwrap();
+        assert_eq!(
+            r["models"],
+            json!({ "think": "both", "local": true, "cloud": ["openrouter"] })
+        );
+        assert!(!r.to_string().contains(key), "the record has no key: {r}");
+        let cfg = sys.root.join("home/alex/.config/wixzel");
+        let saved = std::fs::read_to_string(cfg.join("agents.json")).unwrap();
+        assert!(!saved.contains(key), "{saved}");
+        // Where wx-model reads it (config.rs keys_dir/key_file), 0600 in 0700.
+        let file = cfg.join("keys/openrouter");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{key}\n"));
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&file), 0o600);
+        assert_eq!(mode(&cfg.join("keys")), 0o700);
+        assert!(!log(&sys).contains(key), "never in a command line");
+        // Both, with a key: the account's small model first, then the local one.
+        assert!(
+            log(&sys).contains(&format!(
+                "/bin/sh -c {MODEL_SETUP} sh {LOCAL_MODEL} openrouter both\n"
+            )),
+            "{}",
+            log(&sys)
+        );
+
+        // Cloud only: no local download, the cloud step alone.
+        let sys = temp_root("models-cloud");
+        make(&sys, "alex", "pw").unwrap();
+        helper(
+            &sys,
+            "finish",
+            &json!({ "agents": [], "think": "cloud", "keys": { "openai": key, "gemini": key } }),
+        )
+        .unwrap();
+        assert!(
+            log(&sys).contains(&format!("/bin/sh -c {MODEL_SETUP} sh - openai cloud\n")),
+            "{}",
+            log(&sys)
+        );
+
+        // On this device only: no keys written, local only.
+        let sys = temp_root("models-device");
+        make(&sys, "alex", "pw").unwrap();
+        let r = helper(
+            &sys,
+            "finish",
+            &json!({ "agents": [], "think": "device", "keys": { "openai": key } }),
+        )
+        .unwrap();
+        assert_eq!(
+            r["models"],
+            json!({ "think": "device", "local": true, "cloud": [] })
+        );
+        assert!(!sys.root.join("home/alex/.config/wixzel/keys").exists());
+        // ...and the local model, installed in the background as the user.
+        let l = log(&sys);
+        assert!(
+            l.contains(
+                "--unit=wixzel-model-install --uid=1000 --gid=1000 --setenv=HOME=/home/alex"
+            ),
+            "{l}"
+        );
+        assert!(
+            l.contains(&format!(
+                "/bin/sh -c {MODEL_SETUP} sh {LOCAL_MODEL} - device\n"
+            )),
+            "{l}"
+        );
+        assert!(MODEL_SETUP.contains("exec /usr/bin/wx get install \"$1\""));
+        assert!(
+            MODEL_SETUP
+                .contains("/usr/bin/wx model cloud use \"$2\" && /usr/bin/wx model offline \"$o\"")
+        );
+        assert!(
+            crate::tests::shipped_catalogue_has(LOCAL_MODEL),
+            "{LOCAL_MODEL} isn't in crates/wx/get-more.json"
+        );
+
+        // Cloud only, no key yet: recorded, not local.
+        let m = Models::from_input(&json!({ "think": "cloud" }))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            m.record(),
+            json!({ "think": "cloud", "local": false, "cloud": [] })
+        );
+        // Left out (an older screen): nothing recorded.
+        assert_eq!(Models::from_input(&json!({})).unwrap(), None);
+        let sys = temp_root("models-none");
+        make(&sys, "alex", "pw").unwrap();
+        let r = helper(&sys, "finish", &json!({ "agents": [] })).unwrap();
+        assert!(r.get("models").is_none(), "{r}");
+    }
+
+    #[test]
+    fn keys_are_checked_without_being_repeated() {
+        check_key("sk-ant-api03-abcdefgh").unwrap();
+        check_key("  AIzaSyD-0123456789  ").unwrap();
+        for bad in [
+            "",
+            "   ",
+            "short",
+            "has a space in it",
+            "tab\there12345",
+            "ключ-ключ-ключ",
+            &"x".repeat(513),
+        ] {
+            let e = check_key(bad).unwrap_err();
+            assert!(bad.trim().is_empty() || !e.contains(bad.trim()), "{e}");
+        }
+        assert_eq!(THINK, ["device", "cloud", "both"], "the cards' order");
     }
 
     #[test]

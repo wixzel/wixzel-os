@@ -1,0 +1,171 @@
+// 5 · Crash help (M5).
+//   CrashNotification: the clock's panel (ui/shell/status-panel.slint, panel
+//     2) with the crash notification and its two actions. The panel's
+//     notification rows have no buttons today; this adds them.
+//   CrashSettings: Settings › Agents, scrolled to "When an app crashes".
+import { Theme, Type, Radius, Icons, Label, Icon } from "../../../ui/components/wx.slint";
+import { Wallpaper } from "../../../ui/shell/wallpaper.slint";
+import { Dock, DockApps, Pill } from "common.slint";
+import { SettingsFrame } from "settings-frame.slint";
+import { AgentsPage } from "agents-page.slint";
+
+component Sub inherits Label {
+    spec: Type.overline;
+    letter-spacing: 0px;
+    font-weight: 500;
+    color: Theme.fg-subtle;
+}
+
+// A notification as the panel draws it, plus an app tile and actions.
+component Note inherits Rectangle {
+    in property <image> icon;
+    in property <bool> alert;
+    in property <string> title;
+    in property <string> detail;
+    in property <string> when;
+    in property <[string]> actions;     // the first is the main one
+    height: col.preferred-height;
+    border-radius: 12px;
+    background: Theme.bg;
+    col := VerticalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        padding-top: 8px;
+        padding-bottom: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 9px;
+            VerticalLayout {
+                alignment: start;
+                padding-top: 2px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 8px;
+                    background: root.alert ? Theme.danger-subtle : Theme.bg-muted;
+                    Icon { source: root.icon; size: 15px; tint: root.alert ? Theme.danger-ink : Theme.fg; }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    Label { text: root.title; spec: Type.caption; font-weight: 600; overflow: elide; horizontal-stretch: 1; }
+                    Label { text: root.when; spec: Type.overline; letter-spacing: 0px; color: Theme.fg-subtle; }
+                }
+                Label { text: root.detail; spec: Type.overline; letter-spacing: 0px; font-weight: 500; color: Theme.fg-subtle; wrap: word-wrap; }
+            }
+            VerticalLayout {
+                alignment: start;
+                Rectangle { width: 24px; height: 24px; Icon { source: Icons.x; size: 13px; tint: Theme.fg-subtle; } }
+            }
+        }
+        if root.actions.length > 0: HorizontalLayout {
+            padding-left: 37px;
+            spacing: 6px;
+            alignment: start;
+            for a[i] in root.actions: Pill { text: a; strong: i == 0; }
+        }
+    }
+}
+
+component ClockPanel inherits Rectangle {
+    property <[{ day: string, other: bool, today: bool }]> days: [
+        { day: "26", other: true }, { day: "27", other: true }, { day: "28", other: true }, { day: "29", other: true }, { day: "30", other: true }, { day: "31", other: true }, { day: "1" },
+        { day: "2" }, { day: "3" }, { day: "4" }, { day: "5" }, { day: "6" }, { day: "7" }, { day: "8" },
+        { day: "9" }, { day: "10" }, { day: "11" }, { day: "12" }, { day: "13" }, { day: "14" }, { day: "15" },
+        { day: "16" }, { day: "17" }, { day: "18" }, { day: "19" }, { day: "20" }, { day: "21" }, { day: "22" },
+        { day: "23" }, { day: "24" }, { day: "25" }, { day: "26" }, { day: "27" }, { day: "28", today: true }, { day: "29" },
+        { day: "30" }, { day: "1", other: true }, { day: "2", other: true }, { day: "3", other: true }, { day: "4", other: true }, { day: "5", other: true }, { day: "6", other: true },
+    ];
+    width: 310px;
+    height: body.preferred-height;
+    border-radius: 20px;
+    background: Theme.card;
+    border-width: 0.5px;
+    border-color: Theme.border;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow;
+    body := VerticalLayout {
+        padding: 12px;
+        HorizontalLayout { padding-left: 4px; padding-bottom: 8px; Sub { text: "November 2026"; } }
+        cal := Rectangle {
+            property <length> cell: self.width / 7;
+            height: 26px * 7;
+            for h[i] in ["M", "T", "W", "T", "F", "S", "S"]: Label {
+                x: cal.cell * i; y: 0; width: cal.cell; height: 26px;
+                text: h; spec: Type.overline; letter-spacing: 0px; color: Theme.fg-subtle; horizontal-alignment: center;
+            }
+            for d[i] in root.days: Rectangle {
+                x: cal.cell * mod(i, 7) + 2px;
+                y: 26px * (1 + floor(i / 7)) + 1px;
+                width: cal.cell - 4px;
+                height: 24px;
+                border-radius: 7px;
+                background: d.today ? Theme.bg-inverse : transparent;
+                Label { text: d.day; spec: Type.overline; letter-spacing: 0px; font-weight: d.today ? 700 : 500; color: d.today ? Theme.fg-inverse : d.other ? Theme.fg-disabled : Theme.fg; }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            padding-top: 14px;
+            padding-bottom: 2px;
+            Sub { text: "Notifications"; horizontal-stretch: 1; }
+            Label { text: "Clear all"; spec: Type.overline; letter-spacing: 0px; font-weight: 600; color: Theme.fg-muted; }
+        }
+        VerticalLayout {
+            padding-top: 6px;
+            Note {
+                icon: Icons.warning;
+                alert: true;
+                title: "Foot quit unexpectedly";
+                when: "now";
+                detail: "It closed at 11:41. Claude Code can read the crash report and tell you why.";
+                actions: ["Ask Claude Code", "Mute Foot"];
+            }
+        }
+        VerticalLayout {
+            padding-top: 6px;
+            Note {
+                icon: Icons.download-simple;
+                title: "Codex 0.9.2 installed";
+                when: "11:02";
+                detail: "Updated in the background. New sessions use it.";
+            }
+        }
+    }
+}
+
+export component CrashNotification inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 2048px;
+    preferred-height: 1152px;
+    default-font-family: Type.sans;
+    Wallpaper { }
+    dock := Dock {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 12px;
+        apps: [
+            { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true },
+            { icon: Icons.folder, name: "Files", running: true, focused: true, ink: false },
+            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+        ];
+        unread: 2;
+        clock-open: true;
+    }
+    ClockPanel {
+        x: dock.x + dock.width - self.width;
+        y: dock.y - self.height - 8px;
+    }
+}
+
+export component CrashSettings inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    SettingsFrame { page: 6; scroll: 1000px; AgentsPage { } }
+}

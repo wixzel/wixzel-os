@@ -14,16 +14,14 @@
 //!   WX_MONITORS_JSON=file       monitors as `hyprctl monitors -j` prints them,
 //!                               instead of asking Hyprland
 
-// Shared with the shell; Settings opens a window, not a layer surface, so
-// the layer half goes unused here.
 // Icons drawn from their SVG at the exact size shown (generated).
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
 mod bluetooth;
-#[path = "../../wx-shell/src/layer.rs"]
-#[allow(dead_code)]
-mod layer;
+// The Slint platform, shared with the shell (crates/wx-platform).
+use wx_platform as layer;
+mod pages;
 #[path = "../../wx-shell/src/theme.rs"]
 #[allow(dead_code)]
 mod theme;
@@ -54,6 +52,7 @@ const PAGES: &[&str] = &[
     "appearance",
     "voice",
     "agents",
+    "models",
     "permissions",
     "activity",
     "context",
@@ -101,7 +100,7 @@ enum Done {
     Agent(AgentEvent),
     /// Bluetooth: an action on a device (its address) finished; and whether
     /// to search again (Bluetooth was just turned on).
-    BtDone(Option<String>, std::result::Result<(), String>, bool),
+    BtAction(Option<String>, std::result::Result<(), String>, bool),
 }
 
 fn run() -> Result<()> {
@@ -144,6 +143,10 @@ fn run() -> Result<()> {
     // Bluetooth
     let bt = Rc::new(RefCell::new(BtState::default()));
     bt_wire(&ui, &bt, &tx);
+
+    // Agents, Activity and Context: read from `wx` when opened.
+    let pages = Rc::new(pages::Pages::new(&ui));
+    pages.opened(page);
 
     // Appearance
     ui.set_wallpaper(current_wallpaper());
@@ -189,8 +192,10 @@ fn run() -> Result<()> {
         let display = display.clone();
         let bt = bt.clone();
         let tx = tx.clone();
+        let pages = pages.clone();
         ui.on_page_opened(move |p| {
             let Some(ui) = w.upgrade() else { return };
+            pages.opened(p);
             // Bluetooth searches, and is visible, only while its page is open.
             if p == BT_PAGE {
                 bt_open(&ui, &bt, &tx);
@@ -248,7 +253,7 @@ fn run() -> Result<()> {
                         bt_show(&ui, &bt, look);
                     }
                     Done::Agent(e) => bt_agent(&ui, &bt, &tx, e),
-                    Done::BtDone(mac, r, rescan) => {
+                    Done::BtAction(mac, r, rescan) => {
                         {
                             let mut b = bt.borrow_mut();
                             if let Some(mac) = &mac {
@@ -298,6 +303,23 @@ fn run() -> Result<()> {
         });
     }
 
+    // Its own frame (Frost, ADR-0016): the corner buttons and moving by the
+    // header go to the compositor through the window.
+    ui.global::<Frost>().set_on(layer::frost_drawn());
+    ui.on_window_drag(layer::begin_move);
+    ui.on_window_maximise(layer::toggle_maximise);
+    ui.on_window_minimise(layer::minimise);
+    ui.on_window_close(layer::quit);
+    {
+        let weak = ui.as_weak();
+        layer::on_frame(move |(maximized, focused)| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_maximized(maximized);
+                ui.set_focused(focused);
+            }
+        });
+    }
+
     // Opened smaller than it wants on a small (or scaled-up) screen, so it
     // never runs off the edge (R2.5).
     let screens = monitors();
@@ -312,6 +334,7 @@ fn run() -> Result<()> {
             height,
             min_width,
             min_height,
+            own_frame: true,
         },
     );
     // Stop searching and being visible before going.
@@ -417,15 +440,6 @@ fn about(ui: &SettingsApp) {
             0.0
         });
     }
-    ui.set_agents(ModelRc::new(VecModel::from(
-        wx_welcome::AGENTS
-            .iter()
-            .map(|a| AgentLine {
-                name: a.name.into(),
-                about: format!("{} · {}", a.vendor, a.about).into(),
-            })
-            .collect::<Vec<_>>(),
-    )));
 }
 
 // ---------------------------------------------------------------- display
@@ -970,7 +984,7 @@ fn bt_act(
     let tx = tx.clone();
     std::thread::spawn(move || {
         let r = work(&mac);
-        let _ = tx.send(Done::BtDone(Some(mac), r, false));
+        let _ = tx.send(Done::BtAction(Some(mac), r, false));
     });
 }
 
@@ -990,7 +1004,7 @@ fn bt_wire(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, tx: &mpsc::Sender<Done>)
                         format!("Couldn't turn Bluetooth {}.", if on { "on" } else { "off" })
                     });
                 let ok = r.is_ok();
-                let _ = tx.send(Done::BtDone(None, r, on && ok));
+                let _ = tx.send(Done::BtAction(None, r, on && ok));
             });
         });
     }
@@ -1177,7 +1191,7 @@ fn bt_agent(ui: &SettingsApp, bt: &Rc<RefCell<BtState>>, tx: &mpsc::Sender<Done>
                     std::thread::spawn(move || {
                         let _ = bluetooth::ctl(5, &["trust", &mac]);
                         let _ = bluetooth::ctl(20, &["connect", &mac]);
-                        let _ = tx.send(Done::BtDone(Some(mac), Ok(()), false));
+                        let _ = tx.send(Done::BtAction(Some(mac), Ok(()), false));
                     });
                     // The row spins until it's connected.
                     bt.borrow_mut().pairing = None;

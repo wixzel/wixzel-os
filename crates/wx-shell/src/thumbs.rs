@@ -225,7 +225,7 @@ mod tests {
         let p = tmp("text.png");
         std::fs::write(&p, b"hello").unwrap();
         assert!(decode(&p, SIZE).is_none());
-        assert!(decode(&tmp("missing.png")).is_none());
+        assert!(decode(&tmp("missing.png"), SIZE).is_none());
     }
 
     #[test]

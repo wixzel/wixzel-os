@@ -29,6 +29,8 @@ An agent reads an item only if **all** of these hold:
 2. the item names it in `readers`, or has `"*"` and isn't `sensitive`;
 3. the item hasn't expired.
 
+**Or, for a project fact ([ADR-0015](../decisions/0015-shared-project-facts.md), proposed, built 2026-11-28):** instead of rule 2, the item is in `projects`, was offered by another agent from a task in the reading task's project (`capd` stores the proposing task's `project`), its trust isn't `untrusted_content`, it's `normal`, and the user hasn't walled the reader off from its author (`context.wall {reader, source, walled}` and `context.walls` on the main socket; `wx context wall|unwall|walls`). Rules 1 and 3 still hold.
+
 An item that fails any of these doesn't exist as far as that agent can tell: not listed, not counted, and `context.read` of its id gets the same "no such item" as a made-up id. The user, on the main socket, sees everything.
 
 The orchestrator is an agent like any other (`orchestrator`), with no standing grants until the user gives it some.

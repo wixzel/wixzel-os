@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+pub mod agents;
 pub mod bt;
 
 // ---------------------------------------------------------------- display

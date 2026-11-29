@@ -1,4 +1,4 @@
-// What wx-shell runs: the one dock (direction C, approved 2026-11-28) on a
+// What wx-shell runs: Frost's combined bar (ADR-0016) on a
 // layer surface across the bottom of the screen. The surface is the dock's
 // reserve plus headroom for app names; everything outside the floating pill
 // is transparent, and only the reserve takes clicks.
@@ -13,12 +13,13 @@ export component Dock inherits Window {
     // wx-shell sets these: the pinned apps, then the open ones. This is the
     // preview value.
     in property <[AppItem]> apps: [
-        { icon: Icons.terminal-window, name: "Terminal", running: false, focused: false, ink: true, badge: 0 },
+        { icon: Icons.app-terminal, own: true, name: "Terminal", running: false, focused: false, ink: true, badge: 0 },
     ];
     out property <length> reserve: tb.reserve;
     // The surface is this much taller than the reserve: room for app names.
     out property <length> headroom: tb.headroom;
-    // 0 none, 1 quick settings, 2 the clock's panel (wx-shell status).
+    // 0 none, 1 quick settings, 2 the clock's panel (wx-shell status), 3 the
+    // Agents popover (wx-shell agents).
     in property <int> panel;
     callback status-clicked();
     callback clock-clicked();
@@ -26,7 +27,22 @@ export component Dock inherits Window {
     callback right-moved(length);
     changed right-x => { root.right-moved(self.right-x); }
     callback app-clicked(int);
+    // Drag and drop (ADR-0018): pins dragged along or off the dock, files or
+    // an app from Home held over it.
+    in property <int> pins;
+    in-out property <int> lifted: -1;
+    in-out property <int> drop-gap: -1;
+    in-out property <int> drop-app: -1;
+    out property <length> apps-x: tb.apps-x;
+    out property <length> apps-pitch: tb.apps-pitch;
+    callback pin-lifted(int);
+    callback pin-dragged(int, length, length);
+    callback pin-let-go(int, length, length);
     callback ask-clicked();
+    // The Ask pill's centre: the Agents popover sits over it.
+    out property <length> ask-x: tb.ask-x;
+    callback ask-moved(length);
+    changed ask-x => { root.ask-moved(self.ask-x); }
     callback mark-clicked();
     callback mark-held();
     callback mark-released();
@@ -35,17 +51,24 @@ export component Dock inherits Window {
     out property <length> mark-x: tb.mark-x;
     callback mark-moved(length);
     changed mark-x => { root.mark-moved(self.mark-x); }
-    init => { root.mark-moved(self.mark-x); root.right-moved(self.right-x); }
+    init => { root.mark-moved(self.mark-x); root.right-moved(self.right-x); root.ask-moved(self.ask-x); }
     preferred-width: 1280px;
-    preferred-height: 112px;
+    preferred-height: 128px;
     background: transparent;
     tb := Taskbar {
         width: root.width;
         height: root.height;
-        style: 2;
+        style: 4;
         state: root.state;
         apps: root.apps;
         app-clicked(i) => { root.app-clicked(i); }
+        pins: root.pins;
+        lifted: root.lifted;
+        drop-gap: root.drop-gap;
+        drop-app: root.drop-app;
+        pin-lifted(i) => { root.pin-lifted(i); }
+        pin-dragged(i, x, y) => { root.pin-dragged(i, x, y); }
+        pin-let-go(i, x, y) => { root.pin-let-go(i, x, y); }
         ask-clicked => { root.ask-clicked(); }
         home-open: root.home-open;
         mark-clicked => { root.mark-clicked(); }

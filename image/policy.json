@@ -1,4 +1,18 @@
 {
   "version": 0,
-  "grants": []
+  "grants": [
+    { "subject": "uid/@UID@", "capability": "os.fs.metadata.read" },
+    { "subject": "uid/@UID@", "capability": "fs.create_directory",
+      "constraints": { "/location": ["desktop"] } },
+    { "subject": "uid/@UID@", "capability": "fs.list_directory" },
+    { "subject": "uid/@UID@", "capability": "fs.search" },
+    { "subject": "uid/@UID@", "capability": "fs.read_text" },
+    { "subject": "uid/@UID@", "capability": "fs.create_text_file" },
+    { "subject": "uid/@UID@", "capability": "fs.rename" },
+    { "subject": "uid/@UID@", "capability": "fs.copy_into" },
+    { "subject": "uid/@UID@", "capability": "fs.delete" },
+    { "subject": "uid/@UID@", "capability": "fs.replace_text_file" },
+    { "subject": "uid/@UID@", "capability": "os.system.info" },
+    { "subject": "uid/@UID@", "capability": "reader.extract" }
+  ]
 }

@@ -57,7 +57,14 @@ export component AskBar inherits Rectangle {
     in property <bool> can-undo;
     // What a plan waiting in confirm will do, in plain words.
     in property <string> effect;
+    // How long the request has run ("12 s"), while it runs.
+    in property <string> elapsed;
     in property <bool> open: true;
+    // Drag and drop (ADR-0018): files or text held over Ask, and what was
+    // dropped on it, attached to the request as chips (names; x removes).
+    in property <bool> drop-over;
+    in property <[string]> attached;
+    callback detach(int);
     in-out property <int> selected: 0;
     callback submit(string);
     callback pick(int);
@@ -66,16 +73,19 @@ export component AskBar inherits Rectangle {
     callback undo();
     callback run();
     callback cancel();
+    callback stop();
     public function focus-field() { input.focus(); }
 
     width: 680px;
     height: col.preferred-height;
+    // Frost (ADR-0016): one frosted panel, the field on top, a hairline,
+    // then the results. Its edge separates it; the shadow only lifts it.
     border-radius: Radius.xl;
-    background: Theme.surface-overlay;
-    border-width: 1px;
-    border-color: Theme.border;
-    drop-shadow-blur: Elevation.lg-blur;
-    drop-shadow-offset-y: Elevation.lg-y;
+    background: Theme.panel;
+    border-width: drop-over ? 2px : 1px;
+    border-color: drop-over ? Theme.accent-edge : Theme.rim;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
     drop-shadow-color: Theme.shadow;
     clip: true;
     // Arrives like a Wixzel overlay: settles in from 98% as it fades up.
@@ -99,13 +109,13 @@ export component AskBar inherits Rectangle {
 
         col := VerticalLayout {
             padding: 10px;
+            padding-top: 0px;
             spacing: 6px;
 
-            // The field
+            // The field, with a hairline under it across the panel
             Rectangle {
-                height: 56px;
-                border-radius: max(Radius.sm, Radius.xl - 10px);
-                background: Theme.bg-muted;
+                height: 64px;
+                Rectangle { x: -10px; y: parent.height - 1px; width: parent.width + 20px; height: 1px; background: Theme.dark ? #ffffff14 : #14285019; }
                 HorizontalLayout {
                     padding-left: 16px;
                     padding-right: 12px;
@@ -156,6 +166,42 @@ export component AskBar inherits Rectangle {
                 }
             }
 
+            // What was dropped on Ask: a chip each, under the field.
+            if root.attached.length > 0 || root.drop-over: HorizontalLayout {
+                padding-left: 8px;
+                padding-top: 4px;
+                spacing: 6px;
+                alignment: start;
+                for name[k] in root.attached: Rectangle {
+                    height: 30px;
+                    width: chip.preferred-width;
+                    border-radius: 15px;
+                    background: Theme.dark ? #ffffff12 : #ffffffb3;
+                    border-width: 1px;
+                    border-color: Theme.rim;
+                    chip := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 6px;
+                        spacing: 6px;
+                        VerticalLayout { alignment: center; Icon { source: Icons.mini-docs; size: 16px; tint: Theme.fg-muted; } }
+                        Label { text: name; spec: Type.body-sm; font-weight: 600; vertical-alignment: center; }
+                        Rectangle {
+                            width: 18px;
+                            Icon { source: Icons.x; size: 12px; tint: Theme.fg-subtle; }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.detach(k); } }
+                        }
+                    }
+                }
+                if root.drop-over: Rectangle {
+                    height: 30px;
+                    width: hint.preferred-width + 24px;
+                    border-radius: 15px;
+                    border-width: 1.5px;
+                    border-color: Theme.accent-edge;
+                    hint := Label { text: "Drop to attach"; spec: Type.body-sm; font-weight: 600; color: Theme.fg; }
+                }
+            }
+
             // Suggestions: apps and "ask"
             if phase == AskPhase.suggest && suggestions.length > 0: VerticalLayout {
                 padding-top: 4px;
@@ -196,6 +242,16 @@ export component AskBar inherits Rectangle {
                     }
                     Button { text: "Cancel"; kind: ButtonKind.ghost; size: Control.sm; clicked => { root.cancel(); } }
                     Button { text: "Run  ↵"; kind: ButtonKind.primary; size: Control.sm; clicked => { root.run(); } }
+                }
+                if phase == AskPhase.running: HorizontalLayout {
+                    spacing: 8px;
+                    padding-top: 2px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: root.elapsed != "" ? "Running for " + root.elapsed : ""; spec: Type.caption; color: Theme.fg-muted; }
+                    }
+                    Button { text: "Stop"; kind: ButtonKind.secondary; size: Control.sm; clicked => { root.stop(); } }
                 }
                 if phase == AskPhase.done || phase == AskPhase.failed: Rectangle {
                     border-radius: max(Radius.sm, Radius.xl - 10px);
@@ -240,7 +296,7 @@ export component AskBar inherits Rectangle {
                 spacing: 14px;
                 Label {
                     text: phase == AskPhase.confirm ? "↵ to run · esc to cancel"
-                        : phase == AskPhase.running ? "Working on it. Esc hides this; it keeps going."
+                        : phase == AskPhase.running ? "Esc hides this; it keeps going in the dock's Agents."
                         : phase == AskPhase.suggest ? "↑↓ to choose · ↵ to open or ask · esc to close"
                         : "Ask something else, or esc to close";
                     spec: Type.caption;

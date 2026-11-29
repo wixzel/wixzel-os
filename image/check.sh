@@ -42,6 +42,12 @@ done
 [ $pinned = 1 ] && ok "every manifest is pinned to its provider's hash"
 check "nftables is enabled" systemctl is-enabled nftables.service
 check "capd is enabled for user sessions" systemctl --global is-enabled wixzel-capd.service
+# The user's default grants: only the user, and capd's unit fills them in.
+check "capd's default policy grants only the user" sh -c \
+  'grep -o "\"subject\": *\"[^\"]*\"" /usr/share/wixzel/policy.json | sort -u | grep -qx "\"subject\": \"uid/@UID@\"" && ! grep -o "\"subject\": *\"[^\"]*\"" /usr/share/wixzel/policy.json | grep -vq "uid/@UID@"'
+check "capd's policy is written on first start" test -x /usr/libexec/wixzel/capd-policy.sh
+check "the model service's engine runs" /usr/libexec/wixzel/llama/llama --version
+check "the model service is on for user sessions" systemctl --global is-enabled wixzel-model.service
 check "sshd is not enabled" sh -c '! systemctl is-enabled sshd.service'
 check "avahi is not enabled" sh -c '! systemctl is-enabled avahi-daemon.service >/dev/null 2>&1'
 check "boot doesn't wait for the network" sh -c '! systemctl is-enabled NetworkManager-wait-online.service >/dev/null 2>&1'
@@ -128,6 +134,10 @@ grep -qx 'inode/directory=org.wixzel.Files.desktop;' "$r/etc/xdg/mimeapps.list" 
   && ok "agents: the catalogue's profiles" || no "agents: no profiles in /usr/share/wixzel/profiles"
 [ -L "$r/etc/systemd/user/timers.target.wants/wixzel-agent-update.timer" ] \
   && ok "agents: updated daily" || no "agents: wixzel-agent-update.timer isn't enabled"
+[ -L "$r/etc/systemd/user/graphical-session.target.wants/wixzel-crash-help.service" ] \
+  && ok "agents: crash help watches for crashes" || no "agents: wixzel-crash-help.service isn't enabled"
+[ -L "$r/etc/systemd/user/timers.target.wants/wixzel-agent-usage.timer" ] \
+  && ok "agents: usage read every 15 minutes" || no "agents: wixzel-agent-usage.timer isn't enabled"
 grep -q 'wx agent start' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
   && ok "agents: Super+A opens the default agent" || no "agents: no Super+A in desktop.lua"
 # Light and dark (m4-toolkit.md): both themes installed, and new users'
@@ -170,8 +180,8 @@ grep -q 'wixzel/display' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
 grep -q 'isInGroup("wheel")' "$r/usr/share/polkit-1/rules.d/50-wixzel-settings-network.rules" 2>/dev/null \
   && ok "settings: network rule for wheel" || no "settings: no network rule"
 # The first-boot welcome setup (m4-gui-checklist.md §5).
-for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/libexec/wixzel/agent-install/claude-code \
-  usr/libexec/wixzel/agent-install/opencode usr/bin/curl usr/bin/bash; do
+for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/bin/wx usr/bin/nm-online \
+  usr/bin/curl usr/bin/bash; do
   [ -x "$r/$f" ] && ok "welcome: /$f" || no "welcome: /$f is missing"
 done
 for f in usr/share/wixzel/welcome/hyprland.lua usr/lib/systemd/system/wixzel-welcome.service usr/lib/sysusers.d/wixzel-welcome.conf; do
@@ -185,7 +195,8 @@ done
   && ok "welcome: no systemd-firstboot questions before it" || no "welcome: systemd-firstboot isn't masked"
 [ ! -e "$r/var/lib/wixzel/welcome-done" ] && ok "welcome: not marked done in the image" || no "welcome: the image is marked done"
 for l in en es fr de pt it tr nl pl id vi ru ar hi bn ml ta te kn zh ja ko; do
-  ls -d "$r"/usr/lib/locale/${l}_*.utf8 >/dev/null 2>&1 \
+  # UTF-8-only locales (hi_IN, vi_VN, ...) have no .utf8 suffix.
+  ls -d "$r"/usr/lib/locale/${l}_*.utf8 "$r"/usr/lib/locale/${l}_[A-Z][A-Z] 2>/dev/null | grep -q . \
     && ok "welcome: locale $l" || no "welcome: no $l locale (glibc-langpack-$l)"
 done
 grep -q 'start-hyprland' "$r/usr/lib/systemd/system/wixzel-welcome.service" 2>/dev/null \
@@ -211,6 +222,13 @@ grep -q 'wx-shell lock' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
 # Screenshots (Print, Shift+Print): the desktop's script and what it runs.
 [ -f "$r/usr/share/wixzel/hypr/screenshot.sh" ] \
   && ok "screenshots: /usr/share/wixzel/hypr/screenshot.sh" || no "screenshots: /usr/share/wixzel/hypr/screenshot.sh is missing"
+[ -f "$r/usr/share/wixzel/hypr/screen-text.sh" ] && grep -q 'screen-text.sh' "$r/usr/share/wixzel/hypr/desktop.lua" \
+  && ok "screen text: Super+Shift+T" || no "screen text: screen-text.sh or its key is missing"
+[ -f "$r/usr/share/wixzel/hypr/voice-key.sh" ] && grep -q 'voice-key.sh' "$r/usr/share/wixzel/hypr/desktop.lua" \
+  && ok "hold-to-talk: Super+V" || no "hold-to-talk: voice-key.sh or its key is missing"
+[ -x "$r/usr/bin/wtype" ] \
+  && ok "dictation types with wtype" || no "wtype isn't in the desktop packages"
+[ -x "$r/usr/bin/tesseract" ] && ok "screen text: tesseract" || no "screen text: no tesseract"
 for b in grim slurp wl-copy gdbus xdg-user-dir; do
   [ -x "$r/usr/bin/$b" ] && ok "screenshots: $b" || no "screenshots: no $b"
 done

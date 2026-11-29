@@ -24,12 +24,11 @@ cargo build -q -p wx-welcome --bins --examples
 
 rm -rf "$run" && mkdir -p -m 700 "$run"
 export XDG_RUNTIME_DIR="$run" TMPDIR="$run"
-# The stand-in for /: users, skel and one installer, as on the image.
+# The stand-in for /: users and skel, as on the image.
 root="$run/root"
-mkdir -p "$root/etc/skel/.config/hypr" "$root/usr/libexec/wixzel/agent-install"
+mkdir -p "$root/etc/skel/.config/hypr"
 printf 'root:x:0:0:root:/root:/bin/bash\nwx-welcome:x:980:980::/var/lib/wx-welcome:/usr/sbin/nologin\n' > "$root/etc/passwd"
 printf -- '-- skel\n' > "$root/etc/skel/.config/hypr/hyprland.lua"
-cp crates/wx-welcome/installers/claude-code "$root/usr/libexec/wixzel/agent-install/"
 
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 printf 'output HEADLESS-1 resolution 1280x800\nseat * hide_cursor 0\n' > "$run/sway.cfg"

@@ -159,6 +159,13 @@ Then either:
 - **Network:** Ethernet should work with no setup. Wi-Fi: `sudo nmcli device wifi connect "SSID" --ask`. The Wi-Fi device is `wld0`; if `nmcli device` shows no wifi device, the firmware didn't load (`dmesg | grep brcmfmac`).
 - **Worth noting once logged in:** `wixzel-selftest` checks most of it in one go; also `free -m` (memory), `systemd-analyze` (boot time).
 - **If the desktop doesn't start:** you're back at the text prompt with a note; the log is `$XDG_RUNTIME_DIR/hypr/*/hyprland.log` (`~/.cache/hyprland/` after a crash).
+- **Drag and drop and the clipboard (ADR-0018, `m4-dnd` builds), in Files:**
+  - Select: click, Ctrl-click, Shift-click, Ctrl A, and the rubber band on empty space (it scrolls at the edges).
+  - Drag files between two Files windows: same drive moves, a USB drive copies, and the pill says which. Undo on the toast and Ctrl Z put them back.
+  - Drag onto a sidebar place, a drive, or Trash.
+  - Drag files from Files into Chromium (an upload box) and into foot (the path is typed).
+  - Drop an image or text from Chromium into Files (text becomes a `.txt` file).
+  - Ctrl C and Ctrl X in Files, then Ctrl V in another Files window; copy text in Settings and paste it in Chromium, and back.
 
 ## Files
 

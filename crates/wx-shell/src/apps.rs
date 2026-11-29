@@ -35,6 +35,10 @@ pub(crate) struct App {
     /// Apps without it (browsers, Files) decide for themselves: starting
     /// them again usually opens another window.
     pub single_window: bool,
+    /// The field code its `Exec` takes files with (ADR-0018, files dropped
+    /// on it in the dock): 'f' one file, 'F' several, 'u' and 'U' the same
+    /// as URLs; None when it takes none.
+    pub file_arg: Option<char>,
 }
 
 impl App {
@@ -49,6 +53,7 @@ impl App {
             terminal: false,
             wm_class: None,
             single_window: false,
+            file_arg: None,
         }
     }
 
@@ -138,17 +143,42 @@ pub(crate) const PINNED: &[&[&str]] = &[
     &["chromium-browser.desktop", "chromium.desktop"],
 ];
 
-/// The installed apps in PINNED, in that order; a pin that isn't installed
-/// doesn't show.
+/// The pinned apps that are installed, in the order of pins.json
+/// (crate::pins; PINNED until it's changed).
 pub(crate) fn pinned(installed: &[App]) -> Vec<App> {
+    pinned_from(&crate::pins::load(&crate::pins::path()), installed)
+}
+
+/// The installed apps among `pins`, in that order; a pin that isn't
+/// installed doesn't show. A pin from PINNED also finds the app under its
+/// other IDs (chromium-browser or chromium).
+pub(crate) fn pinned_from(pins: &[String], installed: &[App]) -> Vec<App> {
+    let mut out: Vec<App> = Vec::new();
+    for id in pins {
+        let group: Vec<&str> = PINNED
+            .iter()
+            .find(|g| g.contains(&id.as_str()))
+            .map_or_else(|| vec![id.as_str()], |g| g.to_vec());
+        let found = group
+            .iter()
+            .find_map(|g| installed.iter().find(|a| a.id == *g));
+        if let Some(a) = found
+            && !out.iter().any(|o| o.id == a.id)
+        {
+            out.push(a.clone());
+        }
+    }
+    out
+}
+
+/// The pin ID an app is listed under in pins.json: its PINNED name when it
+/// has one (so the file reads the same on every distribution), else its own.
+pub(crate) fn pin_id(app: &App) -> String {
     PINNED
         .iter()
-        .filter_map(|ids| {
-            ids.iter()
-                .find_map(|id| installed.iter().find(|a| a.id == *id))
-                .cloned()
-        })
-        .collect()
+        .find(|g| g.contains(&app.id.as_str()))
+        .and_then(|g| g.first())
+        .map_or_else(|| app.id.clone(), |s| s.to_string())
 }
 
 /// One app in the dock.
@@ -159,6 +189,22 @@ pub(crate) struct DockEntry {
     pub window_id: Option<String>,
     pub running: bool,
     pub focused: bool,
+}
+
+/// What a window groups under in the dock: an agent session's window
+/// (`wixzel-session-<agent>-<n>`, crates/wx/src/session.rs) under its
+/// agent, so one agent's sessions share one icon; any other window under its
+/// own app ID.
+pub(crate) fn group_id(app_id: &str) -> String {
+    if let Some(name) = app_id.strip_prefix("wixzel-session-")
+        && let Some((agent, n)) = name.rsplit_once('-')
+        && !agent.is_empty()
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+    {
+        return format!("wixzel-session-{agent}");
+    }
+    app_id.to_owned()
 }
 
 /// The dock's apps: the pinned ones, then every other open app once, in
@@ -179,8 +225,9 @@ pub(crate) fn dock_entries(
         })
         .collect();
     for w in wins {
+        let group = group_id(&w.app_id);
         let has = |e: &DockEntry| match &e.window_id {
-            Some(id) => *id == w.app_id,
+            Some(id) => *id == group,
             None => e.app.owns(&w.app_id),
         };
         if let Some(e) = out.iter_mut().find(|e| has(e)) {
@@ -191,7 +238,7 @@ pub(crate) fn dock_entries(
         let (app, owned) = for_window(installed, &w.app_id, &w.title);
         out.push(DockEntry {
             app,
-            window_id: (!owned).then(|| w.app_id.clone()),
+            window_id: (!owned).then(|| group.clone()),
             running: true,
             focused: w.activated,
         });
@@ -219,6 +266,7 @@ pub(crate) fn for_window(installed: &[App], app_id: &str, title: &str) -> (App, 
                 terminal: false,
                 wm_class: None,
                 single_window: false,
+                file_arg: None,
             },
             false,
         ),
@@ -425,6 +473,7 @@ pub(crate) fn parse(text: &str, id: &str, lang: &str, desktops: &[String]) -> Op
         terminal: yes("Terminal"),
         wm_class: keys.get("StartupWMClass").map(|v| unescape(v)),
         single_window: yes("SingleMainWindow") || yes("X-GNOME-SingleWindow"),
+        file_arg: keys.get("Exec").and_then(|e| file_code(e)),
     })
 }
 
@@ -506,6 +555,72 @@ pub(crate) fn split_exec(exec: &str) -> Vec<String> {
     args
 }
 
+/// The first file field code in an `Exec` (%f %F %u %U), if any.
+fn file_code(exec: &str) -> Option<char> {
+    let mut it = exec.chars();
+    while let Some(c) = it.next() {
+        if c == '%' {
+            match it.next() {
+                Some(k @ ('f' | 'F' | 'u' | 'U')) => return Some(k),
+                _ => continue,
+            }
+        }
+    }
+    None
+}
+
+/// The arguments to open `paths` with an app that takes files as `code`:
+/// one file for %f and %u (the rest are left out), all of them for %F and
+/// %U; URLs as `file://` URIs. None when it takes no files.
+pub(crate) fn file_args(code: Option<char>, paths: &[PathBuf]) -> Option<Vec<String>> {
+    let as_url = |p: &PathBuf| wx_platform::data::file_uri(p);
+    let as_path = |p: &PathBuf| p.to_string_lossy().into_owned();
+    match code? {
+        'f' => paths.first().map(|p| vec![as_path(p)]),
+        'u' => paths.first().map(|p| vec![as_url(p)]),
+        'F' => Some(paths.iter().map(as_path).collect()),
+        'U' => Some(paths.iter().map(as_url).collect()),
+        _ => None,
+    }
+}
+
+impl App {
+    /// Open `paths` with this app (files dropped on it in the dock). An app
+    /// whose entry takes no files is started with them anyway: most take
+    /// paths as arguments. Terminal opens in the first one's folder.
+    pub(crate) fn open_with(&self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return self.launch();
+        }
+        if self.id == "foot.desktop" {
+            let first = &paths[0];
+            let dir = if first.is_dir() {
+                first.clone()
+            } else {
+                first.parent().map(Path::to_path_buf).unwrap_or_default()
+            };
+            let dir = dir.display().to_string();
+            return crate::spawn_args("foot", &["--working-directory", &dir]);
+        }
+        let files = file_args(self.file_arg, paths)
+            .unwrap_or_else(|| paths.iter().map(|p| p.display().to_string()).collect());
+        let Some((prog, rest)) = self.argv.split_first() else {
+            return;
+        };
+        let mut args: Vec<&str> = Vec::new();
+        if self.terminal {
+            args.extend(["-e", prog.as_str()]);
+        }
+        args.extend(rest.iter().map(String::as_str));
+        args.extend(files.iter().map(String::as_str));
+        if self.terminal {
+            crate::spawn_args("foot", &args);
+        } else {
+            crate::spawn_args(prog, &args);
+        }
+    }
+}
+
 /// An absolute program that exists, or a name found on $PATH.
 fn runnable(prog: &str) -> bool {
     if prog.contains('/') {
@@ -559,7 +674,23 @@ pub(crate) fn image(icons: &crate::Icons<'_>, a: &App, size: u32) -> (slint::Ima
         .as_deref()
         .filter(|n| !crate::app_icons::is_wixzel(n))
         .and_then(|n| crate::app_icons::named(n, size))
+        .or_else(|| drawn(icons, a.glyph))
         .map_or_else(|| (glyph(icons, a.glyph), false), |img| (img, true))
+}
+
+/// Frost's drawn icon for our own apps (ADR-0016): shown in colour, no tile.
+/// None for a glyph that has no drawn icon yet.
+pub(crate) fn drawn(icons: &crate::Icons<'_>, g: &str) -> Option<slint::Image> {
+    Some(match g {
+        "terminal" => icons.get_app_terminal(),
+        "folder" => icons.get_app_files(),
+        "globe" => icons.get_app_web(),
+        "gear" => icons.get_app_settings(),
+        "note" => icons.get_app_notes(),
+        "image" => icons.get_app_photos(),
+        "music" => icons.get_app_music(),
+        _ => return None,
+    })
 }
 
 /// The image for a glyph name from `glyph_for`.
@@ -707,6 +838,33 @@ mod tests {
     }
 
     #[test]
+    fn dropped_files_follow_the_field_code() {
+        assert_eq!(file_code("viewer --new %F"), Some('F'));
+        assert_eq!(file_code("app 100%% %u"), Some('u'));
+        assert_eq!(file_code("app %i %c"), None);
+        let paths = vec![PathBuf::from("/tmp/a b.pdf"), PathBuf::from("/tmp/c")];
+        assert_eq!(
+            file_args(Some('f'), &paths),
+            Some(vec!["/tmp/a b.pdf".into()])
+        );
+        assert_eq!(
+            file_args(Some('U'), &paths),
+            Some(vec!["file:///tmp/a%20b.pdf".into(), "file:///tmp/c".into()])
+        );
+        assert_eq!(file_args(Some('F'), &paths).map(|v| v.len()), Some(2));
+        assert_eq!(file_args(None, &paths), None);
+        let a = parse(
+            "[Desktop Entry]\nType=Application\nName=View\nExec=view %U\n",
+            "view.desktop",
+            "",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(a.file_arg, Some('U'));
+        assert_eq!(a.argv, vec!["view"]);
+    }
+
+    #[test]
     fn splits_exec_without_a_shell() {
         assert_eq!(split_exec("foo %f --bar"), vec!["foo", "--bar"]);
         assert_eq!(
@@ -731,6 +889,7 @@ mod tests {
             terminal: false,
             wm_class: None,
             single_window: false,
+            file_arg: None,
         };
         let installed = vec![
             App::terminal(),
@@ -746,7 +905,7 @@ mod tests {
                 ..app("code.desktop", "Editor", "/usr/share/code/code")
             },
         ];
-        let pinned = pinned(&installed);
+        let pinned = pinned_from(&crate::pins::defaults(), &installed);
         assert_eq!(
             pinned.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
             ["Terminal", "Files", "Chromium"]
@@ -780,14 +939,40 @@ mod tests {
             ]
         );
         assert_eq!(e[4].window_id.as_deref(), Some("mystery"));
+
+        // One agent's sessions share one icon; another agent gets its own.
+        let wins = vec![
+            win("wixzel-session-claude-1", "Claude Code", false),
+            win("wixzel-session-codex-1", "Codex", false),
+            win("wixzel-session-claude-2", "Claude Code", true),
+        ];
+        let e = dock_entries(&[], &installed, &wins);
+        let row: Vec<(&str, Option<&str>, bool)> = e
+            .iter()
+            .map(|e| (e.app.name.as_str(), e.window_id.as_deref(), e.focused))
+            .collect();
+        assert_eq!(
+            row,
+            [
+                ("Claude Code", Some("wixzel-session-claude"), true),
+                ("Codex", Some("wixzel-session-codex"), false),
+            ]
+        );
+        assert_eq!(
+            group_id("wixzel-session-my-agent-12"),
+            "wixzel-session-my-agent"
+        );
+        assert_eq!(group_id("wixzel-session-claude"), "wixzel-session-claude");
+        assert_eq!(group_id("wixzel-session--3"), "wixzel-session--3");
+        assert_eq!(group_id("foot"), "foot");
         assert_eq!(dock_entries(&pinned, &installed, &[]).len(), 3);
         // Pinned by desktop ID, not name, and only when installed.
         let renamed = vec![App {
             name: "Chromium Web Browser".into(),
             ..app("chromium.desktop", "", "/usr/bin/chromium")
         }];
-        assert_eq!(super::pinned(&renamed).len(), 1);
-        assert!(super::pinned(&[]).is_empty());
+        assert_eq!(pinned_from(&crate::pins::defaults(), &renamed).len(), 1);
+        assert!(pinned_from(&crate::pins::defaults(), &[]).is_empty());
     }
 
     #[test]

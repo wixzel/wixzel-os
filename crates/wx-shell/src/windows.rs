@@ -68,11 +68,17 @@ impl Watcher {
         self.rx.try_iter().last()
     }
 
-    /// Bring forward the first window `pick` accepts.
-    pub(crate) fn activate(&self, pick: impl Fn(&Win) -> bool) {
+    /// Bring forward the first window `pick` accepts (the newest one when
+    /// `newest`).
+    pub(crate) fn activate(&self, newest: bool, pick: impl Fn(&Win) -> bool) {
         let Ok(s) = self.shared.lock() else { return };
         let Some(seat) = &s.seat else { return };
-        if let Some((h, _)) = s.wins.iter().find(|(_, w)| pick(w)) {
+        let found = if newest {
+            s.wins.iter().rfind(|(_, w)| pick(w))
+        } else {
+            s.wins.iter().find(|(_, w)| pick(w))
+        };
+        if let Some((h, _)) = found {
             h.activate(seat);
             let _ = s.conn.flush();
         }

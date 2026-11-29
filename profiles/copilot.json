@@ -9,6 +9,9 @@
   "command": [
     "copilot"
   ],
+  "free": [
+    "--allow-all-tools"
+  ],
   "prompt": [
     "-i",
     "{task}"
@@ -24,6 +27,25 @@
     "api.github.com",
     "api.githubcopilot.com"
   ],
+  "accounts": {
+    "env": "COPILOT_HOME",
+    "dir": ".copilot"
+  },
+  "mcp": {
+    "kind": "json",
+    "file": ".copilot/mcp-config.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "type": "local",
+      "command": "{os_mcp}",
+      "args": [],
+      "tools": [
+        "*"
+      ]
+    }
+  },
   "dev_container": true,
   "env": {
     "COPILOT_AUTO_UPDATE": "false"

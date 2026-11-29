@@ -2,7 +2,7 @@
   "id": "fs.search",
   "version": "0.1.0",
   "name": "Find files by name",
-  "description": "Finds files and folders whose name contains some text (ignoring case), anywhere inside one of the user's folders, up to 5 levels deep. Returns up to 200 matches as paths inside the folder.",
+  "description": "Finds files and folders whose name contains some text (ignoring case), anywhere inside one of the user's folders, up to 5 levels deep. Returns up to 200 matches as paths inside the folder. Also all of it as plain text in summary.",
   "provider": {
     "exec": "fs-search",
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -61,11 +61,16 @@
       },
       "truncated": {
         "type": "boolean"
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 16000
       }
     },
     "required": [
       "matches",
-      "truncated"
+      "truncated",
+      "summary"
     ]
   },
   "resources": [

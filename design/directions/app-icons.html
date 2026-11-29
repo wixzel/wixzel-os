@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Wixzel app icons</title>
+<!-- Mockup only: the "Objects" app-icon family, light and dark, from app-icons.js. -->
+<script src="app-icons.js"></script>
+<style>
+@font-face { font-family: "Manrope"; src: url("../fonts/Manrope-Variable.ttf"); font-weight: 200 800; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { width: 2048px; height: 1152px; font-family: Manrope, sans-serif; display: grid; grid-template-rows: 1fr 1fr; overflow: hidden; }
+.half { display: flex; flex-direction: column; justify-content: center; gap: 44px; padding: 0 90px; }
+.light { background: #f1f0ec; color: #2a2a30; } .dark { background: #121117; color: #d9d6e0; }
+h2 { font-size: 22px; font-weight: 800; }
+.row { display: flex; gap: 46px; align-items: flex-end; }
+.ic { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 15px; font-weight: 700; }
+.ic svg { width: 150px; height: 150px; }
+.small { display: flex; gap: 14px; align-items: center; }
+.small svg { width: 56px; height: 56px; } .small svg.s { width: 36px; height: 36px; }
+</style></head><body>
+<script>
+const names = Object.keys(APP_NAMES);
+document.body.innerHTML = [false, true].map(dk => `<div class="half ${dk ? "dark" : "light"}">
+  <h2>Wixzel app icons · ${dk ? "dark" : "light"}</h2>
+  <div class="row">${names.map(n => `<div class="ic">${APP(n, dk)}${APP_NAMES[n]}</div>`).join("")}</div>
+  <div class="small">${names.map(n => APP(n, dk)).join("")}<span style="width:30px"></span>${names.map(n => APP(n, dk).replace('class="appicon"', 'class="appicon s"')).join("")}<span style="margin-left:14px;font-size:14px;font-weight:600;opacity:.7">bar size (56) and list size (36)</span></div>
+</div>`).join("");
+</script></body></html>

@@ -5,7 +5,8 @@
 //! Light is the default. `wx-shell theme light|dark` stores it and updates
 //! the rest of the desktop: foot's start file and running terminals, the
 //! GTK icon theme, and Hyprland (`hyprctl reload`; its config reads the same
-//! file). The dock and the desktop watch the file and flip live.
+//! file). The dock and the desktop watch the file and flip live. Agents that
+//! keep a light/dark setting get it through `wx agent theme`.
 
 use std::{
     cell::Cell,
@@ -292,7 +293,9 @@ pub fn cli(args: &[String]) -> crate::Result<()> {
         }
         // At login: Hyprland has just read the choice, and nothing else runs.
         Some("--apply") => {
-            write_files(&cfg, read(&cfg))?;
+            let t = read(&cfg);
+            write_files(&cfg, t)?;
+            agents_follow(t);
             return Ok(());
         }
         Some(w) => {
@@ -304,7 +307,18 @@ pub fn cli(args: &[String]) -> crate::Result<()> {
     };
     write_files(&cfg, t)?;
     poke_running(t);
+    agents_follow(t);
     Ok(())
+}
+
+/// Agents' own theme settings follow too (m4-agents.md M6): `wx agent theme`
+/// writes them into each agent's home layer. In the background, and a
+/// missing `wx` changes nothing here.
+fn agents_follow(t: Theme) {
+    let _ = Command::new("wx")
+        .args(["agent", "theme", t.word()])
+        .stdin(std::process::Stdio::null())
+        .spawn();
 }
 
 /// Keep `set` in step with the stored choice: it's called when the word

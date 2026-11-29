@@ -5,7 +5,6 @@ import { Theme, Type, Desktop, Radius, Icons, Label } from "../components/wx.sli
 import { Taskbar, AppItem } from "taskbar.slint";
 import { AskBar, AskPhase } from "ask-bar.slint";
 import { VoiceOverlay, VoicePhase } from "voice-overlay.slint";
-import { Wallpaper } from "wallpaper.slint";
 import { Wallpapers } from "../wallpapers/photos.slint";
 import { WindowFrame } from "window-frame.slint";
 
@@ -45,7 +44,9 @@ export component DesktopPreview inherits Window {
     property <length> bottom: tb.reserve;
     preferred-width: 1600px;
     preferred-height: 900px;
-    Wallpaper { }
+    // The default wallpaper (ADR-0016), dimmed in dark mode.
+    Image { width: parent.width; height: parent.height; source: @image-url("../../design/wallpapers/pink-dune.jpg"); image-fit: cover; }
+    if Theme.dark: Rectangle { background: #00000066; }
     if photo >= 0: Image { width: root.width; height: root.height; source: Wallpapers.photos[root.photo].full; image-fit: cover; }
     if windows == 0: VerticalLayout {
         y: 0;
@@ -80,10 +81,10 @@ export component DesktopPreview inherits Window {
             battery: -1, charging: false, mic-live: root.voice == 0, agents-busy: 1,
         };
         apps: [
-            { icon: Icons.terminal-window, name: "Terminal", running: root.windows > 0, focused: root.windows > 0 && !root.ask-open, ink: true },
-            { icon: Icons.folder, name: "Files", running: false, focused: false, ink: false },
-            { icon: Icons.globe, name: "Web", running: false, focused: false, ink: false },
-            { icon: Icons.gear, name: "Settings", running: false, focused: false, ink: false },
+            { icon: Icons.app-terminal, own: true, name: "Terminal", running: root.windows > 0, focused: root.windows > 0 && !root.ask-open, ink: true },
+            { icon: Icons.app-files, own: true, name: "Files", running: false, focused: false, ink: false },
+            { icon: Icons.app-web, own: true, name: "Web", running: false, focused: false, ink: false },
+            { icon: Icons.app-settings, own: true, name: "Settings", running: false, focused: false, ink: false },
         ];
     }
     if ask-open: Rectangle {

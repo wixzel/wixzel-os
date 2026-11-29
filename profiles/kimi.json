@@ -24,6 +24,30 @@
     "platform.kimi.com",
     "platform.kimi.ai"
   ],
+  "accounts": {
+    "env": "KIMI_CODE_HOME",
+    "dir": ".kimi-code"
+  },
+  "theme": {
+    "kind": "toml",
+    "file": ".kimi-code/tui.toml",
+    "key": [
+      "theme"
+    ],
+    "light": "light",
+    "dark": "dark"
+  },
+  "mcp": {
+    "kind": "json",
+    "file": ".kimi-code/mcp.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {},
   "limits": {

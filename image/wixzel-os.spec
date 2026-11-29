@@ -5,6 +5,10 @@
 # No post-install rewriting (stripping, build-id fixes): the manifests pin
 # each provider's SHA-256 as installed, and cargo already stripped them.
 %global __os_install_post %{nil}
+# The engine's own libraries come with it: no requirements or provides
+# derived from them (it runs on Fedora as is; check.sh runs it).
+%global __requires_exclude_from ^%{_libexecdir}/wixzel/llama/.*$
+%global __provides_exclude_from ^%{_libexecdir}/wixzel/llama/.*$
 
 Name:           wixzel-os
 Version:        %{wx_version}
@@ -47,6 +51,7 @@ done
 for m in %{wx_src}/crates/wx-sys/manifests/*.json; do pin "$m" %{_bindir}; done
 install -Dm644 %{wx_src}/image/wixzel-capd.service %{buildroot}%{_userunitdir}/wixzel-capd.service
 install -Dm644 %{wx_src}/image/policy.json %{buildroot}%{_datadir}/wixzel/policy.json
+install -Dm755 %{wx_src}/image/capd-policy.sh %{buildroot}%{_libexecdir}/wixzel/capd-policy.sh
 install -Dm644 %{wx_src}/LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 # The desktop's look (m4-gui-checklist.md): the pointer theme with the icon
 # theme over it (its index.theme wins), the dark icons, the wallpapers, the
@@ -63,14 +68,11 @@ install -Dm644 -t %{buildroot}%{_datadir}/wixzel/titlebar %{wx_src}/design/title
 install -Dm644 %{wx_src}/design/fonts/JetBrainsMono-Regular.ttf %{buildroot}%{_datadir}/fonts/wixzel/JetBrainsMono-Regular.ttf
 install -Dm644 %{wx_src}/design/fonts/OFL-JetBrainsMono.txt %{buildroot}%{_datadir}/fonts/wixzel/OFL-JetBrainsMono.txt
 # The first-boot welcome setup (m4-gui-checklist.md §5): its root helper
-# (the sudoers rule names this path), the agent installers, its own Hyprland
-# session, the unit (off unless an image's preset turns it on), the sudoers
+# (the sudoers rule names this path; it installs the picked agents with
+# `wx agent install`), its own Hyprland session, the unit (off unless an image's preset turns it on), the sudoers
 # rule and its user.
 w=%{wx_src}/crates/wx-welcome
 install -Dm755 %{wx_bin}/wx-welcome-helper %{buildroot}%{_libexecdir}/wixzel/wx-welcome-helper
-for f in $w/installers/*; do
-  install -Dm755 "$f" %{buildroot}%{_libexecdir}/wixzel/agent-install/$(basename "$f")
-done
 install -Dm644 $w/dist/hyprland.lua %{buildroot}%{_datadir}/wixzel/welcome/hyprland.lua
 # Settings, as an app Home, the dock and the ask bar list (.desktop entry).
 install -Dm644 %{wx_src}/crates/wx-settings/dist/wixzel-settings.desktop %{buildroot}%{_datadir}/applications/wixzel-settings.desktop
@@ -86,7 +88,17 @@ install -Dm644 %{wx_src}/crates/wx-files/dist/mimeapps.list %{buildroot}%{_sysco
 install -Dm644 %{wx_src}/crates/wx-files/dist/wixzel-automount.service %{buildroot}%{_userunitdir}/wixzel-automount.service
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-update.service %{buildroot}%{_userunitdir}/wixzel-agent-update.service
 install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-update.timer %{buildroot}%{_userunitdir}/wixzel-agent-update.timer
+install -Dm644 %{wx_src}/crates/wx/dist/wixzel-crash-help.service %{buildroot}%{_userunitdir}/wixzel-crash-help.service
+# The model service's engine: llama.cpp's pinned release (dev/fetch-llama.sh),
+# its libraries beside the one program, where wx-model looks for it.
+mkdir -p %{buildroot}%{_libexecdir}/wixzel/llama
+cp -a %{wx_src}/.cache/llama/engine/. %{buildroot}%{_libexecdir}/wixzel/llama/
+rm -f %{buildroot}%{_libexecdir}/wixzel/llama/.from-*
+install -Dm644 %{wx_src}/crates/wx-model/dist/wixzel-model.service %{buildroot}%{_userunitdir}/wixzel-model.service
+install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-usage.service %{buildroot}%{_userunitdir}/wixzel-agent-usage.service
+install -Dm644 %{wx_src}/crates/wx/dist/wixzel-agent-usage.timer %{buildroot}%{_userunitdir}/wixzel-agent-usage.timer
 mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
+install -Dm644 %{wx_src}/crates/wx/get-more.json %{buildroot}%{_datadir}/wixzel/get-more.json
 cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 
 %files
@@ -98,6 +110,10 @@ cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 %{_userunitdir}/wixzel-automount.service
 %{_userunitdir}/wixzel-agent-update.service
 %{_userunitdir}/wixzel-agent-update.timer
+%{_userunitdir}/wixzel-crash-help.service
+%{_userunitdir}/wixzel-agent-usage.service
+%{_userunitdir}/wixzel-agent-usage.timer
+%{_userunitdir}/wixzel-model.service
 %{_unitdir}/wixzel-welcome.service
 %attr(0440,root,root) %config(noreplace) %{_sysconfdir}/sudoers.d/wixzel-welcome
 %{_sysusersdir}/wixzel-welcome.conf

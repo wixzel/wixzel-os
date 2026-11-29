@@ -1,0 +1,190 @@
+// 7 · Setup's new step (Part 2 item 1; the plan calls it "Your AI"). Where
+// Wixzel's answers come from: this device, a cloud account, or both, with
+// the cloud accounts added by signing in or pasting a key. It sits after
+// "Make it yours" and before the agents. Copies setup's frame from
+// ui/welcome/welcome.slint (its Title and Dots aren't exported).
+// Shown: "Both" picked, Claude signed in, an OpenRouter key being pasted.
+import {
+    Theme, Type, Radius, Control, Icons, Label, Icon, Lockup, Button, ButtonKind, TextField, Badge, Tone,
+} from "../../../ui/components/wx.slint";
+
+component Dots inherits HorizontalLayout {
+    in property <int> count;
+    in property <int> current;
+    spacing: 6px;
+    alignment: center;
+    for i in count: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: i == root.current ? 20px : 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: i == root.current ? Theme.fg : i < root.current ? Theme.fg-subtle : Theme.border-strong;
+        }
+    }
+}
+
+// A choice, in setup's card style (AgentCard): tinted, ink edge when picked.
+component Choice inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> line;
+    in property <string> badge;
+    in property <bool> picked;
+    height: 150px;
+    border-radius: Radius.lg;
+    background: picked ? Theme.accent-subtle : Theme.card;
+    border-width: picked ? 2px : 0px;
+    border-color: Theme.accent-edge;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        HorizontalLayout {
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: Radius.md;
+                background: root.picked ? Theme.accent : Theme.bg-muted;
+                Icon { source: root.icon; size: 22px; tint: root.picked ? Theme.accent-fg : Theme.fg; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.picked ? Theme.accent : transparent;
+                border-width: root.picked ? 0px : 2px;
+                border-color: Theme.border-strong;
+                if root.picked: Icon { source: Icons.check-bold; size: 13px; tint: Theme.accent-fg; }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: root.title; spec: Type.body-md; font-weight: 700; horizontal-stretch: 0; }
+                if root.badge != "": Badge { text: root.badge; tone: Tone.success; }
+                Rectangle { }
+            }
+            Label { text: root.line; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; }
+        }
+    }
+}
+
+// A cloud account: name, maker, then Sign in and Use a key, or who's signed in.
+component Provider inherits Rectangle {
+    in property <string> name;
+    in property <string> line;
+    in property <string> signed-in;      // the account, once added
+    in property <bool> key-open;         // the key field is out
+    in property <string> key-place;
+    in property <bool> last;
+    height: col.preferred-height;
+    col := VerticalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: Radius.sm;
+                    background: root.signed-in != "" ? Theme.success-subtle : Theme.bg-muted;
+                    Icon { source: root.signed-in != "" ? Icons.check-bold : Icons.cloud; size: 17px; tint: root.signed-in != "" ? Theme.success-ink : Theme.fg; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: root.name; spec: Type.body-sm; font-weight: 600; }
+                Label { text: root.signed-in != "" ? "Signed in as " + root.signed-in : root.line; spec: Type.caption; color: Theme.fg-subtle; }
+            }
+            if root.signed-in != "": VerticalLayout { alignment: center; Button { text: "Remove"; kind: ButtonKind.ghost; size: Control.sm; } }
+            if root.signed-in == "" && !root.key-open: VerticalLayout { alignment: center; Button { text: "Use a key"; kind: ButtonKind.ghost; size: Control.sm; icon: Icons.key; } }
+            if root.signed-in == "" && !root.key-open: VerticalLayout { alignment: center; Button { text: "Sign in"; kind: ButtonKind.secondary; size: Control.sm; end-icon: Icons.arrow-square-out; } }
+        }
+        if root.key-open: HorizontalLayout {
+            padding-left: 44px;
+            spacing: 8px;
+            TextField { placeholder: root.key-place; text: "sk-or-v1-8f2c…"; icon: Icons.key; size: Control.sm; horizontal-stretch: 1; }
+            Button { text: "Add"; kind: ButtonKind.primary; size: Control.sm; }
+        }
+        if root.key-open: Label { x: 60px; text: "Kept on this device. Agents never see it."; spec: Type.caption; color: Theme.fg-subtle; }
+    }
+    if !root.last: Rectangle { x: 60px; y: root.height - 1px; width: root.width - 74px; height: 1px; background: Theme.border; }
+}
+
+export component SetupModels inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 2048px;
+    preferred-height: 1152px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    VerticalLayout {
+        HorizontalLayout {
+            height: 72px;
+            padding-left: 32px;
+            padding-right: 32px;
+            HorizontalLayout { alignment: start; horizontal-stretch: 1; VerticalLayout { alignment: center; Lockup { cap: 14px; light-ink: Theme.dark; } } }
+            Dots { count: 8; current: 5; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    width: 760px;
+                    padding-top: 24px;
+                    alignment: start;
+                    spacing: 14px;
+                    VerticalLayout {
+                        spacing: 8px;
+                        padding-bottom: 6px;
+                        Label { text: "Where should Wixzel think?"; spec: Type.heading-xl; }
+                        Label { text: "Wixzel answers questions and does what you ask. It can work on this device, with no internet, or use a cloud account for bigger jobs."; spec: Type.body-lg; color: Theme.fg-muted; wrap: word-wrap; }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Choice { icon: Icons.cpu; title: "On this device"; line: "Private, and works offline. Its model is already here."; }
+                        Choice { icon: Icons.cloud; title: "Cloud account"; line: "Faster and smarter on big jobs. Uses your own account."; }
+                        Choice { icon: Icons.stack; title: "Both"; badge: "Suggested"; line: "This device first; the cloud only for big jobs."; picked: true; }
+                    }
+                    HorizontalLayout {
+                        padding-top: 10px;
+                        padding-left: 4px;
+                        Label { text: "Your cloud accounts"; spec: Type.body-sm; font-weight: 700; horizontal-stretch: 1; }
+                        Label { text: "Add one or more"; spec: Type.caption; color: Theme.fg-subtle; }
+                    }
+                    Rectangle {
+                        border-radius: Radius.lg;
+                        background: Theme.card;
+                        height: list.preferred-height;
+                        list := VerticalLayout {
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            Provider { name: "Claude"; line: "Anthropic"; signed-in: "aqeel@gmail.com"; }
+                            Provider { name: "OpenAI"; line: "ChatGPT account or an API key"; }
+                            Provider { name: "Gemini"; line: "Google account or an API key"; }
+                            Provider { name: "OpenRouter"; line: "One key for many models"; key-open: true; key-place: "Paste your OpenRouter key"; last: true; }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            height: 88px;
+            padding-left: 32px;
+            padding-right: 32px;
+            padding-bottom: 12px;
+            VerticalLayout { alignment: center; Label { text: "You can change this later in Settings › Agents."; spec: Type.caption; color: Theme.fg-subtle; } }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; Button { text: "Continue"; size: Control.lg; end-icon: Icons.arrow-right; } }
+        }
+    }
+}

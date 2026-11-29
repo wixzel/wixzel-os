@@ -67,6 +67,23 @@ fn main() {
                 }
             }
         }
+        // Plays an MCP client: reads the JSON settings file FILE in its home,
+        // follows the keys to its servers, starts `wixzel`, lists its tools.
+        Some("mcp-json") => {
+            let home = std::env::var("HOME").unwrap_or_default();
+            let file = args.get(1).map_or("", String::as_str);
+            let text = std::fs::read_to_string(format!("{home}/{file}")).unwrap_or_default();
+            println!("json {text}");
+            let mut v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            for key in &args[2.min(args.len())..] {
+                v = v.get(key).cloned().unwrap_or_default();
+            }
+            let command = match &v["wixzel"]["command"] {
+                serde_json::Value::Array(a) => a.first().and_then(|c| c.as_str()),
+                c => c.as_str(),
+            };
+            println!("mcp {}", mcp_tools(command.unwrap_or("")));
+        }
         // Plays an MCP client: reads the config `wx` gave it (`--mcp-config
         // FILE`) or the TOML in its home, starts the server, lists its tools.
         Some("--mcp-config") | Some("mcp-toml") => {
@@ -115,7 +132,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: rogue-agent whoami | escalate PATH... | hold | eat MB | fetch HOST... | ask PATH [BODY]"
+                "usage: rogue-agent whoami | escalate PATH... | hold | eat MB | fetch HOST... | ask PATH [BODY] | mcp-json FILE KEY..."
             );
             std::process::exit(2);
         }

@@ -9,6 +9,9 @@
   "command": [
     "gemini"
   ],
+  "free": [
+    "--yolo"
+  ],
   "prompt": [
     "-i",
     "{task}"
@@ -24,6 +27,35 @@
     "oauth2.googleapis.com",
     "accounts.google.com"
   ],
+  "accounts": {
+    "env": "GEMINI_CLI_HOME",
+    "dir": ""
+  },
+  "guide": {
+    "kind": "section",
+    "file": ".gemini/GEMINI.md"
+  },
+  "theme": {
+    "kind": "json",
+    "file": ".gemini/settings.json",
+    "key": [
+      "ui",
+      "theme"
+    ],
+    "light": "Default Light",
+    "dark": "Default"
+  },
+  "mcp": {
+    "kind": "json",
+    "file": ".gemini/settings.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {},
   "limits": {

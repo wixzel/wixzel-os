@@ -1,0 +1,110 @@
+Wixzel's patch to Hyprland 0.57.2: the Frost texture (ADR-0017).
+
+Hyprland's cached blur (decoration:blur:new_optimizations with xray) is the
+frost behind see-through windows. Upstream it is taken after the bottom
+layer, so a change on the desktop (a hover on a file, the clock widget)
+redoes the blur, and the frost shows the desktop's icons. Here it is taken
+right after the wallpaper, and only the background layer marks it dirty, so
+it's redone only when the wallpaper, the monitor or the blur settings change.
+
+--- a/src/animation/AnimationManager.cpp	2026-11-28 22:33:37.646694911 +0530
++++ b/src/animation/AnimationManager.cpp	2026-11-28 22:33:45.800188257 +0530
+@@ -320,7 +320,7 @@
+             }
+         } else if (owner.layer) {
+             if (owner.entire) {
+-                if (owner.layer->m_layer <= 1)
++                if (owner.layer->m_layer == 0) // Wixzel: wallpaper only (ADR-0017)
+                     owner.monitor->m_blurFBDirty = true;
+ 
+                 CBox expandBox = owner.layer->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+--- a/src/desktop/state/LayerFadeout.cpp	2026-11-28 22:33:37.566147217 +0530
++++ b/src/desktop/state/LayerFadeout.cpp	2026-11-28 22:33:45.791368542 +0530
+@@ -75,7 +75,7 @@
+         default: fadeout->m_plane = FADEOUT_PLANE_LAYER_TOP; break;
+     }
+ 
+-    fadeout->m_marksBlurDirty = layer->m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || layer->m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
++    fadeout->m_marksBlurDirty = layer->m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND; // Wixzel: wallpaper only (ADR-0017)
+ 
+     const auto ANIMCTX = layer->m_animationController.animateOut();
+ 
+--- a/src/desktop/view/LayerSurface.cpp	2026-11-28 22:33:37.561641546 +0530
++++ b/src/desktop/view/LayerSurface.cpp	2026-11-28 22:33:45.767368299 +0530
+@@ -332,7 +332,7 @@
+     if (!PMONITOR)
+         return;
+ 
+-    if (m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
++    if (m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) // Wixzel: wallpaper only (ADR-0017)
+         PMONITOR->m_blurFBDirty = true;
+ 
+     CBox geomFixed = {m_geometry.x, m_geometry.y, m_geometry.width, m_geometry.height};
+@@ -365,7 +365,7 @@
+             // if in fullscreen, only top layers that are not allowed above it are hidden.
+             *m_alpha.get(LS_ALPHA_FADE) = isHiddenByFullscreen(PMONITOR) ? 0.F : 1.F;
+ 
+-            if (m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
++            if (m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) // Wixzel: wallpaper only (ADR-0017)
+                 PMONITOR->m_blurFBDirty = true; // so that blur is recalc'd
+ 
+             if (g_pSeatManager->m_state.pointerFocus == m_wlSurface->resource())
+--- a/src/desktop/view/Popup.cpp	2026-11-28 22:33:37.550483100 +0530
++++ b/src/desktop/view/Popup.cpp	2026-11-28 22:33:45.795878672 +0530
+@@ -222,7 +222,7 @@
+     sendScale();
+     m_wlSurface->resource()->breadthfirst([PMONITOR](SP<CWLSurfaceResource> s, const Vector2D& offset, void* d) { s->enter(PMONITOR->m_self.lock()); }, nullptr);
+ 
+-    if (!m_layerOwner.expired() && m_layerOwner->m_layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
++    if (!m_layerOwner.expired() && m_layerOwner->m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) { // Wixzel: wallpaper only (ADR-0017)
+         if (m_layerOwner->m_monitor)
+             m_layerOwner->m_monitor->m_blurFBDirty = true;
+     }
+@@ -281,7 +281,7 @@
+ 
+     resetSubsurfaceHead();
+ 
+-    if (!m_layerOwner.expired() && m_layerOwner->m_layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
++    if (!m_layerOwner.expired() && m_layerOwner->m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) { // Wixzel: wallpaper only (ADR-0017)
+         if (m_layerOwner->m_monitor)
+             m_layerOwner->m_monitor->m_blurFBDirty = true;
+     }
+@@ -355,7 +355,7 @@
+ 
+     m_requestedReposition = false;
+ 
+-    if (!m_layerOwner.expired() && m_layerOwner->m_layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
++    if (!m_layerOwner.expired() && m_layerOwner->m_layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) { // Wixzel: wallpaper only (ADR-0017)
+         if (m_layerOwner->m_monitor)
+             m_layerOwner->m_monitor->m_blurFBDirty = true;
+     }
+--- a/src/render/Renderer.cpp
++++ b/src/render/Renderer.cpp
+@@ -1256,9 +1256,18 @@
+     }
+ 
+     const auto SHELL_WORKSPACE = mode == eSceneMode::MONITOR ? nullptr : pWorkspace;
++    // Wixzel (ADR-0017): the cached blur is the Frost texture, made from the
++    // wallpaper alone, so it is taken before the bottom layer (the desktop's
++    // files and widgets) is drawn.
++    bool preBlurAdded = false;
+     if LIKELY (sceneIncludesShell(mode) && !*PXPMODE) {
+         renderMonitorBackground(ctx, pMonitor, time, SHELL_WORKSPACE, mode);
+ 
++        if (preBlurQueued(ctx)) {
++            addPassElement(ctx, makeUnique<CPreBlurElement>());
++            preBlurAdded = true;
++        }
++
+         Event::bus()->m_events.render.stage.emit({RENDER_POST_WALLPAPER, pMonitor, ctx});
+ 
+         for (auto const& ls : pMonitor->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM]) {
+@@ -1268,7 +1277,7 @@
+     }
+ 
+     // pre window pass
+-    if (preBlurQueued(ctx))
++    if (!preBlurAdded && preBlurQueued(ctx))
+         addPassElement(ctx, makeUnique<CPreBlurElement>());
+ 
+     if UNLIKELY /* subjective? */ (Fullscreen::controller()->hasFullscreen(pWorkspace))

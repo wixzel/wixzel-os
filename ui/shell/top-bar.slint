@@ -19,6 +19,7 @@ export struct BarState {
     agent-line: string, // what the agents are doing, for the dock's Ask pill
     unread: int,        // notifications waiting in the clock's list
     dnd: bool,          // do not disturb: no red dot
+    waiting: int,       // agent sessions waiting on you: the Ask pill's amber count
 }
 
 component BarButton inherits Rectangle {

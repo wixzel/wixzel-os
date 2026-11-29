@@ -12,15 +12,15 @@
     background: none;
     -gtk-icon-shadow: none;
     -gtk-icon-transform: none;
-    color: #bbbab7;
+    color: #a2a2a8;
     transition: background-color 110ms, color 110ms;
 }
 .titlebar button.titlebutton:backdrop {
-    color: #9c9b97;
+    color: #85858c;
 }
 .titlebar button.titlebutton:hover {
-    background-color: #24231f;
-    color: #f4f3f2;
+    background-color: #222224;
+    color: #f2f2f3;
 }
 .titlebar button.titlebutton.close:hover,
 .titlebar button.titlebutton.close:active {

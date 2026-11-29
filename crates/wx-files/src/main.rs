@@ -9,7 +9,12 @@
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
-mod window;
+
+// The Slint platform, shared with the shell and Settings (crates/wx-platform).
+use wx_platform as window;
+
+// The selection, drags and drops, and the clipboard (ADR-0018).
+mod drag;
 
 use std::{
     cell::RefCell,
@@ -21,12 +26,15 @@ use std::{
 
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use wx_files::{
-    apps,
+    agent, apps,
     drives::{self, Drive},
     format,
-    ops::{self, Entry, TrashItem, Trashed},
+    ops::{self, Entry, TrashItem},
     places::{self, Kind},
 };
+use wx_platform::data;
+
+use drag::Undo;
 
 slint::include_modules!();
 
@@ -44,7 +52,7 @@ enum At {
 /// What a toast's button does.
 enum ToastAct {
     None,
-    Undo(Trashed),
+    Undo(Undo),
 }
 
 struct State {
@@ -56,10 +64,14 @@ struct State {
     /// In the Trash: what each entry in `all` is (found by its path).
     trash: Vec<TrashItem>,
     search: String,
-    /// Copy or cut, waiting for Ctrl V: the path, and whether it was cut.
-    clip: Option<(PathBuf, bool)>,
-    /// The last thing moved to the Trash, for Ctrl Z.
-    last_trash: Option<Trashed>,
+    /// What this window cut and hasn't pasted yet, drawn faded (the cut
+    /// itself is on the system clipboard).
+    cut: Vec<PathBuf>,
+    /// The last thing done that Ctrl Z undoes: a move to the Trash, a drop
+    /// or a paste.
+    last: Option<Undo>,
+    /// The selection and drags (drag.rs).
+    dnd: drag::Dnd,
     toast: ToastAct,
     dirs: apps::Dirs,
     drives: Vec<Drive>,
@@ -71,6 +83,10 @@ struct State {
     menu_apps: Vec<apps::App>,
     ejecting: Option<(String, Receiver<std::result::Result<(), String>>)>,
     dark: bool,
+    /// The default agent's title for "Open in <agent>" (None: no default,
+    /// or wx couldn't say), and the answer still on its way from wx.
+    agent: Option<String>,
+    agent_rx: Option<Receiver<Option<String>>>,
 }
 
 fn main() -> Result<()> {
@@ -78,7 +94,7 @@ fn main() -> Result<()> {
         wx_files::drives::automount();
     }
     let start = std::env::args().nth(1).map(|a| arg_path(&a));
-    let platform = window::install()?;
+    let platform = window::install_reused()?;
     let ui = FilesWindow::new()?;
     wx_exact_icons!(ui.global::<Icons>());
     let dark = dark_now();
@@ -92,8 +108,9 @@ fn main() -> Result<()> {
         shown: Vec::new(),
         trash: Vec::new(),
         search: String::new(),
-        clip: None,
-        last_trash: None,
+        cut: Vec::new(),
+        last: None,
+        dnd: drag::Dnd::default(),
         toast: ToastAct::None,
         dirs: apps::Dirs::from_env(),
         drives: drives::mounted(),
@@ -103,7 +120,10 @@ fn main() -> Result<()> {
         menu_apps: Vec::new(),
         ejecting: None,
         dark,
+        agent: None,
+        agent_rx: None,
     }));
+    load_agent(&st);
 
     // Where to start: a folder, or a file's folder with the file selected.
     let mut select = None;
@@ -118,6 +138,7 @@ fn main() -> Result<()> {
     sidebar(&st);
     load(&st, select.as_deref());
     wire(&ui, &st);
+    drag::wire(&ui, &st);
 
     // Every 1.5 s: the folder and the drives, for changes made elsewhere;
     // the theme every tick, as the dock does (500 ms there).
@@ -127,8 +148,25 @@ fn main() -> Result<()> {
         tick(&s)
     });
 
+    // Its own frame (Frost, ADR-0016): the corner buttons and moving by the
+    // toolbar go to the compositor through the window.
+    ui.global::<Frost>().set_on(window::frost_drawn());
+    ui.on_window_drag(window::begin_move);
+    ui.on_window_maximise(window::toggle_maximise);
+    ui.on_window_minimise(window::minimise);
+    ui.on_window_close(window::quit);
+    {
+        let weak = ui.as_weak();
+        window::on_frame(move |(maximized, focused)| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_maximized(maximized);
+                ui.set_focused(focused);
+            }
+        });
+    }
+
     ui.show()?;
-    window::run(
+    window::run_window(
         platform,
         window::WindowSpec {
             title: "Files",
@@ -137,6 +175,7 @@ fn main() -> Result<()> {
             height: 640,
             min_width: 560,
             min_height: 360,
+            own_frame: true,
         },
     )?;
     Ok(())
@@ -189,8 +228,28 @@ fn icons(ui: &FilesWindow) -> Icons<'_> {
     ui.global::<Icons>()
 }
 
-/// The icon for a place.
+/// The drawn icon for a place, in colour (Frost, ADR-0016): the sidebar
+/// and the drive bar.
 fn place_icon(ui: &FilesWindow, k: Kind) -> Image {
+    let i = icons(ui);
+    match k {
+        Kind::Home => i.get_mini_home(),
+        Kind::Recent => i.get_mini_activity(),
+        Kind::Downloads => i.get_mini_down(),
+        Kind::Documents => i.get_mini_docs(),
+        Kind::Pictures => i.get_mini_pics(),
+        Kind::Desktop => i.get_mini_desktop(),
+        Kind::Music => i.get_mini_music(),
+        Kind::Videos => i.get_mini_video(),
+        Kind::Device => i.get_mini_drive(),
+        Kind::Drive => i.get_mini_usb(),
+        Kind::Folder => i.get_doc_folder(),
+        Kind::Trash => i.get_mini_bin(),
+    }
+}
+
+/// The line glyph for a place, tinted: an empty folder's picture.
+fn place_glyph(ui: &FilesWindow, k: Kind) -> Image {
     let i = icons(ui);
     match k {
         Kind::Home => i.get_house(),
@@ -248,34 +307,19 @@ fn glyph(e: &Entry) -> Glyph {
     }
 }
 
-/// The icon for a file at list size (20 px).
+/// A file's drawn icon (Frost, ADR-0016): folder, or a page with its type.
+/// SVG, so the list's 22 px and the grid's 72 px both come out sharp.
 fn file_icon(ui: &FilesWindow, e: &Entry) -> Image {
     let i = icons(ui);
     match glyph(e) {
-        Glyph::Folder => i.get_folder(),
-        Glyph::Pdf => i.get_file_pdf(),
-        Glyph::Zip => i.get_file_zip(),
-        Glyph::Picture => i.get_file_image(),
-        Glyph::Music => i.get_music_notes(),
-        Glyph::Video => i.get_file_video(),
-        Glyph::Text => i.get_file_text(),
-        Glyph::Other => i.get_file(),
-    }
-}
-
-/// The same icon rasterised at 64 px, for the grid's 38 and 64 px pictures:
-/// the 24 px one scaled up that far comes out soft (ui/icons/size.sh).
-fn file_icon_large(ui: &FilesWindow, e: &Entry) -> Image {
-    let i = ui.global::<IconsLarge>();
-    match glyph(e) {
-        Glyph::Folder => i.get_folder(),
-        Glyph::Pdf => i.get_file_pdf(),
-        Glyph::Zip => i.get_file_zip(),
-        Glyph::Picture => i.get_file_image(),
-        Glyph::Music => i.get_music_notes(),
-        Glyph::Video => i.get_file_video(),
-        Glyph::Text => i.get_file_text(),
-        Glyph::Other => i.get_file(),
+        Glyph::Folder => i.get_doc_folder(),
+        Glyph::Pdf => i.get_doc_pdf(),
+        Glyph::Zip => i.get_doc_zip(),
+        Glyph::Picture => i.get_doc_image(),
+        Glyph::Music => i.get_doc_music(),
+        Glyph::Video => i.get_doc_video(),
+        Glyph::Text => i.get_doc_text(),
+        Glyph::Other => i.get_doc_file(),
     }
 }
 
@@ -316,16 +360,18 @@ fn folder(at: &At) -> Option<&Path> {
 /// Read the place again and redraw it. Keeps the selection by name, or
 /// selects `select`.
 fn load(st: &Rc<RefCell<State>>, select: Option<&str>) {
-    let keep = {
-        let s = st.borrow();
-        let Some(ui) = s.ui.upgrade() else { return };
-        select.map(str::to_string).or_else(|| {
-            usize::try_from(ui.get_selected())
-                .ok()
-                .and_then(|i| s.shown.get(i))
-                .map(|e| e.name.clone())
-        })
+    let keep = match select {
+        Some(n) => vec![n.to_string()],
+        None => drag::selected(st).into_iter().map(|e| e.name).collect(),
     };
+    load_keeping(st, &keep);
+}
+
+/// Read the place again and redraw it, with these names selected.
+fn load_keeping(st: &Rc<RefCell<State>>, keep: &[String]) {
+    if st.borrow().ui.upgrade().is_none() {
+        return;
+    }
     {
         let mut s = st.borrow_mut();
         let (all, stamp) = match s.at.clone() {
@@ -347,12 +393,12 @@ fn load(st: &Rc<RefCell<State>>, select: Option<&str>) {
         s.all = all;
         s.stamp = stamp;
     }
-    filter(st, keep.as_deref());
+    filter(st, keep);
     chrome(st);
 }
 
 /// Apply the search to what's loaded and draw the items.
-fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
+fn filter(st: &Rc<RefCell<State>>, keep: &[String]) {
     let mut guard = st.borrow_mut();
     let s = &mut *guard;
     let Some(ui) = s.ui.upgrade() else { return };
@@ -370,7 +416,7 @@ fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
         .map(|e| FileItem {
             name: e.name.as_str().into(),
             icon: file_icon(&ui, e),
-            icon_large: file_icon_large(&ui, e),
+            icon_large: file_icon(&ui, e),
             folder: e.dir,
             modified: format::modified(e.modified, now, s.offset).into(),
             size: if e.dir {
@@ -381,15 +427,16 @@ fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
         })
         .collect();
     ui.set_items(ModelRc::new(VecModel::from(items)));
-    let sel = keep
-        .and_then(|n| s.shown.iter().position(|e| e.name == n))
-        .map_or(-1, |i| i as i32);
-    ui.set_selected(sel);
-    let cut = match &s.clip {
-        Some((p, true)) => s.shown.iter().position(|e| &e.path == p),
-        _ => None,
-    };
-    ui.set_cut_item(cut.map_or(-1, |i| i as i32));
+    let sel: Vec<usize> = s
+        .shown
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| keep.contains(&e.name))
+        .map(|(i, _)| i)
+        .collect();
+    drag::show_pick(&ui, &mut s.dnd, s.shown.len(), &sel);
+    let cut: Vec<bool> = s.shown.iter().map(|e| s.cut.contains(&e.path)).collect();
+    ui.set_cut_items(ModelRc::new(VecModel::from(cut)));
 
     // The empty state: the place's words, or no matches for the search.
     let kind = match &s.at {
@@ -413,7 +460,7 @@ fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
         let (title, line) = places::empty_words(kind);
         EmptyState {
             shown: true,
-            icon: place_icon(&ui, kind),
+            icon: place_glyph(&ui, kind),
             title: title.into(),
             line: line.into(),
         }
@@ -619,7 +666,7 @@ fn empty_trash(st: &Rc<RefCell<State>>) {
         .iter()
         .map(|(t, _)| ops::empty_trash(t))
         .sum();
-    st.borrow_mut().last_trash = None;
+    st.borrow_mut().last = None;
     load(st, None);
     match failed {
         0 => toast(st, "Emptied the Trash", ToastAct::None),
@@ -646,6 +693,7 @@ fn go(st: &Rc<RefCell<State>>, at: At, select: Option<&str>) {
             ui.set_search("".into());
             ui.set_renaming(-1);
             ui.set_selected(-1);
+            ui.set_picked(ModelRc::default());
         }
     }
     load(st, select);
@@ -663,7 +711,7 @@ fn toast(st: &Rc<RefCell<State>>, text: &str, act: ToastAct) {
     ui.invoke_show_toast();
 }
 
-/// The selected item.
+/// The item under the cursor (the one Open and Rename act on).
 fn selected(st: &Rc<RefCell<State>>) -> Option<Entry> {
     let s = st.borrow();
     let ui = s.ui.upgrade()?;
@@ -683,70 +731,6 @@ fn open(st: &Rc<RefCell<State>>, e: &Entry) {
     }
 }
 
-fn trash(st: &Rc<RefCell<State>>, e: &Entry) {
-    let when = format::iso(SystemTime::now(), st.borrow().offset);
-    match ops::trash(&e.path, &ops::home_trash(), &when) {
-        Ok(t) => {
-            st.borrow_mut().last_trash = Some(t.clone());
-            load(st, None);
-            toast(
-                st,
-                &format!("Moved {} to the Trash", t.name()),
-                ToastAct::Undo(t),
-            );
-        }
-        Err(err) => toast(
-            st,
-            &format!("Couldn't move {} to the Trash: {err}", e.name),
-            ToastAct::None,
-        ),
-    }
-}
-
-fn undo(st: &Rc<RefCell<State>>) {
-    let t = st.borrow_mut().last_trash.take();
-    let Some(t) = t else { return };
-    match t.undo() {
-        Ok(()) => {
-            let name = t.name();
-            let back_here = t.from.parent().map(Path::to_path_buf);
-            if folder(&st.borrow().at).map(Path::to_path_buf) == back_here {
-                load(st, Some(&name));
-            } else {
-                load(st, None);
-            }
-        }
-        Err(e) => toast(st, &format!("Couldn't put it back: {e}"), ToastAct::None),
-    }
-}
-
-fn paste(st: &Rc<RefCell<State>>) {
-    let (clip, dir) = {
-        let s = st.borrow();
-        (s.clip.clone(), folder(&s.at).map(Path::to_path_buf))
-    };
-    let Some((src, cut)) = clip else { return };
-    let Some(dir) = dir else {
-        toast(st, "Open a folder to paste into", ToastAct::None);
-        return;
-    };
-    let r = if cut {
-        ops::move_into(&src, &dir)
-    } else {
-        ops::copy_into(&src, &dir)
-    };
-    match r {
-        Ok(to) => {
-            if cut {
-                st.borrow_mut().clip = None;
-            }
-            let name = to.file_name().map(|n| n.to_string_lossy().into_owned());
-            load(st, name.as_deref());
-        }
-        Err(e) => toast(st, &format!("Couldn't paste: {e}"), ToastAct::None),
-    }
-}
-
 fn command(st: &Rc<RefCell<State>>, cmd: &str) {
     let sel = selected(st);
     if st.borrow().at == At::Trash {
@@ -754,8 +738,11 @@ fn command(st: &Rc<RefCell<State>>, cmd: &str) {
         // is renamed, copied or pasted here.
         match (cmd, sel) {
             ("open", Some(e)) => open(st, &e),
-            ("restore", Some(e)) => restore(st, &e),
-            ("trash", Some(e)) => delete_forever(st, &e),
+            ("restore", _) => drag::selected(st).iter().for_each(|e| restore(st, e)),
+            ("trash", _) => drag::selected(st)
+                .iter()
+                .for_each(|e| delete_forever(st, e)),
+            ("select-all", _) => drag::select_all(st),
             ("empty", _) => empty_trash(st),
             _ => {}
         }
@@ -763,23 +750,18 @@ fn command(st: &Rc<RefCell<State>>, cmd: &str) {
     }
     match (cmd, sel) {
         ("open", Some(e)) => open(st, &e),
-        ("trash", Some(e)) => trash(st, &e),
+        ("trash", _) => drag::trash(st),
         ("rename", Some(_)) => {
             if let Some(ui) = st.borrow().ui.upgrade() {
                 ui.set_renaming(ui.get_selected());
             }
         }
-        ("copy", Some(e)) => {
-            st.borrow_mut().clip = Some((e.path, false));
-            filter(st, Some(&e.name));
-        }
-        ("cut", Some(e)) => {
-            st.borrow_mut().clip = Some((e.path, true));
-            filter(st, Some(&e.name));
-        }
-        ("paste", _) => paste(st),
+        ("copy", _) => drag::copy(st, false),
+        ("cut", _) => drag::copy(st, true),
+        ("paste", _) => drag::paste(st),
+        ("select-all", _) => drag::select_all(st),
         ("new-folder", _) => new_folder(st),
-        ("undo", _) => undo(st),
+        ("undo", _) => drag::undo(st),
         ("up", _) => {
             let at = st.borrow().at.clone();
             if let At::Folder(p) = at {
@@ -856,7 +838,13 @@ fn menu(st: &Rc<RefCell<State>>, e: &Entry) -> Vec<MenuItem> {
     }
     s.menu_apps = with;
     s.menu_for = Some(e.path.clone());
-    vec![
+    // A folder: the default agent first, in the menu's own-actions group.
+    let mut items = Vec::new();
+    if e.dir && on_path("wx") {
+        items.push(agent_row(&i, s.agent.as_deref()));
+        items.push(sep());
+    }
+    items.extend([
         row("open", "Open", i.get_arrow_square_out(), ""),
         MenuItem {
             kind: MenuKind::Submenu,
@@ -872,7 +860,36 @@ fn menu(st: &Rc<RefCell<State>>, e: &Entry) -> Vec<MenuItem> {
             destructive: true,
             ..row("trash", "Move to Trash", i.get_trash(), "Del")
         },
-    ]
+    ]);
+    items
+}
+
+/// "Open in <default agent>", with Super A's hint: one of Wixzel's own
+/// actions on what was right-clicked, so it's drawn with them (`ai`).
+fn agent_row(i: &Icons<'_>, title: Option<&str>) -> MenuItem {
+    MenuItem {
+        kind: MenuKind::Action,
+        id: agent::MENU_ID.into(),
+        label: agent::open_label(title).into(),
+        icon: i.get_robot(),
+        shortcut: agent::SHORTCUT.into(),
+        ai: true,
+        ..Default::default()
+    }
+}
+
+/// Asks wx for the default agent's name on a worker thread; the tick picks
+/// up the answer. At start, and again each time a menu opens, for the next
+/// one (the default can change in Settings or the picker meanwhile).
+fn load_agent(st: &Rc<RefCell<State>>) {
+    if st.borrow().agent_rx.is_some() || !on_path("wx") {
+        return;
+    }
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(agent::load_default_title());
+    });
+    st.borrow_mut().agent_rx = Some(rx);
 }
 
 /// The right-click menu for something in the Trash: Restore, Open, then
@@ -940,9 +957,20 @@ fn folder_menu(st: &Rc<RefCell<State>>) -> Vec<MenuItem> {
         shortcut: shortcut.into(),
         ..Default::default()
     };
-    let mut items = vec![
+    let mut items = Vec::new();
+    if on_path("wx") {
+        items.push(agent_row(&i, s.agent.as_deref()));
+        items.push(MenuItem {
+            kind: MenuKind::Separator,
+            ..Default::default()
+        });
+    }
+    items.extend([
         MenuItem {
-            disabled: s.clip.is_none(),
+            disabled: !matches!(
+                data::clipboard_kind(),
+                Some(data::Kind::Files | data::Kind::Text)
+            ),
             ..row("paste", "Paste", i.get_clipboard_text(), "Ctrl V")
         },
         row(
@@ -951,7 +979,7 @@ fn folder_menu(st: &Rc<RefCell<State>>) -> Vec<MenuItem> {
             i.get_folder_plus(),
             "Ctrl Shift N",
         ),
-    ];
+    ]);
     if on_path("foot") {
         items.push(MenuItem {
             kind: MenuKind::Separator,
@@ -995,6 +1023,14 @@ fn on_path(cmd: &str) -> bool {
 }
 
 fn menu_activated(st: &Rc<RefCell<State>>, id: &str) {
+    if id == agent::MENU_ID {
+        let target = st.borrow().menu_for.clone();
+        let Some(target) = target else { return };
+        if let Err(e) = apps::spawn(&agent::start_command(&target)) {
+            toast(st, &format!("The agent didn't start: {e}"), ToastAct::None);
+        }
+        return;
+    }
     if let Some(n) = id.strip_prefix("with:") {
         let (target, app) = {
             let s = st.borrow();
@@ -1105,10 +1141,12 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
         let items = if i < 0 {
             folder_menu(&s)
         } else {
+            drag::menu_pick(&s, i as usize);
             let e = s.borrow().shown.get(i as usize).cloned();
             let Some(e) = e else { return };
             menu(&s, &e)
         };
+        load_agent(&s);
         if items.is_empty() {
             return;
         }
@@ -1124,7 +1162,7 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
     let s = st.clone();
     ui.on_search_edited(move |t| {
         s.borrow_mut().search = t.to_string();
-        filter(&s, None);
+        filter(&s, &[]);
     });
     ui.on_view_changed(save_view);
     let s = st.clone();
@@ -1142,9 +1180,9 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
     let s = st.clone();
     ui.on_toast_acted(move || {
         let act = std::mem::replace(&mut s.borrow_mut().toast, ToastAct::None);
-        if let ToastAct::Undo(t) = act {
-            s.borrow_mut().last_trash = Some(t);
-            undo(&s);
+        if let ToastAct::Undo(u) = act {
+            s.borrow_mut().last = Some(u);
+            drag::undo(&s);
         }
     });
 }
@@ -1160,6 +1198,21 @@ fn eject(st: &Rc<RefCell<State>>, d: Drive) {
 }
 
 fn tick(st: &Rc<RefCell<State>>) {
+    // The default agent's name, once wx has answered.
+    let answer = {
+        let s = st.borrow();
+        s.agent_rx.as_ref().map(|rx| rx.try_recv())
+    };
+    match answer {
+        Some(Ok(title)) => {
+            let mut s = st.borrow_mut();
+            s.agent = title;
+            s.agent_rx = None;
+        }
+        // The worker went away without an answer: ask again next time.
+        Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => st.borrow_mut().agent_rx = None,
+        _ => {}
+    }
     // The theme.
     let dark = dark_now();
     if dark != st.borrow().dark {

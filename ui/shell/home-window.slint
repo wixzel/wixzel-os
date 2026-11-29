@@ -2,8 +2,8 @@
 // or the quick menu, rising out of the dock's Wixzel mark. The surface covers
 // the screen above the dock; a click outside the panel closes it.
 import { Theme } from "../components/wx.slint";
-import { WixzelHome, HomeMode, QuickMenu, HomeApp, HomeSuggestion, HomeAgent, HomeResult } from "../home/home.slint";
-export { HomeMode, HomeApp, HomeSuggestion, HomeAgent, HomeResult }
+import { WixzelHome, HomeMode, QuickMenu, HomeApp, HomeSuggestion, HomeAgent, HomeResult, HomeOffer } from "../home/home.slint";
+export { HomeMode, HomeApp, HomeSuggestion, HomeAgent, HomeResult, HomeOffer }
 
 export component HomeWindow inherits Window {
     in-out property <bool> dark <=> Theme.dark;
@@ -26,6 +26,7 @@ export component HomeWindow inherits Window {
     in property <[HomeSuggestion]> suggestions;
     in property <[HomeAgent]> agents;
     in property <[HomeResult]> results;
+    in property <[HomeOffer]> offers;
     in property <string> user-name;
     in property <string> user-initial;
     // Voice, while the dock's mark is held (mode listening).
@@ -38,6 +39,11 @@ export component HomeWindow inherits Window {
     callback pick-result(int);
     callback launch(int);
     callback launch-app(int);
+    in property <int> pinned-fixed;
+    callback drag-app(int);
+    callback move-pin(int, int);
+    callback get-offer(int);
+    callback open-offer(int);
     callback open-suggestion(int);
     callback stop-agent(int);
     callback new-app();
@@ -78,6 +84,7 @@ export component HomeWindow inherits Window {
         suggestions: root.suggestions;
         agents: root.agents;
         results: root.results;
+        offers: root.offers;
         user-name: root.user-name;
         user-initial: root.user-initial;
         user-detail: "This device";
@@ -91,6 +98,11 @@ export component HomeWindow inherits Window {
         pick-result(i) => { root.pick-result(i); }
         launch(i) => { root.launch(i); }
         launch-app(i) => { root.launch-app(i); }
+        pinned-fixed: root.pinned-fixed;
+        drag-app(i) => { root.drag-app(i); }
+        move-pin(from, to) => { root.move-pin(from, to); }
+        get-offer(i) => { root.get-offer(i); }
+        open-offer(i) => { root.open-offer(i); }
         open-suggestion(i) => { root.open-suggestion(i); }
         stop-agent(i) => { root.stop-agent(i); }
         new-app => { root.new-app(); }

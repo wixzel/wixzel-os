@@ -23,6 +23,10 @@
     "api.x.ai",
     "accounts.x.ai"
   ],
+  "accounts": {
+    "env": "GROK_HOME",
+    "dir": ".grok"
+  },
   "mcp": {
     "kind": "toml",
     "file": ".grok/config.toml"

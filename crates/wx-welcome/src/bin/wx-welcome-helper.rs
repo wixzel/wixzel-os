@@ -4,7 +4,12 @@
 //!   sudo -n wx-welcome-helper locale  < {"locale", "layout", "variant"}
 //!   sudo -n wx-welcome-helper account < {"full_name", "username", "password"}
 //!   sudo -n wx-welcome-helper finish  < {"agents": [ids], "sign_in": [ids],
-//!                                        "theme": "light"|"dark", "wallpaper": id}
+//!                                        "theme": "light"|"dark", "wallpaper": id,
+//!                                        "think": "device"|"cloud"|"both",
+//!                                        "keys": {cloud id: key}}
+//!
+//! Keys come on stdin only, are written to `~/.config/wixzel/keys/<id>`
+//! (0600), and are never printed: the result names the accounts, not keys.
 //!
 //! Prints the result as JSON; on failure, prints the message to show and
 //! exits 1. Refuses everything once setup is done.

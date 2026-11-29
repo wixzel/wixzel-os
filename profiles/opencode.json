@@ -19,6 +19,34 @@
     "opencode.ai",
     "registry.npmjs.org"
   ],
+  "guide": {
+    "kind": "section",
+    "file": ".config/opencode/AGENTS.md"
+  },
+  "theme": {
+    "kind": "json",
+    "file": ".config/opencode/cli.json",
+    "key": [
+      "theme",
+      "mode"
+    ],
+    "light": "light",
+    "dark": "dark"
+  },
+  "mcp": {
+    "kind": "json",
+    "file": ".config/opencode/opencode.json",
+    "at": [
+      "mcp",
+      "servers"
+    ],
+    "server": {
+      "type": "local",
+      "command": [
+        "{os_mcp}"
+      ]
+    }
+  },
   "dev_container": true,
   "env": {},
   "limits": {

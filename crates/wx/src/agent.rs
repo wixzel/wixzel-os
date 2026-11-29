@@ -21,11 +21,18 @@ usage: wx agent COMMAND
   update [ID]          update one, or every installed one
   remove ID            uninstall one
   default [ID]         print, or set, the agent Super+A opens
+  folder [DIR]         print, or set, where agents start when there's no
+                       project (default ~/Projects; never your whole home)
   start [ID] [--in DIR] [--prompt TEXT]
                        open it in a new Terminal, in DIR (default: the last
-                       project, else your home), installing it first
+                       project, else the start folder), installing it first
   launch ID [-- ARGS]  run it here through wx run, installing it first
-  pick                 choose the default from a list, then start it";
+  pick                 choose the default from a list, then start it
+  account ID [add NAME | use NAME | usual | rename OLD NEW | remove NAME]
+                       more than one account: each its own sign-in, and
+                       new sessions start with the one in use
+  theme [light|dark]   put agents in Wixzel's light or dark (default: the
+                       stored choice); `wx-shell theme` runs it";
 
 /// Node for npm agents: the LTS release, and the SHA-256 of each tarball
 /// (nodejs.org/dist/<version>/SHASUMS256.txt).
@@ -77,6 +84,14 @@ pub struct Entry {
     /// How a starting task is given, with `{task}` for it (`["{task}"]`,
     /// `["-i", "{task}"]`); empty when it can't be.
     pub prompt: Vec<String>,
+    /// Where it keeps its light or dark theme, if Wixzel sets it (M6).
+    pub theme: Option<crate::theme::ThemeSetting>,
+    /// The agent's own no-questions switches (`--yolo` and the like), added
+    /// by `launch`: the sandbox is what keeps it in bounds, so the agent
+    /// doesn't stop to ask (Part 2 item 5).
+    pub free: Vec<String>,
+    /// Whether it can keep accounts apart (a profile's `accounts`, M4).
+    pub accounts: bool,
 }
 
 /// A path inside the home: relative, with no `..`.
@@ -203,6 +218,14 @@ impl Entry {
             Some(k) => return Err(format!("install.kind {k:?} isn't script or npm")),
         };
         let aliases = strings(&v["aliases"], "aliases")?;
+        let free = strings(&v["free"], "free")?;
+        if let Some(f) = free.iter().find(|f| {
+            !f.starts_with('-')
+                || f.len() < 2
+                || f.chars().any(|c| c.is_whitespace() || c.is_control())
+        }) {
+            return Err(format!("free: {f:?} isn't a flag"));
+        }
         let prompt = strings(&v["prompt"], "prompt")?;
         if !prompt.is_empty() && prompt.iter().filter(|a| *a == "{task}").count() != 1 {
             return Err("prompt: needs \"{task}\" exactly once".into());
@@ -221,6 +244,9 @@ impl Entry {
             command_args: profile.command[1..].to_vec(),
             install,
             prompt,
+            accounts: profile.accounts.is_some(),
+            theme: profile.theme,
+            free,
         })
     }
 
@@ -230,7 +256,7 @@ impl Entry {
 }
 
 /// Every profile directory, the user's first (`WX_PROFILES`).
-fn profile_dirs() -> Vec<PathBuf> {
+pub(crate) fn profile_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![PathBuf::from(PROFILES)];
     if let Some(extra) = std::env::var_os("WX_PROFILES") {
         dirs.insert(0, extra.into());
@@ -291,6 +317,9 @@ impl Places {
     }
     fn picked_file(&self) -> PathBuf {
         self.home.join(".config/wixzel/agents.json")
+    }
+    fn folder_file(&self) -> PathBuf {
+        self.home.join(".config/wixzel/agent-folder")
     }
     fn last_project(&self) -> PathBuf {
         self.home.join(".local/state/wixzel/last-project")
@@ -368,6 +397,72 @@ fn status(cmd: &mut Command, what: &str) -> Result<()> {
     } else {
         Err(format!("{what} failed ({s})"))
     }
+}
+
+/// Like `status`, but when `quiet` is off and stderr is a terminal, shows
+/// the time so far every few seconds: vendors' installers can download for
+/// minutes without a word, which looks frozen (and a session that says
+/// nothing for 5 s reads as waiting on you).
+fn status_ticking(cmd: &mut Command, what: &str, quiet: bool) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+    if quiet || !std::io::stderr().is_terminal() {
+        return status(cmd, what);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("{what}: couldn't run it ({e})"))?;
+    let start = std::time::Instant::now();
+    let mut shown = 0;
+    let s = loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            break s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let secs = start.elapsed().as_secs();
+        if secs >= shown + 3 {
+            shown = secs;
+            let mut err = std::io::stderr().lock();
+            let _ = write!(err, "\r\x1b[K  {}:{:02} so far", secs / 60, secs % 60);
+            let _ = err.flush();
+        }
+    };
+    if shown > 0 {
+        eprint!("\r\x1b[K");
+    }
+    if s.success() {
+        Ok(())
+    } else {
+        Err(format!("{what} failed ({s})"))
+    }
+}
+
+/// Holds the agent's install lock: one install at a time per agent, whether
+/// it's setup's background install, the daily update or a first launch (two
+/// at once shared one script file and the vendor's own lock, and hung).
+fn install_lock(e: &Entry, at: &Places, quiet: bool) -> Result<std::fs::File> {
+    let dir = at.agents().join(&e.id);
+    std::fs::create_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    let path = dir.join(".install.lock");
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+    match f.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            if !quiet {
+                eprintln!("{} is already being installed; waiting for it…", e.title);
+            }
+            f.lock()
+                .map_err(|err| format!("{}: {err}", path.display()))?;
+        }
+        Err(std::fs::TryLockError::Error(err)) => {
+            return Err(format!("{}: {err}", path.display()));
+        }
+    }
+    Ok(f)
 }
 
 /// Downloads `url` to `to`, with curl's progress bar when `quiet` is off.
@@ -502,6 +597,21 @@ fn stamp() -> String {
 /// Installs (or updates) the agent. An npm install goes into a new folder
 /// and `current` moves to it only when it worked.
 pub fn install(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
+    let _lock = install_lock(e, at, quiet)?;
+    install_locked(e, at, quiet)
+}
+
+/// Installs the agent unless it's there by the time no other install is
+/// under way (setup's may have just finished it).
+pub fn install_if_missing(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
+    let _lock = install_lock(e, at, quiet)?;
+    match installed(e, at) {
+        Some(p) => Ok(p),
+        None => install_locked(e, at, quiet),
+    }
+}
+
+fn install_locked(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
     log_line(at, &format!("{}: installing", e.id));
     let r = install_inner(e, at, quiet);
     match &r {
@@ -536,7 +646,7 @@ fn install_inner(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
             if quiet {
                 c.stdout(Stdio::null());
             }
-            let ran = status(&mut c, &format!("{}'s installer", e.title));
+            let ran = status_ticking(&mut c, &format!("{}'s installer", e.title), quiet);
             let _ = std::fs::remove_file(&script);
             ran?;
             let p = at.home.join(bin);
@@ -573,7 +683,7 @@ fn install_inner(e: &Entry, at: &Places, quiet: bool) -> Result<PathBuf> {
             if quiet {
                 c.stdout(Stdio::null());
             }
-            if let Err(err) = status(&mut c, &format!("installing {package}")) {
+            if let Err(err) = status_ticking(&mut c, &format!("installing {package}"), quiet) {
                 let _ = std::fs::remove_dir_all(&new);
                 return Err(err);
             }
@@ -667,17 +777,73 @@ fn set_default(id: &str, at: &Places) -> Result<()> {
     std::fs::write(&f, format!("{id}\n")).map_err(|e| format!("{}: {e}", f.display()))
 }
 
+/// The newest session of `agent` that hasn't ended, from `wx session list`.
+fn open_session_of(sessions: &[Value], agent: &str) -> Option<String> {
+    sessions
+        .iter()
+        .rev()
+        .find(|v| v["agent"] == agent && v["exited"].is_null())
+        .and_then(|v| v["name"].as_str())
+        .map(str::to_owned)
+}
+
+/// Whether an agent may have `dir` as its project: never the home folder
+/// or a folder that holds it (the sandbox refuses those, crates/sandbox).
+fn usable_project(dir: &Path, at: &Places) -> bool {
+    dir.is_absolute() && !at.home.starts_with(dir)
+}
+
+/// Where an agent works when there's no project yet: the folder chosen in
+/// Settings > Agents (`wx agent folder DIR`) if it's still there, else
+/// `~/Projects`, made if it isn't there.
+fn default_project(at: &Places) -> PathBuf {
+    let chosen = std::fs::read_to_string(at.folder_file())
+        .ok()
+        .map(|t| PathBuf::from(t.trim_end_matches('\n')))
+        .filter(|p| p.is_dir() && usable_project(p, at));
+    chosen.unwrap_or_else(|| {
+        let p = at.home.join("Projects");
+        let _ = std::fs::create_dir_all(&p);
+        p
+    })
+}
+
+/// `wx agent folder DIR`: agents start there when there's no project, and
+/// the next start opens there.
+fn set_folder(dir: &Path, at: &Places) -> Result<PathBuf> {
+    let dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if !dir.is_dir() {
+        return Err(format!("{} isn't a folder", dir.display()));
+    }
+    if !usable_project(&dir, at) {
+        return Err("an agent can't have your whole home folder; pick a folder inside it".into());
+    }
+    let f = at.folder_file();
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    std::fs::write(&f, format!("{}\n", dir.display()))
+        .map_err(|e| format!("{}: {e}", f.display()))?;
+    note_project(&dir, at);
+    Ok(dir)
+}
+
 /// The folder `start` opens in: the one given, else the last project if
-/// it's still there, else the home.
+/// it's still there, else `~/Projects`. The home folder (or one holding it)
+/// is never a project, so it also becomes `~/Projects`.
 pub fn start_folder(given: Option<&Path>, at: &Places) -> PathBuf {
     if let Some(g) = given {
-        return g.to_path_buf();
+        return if usable_project(g, at) {
+            g.to_path_buf()
+        } else {
+            default_project(at)
+        };
     }
     std::fs::read_to_string(at.last_project())
         .ok()
         .map(|t| PathBuf::from(t.trim_end_matches('\n')))
-        .filter(|p| p.is_absolute() && p.is_dir())
-        .unwrap_or_else(|| at.home.clone())
+        .filter(|p| p.is_dir() && usable_project(p, at))
+        .unwrap_or_else(|| default_project(at))
 }
 
 fn note_project(dir: &Path, at: &Places) {
@@ -726,21 +892,43 @@ fn copy_to_clipboard(text: &str) -> bool {
     wrote && child.wait().is_ok_and(|s| s.success())
 }
 
-/// The Terminal command `start` runs: foot in `dir`, running
+/// The Terminal command `start` runs: foot in `dir`, on the session `name`
+/// (crate::session, so the agent outlasts the window), which runs
 /// `wx agent launch` (with the task as its argument when the agent takes one).
-pub fn terminal_command(wx: &Path, e: &Entry, dir: &Path, prompt: Option<&str>) -> Vec<String> {
-    let mut c = vec![
+pub fn terminal_command(
+    wx: &Path,
+    e: &Entry,
+    dir: &Path,
+    prompt: Option<&str>,
+    name: &str,
+) -> Vec<String> {
+    let w = wx.display().to_string();
+    let d = dir.display().to_string();
+    let mut c: Vec<String> = [
         "foot".to_owned(),
-        format!("--working-directory={}", dir.display()),
+        format!("--app-id={}", crate::session::app_id(name)),
+        format!("--working-directory={d}"),
         format!("--title={}", e.title),
         "--".to_owned(),
-        wx.display().to_string(),
+        w.clone(),
+        "session".to_owned(),
+        "open".to_owned(),
+        name.to_owned(),
+        "--title".to_owned(),
+        e.title.clone(),
+        "--agent".to_owned(),
+        e.id.clone(),
+        "--project".to_owned(),
+        d.clone(),
+        "--".to_owned(),
+        w,
         "agent".to_owned(),
         "launch".to_owned(),
         e.id.clone(),
         "--in".to_owned(),
-        dir.display().to_string(),
-    ];
+        d,
+    ]
+    .into();
     if let Some(p) = prompt.filter(|p| !e.prompt.is_empty() && !p.is_empty()) {
         c.push("--".to_owned());
         c.extend(e.prompt.iter().map(|a| {
@@ -758,7 +946,7 @@ fn wx_path() -> Result<PathBuf> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 
-fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
+pub(crate) fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
     let mut id = None;
     let mut dir = None;
     let mut prompt = None;
@@ -775,8 +963,11 @@ fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
     let wx = wx_path()?;
     let id = id.or_else(|| default_agent(cat, at));
     let Some(id) = id else {
-        // No default yet: a pick list in the Terminal, until the picker
-        // screen exists.
+        // No default yet: the picker (wx-shell pick-agent), or a pick list
+        // in the Terminal where the shell isn't there.
+        if Command::new("wx-shell").arg("pick-agent").spawn().is_ok() {
+            return Ok(0);
+        }
         Command::new("foot")
             .arg(format!("--working-directory={}", at.home.display()))
             .arg("--title=Pick an agent")
@@ -788,6 +979,18 @@ fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
         return Ok(0);
     };
     let e = find(cat, &id)?;
+    // Not installed yet and a window is already on it (installing, or
+    // waiting for setup's install): bring that one forward instead of a
+    // second window. Super+A, Home, the picker and the dock all come here.
+    if installed(e, at).is_none()
+        && let Some(name) = open_session_of(&crate::session::sessions(), &e.id)
+    {
+        Command::new(&wx)
+            .args(["session", "show", &name])
+            .spawn()
+            .map_err(|err| format!("wx session show: {err}"))?;
+        return Ok(0);
+    }
     let dir = start_folder(dir.as_deref(), at);
     if let Some(p) = prompt
         .as_deref()
@@ -799,7 +1002,13 @@ fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
             "Paste it in when it opens.",
         );
     }
-    let c = terminal_command(&wx, e, &dir, prompt.as_deref());
+    let c = terminal_command(
+        &wx,
+        e,
+        &dir,
+        prompt.as_deref(),
+        &crate::session::new_name(&e.id),
+    );
     Command::new(&c[0])
         .args(&c[1..])
         .spawn()
@@ -823,14 +1032,37 @@ fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
         Some(p) => p,
         None => {
             eprintln!("Installing {}…", e.title);
-            let p = install(e, at, false)?;
-            eprintln!("{} is installed.", e.title);
-            p
+            match install_if_missing(e, at, false) {
+                Ok(p) => {
+                    eprintln!("{} is installed.", e.title);
+                    p
+                }
+                Err(err) => {
+                    // The window closes when this exits: keep the reason on
+                    // screen until it's read.
+                    eprintln!("Couldn't install {}: {err}", e.title);
+                    eprintln!("Press Enter to close.");
+                    let mut line = String::new();
+                    let _ = std::io::stdin().read_line(&mut line);
+                    return Ok(1);
+                }
+            }
         }
     };
     let dir = match dir {
         Some(d) => d,
         None => std::env::current_dir().map_err(|err| err.to_string())?,
+    };
+    let dir = if usable_project(&dir, at) {
+        dir
+    } else {
+        let p = default_project(at);
+        eprintln!(
+            "{} can't have your whole home folder, so it works in {}.",
+            e.title,
+            p.display()
+        );
+        p
     };
     note_project(&dir, at);
     let wx = wx_path()?;
@@ -843,10 +1075,35 @@ fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
             .arg("--")
             .arg(&program)
             .args(&e.command_args)
+            .args(&e.free)
             .args(rest)
             .exec()
     };
     Err(format!("wx run: {err}"))
+}
+
+/// `wx agent list --json`: what the screens show (the picker, Settings,
+/// the popover).
+pub fn list_json(cat: &[Entry], at: &Places) -> Value {
+    let default = default_agent(cat, at);
+    Value::Array(
+        cat.iter()
+            .map(|e| {
+                serde_json::json!({
+                    "id": e.id,
+                    "title": e.title,
+                    "maker": e.maker,
+                    "about": e.about,
+                    "installed": installed(e, at).is_some(),
+                    "installs_on_first_use": e.install != Install::None,
+                    "default": default.as_deref() == Some(e.id.as_str()),
+                    "accounts_supported": e.accounts,
+                    "accounts": crate::accounts::list(&at.home, &e.id),
+                    "account": crate::accounts::active(&at.home, &e.id),
+                })
+            })
+            .collect(),
+    )
 }
 
 fn list(cat: &[Entry], at: &Places) -> i32 {
@@ -915,6 +1172,31 @@ pub fn cli(args: &[String]) -> Result<i32> {
     let cat = catalogue(&profile_dirs());
     match args {
         [c] if c == "list" => Ok(list(&cat, &at)),
+        [c, j] if c == "list" && j == "--json" => {
+            println!("{}", list_json(&cat, &at));
+            Ok(0)
+        }
+        [c, id, rest @ ..] if c == "account" => {
+            let e = find(&cat, id)?;
+            crate::accounts::cli(&at.home, &e.id, e.accounts, rest)
+        }
+        [c, rest @ ..] if c == "theme" && rest.len() <= 1 => {
+            let dark = match rest.first().map(String::as_str) {
+                None => crate::theme::dark_now(&at.home),
+                Some("dark") => true,
+                Some("light") => false,
+                Some(w) => return Err(format!("theme {w:?}: use light or dark")),
+            };
+            let with: Vec<(String, crate::theme::ThemeSetting)> = cat
+                .iter()
+                .filter_map(|e| Some((e.id.clone(), e.theme.clone()?)))
+                .collect();
+            Ok(if crate::theme::apply_all(&at.home, &with, dark) > 0 {
+                1
+            } else {
+                0
+            })
+        }
         [c, id] if c == "install" => {
             let e = find(&cat, id)?;
             let p = install(e, &at, false)?;
@@ -964,6 +1246,16 @@ pub fn cli(args: &[String]) -> Result<i32> {
             println!("Super+A opens {}", e.title);
             Ok(0)
         }
+        [c] if c == "folder" => {
+            println!("{}", default_project(&at).display());
+            Ok(0)
+        }
+        [c, dir] if c == "folder" => {
+            let d = set_folder(Path::new(dir), &at)?;
+            println!("Agents start in {}", d.display());
+            Ok(0)
+        }
+        [c, rest @ ..] if c == "usage" => crate::usage::cli(&cat, &at, rest),
         [c, rest @ ..] if c == "start" => start(&cat, &at, rest),
         [c, rest @ ..] if c == "launch" => launch(&cat, &at, rest),
         [c] if c == "pick" => pick(&cat, &at),
@@ -1049,6 +1341,24 @@ mod tests {
     }
 
     #[test]
+    fn free_switches_are_plain_flags() {
+        let e = Entry::parse(&profile(r#", "free": ["--yolo"]"#)).unwrap();
+        assert_eq!(e.free, ["--yolo"]);
+        for bad in [
+            r#"["yolo"]"#,
+            r#"["-"]"#,
+            r#"["--a b"]"#,
+            r#"["--a\n"]"#,
+            r#""--yolo""#,
+        ] {
+            assert!(
+                Entry::parse(&profile(&format!(r#", "free": {bad}"#))).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn unsafe_install_fields_are_refused() {
         for bad in [
             r#""install": {"kind": "script", "url": "http://example.com/i.sh", "bin": "x"}"#,
@@ -1092,6 +1402,9 @@ mod tests {
                 env: vec![],
             },
             prompt: vec![],
+            theme: None,
+            free: vec![],
+            accounts: false,
         };
         let cat = vec![
             script("claude", "claude-code"),
@@ -1117,10 +1430,17 @@ mod tests {
     }
 
     #[test]
-    fn start_opens_in_the_last_project_that_still_exists() {
+    fn start_opens_in_the_last_project_that_still_exists_never_the_home() {
         let home = tmp("folder");
         let at = Places { home: home.clone() };
-        assert_eq!(start_folder(None, &at), home);
+        let projects = home.join("Projects");
+        assert_eq!(start_folder(None, &at), projects);
+        assert!(projects.is_dir());
+        // The home folder, or one holding it, is never a project.
+        assert_eq!(start_folder(Some(&home), &at), projects);
+        assert_eq!(start_folder(Some(Path::new("/")), &at), projects);
+        note_project(&home, &at);
+        assert_eq!(start_folder(None, &at), projects);
         let proj = home.join("work/app");
         std::fs::create_dir_all(&proj).unwrap();
         note_project(&proj, &at);
@@ -1130,20 +1450,70 @@ mod tests {
             PathBuf::from("/srv")
         );
         std::fs::remove_dir_all(&proj).unwrap();
-        assert_eq!(start_folder(None, &at), home);
+        assert_eq!(start_folder(None, &at), projects);
+
+        // A folder chosen in Settings: the fallback, and the next start.
+        let work = home.join("Work");
+        std::fs::create_dir_all(&work).unwrap();
+        let work = std::fs::canonicalize(&work).unwrap();
+        assert_eq!(set_folder(&work, &at).unwrap(), work);
+        assert_eq!(start_folder(None, &at), work);
+        assert_eq!(start_folder(Some(&home), &at), work);
+        assert!(set_folder(&home, &at).is_err());
+        assert!(set_folder(&home.join("missing"), &at).is_err());
+        // Gone: back to ~/Projects.
+        std::fs::remove_dir_all(&work).unwrap();
+        assert_eq!(start_folder(None, &at), projects);
+    }
+
+    #[test]
+    fn a_second_open_while_installing_finds_the_open_window() {
+        let list: Vec<Value> = serde_json::from_str(
+            r#"[
+              {"name": "claude-1", "agent": "claude", "exited": 0},
+              {"name": "codex-1", "agent": "codex", "exited": null},
+              {"name": "claude-2", "agent": "claude", "exited": null},
+              {"name": "claude-3", "agent": "claude"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            open_session_of(&list, "claude").as_deref(),
+            Some("claude-3")
+        );
+        assert_eq!(open_session_of(&list[..2], "claude"), None);
+        assert_eq!(open_session_of(&list, "gemini"), None);
     }
 
     #[test]
     fn the_terminal_gets_the_task_only_when_the_agent_takes_one() {
         let mut e = Entry::parse(&profile(r#", "prompt": ["-i", "{task}"]"#)).unwrap();
         let wx = Path::new("/usr/bin/wx");
-        let c = terminal_command(wx, &e, Path::new("/home/a/p"), Some("fix the tests"));
+        let c = terminal_command(
+            wx,
+            &e,
+            Path::new("/home/a/p"),
+            Some("fix the tests"),
+            "gemini-1",
+        );
         assert_eq!(
             c,
             [
                 "foot",
+                "--app-id=wixzel-session-gemini-1",
                 "--working-directory=/home/a/p",
                 "--title=Gemini CLI",
+                "--",
+                "/usr/bin/wx",
+                "session",
+                "open",
+                "gemini-1",
+                "--title",
+                "Gemini CLI",
+                "--agent",
+                "gemini",
+                "--project",
+                "/home/a/p",
                 "--",
                 "/usr/bin/wx",
                 "agent",
@@ -1157,7 +1527,13 @@ mod tests {
             ]
         );
         e.prompt.clear();
-        let c = terminal_command(wx, &e, Path::new("/home/a/p"), Some("fix the tests"));
+        let c = terminal_command(
+            wx,
+            &e,
+            Path::new("/home/a/p"),
+            Some("fix the tests"),
+            "gemini-1",
+        );
         assert_eq!(c.last().map(String::as_str), Some("/home/a/p"));
     }
 

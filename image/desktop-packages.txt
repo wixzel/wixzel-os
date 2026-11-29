@@ -18,7 +18,7 @@ udisks2
 # Logins: the PAM setup that lets the login password unlock the keyring.
 authselect
 sudo
-# curl and bash for the welcome setup's agent installers.
+# curl and bash for agent installs (`wx agent install`, the vendors' scripts).
 curl
 bash
 
@@ -104,6 +104,11 @@ google-noto-color-emoji-fonts
 bluez
 grim
 slurp
+# Screen text to the clipboard (Super+Shift+T): local OCR, English.
+tesseract
+tesseract-langpack-eng
+# Hold-to-talk dictation types into the window in front (voice-key.sh).
+wtype
 fontconfig
 google-noto-sans-fonts
 google-noto-sans-mono-fonts

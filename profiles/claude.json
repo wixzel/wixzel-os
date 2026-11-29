@@ -9,6 +9,9 @@
   "command": [
     "claude"
   ],
+  "free": [
+    "--dangerously-skip-permissions"
+  ],
   "prompt": [
     "{task}"
   ],
@@ -29,6 +32,23 @@
     "statsig.anthropic.com",
     "sentry.io"
   ],
+  "accounts": {
+    "env": "CLAUDE_CONFIG_DIR",
+    "dir": ".claude"
+  },
+  "guide": {
+    "kind": "skill",
+    "file": ".claude/skills/wixzel/SKILL.md"
+  },
+  "theme": {
+    "kind": "json",
+    "file": ".claude/settings.json",
+    "key": [
+      "theme"
+    ],
+    "light": "light",
+    "dark": "dark"
+  },
   "mcp": {
     "kind": "flag",
     "args": [

@@ -1,10 +1,12 @@
 // The bottom bar (Aqeel, 2026-11-28: moved from the top, made a taskbar/dock).
-// Aqeel chose 2, the one dock. The four directions reviewed, all from the same parts:
+// Aqeel chose 2, the one dock, then Frost's combined bar (4, ADR-0016) replaced
+// it. The directions reviewed, all from the same parts:
 //   0 Taskbar        full width, apps in the middle
 //   1 Dock + islands three floating pieces: workspaces, apps, status
 //   2 One dock       everything in one floating pill
 //   3 Ask-first      full width, a wide ask field in the middle
-import { Elevation, Theme, Type, Radius, Motion, Icons, Label, Icon, WixzelMark, StatusDot, Tone } from "../components/wx.slint";
+//   4 Frost          one glass bar: apps, Ask, agents, status, clock (in use)
+import { Elevation, Theme, Type, Radius, Motion, Desktop, Icons, Label, Icon, WixzelMark, StatusDot, Tone } from "../components/wx.slint";
 import { BarState } from "top-bar.slint";
 
 export struct AppItem {
@@ -293,11 +295,17 @@ component DockTile inherits Rectangle {
 }
 
 // Ask, or while agents work, what they're doing with a slow green pulse.
+// An amber count on its corner for agents waiting on you (amber, not red,
+// so it doesn't read as an app's notifications); ink while the Agents
+// popover is open.
 component AskPill inherits Rectangle {
     in property <string> line;
+    in property <int> waiting;
+    in property <bool> open;
     callback clicked();
     property <bool> busy: line != "";
     property <bool> dim;
+    property <color> ink: open ? Theme.fg-inverse : Theme.fg-muted;
     width: row.preferred-width + 24px;
     height: 38px;
     pulse := Timer {
@@ -308,7 +316,8 @@ component AskPill inherits Rectangle {
     Press {
         down: ta.pressed;
         border-radius: 11px;
-        background: Theme.bg-muted;
+        background: root.open ? Theme.bg-inverse : Theme.bg-muted;
+        animate background { duration: Motion.fast; }
         row := HorizontalLayout {
             alignment: center;
             spacing: 7px;
@@ -323,15 +332,26 @@ component AskPill inherits Rectangle {
                     animate opacity { duration: 800ms; easing: ease-in-out; }
                 }
             }
-            if !root.busy: Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: Theme.fg-muted; } }
+            if !root.busy: Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: root.ink; } }
             Label {
                 text: root.busy ? root.line : "Ask";
                 spec: Type.caption;
                 font-weight: 500;
-                color: Theme.fg-muted;
+                color: root.ink;
                 max-width: 280px;
                 overflow: elide;
             }
+        }
+        if root.waiting > 0: Rectangle {
+            x: parent.width - self.width / 2 - 4px;
+            y: -5px;
+            width: max(16px, n.preferred-width + 8px);
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.warning;
+            border-width: 1.5px;
+            border-color: Theme.bg;
+            n := Label { text: root.waiting > 9 ? "9+" : "\{root.waiting}"; spec: Type.overline; letter-spacing: 0px; font-weight: 700; color: Theme.warning-fg; }
         }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
@@ -419,10 +439,296 @@ component ClockButton inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// ---- Style 4's parts: Frost (ADR-0016) --------------------------------
+
+// A Frost control's resting fill: a faint white lift in light, a faint
+// white tint in dark; brighter on hover, ink when its panel is open.
+component FrostChip inherits Press {
+    in property <bool> hot;
+    in property <bool> open;
+    border-radius: Radius.md;
+    background: open ? Theme.bg-inverse : hot ? (Theme.dark ? #ffffff1a : #ffffffd9) : (Theme.dark ? #ffffff12 : #ffffff8c);
+    animate background { duration: Motion.fast; }
+}
+
+// An app at 48 px: the drawn icon in colour, no tile and no running mark.
+// Notifications waiting show as a count; the name shows on hover; a click
+// that starts it gives a small hop.
+component FrostApp inherits Rectangle {
+    in property <AppItem> app;
+    // Drag and drop (ADR-0018): files are over this app, which opens them.
+    in property <bool> target;
+    // A pin: press and drag moves it along the dock, or off it. The pointer
+    // is passed up in the window's coordinates.
+    in property <bool> movable;
+    callback clicked();
+    callback picked-up();
+    callback drag(length, length);
+    callback let-go(length, length);
+    width: Desktop.bar-icon;
+    height: Desktop.bar-icon;
+    property <length> lift;
+    hop-down := Timer {
+        interval: 170ms;
+        running: false;
+        triggered => { self.running = false; root.lift = 0px; }
+    }
+    Press {
+        y: root.target ? -4px : -root.lift;
+        animate y { duration: 170ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+        down: ta.pressed;
+        border-radius: Radius.md;
+        background: root.target ? Theme.accent-subtle : ta.has-hover ? (Theme.dark ? #ffffff14 : #ffffff99) : transparent;
+        border-width: root.target ? 2px : 0px;
+        border-color: Theme.accent-edge;
+        animate background { duration: Motion.fast; }
+        if root.app.own: Image { source: root.app.icon; width: 40px; height: 40px; image-fit: contain; }
+        // An app with no drawn icon yet: its glyph, still without a tile.
+        if !root.app.own: Icon { source: root.app.icon; size: 26px; tint: Theme.fg; }
+        if root.app.badge > 0: Rectangle {
+            x: parent.width - self.width / 2 - 6px;
+            y: -2px;
+            width: max(16px, n.preferred-width + 8px);
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.danger;
+            n := Label { text: root.app.badge > 9 ? "9+" : "\{root.app.badge}"; spec: Type.overline; letter-spacing: 0px; font-weight: 700; color: Theme.danger-fg; }
+        }
+    }
+    NameLabel { y: -self.height - 10px - root.lift; text: root.target ? "Open in \{root.app.name}" : root.app.name; show: ta.has-hover || root.target; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        property <bool> dragging;
+        property <length> px;
+        property <length> py;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.dragging = false;
+                self.px = self.mouse-x;
+                self.py = self.mouse-y;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.dragging {
+                root.let-go(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        moved => {
+            if self.dragging {
+                root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if root.movable && self.pressed && (abs(self.mouse-x - self.px) > 6px || abs(self.mouse-y - self.py) > 6px) {
+                self.dragging = true;
+                root.picked-up();
+                root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        clicked => {
+            if self.dragging {
+                self.dragging = false;
+                return;
+            }
+            if !root.app.running {
+                root.lift = 8px;
+                hop-down.running = true;
+            }
+            root.clicked();
+        }
+    }
+}
+
+// The Wixzel mark, drawn at app size: click opens Home, press and hold opens
+// it listening, right-click opens the quick menu.
+component FrostHome inherits Rectangle {
+    in property <bool> open;
+    callback clicked();
+    callback held();
+    callback released();
+    callback menu();
+    width: Desktop.bar-icon;
+    height: Desktop.bar-icon;
+    Press {
+        down: mark.pressed;
+        border-radius: Radius.md;
+        background: root.open ? Theme.accent-subtle : mark.has-hover ? (Theme.dark ? #ffffff14 : #ffffff99) : transparent;
+        Image { source: Icons.app-wixzel; width: 40px; height: 40px; image-fit: contain; }
+    }
+    NameLabel { y: -self.height - 10px; text: "Home"; show: mark.has-hover && !root.open && !mark.held; }
+    hold := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            mark.held = true;
+            root.held();
+        }
+    }
+    mark := TouchArea {
+        property <bool> held;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.menu();
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.held = false;
+                hold.running = true;
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                hold.running = false;
+                if self.held { root.released(); }
+                if !self.held && self.has-hover { root.clicked(); }
+            }
+        }
+    }
+}
+
+// Ask as a search field in the bar: "Ask or search", Super Space.
+component FrostAsk inherits Rectangle {
+    callback clicked();
+    width: 260px;
+    height: 44px;
+    FrostChip {
+        down: ta.pressed;
+        hot: ta.has-hover;
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 8px;
+            spacing: 10px;
+            Rectangle { width: 18px; Icon { source: Icons.magnifying-glass; size: 18px; tint: Theme.fg; } }
+            Label { text: "Ask or search"; spec: Type.body-sm; color: Theme.fg-muted; vertical-alignment: center; horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 22px;
+                    width: k.preferred-width + 12px;
+                    border-radius: Radius.xs;
+                    background: Theme.dark ? #ffffff14 : #11131810;
+                    k := Label { text: "Super Space"; spec: Type.caption; font-weight: 600; color: Theme.fg-subtle; }
+                }
+            }
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Running agents: the robot and how many. It opens Ask, where they're listed.
+component FrostAgents inherits Rectangle {
+    in property <BarState> state;
+    callback clicked();
+    width: row.preferred-width + 20px;
+    height: 44px;
+    FrostChip {
+        down: ta.pressed;
+        hot: ta.has-hover;
+        row := HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            Rectangle { width: 24px; Image { source: Icons.mini-agent; width: 24px; height: 24px; image-fit: contain; } }
+            Label {
+                text: root.state.agents-busy == 1 ? "1 agent" : root.state.agents-busy + " agents";
+                spec: Type.caption;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Network, sound and battery in one pill; it opens quick settings.
+component FrostStatus inherits Rectangle {
+    in property <BarState> state;
+    in property <bool> open;
+    callback clicked();
+    width: row.preferred-width + 16px;
+    height: 44px;
+    property <color> ink: open ? Theme.fg-inverse : Theme.fg;
+    FrostChip {
+        down: ta.pressed;
+        hot: ta.has-hover;
+        open: root.open;
+        row := HorizontalLayout {
+            alignment: center;
+            if root.state.mic-live: Rectangle {
+                width: 30px;
+                Rectangle {
+                    width: 22px;
+                    height: 20px;
+                    border-radius: Radius.xs;
+                    background: Theme.danger;
+                    Icon { source: Icons.microphone; size: 13px; tint: Theme.danger-fg; }
+                }
+            }
+            Rectangle {
+                width: 30px;
+                // Line glyphs (Phosphor), as in the mockup: the bar of the signal, or off.
+                if root.state.wifi > 0: Icon { size: 18px; tint: root.ink; source: root.state.wifi >= 3 ? Icons.wifi-high : root.state.wifi == 2 ? Icons.wifi-medium : Icons.wifi-low; }
+                if root.state.wifi <= 0: Icon {
+                    size: 18px;
+                    tint: root.state.wifi == 0 ? Theme.fg-subtle : root.ink;
+                    source: Icons.wifi-slash;
+                }
+            }
+            Rectangle {
+                width: 30px;
+                if !(root.state.muted || root.state.volume <= 0): Icon { size: 18px; tint: root.ink; source: root.state.volume < 0.4 ? Icons.speaker-low : Icons.speaker-high; }
+                if root.state.muted || root.state.volume <= 0: Icon { size: 18px; tint: root.ink; source: Icons.speaker-x; }
+            }
+            if root.state.battery >= 0: Rectangle {
+                width: 30px;
+                Icon { size: 19px; tint: root.ink; source: root.state.charging ? Icons.battery-charging : root.state.battery > 0.66 ? Icons.battery-high : root.state.battery > 0.2 ? Icons.battery-medium : Icons.battery-low; }
+            }
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// The time over the date; it opens the calendar and notifications.
+component FrostClock inherits Rectangle {
+    in property <BarState> state;
+    in property <bool> open;
+    callback clicked();
+    width: col.preferred-width;
+    height: 44px;
+    Press {
+        down: ta.pressed;
+        border-radius: Radius.md;
+        background: root.open ? Theme.accent-subtle : ta.has-hover ? (Theme.dark ? #ffffff12 : #ffffff8c) : transparent;
+        animate background { duration: Motion.fast; }
+        col := VerticalLayout {
+            alignment: center;
+            padding-left: 10px;
+            padding-right: 10px;
+            Label { text: root.state.clock; spec: Type.body-sm; font-weight: 800; horizontal-alignment: right; }
+            Label { text: root.state.date; spec: Type.overline; letter-spacing: 0px; font-weight: 600; color: Theme.fg-muted; horizontal-alignment: right; }
+        }
+        if root.state.unread > 0 && !root.state.dnd: Rectangle {
+            x: parent.width - 8px;
+            y: 4px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.danger;
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component Taskbar inherits Rectangle {
     in property <int> style: 0;
     in property <BarState> state;
     in property <[AppItem]> apps;
+    // Drag and drop (ADR-0018), Frost style: the pin being dragged (-1 none),
+    // where a gap opens for it or for an app dropped from Home (apps.length
+    // for the end), and an app files are held over.
+    in property <int> lifted: -1;
+    in property <int> drop-gap: -1;
+    in property <int> drop-app: -1;
+    // How many of `apps` are pins (they come first): only those move.
+    in property <int> pins;
+    callback pin-lifted(int);
+    callback pin-dragged(int, length, length);
+    callback pin-let-go(int, length, length);
+    // The first app's left edge and the step to the next (Frost style), for
+    // working out which slot the pointer is over.
+    out property <length> apps-x: (root.width - dock-width) / 2 + 10px + Desktop.bar-icon + 8px;
+    out property <length> apps-pitch: Desktop.bar-icon + 8px;
     callback app-clicked(int);
     callback ask-clicked();
     // The Wixzel mark (style 2): click opens Home, press and hold opens it
@@ -434,7 +740,8 @@ export component Taskbar inherits Rectangle {
     callback mark-menu();
     // Home is open: the mark gets a 2px ink ring.
     in property <bool> home-open;
-    // Style 2: the open panel, 0 none, 1 quick settings, 2 the clock's.
+    // Style 2: the open panel, 0 none, 1 quick settings, 2 the clock's,
+    // 3 the Agents popover (over the Ask pill).
     in property <int> panel;
     callback status-clicked();
     callback clock-clicked();
@@ -443,13 +750,17 @@ export component Taskbar inherits Rectangle {
     out property <length> right-x: (root.width + dock-width) / 2;
     // The mark's centre, from the bar's left edge (style 2), so Home can grow
     // out of it.
-    out property <length> mark-x: style == 2 ? (root.width - dock-width) / 2 + 10px + 19px : (root.width - dock-width) / 2 + 14px + 11px;
+    out property <length> mark-x: style == 4 ? (root.width - dock-width) / 2 + 10px + Desktop.bar-icon / 2 : style == 2 ? (root.width - dock-width) / 2 + 10px + 19px : (root.width - dock-width) / 2 + 14px + 11px;
     property <length> dock-width;
+    // The Ask pill's centre, from the bar's left edge (style 2): the Agents
+    // popover sits over it.
+    out property <length> ask-x: (root.width - dock-width) / 2 + ask-mid;
+    property <length> ask-mid;
     // Height the bar takes from the screen (windows stop above it).
-    out property <length> reserve: style == 0 ? 52px : style == 3 ? 56px : 72px;
+    out property <length> reserve: style == 0 ? 52px : style == 3 ? 56px : style == 4 ? Desktop.bar-height + Desktop.bar-margin * 2 : 72px;
     // Room above the reserve for app names and the launch hop (style 2).
     // It takes no clicks (the dock's input region is the reserve).
-    out property <length> headroom: style == 2 ? 40px : 0px;
+    out property <length> headroom: style == 2 || style == 4 ? 40px : 0px;
     height: reserve + headroom;
 
     // 0 · Taskbar
@@ -565,7 +876,12 @@ export component Taskbar inherits Rectangle {
             Rectangle { width: 9px; Rectangle { width: 1px; height: 26px; background: Theme.border; } }
             AskPill {
                 line: root.state.agent-line;
+                waiting: root.state.waiting;
+                open: root.panel == 3;
                 clicked => { root.ask-clicked(); }
+                init => { root.ask-mid = self.x + self.width / 2; }
+                changed x => { root.ask-mid = self.x + self.width / 2; }
+                changed width => { root.ask-mid = self.x + self.width / 2; }
             }
             StatusPill {
                 state: root.state;
@@ -605,6 +921,110 @@ export component Taskbar inherits Rectangle {
                 Divider { y: (parent.height - self.height) / 2; }
                 Status { state: root.state; }
                 Clock { state: root.state; stacked: true; }
+            }
+        }
+    }
+
+    // 4 · Frost (ADR-0016): one glass bar floating over the bottom edge. In
+    // order: Home and the apps at 48 px, Ask, the agents (while any run),
+    // the status pill and the clock. No running marks under the apps.
+    // Live blur behind it is the compositor's (a Hyprland layer rule on
+    // wx-dock); the panel veil alone keeps it readable without that.
+    if style == 4: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - Desktop.bar-margin;
+        width: frost.preferred-width;
+        height: Desktop.bar-height;
+        border-radius: Radius.xl;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.rim;
+        drop-shadow-blur: 14px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: Theme.shadow;
+        init => { root.dock-width = self.width; }
+        changed width => { root.dock-width = self.width; }
+        // A highlight along the top edge, as glass catches light.
+        Rectangle { x: Radius.xl; y: 1px; width: parent.width - Radius.xl * 2; height: 1px; background: Theme.dark ? #ffffff1a : #ffffffbf; }
+        frost := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                FrostHome {
+                    open: root.home-open;
+                    clicked => { root.mark-clicked(); }
+                    held => { root.mark-held(); }
+                    released => { root.mark-released(); }
+                    menu => { root.mark-menu(); }
+                }
+            }
+            for a[i] in root.apps: HorizontalLayout {
+                spacing: 0px;
+                // Reordering pins (ADR-0018): a gap opens where the pin
+                // would land, and the pin being dragged leaves the row.
+                Rectangle {
+                    width: root.drop-gap == i ? Desktop.bar-icon + 8px : 0px;
+                    animate width { duration: 150ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                    if root.drop-gap == i: Rectangle {
+                        x: 0px;
+                        width: Desktop.bar-icon;
+                        height: Desktop.bar-icon;
+                        border-radius: Radius.md;
+                        border-width: 1.5px;
+                        border-color: Theme.accent-edge;
+                        background: Theme.accent-subtle;
+                    }
+                }
+                // The lifted pin keeps its place in the tree (its press is
+                // still held), but takes no room and isn't drawn.
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: root.lifted == i ? 0px : Desktop.bar-icon;
+                        height: Desktop.bar-icon;
+                        FrostApp {
+                            x: 0px;
+                            opacity: root.lifted == i ? 0 : 1;
+                            app: a;
+                            target: root.drop-app == i;
+                            movable: i < root.pins;
+                            clicked => { root.app-clicked(i); }
+                            picked-up => { root.pin-lifted(i); }
+                            drag(x, y) => { root.pin-dragged(i, x, y); }
+                            let-go(x, y) => { root.pin-let-go(i, x, y); }
+                        }
+                    }
+                }
+            }
+            if root.drop-gap == root.apps.length: Rectangle {
+                width: Desktop.bar-icon;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: Desktop.bar-icon;
+                        border-radius: Radius.md;
+                        border-width: 1.5px;
+                        border-color: Theme.accent-edge;
+                        background: Theme.accent-subtle;
+                    }
+                }
+            }
+            Rectangle { width: 9px; Rectangle { width: 1px; height: 30px; background: Theme.rim; } }
+            VerticalLayout { alignment: center; FrostAsk { clicked => { root.ask-clicked(); } } }
+            if root.state.agents-busy > 0: VerticalLayout {
+                alignment: center;
+                FrostAgents { state: root.state; clicked => { root.ask-clicked(); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                FrostStatus { state: root.state; open: root.panel == 1; clicked => { root.status-clicked(); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                FrostClock { state: root.state; open: root.panel == 2; clicked => { root.clock-clicked(); } }
             }
         }
     }
