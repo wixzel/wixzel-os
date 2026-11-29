@@ -271,8 +271,10 @@ pub(crate) fn wire_menu(dock: &Dock, sh: &Rc<Shared>, watcher: Option<Rc<Watcher
                 pinned: sh.shown().contains(&apps::pin_id(&entry.app)),
                 windows,
             };
-            // Its lower edge just above the bar.
-            let above = d.get_reserve() + 6.0;
+            // Its lower edge where every dock popover ends: the bar's
+            // reserve, one bar margin above the Frost bar
+            // (Desktop.popover-bottom).
+            let above = d.get_reserve();
             if let Some(rx) = app_menu::open(facts, x, above) {
                 *open.borrow_mut() = Some((rx, entry));
             }

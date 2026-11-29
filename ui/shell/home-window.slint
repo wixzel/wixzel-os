@@ -86,7 +86,9 @@ export component HomeWindow inherits Window {
         visible: !root.quick;
         // Left edge a little left of the mark, kept on screen.
         x: max(16px, min(root.width - self.width - 16px, root.mx - 44px));
-        y: root.height - self.height - 12px + self.lift;
+        // The surface stops at the dock's reserve, Desktop.popover-bottom,
+        // so its bottom edge is where every dock popover ends.
+        y: root.height - self.height + self.lift;
         animate y { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
         origin-x: root.mx - self.x;
         open: root.open && !root.quick;
@@ -132,7 +134,7 @@ export component HomeWindow inherits Window {
 
     if root.quick: QuickMenu {
         x: max(16px, root.mx - 24px);
-        y: root.height - self.height - 10px;
+        y: root.height - self.height;
         open: root.open;
         TouchArea { z: -1; }
         settings => { root.settings(); }

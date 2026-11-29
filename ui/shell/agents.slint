@@ -9,7 +9,7 @@
 //                      limits and account, and links to Settings.
 //
 // Both cover the screen; a click outside the panel closes it.
-import { Theme, Type, Radius, Motion, Elevation, Icons, Label, Icon, StatusDot, Tone, ScrollBar } from "../components/wx.slint";
+import { Theme, Type, Radius, Motion, Elevation, Desktop, Icons, Label, Icon, StatusDot, Tone, ScrollBar } from "../components/wx.slint";
 import { PillButton, KeyCap } from "../home/parts.slint";
 
 // ---- Shared parts -------------------------------------------------------------
@@ -369,7 +369,7 @@ export component AgentsWindow inherits Window {
         width: 400px;
         height: col.preferred-height;
         x: root.pill-x < 0 ? (root.width - self.width) / 2 : max(16px, min(root.width - self.width - 16px, root.pill-x - self.width / 2));
-        y: root.height - self.height - 74px + (root.open ? 0 : 6px);
+        y: root.height - self.height - Desktop.popover-bottom + (root.open ? 0 : 6px);
         opacity: root.open ? 1 : 0;
         animate y, opacity { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
         TouchArea { }

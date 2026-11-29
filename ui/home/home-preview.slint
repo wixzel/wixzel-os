@@ -83,12 +83,12 @@ component Scene inherits Rectangle {
     }
     if root.dir == 2 && root.state == 4: QuickMenu {
         x: root.mark-x - 24px;
-        y: root.dock-top - self.height - 10px;
+        y: root.dock-top - self.height;
     }
     if root.dir == 2 && root.state != 4: home := WixzelHome {
         // Left edge a little left of the mark, so it reads as coming from it.
         x: max(16px, root.mark-x - 44px);
-        y: root.dock-top - self.height - 12px + self.lift;
+        y: root.dock-top - self.height + self.lift;
         origin-x: root.mark-x - self.x;
         open: root.state != 5 && root.demo-open;
         mode: root.state == 2 ? HomeMode.typing : root.state == 3 ? HomeMode.listening : root.state == 6 ? HomeMode.apps : HomeMode.home;

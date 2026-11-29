@@ -130,6 +130,12 @@ export global Desktop {
     in-out property <length> bar-height: 64px;
     in-out property <length> bar-icon: 48px;
     in-out property <length> bar-margin: 12px;
+    // Where every popover the dock opens ends, from the screen's bottom
+    // (Home, its quick menu, Agents, quick settings, the calendar, app
+    // menus): one bar margin above the Frost bar, as the bar is one margin
+    // above the screen's edge (Aqeel, 2026-11-29). It's also the bar's
+    // reserve, where windows stop.
+    out property <length> popover-bottom: bar-height + bar-margin * 2;
     in-out property <length> titlebar-button: 46px;
     in-out property <length> titlebar-height: 40px;
     in-out property <length> titlebar-icon: 14px;

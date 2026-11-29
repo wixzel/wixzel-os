@@ -2,7 +2,7 @@
 // sound pill, or the calendar and notifications, from its clock (direction
 // C, approved 2026-11-28). The surface covers the screen; the panel sits
 // above the dock's right end, and a click outside it closes it.
-import { Theme, Type, Radius, Motion, Icons, Label, Icon, Switch, Slider } from "../components/wx.slint";
+import { Theme, Type, Radius, Motion, Desktop, Icons, Label, Icon, Switch, Slider } from "../components/wx.slint";
 import { PillButton } from "../home/parts.slint";
 
 export struct QuickRow {
@@ -257,7 +257,7 @@ export component StatusWindow inherits Window {
         width: 360px;
         height: body.preferred-height;
         x: root.right-x < 0 ? root.width - self.width - 24px : max(16px, min(root.width - self.width - 16px, root.right-x - self.width));
-        y: root.height - self.height - 72px + (root.open ? 0 : 6px);
+        y: root.height - self.height - Desktop.popover-bottom + (root.open ? 0 : 6px);
         opacity: root.open ? 1 : 0;
         animate y, opacity { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
         // Frost (ADR-0016): one frosted panel; its edge sets it off, the
