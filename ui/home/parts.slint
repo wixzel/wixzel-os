@@ -7,7 +7,6 @@ export struct HomeApp {
     name: string,
     ink: bool,          // drawn as an ink tile (Terminal, Claude Code)
     own: bool,          // icon is the app's own, in colour, no tile (third-party apps)
-    fresh: bool,        // installed in the last few days: a blue dot before its name
 }
 
 // Something Home thinks you'll want next.
@@ -73,24 +72,15 @@ export component AppTileLabeled inherits Rectangle {
         if !root.app.own: Icon { source: root.app.icon; size: root.size * 0.5; tint: root.app.ink ? Theme.accent-fg : Theme.fg; }
         if root.app.own: Image { source: root.app.icon; width: root.size; height: root.size; image-fit: contain; }
     }
-    if show-name: HorizontalLayout {
+    if show-name: Label {
         y: root.size + 6px;
         width: root.width;
-        height: root.height - root.size - 6px;
-        alignment: center;
-        spacing: 4px;
-        if root.app.fresh: VerticalLayout {
-            alignment: center;
-            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.info; }
-        }
-        Label {
-            text: root.app.name;
-            spec: Type.caption;
-            font-weight: 500;
-            color: Theme.fg-muted;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
+        text: root.app.name;
+        spec: Type.caption;
+        font-weight: 500;
+        color: Theme.fg-muted;
+        horizontal-alignment: center;
+        overflow: elide;
     }
     ta := TouchArea {
         mouse-cursor: pointer;

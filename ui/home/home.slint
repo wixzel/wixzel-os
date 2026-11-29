@@ -320,10 +320,7 @@ export component WixzelHome inherits Rectangle {
     in property <length> origin-x: 0px;
     // Data
     in property <[HomeApp]> pinned;
-    // The top row, at most 8: apps installed lately (a blue dot), then the
-    // ones opened most and last.
-    in property <[HomeApp]> recent;
-    in property <[HomeApp]> apps;     // every app, A to Z
+    in property <[HomeApp]> apps;     // every app, A to Z, for the All apps view
     in property <[HomeSuggestion]> suggestions;
     in property <[HomeAgent]> agents;
     in property <[HomeResult]> results;
@@ -340,8 +337,7 @@ export component WixzelHome inherits Rectangle {
     callback mic();                   // click the mic: start voice
     callback launch(int);             // a pinned app
     callback all-apps();              // switched to the All apps view
-    callback launch-app(int);         // an app in All apps
-    callback launch-recent(int);      // a recent app on the top row
+    callback launch-app(int);         // an app in the All apps view
     // Drag and drop (ADR-0018): an app dragged out of All apps (onto the
     // dock, to pin it), and a pin moved along the pinned row (from, to).
     // The first `pinned-fixed` pins (the default agent) don't move.
@@ -350,8 +346,6 @@ export component WixzelHome inherits Rectangle {
     callback move-pin(int, int);
     // Right-click on an app in All apps (R2.34): its menu, at the pointer.
     callback app-menu(int, length, length);
-    callback recent-menu(int, length, length);
-    callback drag-recent(int);
     callback get-offer(int);          // Get, in "Get more"
     callback open-offer(int);         // Open, on one that's here
     callback stop-offer(int);         // Stop, while a model downloads
@@ -376,9 +370,6 @@ export component WixzelHome inherits Rectangle {
 
     property <bool> typing: (mode == HomeMode.typing || mode == HomeMode.apps) && query != "";
     property <bool> quiet: suggestions.length == 0 && agents.length == 0;
-    // The app grid's column, and an app tile's width (AppTileLabeled at 46).
-    property <length> slot: (root.width - 24px) / 8;
-    property <length> tile-w: 74px;
 
     width: 720px;
     height: col.preferred-height;
@@ -477,9 +468,8 @@ export component WixzelHome inherits Rectangle {
                 }
             }
 
-            // Get more: assistant apps and models for this device, one click
-            // each (they install to the home folder: no password), from the
-            // link beside ALL APPS. Typing still searches.
+            // All apps: the grid, inside Home. Typing still filters it
+            // through the same results list.
             if root.mode == HomeMode.apps && root.query == "": VerticalLayout {
                 HorizontalLayout {
                     padding-left: 2px;
@@ -493,12 +483,37 @@ export component WixzelHome inherits Rectangle {
                         Icon { source: Icons.arrow-left; size: 15px; tint: back.has-hover ? Theme.fg : Theme.fg-muted; }
                         back := TouchArea { mouse-cursor: pointer; clicked => { root.mode = HomeMode.home; } }
                     }
-                    Label { text: "GET MORE"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
-                    Label { text: "One click, no password"; spec: Type.caption; color: Theme.fg-subtle; }
+                    Label { text: "ALL APPS"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                    Label { text: root.apps.length + " apps"; spec: Type.caption; color: Theme.fg-subtle; }
                 }
+                for row in ceil(root.apps.length / 8): HorizontalLayout {
+                    padding-bottom: 10px;
+                    for c in 8: Rectangle {
+                        width: (root.width - 24px) / 8;
+                        height: 78px;
+                        if row * 8 + c < root.apps.length: AppTileLabeled {
+                            app: root.apps[row * 8 + c];
+                            size: 46px;
+                            draggable: true;
+                            clicked => { root.launch-app(row * 8 + c); }
+                            drag-out => { root.drag-app(row * 8 + c); }
+                            menu(x, y) => { root.app-menu(row * 8 + c, x, y); }
+                        }
+                    }
+                }
+
                 // Get more: assistant apps and models for this device, one
                 // click each (they install to the home folder: no password).
                 if root.offers.length > 0: VerticalLayout {
+                    Divider { }
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        padding-top: 14px;
+                        padding-bottom: 8px;
+                        Label { text: "GET MORE"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                        Label { text: "One click, no password"; spec: Type.caption; color: Theme.fg-subtle; }
+                    }
                     HorizontalLayout {
                         spacing: 12px;
                         for side[k] in 2: VerticalLayout {
@@ -525,72 +540,51 @@ export component WixzelHome inherits Rectangle {
 
             // Home
             if root.mode == HomeMode.home || (root.mode == HomeMode.typing && root.query == ""): VerticalLayout {
-                // One drawer (R2.35): apps installed lately, then the ones
-                // opened most and last, on one row (pins live in the dock);
-                // then every app, A to Z, on the same 8-column grid, growing
-                // to 4 rows and then scrolling.
-                if root.recent.length > 0: VerticalLayout {
-                    HorizontalLayout {
-                        padding-left: 6px;
-                        padding-top: 18px;
-                        padding-bottom: 8px;
-                        Label { text: "RECENT"; spec: Type.overline; color: Theme.fg-subtle; }
-                    }
-                    Rectangle {
-                        height: 76px;
-                        for r[i] in root.recent: AppTileLabeled {
-                            x: i * root.slot + (root.slot - root.tile-w) / 2;
-                            y: 0;
-                            app: r;
-                            size: 46px;
-                            draggable: true;
-                            clicked => { root.launch-recent(i); }
-                            drag-out => { root.drag-recent(i); }
-                            menu(x, y) => { root.recent-menu(i, x, y); }
-                        }
-                    }
-                    Rectangle { height: 10px; }
-                }
-                if root.recent.length > 0: Divider { }
-                if root.recent.length == 0: Rectangle { height: 4px; }
+                // Pinned apps
                 HorizontalLayout {
                     padding-left: 6px;
                     padding-right: 6px;
-                    padding-top: 14px;
-                    padding-bottom: 10px;
-                    spacing: 12px;
-                    Label { text: "ALL APPS"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
-                    Label { text: root.apps.length + " apps"; spec: Type.caption; color: Theme.fg-subtle; }
-                    if root.offers.length > 0: LinkText { text: "Get more"; clicked => { root.mode = HomeMode.apps; root.all-apps(); } }
+                    padding-top: 18px;
+                    padding-bottom: 8px;
+                    Label { text: "PINNED"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
+                    LinkText { text: "All apps"; clicked => { root.mode = HomeMode.apps; root.all-apps(); } }
                 }
-                ScrollArea {
-                    height: min(4, ceil(root.apps.length / 8)) * 88px;
-                    for row in ceil(root.apps.length / 8): HorizontalLayout {
-                        padding-bottom: 10px;
-                        for c in 8: Rectangle {
-                            width: root.slot;
-                            height: 78px;
-                            if row * 8 + c < root.apps.length: AppTileLabeled {
-                                app: root.apps[row * 8 + c];
-                                size: 46px;
-                                draggable: true;
-                                clicked => { root.launch-app(row * 8 + c); }
-                                drag-out => { root.drag-app(row * 8 + c); }
-                                menu(x, y) => { root.app-menu(row * 8 + c, x, y); }
-                            }
-                        }
-                    }
+                PinRow {
+                    apps: root.pinned;
+                    fixed: root.pinned-fixed;
+                    size: 46px;
+                    launch(i) => { root.launch(i); }
+                    moved(from, to) => { root.move-pin(from, to); }
                 }
 
-                Rectangle { height: 4px; }
+                Rectangle { height: 14px; }
                 Divider { }
 
-                // Two columns: Agents | Make something (R2.35: no For you).
+                // Two columns: For you | Agents and Make
                 HorizontalLayout {
                     padding-top: 12px;
                     spacing: 12px;
                     VerticalLayout {
                         width: (root.width - 24px - 12px) * 0.5;
+                        spacing: 2px;
+                        alignment: start;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-bottom: 4px;
+                            Label { text: "FOR YOU"; spec: Type.overline; color: Theme.fg-subtle; }
+                        }
+                        for s[i] in root.suggestions: SuggestionRow { item: s; clicked => { root.open-suggestion(i); } }
+                        // Empty: a few things to try, never a blank box.
+                        if root.suggestions.length == 0: VerticalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+                            Label { text: "Nothing to pick up yet."; spec: Type.body-sm; font-weight: 600; }
+                            Label { text: "Try asking:"; spec: Type.caption; color: Theme.fg-subtle; }
+                            for h in ["“set up my email”", "“find the PDF Sam sent last week”", "“make a weather widget”"]: Label { text: h; spec: Type.caption; font-weight: 500; color: Theme.fg-muted; }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
                         spacing: 2px;
                         alignment: start;
                         HorizontalLayout {
@@ -612,13 +606,9 @@ export component WixzelHome inherits Rectangle {
                             Rectangle { width: 8px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.border-strong; } }
                             Label { text: "No agents running. Ask for something and one starts."; spec: Type.caption; color: Theme.fg-subtle; wrap: word-wrap; horizontal-stretch: 1; }
                         }
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 2px;
-                        alignment: start;
                         HorizontalLayout {
                             padding-left: 6px;
+                            padding-top: 12px;
                             padding-bottom: 6px;
                             Label { text: "MAKE SOMETHING"; spec: Type.overline; color: Theme.fg-subtle; }
                         }

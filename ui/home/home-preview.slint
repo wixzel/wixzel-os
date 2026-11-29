@@ -3,9 +3,7 @@
 // Properties to try (in the viewer, or with --load-data):
 //   dark   light or dark
 //   dir    0 A launcher · 1 B ask bar · 2 C Wixzel Home · 3 D overview
-//   state  for C: 0 agents at work · 1 empty · 2 typing · 3 voice · 4 quick menu · 5 closed · 6 get more
-//          · 7 one drawer, like the Pi (R2.35)
-// HomeTallPreview is 1440 × 1180, for state 7.
+//   state  for C: 0 agents at work · 1 empty · 2 typing · 3 voice · 4 quick menu · 5 closed · 6 all apps
 //   demo   true: C opens and closes on a loop, to judge the motion
 // The four directions side by side:
 //   slint-viewer --component HomeDirections ui/home/home-preview.slint
@@ -20,10 +18,9 @@ component Scene inherits Rectangle {
     in property <int> dir: 2;
     in property <int> state: 0;
     in property <bool> demo;
-    in property <length> scene-height: 900px;
     property <bool> demo-open: true;
     width: 1440px;
-    height: root.scene-height;
+    height: 900px;
     clip: true;
 
     // Frost's combined bar (style 4) says where its mark is.
@@ -93,17 +90,15 @@ component Scene inherits Rectangle {
         x: max(16px, root.mark-x - 44px);
         y: root.dock-top - self.height + self.lift;
         origin-x: root.mark-x - self.x;
-        animate y { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
         open: root.state != 5 && root.demo-open;
         mode: root.state == 2 ? HomeMode.typing : root.state == 3 ? HomeMode.listening : root.state == 6 ? HomeMode.apps : HomeMode.home;
         query: root.state == 2 ? "pomodoro" : "";
+        animate y { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
         transcript: root.state == 3 ? "make me a widget that shows today's calendar" : "";
-        pinned: root.state >= 7 ? FakeHome.drawer-pinned : FakeHome.pinned;
-        recent: root.state >= 7 ? FakeHome.recent : [];
-        apps: root.state >= 7 ? FakeHome.many-apps : FakeHome.all-apps;
-        pinned-fixed: root.state >= 7 ? 1 : 0;
-        suggestions: root.state == 1 || root.state >= 7 ? [] : FakeHome.suggestions;
-        agents: root.state == 1 || root.state >= 7 ? [] : FakeHome.agents;
+        pinned: FakeHome.pinned;
+        apps: FakeHome.all-apps;
+        suggestions: root.state == 1 ? [] : FakeHome.suggestions;
+        agents: root.state == 1 ? [] : FakeHome.agents;
         results: FakeHome.results;
         user-name: "Aqeel";
         user-initial: "A";
@@ -164,13 +159,4 @@ export component HomePreview inherits Window {
     preferred-width: 1440px;
     preferred-height: 900px;
     Scene { dir: root.dir; state: root.state; demo: root.demo; }
-}
-
-// The one-drawer Home (R2.35) at the Pi's height, roughly: Home is taller now.
-export component HomeTallPreview inherits Window {
-    in-out property <bool> dark <=> Theme.dark;
-    in property <int> state: 7;
-    preferred-width: 1440px;
-    preferred-height: 1180px;
-    Scene { dir: 2; state: root.state; scene-height: 1180px; }
 }
