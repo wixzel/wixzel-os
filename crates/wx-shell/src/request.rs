@@ -224,7 +224,7 @@ pub fn took(ms: u64) -> String {
     let s = ms / 1000;
     match s {
         0..60 => format!("{s} s"),
-        60..600 if s % 60 > 0 => format!("{} min {} s", s / 60, s % 60),
+        60..600 if !s.is_multiple_of(60) => format!("{} min {} s", s / 60, s % 60),
         60..3600 => format!("{} min", s / 60),
         _ => format!("{} h {} min", s / 3600, (s % 3600) / 60),
     }

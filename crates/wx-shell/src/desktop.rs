@@ -866,7 +866,7 @@ fn dnd(ui: &DesktopWindow, st: &Shared, undo: &Rc<std::cell::RefCell<Option<Undo
             let rects: Vec<Option<(f32, f32, f32, f32)>> = (0..s.tiles.row_count())
                 .filter_map(|k| s.tiles.row_data(k))
                 .map(|t| {
-                    (t.kind != "widget").then(|| {
+                    (t.kind != "widget").then_some({
                         (
                             ox + t.col as f32 * cw + 4.0,
                             oy + t.row as f32 * ch,

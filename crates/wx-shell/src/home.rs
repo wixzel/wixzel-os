@@ -587,7 +587,7 @@ fn open(pick: &Pick) {
         // anything changes.
         Pick::Ask(q) => crate::spawn_args(&me, &["ask", "--run", q]),
         Pick::Make(text) => crate::spawn_args(&me, &["ask", "--text", text]),
-        Pick::Setting(page, lit) if lit.is_empty() => crate::spawn_args("wx-settings", &[page]),
+        Pick::Setting(page, "") => crate::spawn_args("wx-settings", &[page]),
         Pick::Setting(page, lit) => crate::spawn_args("wx-settings", &[page, lit]),
     }
     crate::layer::quit();

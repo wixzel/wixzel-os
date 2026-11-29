@@ -37,6 +37,9 @@ use crate::{
     lock::{self, Gate, Pixels},
 };
 
+/// A try's answers from the worker: who, and how it went.
+type Answers = Receiver<(String, Outcome)>;
+
 /// What greetd is asked to start for whoever logs in: their desktop.
 const SESSION: &[&str] = &["start-hyprland"];
 const SESSION_ENV: &[&str] = &["XDG_SESSION_TYPE=wayland"];
@@ -259,7 +262,7 @@ pub(crate) fn run(_args: &[String]) -> crate::Result<()> {
 
     // A try runs on a worker; the timer below takes its answer.
     let gate = Rc::new(std::cell::RefCell::new(Gate::default()));
-    let answers: Rc<std::cell::RefCell<Option<Receiver<(String, Outcome)>>>> = Rc::default();
+    let answers: Rc<std::cell::RefCell<Option<Answers>>> = Rc::default();
     let (g, a, w, people) = (
         gate.clone(),
         answers.clone(),
