@@ -192,12 +192,19 @@ fn write_status(path: &Path, v: &Value) {
 
 // ---- the holder -------------------------------------------------------------
 
+/// The windows' pids, for the status.
+fn pids(clients: &[(u64, UnixStream, u32)]) -> Vec<u32> {
+    clients.iter().map(|(_, _, p)| *p).collect()
+}
+
 struct Holder {
     status: PathBuf,
     info: Mutex<Value>,
     dirty: AtomicBool,
     tail: Mutex<Vec<u8>>,
-    clients: Mutex<Vec<(u64, UnixStream)>>,
+    /// Each window on it: its id, its socket, and the pid of its `wx
+    /// session open` (`viewers` in the status, to find its window).
+    clients: Mutex<Vec<(u64, UnixStream, u32)>>,
     next_client: AtomicU64,
     master: File,
 }
@@ -228,16 +235,20 @@ impl Holder {
         }
         let mut clients = lock(&self.clients);
         let before = clients.len();
-        clients.retain_mut(|(_, c)| c.write_all(data).is_ok());
+        clients.retain_mut(|(_, c, _)| c.write_all(data).is_ok());
         let after = clients.len();
+        let viewers = pids(&clients);
         drop(clients);
         drop(tail);
         if after != before {
-            self.set(|v| v["attached"] = after.into());
+            self.set(|v| {
+                v["attached"] = after.into();
+                v["viewers"] = viewers.into();
+            });
         }
     }
 
-    fn attach(&self, c: &UnixStream) -> Option<u64> {
+    fn attach(&self, c: &UnixStream, pid: u32) -> Option<u64> {
         let copy = c.try_clone().ok()?;
         let id = self.next_client.fetch_add(1, Ordering::Relaxed);
         let tail = lock(&self.tail);
@@ -246,20 +257,28 @@ impl Holder {
             return None;
         }
         let mut clients = lock(&self.clients);
-        clients.push((id, copy));
+        clients.push((id, copy, pid));
         let n = clients.len();
+        let viewers = pids(&clients);
         drop(clients);
         drop(tail);
-        self.set(|v| v["attached"] = n.into());
+        self.set(|v| {
+            v["attached"] = n.into();
+            v["viewers"] = viewers.into();
+        });
         Some(id)
     }
 
     fn detach(&self, id: u64) {
         let mut clients = lock(&self.clients);
-        clients.retain(|(i, _)| *i != id);
+        clients.retain(|(i, _, _)| *i != id);
         let n = clients.len();
+        let viewers = pids(&clients);
         drop(clients);
-        self.set(|v| v["attached"] = n.into());
+        self.set(|v| {
+            v["attached"] = n.into();
+            v["viewers"] = viewers.into();
+        });
     }
 
     fn resize(&self, rows: u16, cols: u16, nudge: bool) {
@@ -356,9 +375,11 @@ fn serve(name: &str, meta: &Meta, cmd: &[String]) -> Result<i32> {
     let io = |f: &File| f.try_clone().map_err(|e| e.to_string());
     // `setsid --ctty` gives the agent the terminal as its own, so it hears
     // about size changes and Ctrl+C the way it would in a plain Terminal.
+    // WIXZEL_SESSION tells `wx agent launch` it's already in one.
     let mut child = Command::new("setsid")
         .args(["--ctty", "--wait", "--"])
         .args(cmd)
+        .env("WIXZEL_SESSION", name)
         .stdin(Stdio::from(io(&slave)?))
         .stdout(Stdio::from(io(&slave)?))
         .stderr(Stdio::from(slave))
@@ -431,7 +452,7 @@ fn serve(name: &str, meta: &Meta, cmd: &[String]) -> Result<i32> {
             v["seen"] = seen.into();
         });
         h.save();
-        for (_, c) in lock(&h.clients).iter() {
+        for (_, c, _) in lock(&h.clients).iter() {
             let _ = c.shutdown(std::net::Shutdown::Both);
         }
         std::process::exit(0);
@@ -440,11 +461,15 @@ fn serve(name: &str, meta: &Meta, cmd: &[String]) -> Result<i32> {
     let me = rustix::process::getuid();
     for conn in listener.incoming() {
         let Ok(c) = conn else { continue };
-        if !rustix::net::sockopt::socket_peercred(&c).is_ok_and(|p| p.uid == me) {
+        let Ok(peer) = rustix::net::sockopt::socket_peercred(&c) else {
+            continue;
+        };
+        if peer.uid != me {
             continue;
         }
         let _ = c.set_write_timeout(Some(Duration::from_secs(2)));
-        let Some(id) = holder.attach(&c) else {
+        let pid = peer.pid.as_raw_nonzero().get() as u32;
+        let Some(id) = holder.attach(&c, pid) else {
             continue;
         };
         let h = Arc::clone(&holder);
@@ -616,6 +641,51 @@ pub fn window_address(clients: &Value, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The window on a session: by its app id, or else the window whose
+/// process started one of its viewers (`wx session open` run in a Terminal
+/// someone typed an agent's name in). `parent` gives a pid's parent.
+pub fn window_for(
+    clients: &Value,
+    name: &str,
+    viewers: &[u32],
+    parent: impl Fn(u32) -> Option<u32>,
+) -> Option<String> {
+    if let Some(a) = window_address(clients, name) {
+        return Some(a);
+    }
+    let list = clients.as_array()?;
+    for &v in viewers {
+        // Up the tree from the viewer: its shell, then the Terminal.
+        let mut pid = Some(v);
+        for _ in 0..16 {
+            let Some(p) = pid.filter(|p| *p > 1) else {
+                break;
+            };
+            if let Some(a) = list
+                .iter()
+                .find(|c| c["pid"].as_u64() == Some(u64::from(p)))
+                .and_then(|c| c["address"].as_str())
+            {
+                return Some(a.to_owned());
+            }
+            pid = parent(p);
+        }
+    }
+    None
+}
+
+/// A process's parent, from `/proc/PID/stat`.
+fn parent_of(pid: u32) -> Option<u32> {
+    ppid(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The parent pid in a `/proc/PID/stat` line. The name before it is in
+/// brackets and may hold spaces or brackets itself, so read from the last.
+fn ppid(stat: &str) -> Option<u32> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
 /// The dock's click: the window that's open on the session comes forward,
 /// else a new one opens on it. A finished one is marked seen.
 fn show(name: &str) -> Result<i32> {
@@ -633,7 +703,15 @@ fn show(name: &str) -> Result<i32> {
         && let Ok(out) = Command::new("hyprctl").args(["clients", "-j"]).output()
         && let Some(addr) = serde_json::from_slice(&out.stdout)
             .ok()
-            .and_then(|c: Value| window_address(&c, name))
+            .and_then(|c: Value| {
+                let viewers: Vec<u32> = v["viewers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p.as_u64().and_then(|p| u32::try_from(p).ok()))
+                    .collect();
+                window_for(&c, name, &viewers, parent_of)
+            })
     {
         let expr = format!(
             "hl.dsp.focus({{ window = \"address:{}\" }})",
@@ -795,5 +873,36 @@ mod tests {
         ]);
         assert_eq!(window_address(&clients, "codex-1").as_deref(), Some("0x2"));
         assert_eq!(window_address(&clients, "codex-2"), None);
+    }
+
+    #[test]
+    fn a_session_typed_in_a_terminal_is_found_by_its_window_process() {
+        let clients = json!([
+            {"class": "foot", "address": "0x1", "pid": 400},
+            {"class": "wixzel-session-codex-1", "address": "0x2", "pid": 500},
+            {"class": "chromium", "address": "0x3", "pid": 600}
+        ]);
+        // 900 (wx session open) <- 800 (shell) <- 400 (foot).
+        let parent = |p: u32| match p {
+            900 => Some(800),
+            800 => Some(400),
+            400 => Some(1),
+            _ => None,
+        };
+        assert_eq!(
+            window_for(&clients, "claude-3", &[900], parent).as_deref(),
+            Some("0x1")
+        );
+        // The app id still comes first.
+        assert_eq!(
+            window_for(&clients, "codex-1", &[900], parent).as_deref(),
+            Some("0x2")
+        );
+        // No viewers, or none under a window: nothing.
+        assert_eq!(window_for(&clients, "claude-3", &[], parent), None);
+        assert_eq!(window_for(&clients, "claude-3", &[42], parent), None);
+        // A process name with spaces and brackets in it.
+        assert_eq!(ppid("900 (wx (x) y) S 800 900 800 0 -1"), Some(800));
+        assert_eq!(ppid("garbage"), None);
     }
 }

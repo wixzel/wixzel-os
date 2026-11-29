@@ -84,6 +84,13 @@ impl Watcher {
         }
     }
 
+    /// Whether a window `pick` accepts is open.
+    pub(crate) fn has(&self, pick: impl Fn(&Win) -> bool) -> bool {
+        self.shared
+            .lock()
+            .is_ok_and(|s| s.wins.iter().any(|(_, w)| pick(w)))
+    }
+
     /// Ask every window `pick` accepts to close (the app may ask first, to
     /// save its work).
     pub(crate) fn close(&self, pick: impl Fn(&Win) -> bool) {

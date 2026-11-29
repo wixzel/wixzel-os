@@ -814,18 +814,19 @@ fn show_popover() -> crate::Result<()> {
         }
     });
 
-    let r = rows.clone();
+    // Open is done once the popover has gone (R2.43): while it's up it
+    // holds the keyboard, and when it closed Hyprland gave focus back to
+    // the window that had it, so the session's window never came forward.
+    let opening: Rc<RefCell<Option<String>>> = Rc::default();
+    let (r, o) = (rows.clone(), opening.clone());
     ui.on_open_row(move |i| {
         if let Some(s) = r.borrow().get(i as usize) {
-            if s.name == crate::request::SESSION {
-                // The ask bar shows the request again.
-                crate::me(&["ask"]);
-            } else {
-                crate::spawn_args(&wx(), &["session", "show", &s.name]);
-            }
+            *o.borrow_mut() = Some(s.name.clone());
             crate::layer::quit();
         }
     });
+    // The windows, to bring a session's forward the way the dock does.
+    let watcher = crate::windows::Watcher::start();
     let r = rows.clone();
     ui.on_stop_row(move |i| {
         if let Some(s) = r.borrow().get(i as usize) {
@@ -865,7 +866,39 @@ fn show_popover() -> crate::Result<()> {
         }
     });
     crate::layer::run(window, placement("wx-agents"))?;
+    if let Some(name) = opening.take() {
+        open_session(&name, watcher.as_ref());
+    }
     Ok(())
+}
+
+/// Bring session `name` forward, after the popover has gone: its window,
+/// through the compositor's window list as the dock does, or else
+/// `wx session show`, which finds a window by its process (an agent typed
+/// in a Terminal) or opens a new one on the session.
+fn open_session(name: &str, watcher: Option<&crate::windows::Watcher>) {
+    if name == crate::request::SESSION {
+        // The ask bar shows the request again.
+        crate::me(&["ask"]);
+        return;
+    }
+    // A moment for the compositor to finish with the popover first.
+    std::thread::sleep(Duration::from_millis(80));
+    let id = format!("wixzel-session-{name}");
+    if let Some(w) = watcher
+        && w.has(|x| x.app_id == id)
+    {
+        w.activate(true, |x| x.app_id == id);
+        // The request is sent; give it time to leave before this exits.
+        std::thread::sleep(Duration::from_millis(50));
+        return;
+    }
+    let _ = Command::new(wx())
+        .args(["session", "show", name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 fn settings(page: &str) {

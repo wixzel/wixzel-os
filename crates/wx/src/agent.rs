@@ -1130,6 +1130,45 @@ pub(crate) fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> 
     Ok(0)
 }
 
+/// The command that runs `launch` again inside a new session, in this
+/// Terminal, when it isn't in one already and has a Terminal to show it in.
+fn as_session(wx: &Path, e: &Entry, dir: &Path, rest: &[String]) -> Option<Vec<String>> {
+    use std::io::IsTerminal;
+    let inside = std::env::var_os("WIXZEL_SESSION").is_some_and(|v| !v.is_empty());
+    let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    (!inside && tty).then(|| session_command(wx, e, dir, rest, &crate::session::new_name(&e.id)))
+}
+
+/// `wx session open NAME … -- wx agent launch ID --in DIR -- ARGS`.
+fn session_command(wx: &Path, e: &Entry, dir: &Path, rest: &[String], name: &str) -> Vec<String> {
+    let w = wx.display().to_string();
+    let d = dir.display().to_string();
+    let mut c: Vec<String> = vec![
+        w.clone(),
+        "session".into(),
+        "open".into(),
+        name.into(),
+        "--title".into(),
+        e.title.clone(),
+        "--agent".into(),
+        e.id.clone(),
+        "--project".into(),
+        d.clone(),
+        "--".into(),
+        w,
+        "agent".into(),
+        "launch".into(),
+        e.id.clone(),
+        "--in".into(),
+        d,
+    ];
+    if !rest.is_empty() {
+        c.push("--".into());
+        c.extend(rest.iter().cloned());
+    }
+    c
+}
+
 /// Runs the agent here through `wx run`, installing it first if needed.
 fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
     let (head, rest) = match args.iter().position(|a| a == "--") {
@@ -1180,6 +1219,14 @@ fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
     };
     note_project(&dir, at);
     let wx = wx_path()?;
+    // Typed in a Terminal (`claude`, through the wrappers): run it as a
+    // session, as Super+A does, so the dock and the Agents popover list it
+    // and it outlives the window (R2.44). Inside one, WIXZEL_SESSION is set.
+    if let Some(c) = as_session(&wx, e, &dir, rest) {
+        use std::os::unix::process::CommandExt;
+        let err = Command::new(&c[0]).args(&c[1..]).exec();
+        return Err(format!("wx session open: {err}"));
+    }
     let err = {
         use std::os::unix::process::CommandExt;
         Command::new(&wx)
@@ -1641,6 +1688,41 @@ mod tests {
         );
         assert_eq!(open_session_of(&list[..2], "claude"), None);
         assert_eq!(open_session_of(&list, "gemini"), None);
+    }
+
+    #[test]
+    fn an_agent_typed_in_a_terminal_runs_again_inside_a_session() {
+        let e = Entry::parse(&profile("")).unwrap();
+        let wx = Path::new("/usr/bin/wx");
+        let dir = Path::new("/home/a/p");
+        let c = session_command(wx, &e, dir, &["--resume".to_owned()], "gemini-2");
+        let mut want: Vec<String> = [
+            "/usr/bin/wx",
+            "session",
+            "open",
+            "gemini-2",
+            "--title",
+            &e.title,
+            "--agent",
+            &e.id,
+            "--project",
+            "/home/a/p",
+            "--",
+            "/usr/bin/wx",
+            "agent",
+            "launch",
+            &e.id,
+            "--in",
+            "/home/a/p",
+            "--",
+            "--resume",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(c, want);
+        // Nothing after the agent: no trailing "--".
+        want.truncate(want.len() - 2);
+        assert_eq!(session_command(wx, &e, dir, &[], "gemini-2"), want);
     }
 
     #[test]
