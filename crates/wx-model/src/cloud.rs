@@ -60,17 +60,18 @@ pub fn complete(
             let text = r.into_string().unwrap_or_default();
             // Some models take only their own sampling settings (OpenAI's
             // reasoning models refuse temperature 0): once more without.
-            let retry = without_sampling(&payload, code, &text);
-            match retry.map(|p| req.send_string(&p.to_string())) {
-                Some(Ok(r)) => r,
-                Some(Err(ureq::Error::Status(code, r))) => {
+            let Some(retry) = without_sampling(&payload, code, &text) else {
+                return Err(Failure::Refused(code, text.chars().take(500).collect()));
+            };
+            match req.send_string(&retry.to_string()) {
+                Ok(r) => r,
+                Err(ureq::Error::Status(code, r)) => {
                     let text = r.into_string().unwrap_or_default();
                     return Err(Failure::Refused(code, text.chars().take(500).collect()));
                 }
-                Some(Err(ureq::Error::Transport(t))) => {
+                Err(ureq::Error::Transport(t)) => {
                     return Err(Failure::Unreachable(t.to_string()));
                 }
-                None => return Err(Failure::Refused(code, text.chars().take(500).collect())),
             }
         }
         Err(ureq::Error::Transport(t)) => return Err(Failure::Unreachable(t.to_string())),
