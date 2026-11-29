@@ -239,7 +239,7 @@ pub fn set_toml_table_key(text: &str, table: &str, key: &str, value: &str) -> Re
     Ok(s)
 }
 
-/// The agents' home layers:`~/.local/share/wixzel/agents/<id>/home`.
+/// The agents' home layers: `~/.local/share/wixzel/agents/<id>/home`.
 fn layer(home: &Path, id: &str) -> PathBuf {
     home.join(wx_sandbox::LAYERS)
         .join("agents")
