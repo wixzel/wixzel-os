@@ -230,6 +230,7 @@ What the screens read, all from `wx`, so the screens never reach a network or an
 - **Home:** the default agent pinned first, and "Get more", hidden while `wx get list` is empty, as it is now.
 - **Files:** "Open in *the default agent*" (Super A) heads a folder's menu and an open folder's background menu.
 - **Setup:** "Where should Wixzel think?" is step 5 of 8. Keys go to `~/.config/wixzel/keys/<id>` (folder 0700, file 0600, owned by the user), where the model service reads them. Setup's record holds the choice, never the keys.
+  - **Cloud or Both picks a model (2026-11-29):** setup's background model job, as the user, first runs `wx model cloud use ACCOUNT` for the first account given a key (Claude, OpenAI, Gemini, OpenRouter, in that order), which picks its small model, then `wx model where cloud|both`; after that, for On this device or Both, it downloads the local model. One job, so the two never write `models.json` at once. Offline or with a key the account refuses, the cloud step is noted in `~/.cache/wixzel/agent-install.log` and Settings asks for a model as before. Not built or tried on the Pi.
 - **Settings:**
   - Agents: default agent, Limits with accounts and the auto switch, Installed, Where models run, On this device (the local model, downloads, newest and your own; added 2026-11-28), and When an app crashes.
     - **Where models run (2026-11-29):** was a disabled On this device / Cloud / Both choice. It now shows what `models.json` says: "For your requests" reads On this device when there's a default model and the ask bar (`orchestrator`) and voice (`voice`) may use it, names the model, and says which of the two has no access; otherwise Nowhere yet. A Cloud row names the cloud accounts added and stays "Not available yet": the ask bar and voice only ask for the local `default` model, so choosing Cloud or Both waits for cloud models to be wired up. `wx model list --json` gives `requests` and `cloud` for it. Adding a model now also gives voice local access (`{"local": true, "route": "local"}`, m3-voice.md); before, nothing wrote that entry, so voice cleanup was always skipped. Not built or tried on the Pi yet; models.json files from before keep no voice entry until a model is added or used again.
@@ -239,12 +240,11 @@ What the screens read, all from `wx`, so the screens never reach a network or an
       - **Keys in Settings:** each account has a row, Add key or Replace key, a password field whose key goes to `wx model key ACCOUNT` on standard input and is saved like setup's (folder 0700, file 0600, never through a symlink).
       - Choosing a cloud model doesn't move your requests: they stay where they were (this device the first time) until Cloud or Both is picked.
       - Prices aren't filled in, so spend shows as nothing for cloud requests; with no cap that changes nothing enforced.
-      - **Not done:** setup's Cloud or Both choice saves the key but doesn't choose a model, so after setup the Cloud row asks for one. Not built, not tried with a real key or on the Pi.
+      - Setup's Cloud or Both now picks the small model too (Setup, above). Not built, not tried with a real key or on the Pi.
   - Activity: each agent's day, with Undo.
   - Context: facts by project and about you, with guesses and web facts marked; Correct, Add, and walls.
 
 **Gaps:**
-- **Setup's keys need a model chosen in Settings** before they're used (above, Cloud models).
 - **Not drawn yet:**
   - Setup has no cloud sign-in (only a key) and no "already here" model line, since none ships.
   - Activity has no reached-sites rows (the timeline doesn't have them) and no Open on waiting rows.

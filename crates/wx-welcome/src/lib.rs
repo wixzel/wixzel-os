@@ -1121,7 +1121,13 @@ fn finish(
     // `wx get install` downloads it, checks its pinned SHA-256 and adds it
     // to models.json (crates/wx/get-more.json).
     let local_model = models.is_some_and(|m| m.think != "cloud");
-    if !agents.is_empty() || local_model {
+    // Cloud or Both with a key: the first account's small model is chosen
+    // in the same job, before the local download.
+    let cloud = models
+        .filter(|m| m.think != "device")
+        .and_then(|m| m.keys.first().map(|(id, _)| *id));
+    let model_job = local_model || cloud.is_some();
+    if !agents.is_empty() || model_job {
         let cache = open_home_dir(sys, &user, ".cache/wixzel", true)?;
         put_user_file(sys, &cache, &user, "agent-install.log", "")?;
     }
@@ -1157,7 +1163,8 @@ fn finish(
         )?;
     }
 
-    if local_model {
+    if model_job {
+        let think = models.map_or("device", |m| m.think);
         sys.command(
             "/usr/bin/systemd-run",
             &[
@@ -1173,9 +1180,11 @@ fn finish(
                 &format!("--property=StandardError=append:{log}"),
                 "/bin/sh",
                 "-c",
-                INSTALL_MODEL,
+                MODEL_SETUP,
                 "sh",
-                LOCAL_MODEL,
+                if local_model { LOCAL_MODEL } else { "-" },
+                cloud.unwrap_or("-"),
+                think,
             ],
             None,
         )?;
@@ -1193,10 +1202,20 @@ fn finish(
 /// Get more catalogue.
 pub const LOCAL_MODEL: &str = "gemma";
 
-/// The model install unit's script: `$1` is the catalogue id.
-const INSTALL_MODEL: &str = "/usr/bin/nm-online -q -t 600 || true; \
+/// The model unit's script: `$1` the local model's catalogue id, `$2` the
+/// cloud account whose small model the ask bar and voice use, `$3` where
+/// they run ("cloud" or "both"); `-` for none. The cloud step comes first
+/// (it's quick); one that fails leaves the choice to Settings.
+const MODEL_SETUP: &str = "/usr/bin/nm-online -q -t 600 || true; \
+     if [ \"$2\" != - ]; then \
+     echo \"$(date -Is) $2: choosing a cloud model\"; \
+     /usr/bin/wx model cloud use \"$2\" && /usr/bin/wx model where \"$3\" \
+     || echo \"$(date -Is) $2: no cloud model chosen; choose one in Settings > Agents\"; \
+     fi; \
+     if [ \"$1\" != - ]; then \
      echo \"$(date -Is) $1: installing\"; \
-     exec /usr/bin/wx get install \"$1\"";
+     exec /usr/bin/wx get install \"$1\"; \
+     fi";
 
 /// The install unit's script: `$1` is the agent's setup id.
 const INSTALL: &str = "/usr/bin/nm-online -q -t 600 || true; \
@@ -1767,6 +1786,29 @@ mod tests {
         assert_eq!(mode(&file), 0o600);
         assert_eq!(mode(&cfg.join("keys")), 0o700);
         assert!(!log(&sys).contains(key), "never in a command line");
+        // Both, with a key: the account's small model first, then the local one.
+        assert!(
+            log(&sys).contains(&format!(
+                "/bin/sh -c {MODEL_SETUP} sh {LOCAL_MODEL} openrouter both\n"
+            )),
+            "{}",
+            log(&sys)
+        );
+
+        // Cloud only: no local download, the cloud step alone.
+        let sys = temp_root("models-cloud");
+        make(&sys, "alex", "pw").unwrap();
+        helper(
+            &sys,
+            "finish",
+            &json!({ "agents": [], "think": "cloud", "keys": { "openai": key, "gemini": key } }),
+        )
+        .unwrap();
+        assert!(
+            log(&sys).contains(&format!("/bin/sh -c {MODEL_SETUP} sh - openai cloud\n")),
+            "{}",
+            log(&sys)
+        );
 
         // On this device only: no keys written, local only.
         let sys = temp_root("models-device");
@@ -1791,10 +1833,16 @@ mod tests {
             "{l}"
         );
         assert!(
-            l.contains(&format!("/bin/sh -c {INSTALL_MODEL} sh {LOCAL_MODEL}\n")),
+            l.contains(&format!(
+                "/bin/sh -c {MODEL_SETUP} sh {LOCAL_MODEL} - device\n"
+            )),
             "{l}"
         );
-        assert!(INSTALL_MODEL.contains("exec /usr/bin/wx get install \"$1\""));
+        assert!(MODEL_SETUP.contains("exec /usr/bin/wx get install \"$1\""));
+        assert!(
+            MODEL_SETUP
+                .contains("/usr/bin/wx model cloud use \"$2\" && /usr/bin/wx model where \"$3\"")
+        );
         assert!(
             crate::tests::shipped_catalogue_has(LOCAL_MODEL),
             "{LOCAL_MODEL} isn't in crates/wx/get-more.json"
