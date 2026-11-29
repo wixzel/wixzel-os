@@ -76,14 +76,24 @@ pub struct Filter {
 
 impl Filter {
     pub fn parse(params: &Value) -> Result<Filter, String> {
-        let usage = "params are {day?: \"YYYY-MM-DD\", agent?: NAME, task?: TASK}";
+        let usage =
+            "params are {day?: \"YYYY-MM-DD\", offset?: SECONDS, agent?: NAME, task?: TASK}";
         let map = match params {
             Value::Null => return Ok(Filter::default()),
             Value::Object(m) => m,
             _ => return Err(usage.into()),
         };
         let mut f = Filter::default();
+        let mut offset = 0i64;
         for (key, value) in map {
+            // Seconds east of UTC: `day` is then that local day.
+            if key == "offset" {
+                offset = value
+                    .as_i64()
+                    .filter(|o| o.abs() <= MAX_OFFSET)
+                    .ok_or("offset must be seconds east of UTC, at most 14 hours")?;
+                continue;
+            }
             let Some(text) = value.as_str() else {
                 return Err(usage.into());
             };
@@ -96,9 +106,16 @@ impl Filter {
                 _ => return Err(usage.into()),
             }
         }
+        if let Some((a, b)) = f.day {
+            let shift = |t: u64| t.saturating_add_signed(-offset);
+            f.day = Some((shift(a), shift(b)));
+        }
         Ok(f)
     }
 }
+
+/// The furthest a time zone is from UTC.
+const MAX_OFFSET: i64 = 14 * 3600;
 
 fn valid_task(t: &str) -> bool {
     t.len() == 32 && t.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
@@ -191,6 +208,8 @@ struct Item {
     fold: Option<Fold>,
     /// A request waiting for the user: (kind, target), and its text once answered.
     waiting: Option<((String, String), String)>,
+    /// For `reached`: the hosts, in the order first reached.
+    hosts: Vec<String>,
 }
 
 /// How a line reads when several like it are folded into it.
@@ -231,6 +250,7 @@ impl Item {
             undo: None,
             fold: None,
             waiting: None,
+            hosts: Vec::new(),
         }
     }
 
@@ -245,6 +265,9 @@ impl Item {
         }
         if let Some(u) = &self.undo {
             v["undo"] = u.clone().into();
+        }
+        if self.kind == "reached" {
+            v["hosts"] = json!(self.hosts);
         }
         v
     }
@@ -286,6 +309,22 @@ impl Task {
 
     /// Adds a line, folding it into the last one when they're alike.
     fn push(&mut self, item: Item) {
+        // A run of sites reached is one line.
+        if item.kind == "reached"
+            && let Some(last) = self.items.last_mut()
+            && last.kind == "reached"
+        {
+            for h in item.hosts {
+                if !last.hosts.contains(&h) {
+                    last.hosts.push(h);
+                }
+            }
+            last.count = last.hosts.len() as u64;
+            last.until = item.until;
+            last.seq.1 = item.seq.1;
+            last.text = reached_text(&display(&self.agent), &last.hosts);
+            return;
+        }
         if let (Some(last), Some(fold)) = (self.items.last_mut(), &item.fold)
             && last.fold.as_ref().is_some_and(|f| f.key == fold.key)
         {
@@ -502,6 +541,22 @@ fn request_number(reason: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
+/// "Claude reached a.com", "… a.com and b.com", "… a, b, c and 2 more sites".
+fn reached_text(name: &str, hosts: &[String]) -> String {
+    let list = match hosts {
+        [] => "a site".to_owned(),
+        [a] => a.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, c, rest @ ..] => format!(
+            "{a}, {b}, {c} and {} more {}",
+            rest.len(),
+            if rest.len() == 1 { "site" } else { "sites" }
+        ),
+    };
+    format!("{name} reached {list}")
+}
+
 /// Methods that are reads or bookkeeping, not anyone's doing.
 const UNTOLD: &[&str] = &[
     "audit.tail",
@@ -668,6 +723,20 @@ impl Story<'_> {
             "plan.run" => self.plan_run(e, &own_task, &reason),
             "os.permission.request" | "os.command.suggest" => self.request(e, &own_task),
             "net.allow" | "net.deny" => self.answer(e),
+            "net.reached" => {
+                // Only a plain host name is told (capd checked it when logging).
+                let host = str_at(input, "host");
+                if crate::net::valid_host(host) {
+                    let mut item = Item::new(
+                        "reached",
+                        reached_text(&display(str_at(input, "agent")), &[host.to_owned()]),
+                        method,
+                        e,
+                    );
+                    item.hosts.push(host.to_owned());
+                    self.tell(&named_task, item, e);
+                }
+            }
             "net.set" | "net.revoke" => {
                 let agent = str_at(input, "agent");
                 let name = display(agent);
@@ -1183,6 +1252,96 @@ mod tests {
             json!({ "day": 5 }),
             json!({ "other": "x" }),
             json!([1]),
+        ] {
+            assert!(Filter::parse(&bad).is_err(), "{bad}");
+        }
+    }
+
+    fn reached(ts: u64, host: &str) -> Value {
+        json!({ "ts": ts, "subject": "uid/1000", "task": "-", "capability": "net.reached",
+                "input": { "task": T, "agent": "claude", "host": host }, "outcome": "ok" })
+    }
+
+    fn items(v: &Value) -> Vec<Value> {
+        v["tasks"][0]["items"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_run_of_sites_reached_is_one_line_with_its_hosts() {
+        let v = tell(
+            &[
+                start(1),
+                reached(2, "crates.io"),
+                reached(3, "github.com"),
+                list(4, "a", "ok"),
+                reached(5, "a.example"),
+                reached(6, "b.example"),
+                reached(7, "c.example"),
+                reached(8, "d.example"),
+                reached(9, "e.example"),
+            ],
+            &Filter::default(),
+        );
+        let i = items(&v);
+        assert_eq!(i.len(), 3, "{v:#}");
+        assert_eq!(i[0]["kind"], "reached");
+        assert_eq!(i[0]["text"], "Claude reached crates.io and github.com");
+        assert_eq!(i[0]["hosts"], json!(["crates.io", "github.com"]));
+        assert_eq!(
+            (i[0]["ts"].as_u64(), i[0]["until"].as_u64()),
+            (Some(2), Some(3))
+        );
+        assert_eq!(
+            i[2]["text"],
+            "Claude reached a.example, b.example, c.example and 2 more sites"
+        );
+        assert_eq!(i[2]["count"], 5);
+    }
+
+    #[test]
+    fn only_plain_host_names_are_told() {
+        // capd refuses these when logging; a log that has one anyway still
+        // never shows a path, a query or a capital.
+        let v = tell(
+            &[
+                start(1),
+                reached(2, "crates.io/api?token=1"),
+                reached(3, "Evil.example"),
+                reached(4, "ok.example"),
+            ],
+            &Filter::default(),
+        );
+        let i = items(&v);
+        assert_eq!(i.len(), 1, "{v:#}");
+        assert_eq!(i[0]["hosts"], json!(["ok.example"]));
+    }
+
+    #[test]
+    fn an_offset_makes_the_day_a_local_one() {
+        let day = 86_400 * 10;
+        // 01:00 UTC on day 10 is still day 9 at UTC-02:00, and day 10 at +02:00.
+        let entries = [start(day - 7200), reached(day + 3600, "crates.io")];
+        let local = |d: &str, offset: i64| {
+            let f = Filter::parse(&json!({ "day": d, "offset": offset })).unwrap();
+            items(&tell(&entries, &f)).len()
+        };
+        assert_eq!(local("1970-01-11", 0), 1);
+        assert_eq!(local("1970-01-10", -7200), 1);
+        assert_eq!(local("1970-01-11", -7200), 0);
+        assert_eq!(local("1970-01-11", 7200), 1);
+        assert_eq!(
+            Filter::parse(&json!({ "day": "1970-01-11", "offset": 19_800 }))
+                .unwrap()
+                .day,
+            Some((day - 19_800, day + 86_400 - 19_800))
+        );
+        for bad in [
+            json!({ "offset": 14 * 3600 + 1 }),
+            json!({ "offset": "3600" }),
+            json!({ "offset": 1.5 }),
         ] {
             assert!(Filter::parse(&bad).is_err(), "{bad}");
         }

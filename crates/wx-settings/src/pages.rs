@@ -60,11 +60,19 @@ enum Msg {
     Activity {
         agents: Vec<ag::Agent>,
         timeline: Value,
+        sessions: Vec<ag::Session>,
     },
     Context {
         agents: Vec<ag::Agent>,
         all: Value,
         walls: Vec<(String, String)>,
+    },
+    /// An action that shows the toast finished (Activity's Undo, Context's
+    /// Delete): the page to read again, and the toast's words and what its
+    /// Undo runs, or what went wrong.
+    Toasted {
+        page: i32,
+        toast: Result<(String, Option<Vec<String>>), String>,
     },
     /// An action finished: the page to read again, the agent whose row
     /// spun, whether to close the open text field, and what went wrong.
@@ -97,6 +105,10 @@ struct State {
     latest: Option<Vec<ag::LocalModel>>,
     /// Each keyed cloud account's models, once read (None while reading).
     clouds: HashMap<String, ag::CloudList>,
+    /// Context's facts by id, as their rows read, for the toast.
+    fact_titles: HashMap<String, String>,
+    /// What the toast's Undo runs, and the page to read again after.
+    toast_undo: Option<(i32, Vec<String>)>,
 }
 
 /// What the callbacks share.
@@ -351,11 +363,19 @@ impl Ctx {
                     (s.act_agent.clone(), s.act_yesterday)
                 };
                 let (secs, _) = now();
-                let day = ag::utc_day(if yesterday { secs - 86_400 } else { secs });
+                // The user's day, not UTC's (`--offset`).
+                let offset = self.offset;
+                let day = ag::local_day(if yesterday { secs - 86_400 } else { secs }, offset);
                 std::thread::spawn(move || {
                     let agents = agent_list();
-                    let mut args =
-                        vec!["timeline".to_owned(), "--json".into(), "--day".into(), day];
+                    let mut args = vec![
+                        "timeline".to_owned(),
+                        "--json".into(),
+                        "--day".into(),
+                        day,
+                        "--offset".into(),
+                        offset.to_string(),
+                    ];
                     if let Some(a) = agent {
                         args.extend(["--agent".into(), a]);
                     }
@@ -371,7 +391,13 @@ impl Ctx {
                         ),
                         Err(_) => Value::Null,
                     };
-                    let _ = tx.send(Msg::Activity { agents, timeline });
+                    let sessions =
+                        ag::parse_sessions(&wx(&["session", "list", "--json"]).unwrap_or_default());
+                    let _ = tx.send(Msg::Activity {
+                        agents,
+                        timeline,
+                        sessions,
+                    });
                 });
             }
             MODELS_PAGE => {
@@ -436,6 +462,22 @@ impl Ctx {
         });
     }
 
+    /// Runs an action that shows the toast after (no confirm step before):
+    /// `toast` turns what `wx` printed into the toast's words and what its
+    /// Undo runs.
+    fn act_toast(
+        &self,
+        page: i32,
+        args: Vec<String>,
+        toast: impl FnOnce(&str) -> (String, Option<Vec<String>>) + Send + 'static,
+    ) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let toast = wx(&args).map(|out| toast(&out));
+            let _ = tx.send(Msg::Toasted { page, toast });
+        });
+    }
+
     fn answer(&self, msg: Msg) {
         let Some(ui) = self.ui.upgrade() else { return };
         let d = ui.global::<AgentsData>();
@@ -488,7 +530,11 @@ impl Ctx {
                 }
                 self.render_models(&ui);
             }
-            Msg::Activity { agents, timeline } => {
+            Msg::Activity {
+                agents,
+                timeline,
+                sessions,
+            } => {
                 self.state.borrow_mut().agents = agents;
                 let s = self.state.borrow();
                 d.set_agent_filter(
@@ -505,7 +551,7 @@ impl Ctx {
                     }
                     .into(),
                 );
-                match ag::activity(&timeline, &s.agents, self.offset) {
+                match ag::activity(&timeline, &s.agents, &sessions, &home_dir(), self.offset) {
                     None => {
                         d.set_tampered(true);
                         d.set_activity(model(Vec::new()));
@@ -523,13 +569,14 @@ impl Ctx {
                     s.agents = agents;
                     s.walls = walls;
                 }
+                let groups = ag::context_groups(&all, &self.state.borrow().agents);
+                self.state.borrow_mut().fact_titles = groups
+                    .iter()
+                    .flat_map(|g| g.facts.iter())
+                    .map(|f| (f.id.clone(), f.title.clone()))
+                    .collect();
                 let s = self.state.borrow();
-                d.set_facts(model(
-                    ag::context_groups(&all, &s.agents)
-                        .into_iter()
-                        .map(fact_group)
-                        .collect(),
-                ));
+                d.set_facts(model(groups.into_iter().map(fact_group).collect()));
                 d.set_sees(model(
                     ag::who_sees(&s.agents, &s.walls)
                         .into_iter()
@@ -551,6 +598,22 @@ impl Ctx {
                 ));
                 d.set_context_ready(true);
             }
+            Msg::Toasted { page, toast } => {
+                match toast {
+                    Ok((text, undo)) => {
+                        d.set_toast_text(text.into());
+                        d.set_toast_action(if undo.is_some() { "Undo" } else { "" }.into());
+                        self.state.borrow_mut().toast_undo = undo.map(|a| (page, a));
+                        ui.invoke_show_toast();
+                    }
+                    Err(e) if page == ACTIVITY_PAGE => d.set_activity_error(e.into()),
+                    Err(e) => d.set_context_error(e.into()),
+                }
+                if page == ACTIVITY_PAGE {
+                    d.set_undoing("".into());
+                }
+                self.load(page);
+            }
             Msg::Done {
                 page,
                 busy,
@@ -562,7 +625,10 @@ impl Ctx {
                 if let Some(b) = busy {
                     self.state.borrow_mut().busy.remove(&b);
                 }
-                let error: SharedString = error.unwrap_or_default().into();
+                let error: SharedString = error
+                    .filter(|e| !ag::is_cancelled(e))
+                    .unwrap_or_default()
+                    .into();
                 match page {
                     MODELS_PAGE if cloud => {
                         if close && error.is_empty() {
@@ -841,6 +907,7 @@ fn act_group(g: ag::ActGroup) -> ActGroup {
                     title: l.title.into(),
                     subtitle: l.subtitle.into(),
                     undo: l.undo.unwrap_or_default().into(),
+                    open: l.open.unwrap_or_default().into(),
                 })
                 .collect(),
         ),
@@ -1081,6 +1148,20 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
 
     {
         let c = ctx.clone();
+        d.on_cancel_model(move |name| {
+            if let Some(ui) = c.ui.upgrade() {
+                ui.global::<AgentsData>().set_models_error("".into());
+            }
+            c.act(
+                MODELS_PAGE,
+                Some(MODELS.into()),
+                false,
+                args(&["model", "cancel", name.as_str()]),
+            );
+        });
+    }
+    {
+        let c = ctx.clone();
         d.on_remove_model(move |name| {
             if let Some(ui) = c.ui.upgrade() {
                 ui.global::<AgentsData>().set_models_error("".into());
@@ -1196,7 +1277,43 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
             let d = ui.global::<AgentsData>();
             d.set_activity_error("".into());
             d.set_undoing(id.clone());
-            c.act(ACTIVITY_PAGE, None, false, args(&["undo", id.as_str()]));
+            // A file's undo says what it kept, which takes the undo back.
+            let file = id.starts_with("f-");
+            let mut a = args(&["undo", id.as_str()]);
+            if file {
+                a.push("--json".into());
+            }
+            c.act_toast(ACTIVITY_PAGE, a, move |out| {
+                if file {
+                    ag::undo_toast(out)
+                } else {
+                    (ag::first_line(out), None)
+                }
+            });
+        });
+    }
+    {
+        let c = ctx.clone();
+        d.on_open_session(move |name| {
+            let tx = c.tx.clone();
+            std::thread::spawn(move || {
+                let error = wx(&["session", "show", name.as_str()]).err();
+                let _ = tx.send(Msg::Done {
+                    page: ACTIVITY_PAGE,
+                    busy: None,
+                    close: false,
+                    error,
+                });
+            });
+        });
+    }
+    {
+        let c = ctx.clone();
+        d.on_toast_acted(move || {
+            let Some((page, a)) = c.state.borrow_mut().toast_undo.take() else {
+                return;
+            };
+            c.act(page, None, false, a);
         });
     }
 
@@ -1221,11 +1338,26 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
     {
         let c = ctx.clone();
         d.on_delete_fact(move |id| {
-            c.act(
+            if let Some(ui) = c.ui.upgrade() {
+                ui.global::<AgentsData>().set_context_error("".into());
+            }
+            let title = c
+                .state
+                .borrow()
+                .fact_titles
+                .get(id.as_str())
+                .cloned()
+                .unwrap_or_default();
+            let id = id.to_string();
+            c.act_toast(
                 CONTEXT_PAGE,
-                None,
-                false,
                 args(&["context", "rm", id.as_str()]),
+                move |_| {
+                    (
+                        ag::deleted_toast(&title),
+                        Some(args(&["context", "restore", id.as_str()])),
+                    )
+                },
             );
         });
     }

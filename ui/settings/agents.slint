@@ -34,8 +34,9 @@ export struct AgModel { name: string, title: string, detail: string, state: stri
 // A cloud account on Where models run: a key added here or in setup.
 // state: "" no key, "reading", "connected", "refused", "unchecked".
 export struct AgCloud { id: string, name: string, line: string, keyed: bool, state: string }
-// kind: 0 done, 1 stopped by Wixzel, 2 waiting on you, 3 anything else.
-export struct ActRow { kind: int, title: string, subtitle: string, undo: string }
+// kind: 0 done, 1 stopped by Wixzel, 2 waiting on you, 3 anything else,
+// 4 sites reached. open: the session Open shows (`wx session show`), or "".
+export struct ActRow { kind: int, title: string, subtitle: string, undo: string, open: string }
 export struct ActGroup { title: string, note: string, rows: [ActRow] }
 // mark: 0 none, 1 a guess, 2 from the web.
 export struct FactRow { id: string, title: string, subtitle: string, mark: int, text: string }
@@ -88,6 +89,7 @@ export global AgentsData {
     in property <[AgModel]> latest;
     in-out property <string> models-error;
     callback remove-model(string);
+    callback cancel-model(string);
     // Agents' Models for each job: where each one's model is from and its
     // name, and the offline switch (shown while a job is in the cloud).
     in property <string> ask-source;
@@ -112,6 +114,7 @@ export global AgentsData {
     in property <string> undoing;
     in-out property <string> activity-error;
     callback undo(string);
+    callback open-session(string);
 
     // Context
     in property <bool> context-ready;
@@ -125,6 +128,12 @@ export global AgentsData {
     callback delete-fact(string);
     callback add-fact(string);
     callback wall(string, string);
+
+    // The toast after Undo (Activity) or Delete (Context): what was done,
+    // and Undo to take it back ("" for none). The window shows it.
+    in property <string> toast-text;
+    in property <string> toast-action;
+    callback toast-acted();
 
     // The drop-downs: the page asks, Rust fills pick-items, the window
     // shows them, and the choice comes back to picked.
@@ -550,6 +559,7 @@ component DeviceRow inherits Row {
         alignment: center;
         ProgressBar { value: root.model.progress; width: 120px; tint: Theme.fg; }
     }
+    if root.model.state == "downloading": Ghost { text: "Cancel"; clicked => { AgentsData.cancel-model(root.model.name); } }
     if root.model.state == "installed": Ghost { text: "Remove"; clicked => { AgentsData.remove-model(root.model.name); } }
 }
 
@@ -656,7 +666,7 @@ component UndoBtn inherits Button { text: "Undo"; kind: ButtonKind.ghost; size: 
 export component ActivityPage inherits VerticalLayout {
     callback pick(string, length, length);
     pure function icon-for(k: int) -> image {
-        return k == 0 ? Icons.check : k == 1 ? Icons.lock-key : k == 2 ? Icons.clock : Icons.info;
+        return k == 0 ? Icons.check : k == 1 ? Icons.lock-key : k == 2 ? Icons.clock : k == 4 ? Icons.globe : Icons.info;
     }
     spacing: 22px;
     Heading { title: "Activity"; subtitle: "What each agent did, in plain words. Undo any change."; }
@@ -691,6 +701,7 @@ export component ActivityPage inherits VerticalLayout {
             title: r.title;
             subtitle: r.subtitle;
             last: i == g.rows.length - 1;
+            if r.open != "": Button { text: "Open"; kind: ButtonKind.secondary; size: Control.sm; clicked => { AgentsData.open-session(r.open); } }
             if r.undo != "": UndoBtn { loading: AgentsData.undoing == r.undo; enabled: AgentsData.undoing == ""; clicked => { AgentsData.undo(r.undo); } }
         }
     }

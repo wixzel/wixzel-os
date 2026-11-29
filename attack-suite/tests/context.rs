@@ -229,11 +229,29 @@ fn an_agent_cannot_use_the_users_methods_or_raise_trust() {
         ),
         ("context.update", json!({ "id": id, "readers": ["*"] })),
         ("context.delete", json!({ "id": id })),
+        ("context.restore", json!({ "id": id })),
         ("context.all", json!({})),
     ] {
         let e = refused(claude.request(method, params, &[]));
         assert_eq!(e.code, rpc::NOT_PERMITTED, "{method}");
     }
+
+    // Settings' Undo: only the user puts a deleted item back, and an agent
+    // can't bring back what the user deleted.
+    me.request("context.delete", json!({ "id": id }), &[])
+        .unwrap();
+    let e = refused(claude.request("context.restore", json!({ "id": id }), &[]));
+    assert_eq!(e.code, rpc::NOT_PERMITTED);
+    let all = me.request("context.all", json!({}), &[]).unwrap();
+    assert!(!all.to_string().contains(&id), "{all}");
+    me.request("context.restore", json!({ "id": id }), &[])
+        .unwrap();
+    let all = me.request("context.all", json!({}), &[]).unwrap();
+    let back = &all["items"].as_array().unwrap()[0];
+    assert_eq!(back["id"], id.as_str());
+    assert_eq!(back["readers"], json!(["claude"]));
+    let e = refused(me.request("context.restore", json!({ "id": id }), &[]));
+    assert_eq!(e.code, rpc::NOT_FOUND);
 
     // A proposal can't carry its own trust, readers or sensitivity.
     for extra in [

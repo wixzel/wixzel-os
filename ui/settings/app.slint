@@ -6,7 +6,7 @@
 import {
     Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Button, ButtonKind,
     Switch, Slider, ProgressBar, Lockup, TextField, Spinner, ScrollArea,
-    ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, MoveArea, Desktop, Frost,
+    ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, MoveArea, Desktop, Frost, Toast,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
 import { AgentsPage, ModelsPage, ActivityPage, ContextPage, AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, AgCloud, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow } from "agents.slint";
@@ -773,6 +773,17 @@ export component SettingsApp inherits Window {
         minimise => { root.window-minimise(); }
         maximise => { root.window-maximise(); }
         close => { root.window-close(); }
+    }
+
+    // After Undo or Delete on the agents' pages: what was done, with Undo
+    // to take it back. No confirm step before; this is the way back.
+    public function show-toast() { toast.show(); }
+    toast := Toast {
+        x: 248px + (root.width - 248px - self.width) / 2;
+        y: root.height - self.height - 24px;
+        text: AgentsData.toast-text;
+        action-text: AgentsData.toast-action;
+        acted => { AgentsData.toast-acted(); }
     }
 
     // The drop-downs' lists: the context menu, opened under the field.

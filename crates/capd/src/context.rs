@@ -23,6 +23,10 @@ pub const CATEGORIES: &[&str] = &["profile", "projects", "people", "notes"];
 pub const MAX_ITEMS: usize = 4096;
 pub const MAX_VALUE_BYTES: usize = 16 * 1024;
 pub const MAX_READERS: usize = 32;
+/// A deleted item can be put back (Settings' Undo) for this long, and
+/// this many are kept, in memory only: never written to disk.
+pub const RESTORE_SECS: u64 = 10 * 60;
+const MAX_DELETED: usize = 32;
 const MAGIC: &[u8; 6] = b"WXCTX1";
 const HEADER: usize = 6 + 8;
 const NONCE: usize = 24;
@@ -149,6 +153,9 @@ pub struct Store {
     items: Mutex<Vec<Item>>,
     /// Locked only briefly, never while waiting for `items`.
     walls: Mutex<Vec<Wall>>,
+    /// Items the user deleted lately, with when, for `restore`. Locked
+    /// only briefly, never while holding `items`.
+    deleted: Mutex<Vec<(Item, u64)>>,
 }
 
 fn random<const N: usize>() -> std::io::Result<[u8; N]> {
@@ -208,6 +215,7 @@ impl Store {
             file,
             items: Mutex::new(Vec::new()),
             walls: Mutex::new(Vec::new()),
+            deleted: Mutex::new(Vec::new()),
         };
         if let Some(dir) = store.file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -440,13 +448,39 @@ impl Store {
     }
 
     pub fn delete(&self, id: &str, now: u64) -> Result<String> {
-        self.with(now, |items| {
+        let item = self.with(now, |items| {
             let at = items
                 .iter()
                 .position(|i| i.id == id)
                 .ok_or(Error::NotFound)?;
-            Ok((items.remove(at).category, true))
-        })
+            Ok((items.remove(at), true))
+        })?;
+        let category = item.category.clone();
+        let mut deleted = self.deleted.lock().unwrap_or_else(|p| p.into_inner());
+        deleted.retain(|(_, at)| now.saturating_sub(*at) < RESTORE_SECS);
+        if deleted.len() >= MAX_DELETED {
+            deleted.remove(0);
+        }
+        deleted.push((item, now));
+        Ok(category)
+    }
+
+    /// Puts back an item the user deleted in the last `RESTORE_SECS`,
+    /// exactly as it was: its source, trust, readers and who read it. It
+    /// reaches no one it didn't before. Returns its category.
+    pub fn restore(&self, id: &str, now: u64) -> Result<String> {
+        let item = {
+            let mut deleted = self.deleted.lock().unwrap_or_else(|p| p.into_inner());
+            deleted.retain(|(_, at)| now.saturating_sub(*at) < RESTORE_SECS);
+            let at = deleted
+                .iter()
+                .position(|(i, _)| i.id == id)
+                .ok_or(Error::NotFound)?;
+            deleted.remove(at).0
+        };
+        let category = item.category.clone();
+        self.insert(item, now)?;
+        Ok(category)
     }
 
     pub fn all(&self, category: Option<&str>, now: u64) -> Result<Vec<Value>> {
@@ -822,5 +856,46 @@ mod tests {
         ] {
             assert!(matches!(s.add(&p, 100), Err(Error::Invalid(_))), "{p}");
         }
+    }
+
+    #[test]
+    fn a_deleted_item_comes_back_as_it_was_for_a_while_only() {
+        let d = dir("ctx-unit-restore");
+        let s = store(&d);
+        let add = || {
+            s.add(
+                &json!({ "category": "projects", "value": { "t": "x" }, "readers": ["claude"] }),
+                100,
+            )
+            .unwrap()
+            .0
+        };
+        let all = |_: &str| true;
+        let seen = |who: &str, now: u64| s.list(who, None, &all, now).unwrap().len();
+        let a = add();
+        assert_eq!(seen("claude", 100), 1);
+        s.delete(&a, 110).unwrap();
+        assert_eq!(seen("claude", 110), 0);
+        // Not written anywhere: a new store has nothing to put back.
+        assert!(matches!(store(&d).restore(&a, 120), Err(Error::NotFound)));
+
+        assert_eq!(s.restore(&a, 120).unwrap(), "projects");
+        let back = s.all(None, 120).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0]["id"], a);
+        assert_eq!(back[0]["readers"], json!(["claude"]));
+        // The same readers as before, and no one else.
+        assert_eq!(seen("claude", 120), 1);
+        assert_eq!(seen("codex", 120), 0);
+        // Once only, and only what was deleted.
+        assert!(matches!(s.restore(&a, 121), Err(Error::NotFound)));
+        assert!(matches!(s.restore("nope", 121), Err(Error::NotFound)));
+
+        let b = add();
+        s.delete(&b, 200).unwrap();
+        assert!(matches!(
+            s.restore(&b, 200 + RESTORE_SECS),
+            Err(Error::NotFound)
+        ));
     }
 }

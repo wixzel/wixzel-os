@@ -2,7 +2,7 @@
 //! a Unix socket. It lets an agent reach the hosts on its allowlist, refuses
 //! the rest with 403, and logs every decision. Threat T2.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
@@ -21,9 +21,20 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// it through, `Err` blocks it with that message for the agent.
 pub type Ask = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
+/// Told (`capd`'s `net.reached`) the first time each host is reached: the
+/// host name alone, after the request was let through and its connection
+/// opened. What it answers changes nothing (m3-timeline.md §10).
+pub type Reached = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Most hosts the filter remembers having told `Reached` about.
+const MAX_TOLD: usize = 256;
+
 pub struct Filter {
     agent: String,
     ask: Option<Ask>,
+    reached: Option<Reached>,
+    /// The hosts `reached` has been told about.
+    told: Mutex<BTreeSet<String>>,
     allow: Vec<String>,
     /// Host → address overrides, standing in for DNS in tests and demos.
     resolve: BTreeMap<String, SocketAddr>,
@@ -46,6 +57,8 @@ impl Filter {
         Ok(Self {
             agent: agent.to_owned(),
             ask: None,
+            reached: None,
+            told: Mutex::new(BTreeSet::new()),
             allow: allow.iter().map(|h| h.to_ascii_lowercase()).collect(),
             resolve,
             log,
@@ -55,6 +68,26 @@ impl Filter {
     pub fn with_ask(mut self, ask: Option<Ask>) -> Self {
         self.ask = ask;
         self
+    }
+
+    pub fn with_reached(mut self, reached: Option<Reached>) -> Self {
+        self.reached = reached;
+        self
+    }
+
+    /// Tells `reached` about `host` the first time it's reached, from a
+    /// thread of its own, so the agent's connection never waits on it.
+    fn tell_reached(&self, host: &str) {
+        let Some(reached) = &self.reached else { return };
+        {
+            let mut told = self.told.lock().unwrap_or_else(|p| p.into_inner());
+            if told.len() >= MAX_TOLD || !told.insert(host.to_owned()) {
+                return;
+            }
+        }
+        let reached = Arc::clone(reached);
+        let host = host.to_owned();
+        std::thread::spawn(move || reached(&host));
     }
 
     /// `example.com` allows exactly that host; `*.example.com` allows its
@@ -138,6 +171,7 @@ impl Filter {
             }
         };
         self.record(&request, "allowed", why);
+        self.tell_reached(&request.host);
         let started = if request.method == "CONNECT" {
             client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
         } else {
@@ -355,5 +389,113 @@ mod tests {
         ] {
             assert_eq!(Request::parse(head), None, "{head}");
         }
+    }
+
+    /// Sends `head` through the filter on `socket` and returns the status line.
+    fn through(socket: &Path, head: &str) -> String {
+        use std::io::Read;
+        let mut s = UnixStream::connect(socket).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(head.as_bytes()).unwrap();
+        let mut buf = [0u8; 256];
+        let n = s.read(&mut buf).unwrap_or(0);
+        let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+        text.lines().next().unwrap_or("").to_owned()
+    }
+
+    #[test]
+    fn each_reached_host_is_told_once_and_refused_or_unreachable_ones_never() {
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        // An upstream that accepts and holds connections.
+        let up = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_addr = up.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for c in up.incoming().flatten() {
+                held.push(c);
+            }
+        });
+        // A port nothing listens on.
+        let closed = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let resolve = BTreeMap::from([
+            ("crates.io".to_owned(), up_addr),
+            ("github.com".to_owned(), up_addr),
+            ("down.example".to_owned(), closed),
+        ]);
+        let allow: Vec<String> = ["crates.io", "github.com", "down.example"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (tx, rx) = mpsc::channel::<String>();
+        let tx = Mutex::new(tx);
+        let reached: Reached = Arc::new(move |h: &str| {
+            let _ = tx.lock().unwrap().send(h.to_owned());
+        });
+        let f = Filter::new("t", &allow, resolve, None)
+            .unwrap()
+            .with_reached(Some(reached));
+        let dir = std::env::temp_dir().join(format!("wx-egress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("egress.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move || Arc::new(f).serve(listener));
+
+        let connect =
+            |host: &str| through(&socket, &format!("CONNECT {host}:443 HTTP/1.1\r\n\r\n"));
+        assert!(connect("crates.io").contains("200"));
+        assert!(connect("Crates.IO").contains("200"));
+        assert!(connect("github.com").contains("200"));
+        assert!(connect("blocked.example").contains("403"));
+        assert!(connect("down.example").contains("502"));
+        let got: BTreeSet<String> = (0..2)
+            .map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .collect();
+        assert_eq!(
+            got,
+            BTreeSet::from(["crates.io".to_owned(), "github.com".to_owned()])
+        );
+        // Nothing else: not the repeat, the refused host or the unreachable one.
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reached_hook_has_no_say_and_never_holds_a_request() {
+        // A hook that never returns: the decision is made before it, and it
+        // runs on its own thread, so an allowed host still gets through at
+        // once and a refused one is still refused.
+        let up = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_addr = up.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for c in up.incoming().flatten() {
+                held.push(c);
+            }
+        });
+        let reached: Reached = Arc::new(|_: &str| std::thread::sleep(Duration::from_secs(60)));
+        let allow = vec!["crates.io".to_owned()];
+        let resolve = BTreeMap::from([("crates.io".to_owned(), up_addr)]);
+        let f = Filter::new("t", &allow, resolve, None)
+            .unwrap()
+            .with_reached(Some(reached));
+        assert!(!f.allows("anything.example"));
+        let dir = std::env::temp_dir().join(format!("wx-egress-b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("egress.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move || Arc::new(f).serve(listener));
+        let started = std::time::Instant::now();
+        for _ in 0..2 {
+            assert!(through(&socket, "CONNECT crates.io:443 HTTP/1.1\r\n\r\n").contains("200"));
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(through(&socket, "CONNECT anything.example:443 HTTP/1.1\r\n\r\n").contains("403"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

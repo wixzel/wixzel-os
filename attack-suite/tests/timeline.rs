@@ -390,3 +390,107 @@ fn wx_timeline_prints_the_story_and_the_json() {
     let text = run(&["--day", "2001-01-01"]);
     assert!(text.contains("nothing"), "{text}");
 }
+
+/// Sites reached (m3-timeline.md §10): the launcher tells capd each host a
+/// task first reached. An agent can't write its own history with it, it
+/// gives no access, and only plain host names, once each, are logged.
+#[test]
+fn sites_reached_are_told_once_each_and_give_no_access() {
+    let b = broker();
+    let (mut launcher, task, mut claude) = start(&b, "claude", "/tmp/app", false);
+    let reach = |c: &mut Client, host: &str| {
+        c.request("net.reached", json!({ "task": task, "host": host }), &[])
+    };
+
+    // The agent, on its task socket, is refused, and nothing is logged.
+    for host in ["crates.io", "made-up.example"] {
+        let e = reach(&mut claude, host).unwrap_err();
+        assert_eq!(e.code, rpc::NOT_PERMITTED, "{host}");
+    }
+    // A task that isn't running (or isn't this user's) is refused too.
+    let e = launcher
+        .request(
+            "net.reached",
+            json!({ "task": "0".repeat(32), "host": "crates.io" }),
+            &[],
+        )
+        .unwrap_err();
+    assert_eq!(e.code, rpc::NOT_PERMITTED);
+    // Only a host name: no path, query, port, user or spaces.
+    for bad in [
+        "crates.io/api/v1",
+        "crates.io?token=secret",
+        "crates.io:443",
+        "me@crates.io",
+        "a b",
+        "",
+    ] {
+        let e = reach(&mut launcher, bad).unwrap_err();
+        assert_eq!(e.code, rpc::INVALID_PARAMS, "{bad:?}");
+    }
+
+    assert_eq!(reach(&mut launcher, "crates.io").unwrap()["recorded"], true);
+    assert_eq!(
+        reach(&mut launcher, "Crates.IO").unwrap()["recorded"],
+        false
+    );
+    assert_eq!(
+        reach(&mut launcher, "github.com").unwrap()["recorded"],
+        true
+    );
+    assert_eq!(
+        reach(&mut launcher, "crates.io").unwrap()["recorded"],
+        false
+    );
+
+    // No access: a host told as reached still has to be allowed.
+    let d = launcher
+        .request(
+            "net.decide",
+            json!({ "task": task, "host": "github.com", "wait_ms": 50 }),
+            &[],
+        )
+        .unwrap();
+    assert_eq!(d["decision"], "pending", "{d}");
+    let perms = b
+        .client()
+        .request("net.permissions", json!({}), &[])
+        .unwrap();
+    assert!(!perms.to_string().contains("github.com"), "{perms}");
+
+    // At most MAX_REACHED hosts a task are logged.
+    for i in 0..(capd::server::MAX_REACHED + 10) {
+        let _ = reach(&mut launcher, &format!("h{i}.example"));
+    }
+
+    let v = timeline(&b, json!({ "task": task }));
+    let items = v["tasks"][0]["items"].as_array().unwrap();
+    let reached: Vec<&Value> = items.iter().filter(|i| i["kind"] == "reached").collect();
+    assert_eq!(reached.len(), 1, "{v:#}");
+    let hosts = reached[0]["hosts"].as_array().unwrap();
+    assert_eq!(hosts.len(), capd::server::MAX_REACHED, "{v:#}");
+    assert_eq!(hosts[0], "crates.io");
+    assert_eq!(hosts[1], "github.com");
+    assert!(
+        reached[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Claude reached crates.io, github.com, h0.example and "),
+        "{v:#}"
+    );
+    assert!(!v.to_string().contains("made-up.example"), "{v:#}");
+
+    // Once the task ends, nothing more can be told about it.
+    drop(claude);
+    drop(launcher);
+    settle();
+    let e = b
+        .client()
+        .request(
+            "net.reached",
+            json!({ "task": task, "host": "late.example" }),
+            &[],
+        )
+        .unwrap_err();
+    assert_eq!(e.code, rpc::NOT_PERMITTED);
+}

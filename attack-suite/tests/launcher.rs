@@ -426,6 +426,7 @@ fn agents_cant_answer_their_own_network_requests() {
         "net.allow",
         "net.requests",
         "net.decide",
+        "net.reached",
         "net.set",
         "net.permissions",
         "net.revoke",
