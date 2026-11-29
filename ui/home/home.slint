@@ -2,9 +2,9 @@
 // One field at the top asks, searches, launches and acts; under it, what you
 // use, what you'll want next, what your agents are doing, and "make".
 //
-// It grows out of the Wixzel mark: set `origin-x` to the mark's x inside the
-// panel's width and toggle `open`. Esc and a click outside call dismiss().
-import { Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Spinner, SectionHeader, Divider, WixzelMark } from "../components/wx.slint";
+// It slides up out of the dock as it fades in (like the Agents popover):
+// toggle `open` and add `lift` to its y. Esc and a click outside call dismiss().
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Spinner, SectionHeader, Divider, WixzelMark, ScrollArea } from "../components/wx.slint";
 import { HomeApp, HomeSuggestion, HomeAgent, HomeResult, AppTileLabeled, PinRow, Avatar, Waveform, KeyCap, LinkText, PillButton, AgentRow, SuggestionRow } from "parts.slint";
 
 export { HomeApp, HomeSuggestion, HomeAgent, HomeResult }
@@ -382,14 +382,13 @@ export component WixzelHome inherits Rectangle {
     drop-shadow-color: Theme.shadow;
     clip: true;
 
-    // Open: it rises out of the mark, scaling from 0.92 at the bottom edge
-    // where the mark sits, and fades up; closing runs it back, a bit faster.
-    // Only opacity and transform animate, so the Pi composites it cheaply.
+    // Open: it fades up while the surface slides it 6 px up (`lift`), as
+    // the Agents popover opens (Aqeel, 2026-11-29); closing runs it back.
+    // Only opacity and position animate, so the Pi composites it cheaply.
     opacity: open ? 1 : 0;
-    transform-origin: { x: origin-x, y: self.height };
-    transform-scale: open ? 1 : 0.92;
-    animate opacity { duration: open ? Motion.enter : Motion.base; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-    animate transform-scale { duration: open ? Motion.enter : Motion.base; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    animate opacity { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
+    // How far below its place it sits: put it on `y`, animated with this.
+    out property <length> lift: open ? 0px : 6px;
 
     keys := FocusScope {
         capture-key-pressed(e) => {

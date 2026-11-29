@@ -7,7 +7,7 @@
 //   demo   true: C opens and closes on a loop, to judge the motion
 // The four directions side by side:
 //   slint-viewer --component HomeDirections ui/home/home-preview.slint
-import { Theme, Type, Radius, Icons, Label, Icon } from "../components/wx.slint";
+import { Theme, Type, Radius, Motion, Icons, Label, Icon } from "../components/wx.slint";
 import { Taskbar } from "../shell/taskbar.slint";
 import { AskBar } from "../shell/ask-bar.slint";
 import { WixzelHome, HomeMode, QuickMenu } from "home.slint";
@@ -88,11 +88,12 @@ component Scene inherits Rectangle {
     if root.dir == 2 && root.state != 4: home := WixzelHome {
         // Left edge a little left of the mark, so it reads as coming from it.
         x: max(16px, root.mark-x - 44px);
-        y: root.dock-top - self.height - 12px;
+        y: root.dock-top - self.height - 12px + self.lift;
         origin-x: root.mark-x - self.x;
         open: root.state != 5 && root.demo-open;
         mode: root.state == 2 ? HomeMode.typing : root.state == 3 ? HomeMode.listening : root.state == 6 ? HomeMode.apps : HomeMode.home;
         query: root.state == 2 ? "pomodoro" : "";
+        animate y { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
         transcript: root.state == 3 ? "make me a widget that shows today's calendar" : "";
         pinned: FakeHome.pinned;
         apps: FakeHome.all-apps;

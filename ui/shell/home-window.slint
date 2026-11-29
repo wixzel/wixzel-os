@@ -1,7 +1,7 @@
 // What `wx-shell home` shows: Wixzel Home (direction C, approved 2026-11-28),
 // or the quick menu, rising out of the dock's Wixzel mark. The surface covers
 // the screen above the dock; a click outside the panel closes it.
-import { Theme, ContextMenu, MenuItem } from "../components/wx.slint";
+import { Theme, Motion, ContextMenu, MenuItem } from "../components/wx.slint";
 import { WixzelHome, HomeMode, QuickMenu, HomeApp, HomeSuggestion, HomeAgent, HomeResult, HomeOffer } from "../home/home.slint";
 export { HomeMode, HomeApp, HomeSuggestion, HomeAgent, HomeResult, HomeOffer }
 
@@ -86,7 +86,8 @@ export component HomeWindow inherits Window {
         visible: !root.quick;
         // Left edge a little left of the mark, kept on screen.
         x: max(16px, min(root.width - self.width - 16px, root.mx - 44px));
-        y: root.height - self.height - 12px;
+        y: root.height - self.height - 12px + self.lift;
+        animate y { duration: Motion.enter; easing: cubic-bezier(0.2, 0, 0, 1); }
         origin-x: root.mx - self.x;
         open: root.open && !root.quick;
         pinned: root.pinned;
