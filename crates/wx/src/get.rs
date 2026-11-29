@@ -277,6 +277,8 @@ fn with_progress(
     };
     if let Some((received, size)) = progress(name) {
         row["downloading"] = true.into();
+        // For Home's Stop: `wx model cancel MODEL`.
+        row["model"] = name.as_str().into();
         row["received"] = received.into();
         row["size"] = size.or(o.size_mb.map(|m| m << 20)).into();
     }
@@ -354,7 +356,7 @@ mod tests {
         // No size noted by the download: the catalogue's, in bytes.
         assert_eq!(
             row,
-            json!({ "downloading": true, "received": 40, "size": 2 << 20 })
+            json!({ "downloading": true, "model": "gemma-4-e2b", "received": 40, "size": 2 << 20 })
         );
         let mut row = json!({});
         with_progress(&mut row, &o[0], |_| Some((40, Some(100))));

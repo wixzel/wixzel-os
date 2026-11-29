@@ -19,6 +19,7 @@ export struct HomeOffer {
     model: bool,        // under "Models for this device"; else "Assistant apps"
     state: int,         // 0 to get, 1 getting it, 2 here (Open), 3 here, 4 not for this device
     progress: float,    // while getting it: how far (0 to 1), or -1 when not known
+    can-stop: bool,     // while getting a model: Stop cancels it
 }
 
 // One row of "Get more".
@@ -26,6 +27,7 @@ component OfferRow inherits Rectangle {
     in property <HomeOffer> it;
     callback get();
     callback open();
+    callback stop();
     height: 54px;
     border-radius: Radius.md;
     HorizontalLayout {
@@ -71,7 +73,8 @@ component OfferRow inherits Rectangle {
                 if root.it.note != "": Label { text: root.it.note; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
                 PillButton { text: "Get"; icon: Icons.download-simple; clicked => { root.get(); } }
             }
-            if root.it.state == 1: Spinner { size: 16px; tint: Theme.fg-muted; }
+            if root.it.state == 1 && root.it.can-stop: PillButton { text: "Stop"; icon: Icons.stop; clicked => { root.stop(); } }
+            if root.it.state == 1 && !root.it.can-stop: Spinner { size: 16px; tint: Theme.fg-muted; }
             if root.it.state == 2: PillButton { text: "Open"; clicked => { root.open(); } }
             if root.it.state == 3: Label { text: "Installed"; spec: Type.caption; color: Theme.fg-subtle; }
             if root.it.state == 4: Label { text: root.it.note != "" ? root.it.note : "Not for this device"; spec: Type.caption; color: Theme.fg-subtle; }
@@ -343,6 +346,7 @@ export component WixzelHome inherits Rectangle {
     callback move-pin(int, int);
     callback get-offer(int);          // Get, in "Get more"
     callback open-offer(int);         // Open, on one that's here
+    callback stop-offer(int);         // Stop, while a model downloads
     callback open-suggestion(int);
     callback stop-agent(int);
     callback undo-agent(int);
@@ -524,6 +528,7 @@ export component WixzelHome inherits Rectangle {
                                     it: o;
                                     get => { root.get-offer(i); }
                                     open => { root.open-offer(i); }
+                                    stop => { root.stop-offer(i); }
                                 }
                             }
                         }

@@ -44,6 +44,7 @@ export component HomeWindow inherits Window {
     callback move-pin(int, int);
     callback get-offer(int);
     callback open-offer(int);
+    callback stop-offer(int);
     callback open-suggestion(int);
     callback stop-agent(int);
     callback new-app();
@@ -103,6 +104,7 @@ export component HomeWindow inherits Window {
         move-pin(from, to) => { root.move-pin(from, to); }
         get-offer(i) => { root.get-offer(i); }
         open-offer(i) => { root.open-offer(i); }
+        stop-offer(i) => { root.stop-offer(i); }
         open-suggestion(i) => { root.open-suggestion(i); }
         stop-agent(i) => { root.stop-agent(i); }
         new-app => { root.new-app(); }

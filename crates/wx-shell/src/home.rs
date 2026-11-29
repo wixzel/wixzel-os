@@ -273,6 +273,7 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
                         model: x.model,
                         state,
                         progress: if state == 1 { progress } else { -1.0 },
+                        can_stop: state == 1 && x.downloading_model.is_some(),
                     }
                 })
                 .collect();
@@ -349,6 +350,25 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
                 .is_ok_and(|s| s.success());
             let _ = t.send(Fetched::Got(id, ok));
         });
+    });
+    // Stop while getting a model: `wx model cancel` ends the download and
+    // clears what arrived; the next read shows Get again.
+    let (o, refetch) = (offers.clone(), fetch_offers.clone());
+    ui.on_stop_offer(move |i| {
+        let Some(model) = o
+            .borrow()
+            .get(i as usize)
+            .and_then(|x| x.downloading_model.clone())
+        else {
+            return;
+        };
+        let _ = Command::new(crate::request::wx_path())
+            .args(["model", "cancel", &model])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        refetch();
     });
     let (o, all) = (offers.clone(), installed.clone());
     ui.on_open_offer(move |i| {
@@ -755,6 +775,8 @@ struct Offer {
     /// A model being downloaded (by this click, or setup's background job):
     /// the bytes that have arrived, and the size in bytes if known.
     downloading: Option<(u64, Option<u64>)>,
+    /// The model being downloaded, for Stop (`wx model cancel`).
+    downloading_model: Option<String>,
 }
 
 /// "Getting it · 42% of 2.8 GB" and the bar's fraction, from what has
@@ -817,6 +839,11 @@ fn parse_offers(v: &Value) -> Vec<Offer> {
                 note: text(e, "note"),
                 downloading: (e["downloading"].as_bool() == Some(true))
                     .then(|| (e["received"].as_u64().unwrap_or(0), e["size"].as_u64())),
+                downloading_model: (e["downloading"].as_bool() == Some(true))
+                    .then(|| e["model"].as_str())
+                    .flatten()
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_owned),
             })
         })
         .collect()
@@ -913,13 +940,15 @@ mod tests {
     fn a_download_shows_its_percent_of_the_size() {
         let v = json!([
             { "id": "gemma", "title": "Gemma 4 E2B", "kind": "model", "installed": false, "available": true,
-              "downloading": true, "received": 1_190_000_000u64, "size": 2_841_640_960u64 },
+              "downloading": true, "model": "gemma-4-e2b", "received": 1_190_000_000u64, "size": 2_841_640_960u64 },
             { "id": "qwen", "title": "Qwen3", "kind": "model", "installed": false, "available": true,
               "downloading": true, "received": 5 },
             { "id": "other", "title": "Other", "kind": "model", "installed": false, "available": true },
         ]);
         let o = parse_offers(&v);
         assert_eq!(o[0].downloading, Some((1_190_000_000, Some(2_841_640_960))));
+        assert_eq!(o[0].downloading_model.as_deref(), Some("gemma-4-e2b"));
+        assert_eq!(o[1].downloading_model, None, "no model named: no Stop");
         // A download started elsewhere (setup's) shows as getting it too.
         assert_eq!(offer_state(&o[0], false, false), 1);
         assert_eq!(offer_state(&o[2], false, false), 0);
