@@ -23,6 +23,7 @@ mod bluetooth;
 use wx_platform as layer;
 mod pages;
 mod sound_page;
+mod system_pages;
 #[path = "../../wx-shell/src/theme.rs"]
 #[allow(dead_code)]
 mod theme;
@@ -148,6 +149,9 @@ fn run() -> Result<()> {
     // Agents, Activity and Context: read from `wx` when opened.
     let pages = Rc::new(pages::Pages::new(&ui));
     pages.opened(page);
+    // Permissions, Default apps and Updates: read when opened too.
+    let system = Rc::new(system_pages::SystemPages::new(&ui));
+    system.opened(page);
 
     // Sound and Voice: PipeWire and the voice's settings, read when opened.
     let sound = Rc::new(sound_page::SoundPage::new(&ui));
@@ -199,10 +203,12 @@ fn run() -> Result<()> {
         let tx = tx.clone();
         let pages = pages.clone();
         let sound = sound.clone();
+        let system = system.clone();
         ui.on_page_opened(move |p| {
             let Some(ui) = w.upgrade() else { return };
             pages.opened(p);
             sound.opened(p);
+            system.opened(p);
             // Bluetooth searches, and is visible, only while its page is open.
             if p == BT_PAGE {
                 bt_open(&ui, &bt, &tx);

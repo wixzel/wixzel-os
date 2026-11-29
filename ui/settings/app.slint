@@ -15,6 +15,9 @@ export { SoundData }
 import { AgentsPage, ModelsPage, ActivityPage, ContextPage, AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, AgCloud, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow } from "agents.slint";
 // For the host: the Agents, Activity and Context pages' data (src/pages.rs).
 export { AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, AgCloud, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow }
+import { PermissionsPage, DefaultsPage, UpdatesPage, SystemData, PermRowData, PermGroupData } from "system.slint";
+// For the host: the Permissions, Default apps and Updates pages' data (src/system_pages.rs).
+export { SystemData, PermRowData, PermGroupData }
 // For the host, which swaps each icon for its SVG (ui/icons/icons.rs).
 export { Icons, Frost }
 
@@ -464,56 +467,6 @@ component PairDialog inherits Rectangle {
 
 // Sound and Voice: sound.slint.
 
-component PermissionsPage inherits VerticalLayout {
-    spacing: 22px;
-    Heading { title: "Permissions"; subtitle: "What each agent can open, change and reach. Turn anything off and it stops at once."; }
-    HorizontalLayout { alignment: start; Segmented { options: ["By agent", "By folder or site"]; selected: 0; enabled: false; } }
-    Group {
-        soon: true;
-        Row { soon: true; icon: Icons.key; title: "Admin session"; subtitle: "Lets an agent change system settings for 15 minutes"; last: true; Button { text: "Start"; kind: ButtonKind.secondary; size: Control.sm; enabled: false; } }
-    }
-}
-
-component DefaultsPage inherits VerticalLayout {
-    spacing: 22px;
-    Heading { title: "Default apps"; subtitle: "What opens your links and files."; }
-    Group {
-        soon: true;
-        Row { soon: true; art: Icons.app-web; title: "Web browser"; Select { value: "None installed"; enabled: false; } }
-        Row { art: Icons.app-terminal; title: "Terminal"; Select { value: "Terminal"; enabled: false; } }
-        Row { icon: Icons.app-window; title: "Code editor"; Select { value: "None installed"; enabled: false; } }
-        Row { icon: Icons.play; title: "Music and video"; Select { value: "None installed"; enabled: false; } }
-        Row { art: Icons.doc-folder; title: "Files"; last: true; Select { value: "Terminal"; enabled: false; } }
-    }
-}
-
-component UpdatesPage inherits VerticalLayout {
-    in property <string> version;
-    spacing: 22px;
-    Heading { title: "Updates"; }
-    Rectangle {
-        height: 96px;
-        border-radius: Radius.lg;
-        background: Theme.card;
-        HorizontalLayout {
-            padding: 20px;
-            spacing: 16px;
-            VerticalLayout { alignment: center; Rectangle { width: 44px; height: 44px; border-radius: 22px; background: Theme.bg-muted; Icon { source: Icons.info; size: 20px; tint: Theme.fg-muted; } } }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                Label { text: root.version; spec: Type.heading-sm; }
-                Label { text: "Updates come as a new image for now"; spec: Type.body-sm; color: Theme.fg-muted; }
-            }
-        }
-    }
-    Group {
-        soon: true;
-        Row { soon: true; title: "Install updates"; subtitle: "They download in the background and install when you restart"; Segmented { options: ["Tonight", "When I restart"]; selected: -1; enabled: false; } }
-        Row { title: "Get updates early"; subtitle: "Beta versions, a week before everyone"; last: true; Switch { checked: false; enabled: false; } }
-    }
-}
-
 // ---------- The window ----------
 
 export component SettingsApp inherits Window {
@@ -615,7 +568,7 @@ export component SettingsApp inherits Window {
     callback window-minimise();
     callback window-maximise();
     callback window-close();
-    property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device, 3 the agents pages' drop-downs, 4 Sound and Voice's
+    property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device, 3 the agents pages' drop-downs, 4 Sound and Voice's, 5 Default apps
 
     // A drop-down on the Agents, Activity or Context page: Rust fills its
     // list (AgentsData.pick-open), then it opens under the field.
@@ -716,7 +669,13 @@ export component SettingsApp inherits Window {
                     if root.page == 8: PermissionsPage { }
                     if root.page == 9: ActivityPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
                     if root.page == 10: ContextPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
-                    if root.page == 11: DefaultsPage { }
+                    if root.page == 11: DefaultsPage {
+                        pick(i, x, y) => {
+                            root.menu-for = 5;
+                            SystemData.pick-open(i);
+                            menu.show-at(x, y + Control.sm + 4px);
+                        }
+                    }
                     if root.page == 12: UpdatesPage { version: root.version; }
                     if root.page == 13: AboutPage {
                         version: root.version;
@@ -768,7 +727,7 @@ export component SettingsApp inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        items: root.menu-for == 0 ? root.size-items : root.menu-for == 1 ? root.rate-items : root.menu-for == 2 ? root.bt-menu-items : root.menu-for == 4 ? SoundData.pick-items : AgentsData.pick-items;
+        items: root.menu-for == 0 ? root.size-items : root.menu-for == 1 ? root.rate-items : root.menu-for == 2 ? root.bt-menu-items : root.menu-for == 4 ? SoundData.pick-items : root.menu-for == 5 ? SystemData.pick-items : AgentsData.pick-items;
         activated(id) => {
             if (id == "bt-disconnect") {
                 root.bt-disconnect(root.bt-menu-device);
@@ -778,6 +737,8 @@ export component SettingsApp inherits Window {
                 AgentsData.picked(id);
             } else if (root.menu-for == 4) {
                 SoundData.picked(id);
+            } else if (root.menu-for == 5) {
+                SystemData.picked(id);
             } else {
                 root.menu-picked(id);
             }

@@ -27,6 +27,9 @@ serde_json.workspace = true
 rustix = { workspace = true, features = ["pty", "termios"] }
 # The welcome's Wi-Fi parsing (nmcli output, error messages).
 wx-welcome = { path = "../wx-welcome" }
+# Files' .desktop and mimeapps.list reading, for Default apps: what's set
+# here is what Files (and xdg-open) then use.
+wx-files = { path = "../wx-files" }
 
 [build-dependencies]
 slint-build = "1.19"

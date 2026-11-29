@@ -2161,14 +2161,19 @@ fn context_print(all: &Value) {
     }
 }
 
-const PERMISSIONS_USAGE: &str = "usage: wx permissions [AGENT | --agent A | --resource R]
-       wx permissions expired
+const PERMISSIONS_USAGE: &str = "usage: wx permissions [AGENT | --agent A | --resource R] [--json]
+       wx permissions expired [--json]
        wx permissions revoke KIND AGENT TARGET [--project DIR]
        wx permissions restore KIND AGENT TARGET [--project DIR]
 KIND is grant, net, call or context";
 
 /// Every permission, by agent or by resource (docs/milestones/m3-permissions.md).
 fn permissions(args: &[String]) -> Result<i32> {
+    // --json, last, prints capd's answer as it is (for Settings).
+    let (args, json_out) = match args.split_last() {
+        Some((last, rest)) if last == "--json" => (rest, true),
+        _ => (args, false),
+    };
     let mut c = capd_client()?;
     let mut call = |method: &str, params: Value| -> Result<Value> {
         c.request(method, params, &[]).map_err(|e| e.message)
@@ -2206,6 +2211,10 @@ fn permissions(args: &[String]) -> Result<i32> {
         [flag, r] if flag == "--resource" => json!({ "by": "resource", "resource": r }),
         [cmd] if cmd == "expired" => {
             let r = call("permissions.expired", json!({}))?;
+            if json_out {
+                println!("{r}");
+                return Ok(0);
+            }
             let list = r["permissions"].as_array().cloned().unwrap_or_default();
             if list.is_empty() {
                 println!("nothing lapsed in the last 14 days");
@@ -2224,7 +2233,7 @@ fn permissions(args: &[String]) -> Result<i32> {
             }
             return Ok(0);
         }
-        [cmd, rest @ ..] if cmd == "revoke" || cmd == "restore" => {
+        [cmd, rest @ ..] if (cmd == "revoke" || cmd == "restore") && !json_out => {
             let method = format!("permissions.{cmd}");
             let n = change(&method, rest, &mut call)?;
             println!("{cmd}d {n}");
@@ -2235,6 +2244,10 @@ fn permissions(args: &[String]) -> Result<i32> {
     };
     let by_resource = params["by"] == "resource";
     let r = call("permissions.list", params)?;
+    if json_out {
+        println!("{r}");
+        return Ok(0);
+    }
     let list = r["permissions"].as_array().cloned().unwrap_or_default();
     if list.is_empty() {
         println!("no permissions");
