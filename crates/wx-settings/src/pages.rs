@@ -782,6 +782,7 @@ impl Ctx {
                         .into(),
                     updatable: a.installs_on_first_use,
                     busy: s.busy.get(&a.id).copied().unwrap_or("").into(),
+                    sandboxed: a.sandboxed,
                 })
                 .collect(),
         ));
@@ -1044,6 +1045,33 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                     "agent",
                     "usage",
                     "auto",
+                    agent.as_str(),
+                    if on { "on" } else { "off" },
+                ]),
+            );
+        });
+    }
+
+    // Agents: run sandboxed or as the user (ADR-0022).
+    {
+        let c = ctx.clone();
+        d.on_sandboxed(move |agent, on| {
+            if let Some(a) = c
+                .state
+                .borrow_mut()
+                .agents
+                .iter_mut()
+                .find(|a| a.id == agent.as_str())
+            {
+                a.sandboxed = on;
+            }
+            c.act(
+                AGENTS_PAGE,
+                None,
+                false,
+                args(&[
+                    "agent",
+                    "sandbox",
                     agent.as_str(),
                     if on { "on" } else { "off" },
                 ]),

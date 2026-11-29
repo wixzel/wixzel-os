@@ -26,7 +26,10 @@ usage: wx agent COMMAND
   start [ID] [--in DIR] [--prompt TEXT]
                        open it in a new Terminal, in DIR (default: the last
                        project, else the start folder), installing it first
-  launch ID [-- ARGS]  run it here through wx run, installing it first
+  launch ID [-- ARGS]  run it here, installing it first: as you, or
+                       through wx run when its sandbox is on
+  sandbox ID [on|off]  print, or set, whether it runs in the sandbox
+                       (off unless you turn it on; ADR-0022)
   pick                 choose the default from a list, then start it
   account ID [add NAME | use NAME | usual | rename OLD NEW | remove NAME
              | sign-in NAME]
@@ -320,6 +323,10 @@ impl Places {
     }
     fn picked_file(&self) -> PathBuf {
         self.home.join(".config/wixzel/agents.json")
+    }
+    /// The agents the user runs in the sandbox (ADR-0022), one id a line.
+    fn sandboxed_file(&self) -> PathBuf {
+        self.home.join(".config/wixzel/sandboxed")
     }
     fn folder_file(&self) -> PathBuf {
         self.home.join(".config/wixzel/agent-folder")
@@ -1130,6 +1137,33 @@ pub(crate) fn start(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> 
     Ok(0)
 }
 
+/// Whether agent `id` runs in the sandbox: only when the user turned it on
+/// (ADR-0022).
+pub(crate) fn sandboxed(id: &str, at: &Places) -> bool {
+    std::fs::read_to_string(at.sandboxed_file())
+        .unwrap_or_default()
+        .lines()
+        .any(|l| l.trim() == id)
+}
+
+fn set_sandboxed(id: &str, on: bool, at: &Places) -> Result<()> {
+    let file = at.sandboxed_file();
+    let mut ids: Vec<String> = std::fs::read_to_string(&file)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty() && l != id)
+        .collect();
+    if on {
+        ids.push(id.to_owned());
+    }
+    if let Some(d) = file.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    let text: String = ids.iter().map(|i| format!("{i}\n")).collect();
+    std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
 /// The command that runs `launch` again inside a new session, in this
 /// Terminal, when it isn't in one already and has a Terminal to show it in.
 fn as_session(wx: &Path, e: &Entry, dir: &Path, rest: &[String]) -> Option<Vec<String>> {
@@ -1206,7 +1240,9 @@ fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
         Some(d) => d,
         None => std::env::current_dir().map_err(|err| err.to_string())?,
     };
-    let dir = if usable_project(&dir, at) {
+    let boxed = sandboxed(&e.id, at);
+    // Only the sandbox can't have the whole home folder (ADR-0022).
+    let dir = if !boxed || usable_project(&dir, at) {
         dir
     } else {
         let p = default_project(at);
@@ -1226,6 +1262,19 @@ fn launch(cat: &[Entry], at: &Places, args: &[String]) -> Result<i32> {
         use std::os::unix::process::CommandExt;
         let err = Command::new(&c[0]).args(&c[1..]).exec();
         return Err(format!("wx session open: {err}"));
+    }
+    if !boxed {
+        // As the user, the way Omarchy runs agents (ADR-0022).
+        use std::os::unix::process::CommandExt;
+        let env = crate::unboxed_env(&profile_dirs(), &at.home, &e.id)?;
+        let err = Command::new(&program)
+            .envs(env)
+            .args(&e.command_args)
+            .args(&e.free)
+            .args(rest)
+            .current_dir(&dir)
+            .exec();
+        return Err(format!("{}: {err}", program.display()));
     }
     let err = {
         use std::os::unix::process::CommandExt;
@@ -1258,6 +1307,7 @@ pub fn list_json(cat: &[Entry], at: &Places) -> Value {
                     "installed": installed(e, at).is_some(),
                     "installs_on_first_use": e.install != Install::None,
                     "default": default.as_deref() == Some(e.id.as_str()),
+                    "sandboxed": sandboxed(&e.id, at),
                     "accounts_supported": e.accounts,
                     "accounts": crate::accounts::list(&at.home, &e.id),
                     "account": crate::accounts::active(&at.home, &e.id),
@@ -1432,6 +1482,25 @@ pub fn cli(args: &[String]) -> Result<i32> {
         [c, dir] if c == "folder" => {
             let d = set_folder(Path::new(dir), &at)?;
             println!("Agents start in {}", d.display());
+            Ok(0)
+        }
+        [c, id] if c == "sandbox" => {
+            let e = find(&cat, id)?;
+            println!("{}", if sandboxed(&e.id, &at) { "on" } else { "off" });
+            Ok(0)
+        }
+        [c, id, v] if c == "sandbox" && (v == "on" || v == "off") => {
+            let e = find(&cat, id)?;
+            set_sandboxed(&e.id, v == "on", &at)?;
+            println!(
+                "{} {}",
+                e.title,
+                if v == "on" {
+                    "runs in its sandbox"
+                } else {
+                    "runs as you, outside the sandbox"
+                }
+            );
             Ok(0)
         }
         [c, rest @ ..] if c == "usage" => crate::usage::cli(&cat, &at, rest),
@@ -1688,6 +1757,25 @@ mod tests {
         );
         assert_eq!(open_session_of(&list[..2], "claude"), None);
         assert_eq!(open_session_of(&list, "gemini"), None);
+    }
+
+    #[test]
+    fn agents_run_outside_the_sandbox_until_it_is_turned_on() {
+        let at = Places {
+            home: tmp("sandboxed"),
+        };
+        assert!(!sandboxed("claude", &at));
+        set_sandboxed("claude", true, &at).unwrap();
+        set_sandboxed("codex", true, &at).unwrap();
+        assert!(sandboxed("claude", &at));
+        assert!(!sandboxed("claud", &at));
+        set_sandboxed("claude", false, &at).unwrap();
+        assert!(!sandboxed("claude", &at));
+        assert!(sandboxed("codex", &at));
+        // Twice on is still one line.
+        set_sandboxed("codex", true, &at).unwrap();
+        let text = std::fs::read_to_string(at.sandboxed_file()).unwrap();
+        assert_eq!(text, "codex\n");
     }
 
     #[test]

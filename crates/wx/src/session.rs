@@ -630,6 +630,207 @@ pub fn sessions() -> Vec<Value> {
     out
 }
 
+// ---- agents running outside a session ----------------------------------------
+//
+// An agent started some other way (its own path, an IDE, a script) is
+// listed too, found by its process (ADR-0022): `pid-PID`, with its folder,
+// and working or waiting from when its terminal was last written to (the
+// kernel updates that every few seconds, so it's a rougher guess than a
+// session's). Open brings its window forward; Close hangs it up.
+
+/// A process, as the list needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proc {
+    pub pid: u32,
+    pub ppid: u32,
+    /// `/proc/PID/comm`: the name it runs as, at most 15 bytes.
+    pub comm: String,
+    pub argv: Vec<String>,
+    pub cwd: String,
+    /// Whether it reads from a terminal: agents do, and that keeps a
+    /// daemon that happens to share a name (`agent`, `pi`) out.
+    pub tty: bool,
+    /// When it started and its terminal was last written to, in ms.
+    pub started: u64,
+    pub last_output: u64,
+}
+
+/// The prefix of a listed process's name.
+const LOOSE: &str = "pid-";
+
+/// Whether `p` is the program `program`: by the name it runs as, its
+/// command, or the script a runtime runs (Codex and Gemini are Node).
+fn runs(p: &Proc, program: &str) -> bool {
+    let base = |a: &str| {
+        let b = a.rsplit('/').next().unwrap_or(a).to_owned();
+        b.strip_suffix(".js").map(str::to_owned).unwrap_or(b)
+    };
+    let short = &program.as_bytes()[..program.len().min(15)];
+    if p.comm.as_bytes() == short {
+        return true;
+    }
+    match p.argv.as_slice() {
+        [a, ..] if base(a) == program => true,
+        [a, script, ..]
+            if ["node", "bun", "deno", "python3", "python"].contains(&base(a).as_str()) =>
+        {
+            base(script) == program
+        }
+        _ => false,
+    }
+}
+
+/// The catalogued agents among `procs` that no session holds: `programs`
+/// is (id, title, program), `held` the sessions' holders and agents. Only
+/// the topmost of an agent's processes is listed.
+pub fn find_loose(
+    procs: &[Proc],
+    programs: &[(String, String, String)],
+    held: &[u32],
+    now: u64,
+) -> Vec<Value> {
+    let by_pid: std::collections::HashMap<u32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
+    let agent_of = |p: &Proc| programs.iter().find(|(_, _, prog)| runs(p, prog));
+    let mut out = Vec::new();
+    for p in procs {
+        let Some((id, title, _)) = agent_of(p).filter(|_| p.tty) else {
+            continue;
+        };
+        // Up the tree: a session's, or part of an agent already listed.
+        let mut up = by_pid.get(&p.ppid).copied();
+        // The agent a session started can be the very process it holds.
+        let mut inside = held.contains(&p.pid);
+        for _ in 0..32 {
+            let Some(q) = up else { break };
+            if held.contains(&q.pid) || held.contains(&q.ppid) || agent_of(q).is_some() {
+                inside = true;
+                break;
+            }
+            up = by_pid.get(&q.ppid).copied();
+        }
+        if inside {
+            continue;
+        }
+        let mut v = json!({
+            "name": format!("{LOOSE}{}", p.pid),
+            "agent": id,
+            "title": title,
+            "project": p.cwd,
+            "pid": p.pid,
+            "started": p.started,
+            "last_output": p.last_output,
+            "bell": false,
+            "exited": null,
+            "loose": true,
+        });
+        v["state"] = state(&v, now).into();
+        out.push(v);
+    }
+    out
+}
+
+/// This user's processes, from /proc.
+fn procs() -> Vec<Proc> {
+    use std::os::unix::fs::MetadataExt;
+    let me = rustix::process::getuid().as_raw();
+    // Start times are in clock ticks since boot; Linux uses 100 a second
+    // on the machines Wixzel runs on.
+    let boot_ms = std::fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("btime "))
+                .and_then(|b| b.trim().parse::<u64>().ok())
+        })
+        .unwrap_or(0)
+        * 1000;
+    let ms = |t: SystemTime| {
+        t.duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    };
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        let d = e.path();
+        if !std::fs::metadata(&d).is_ok_and(|m| m.uid() == me) {
+            continue;
+        }
+        let Ok(stat) = std::fs::read_to_string(d.join("stat")) else {
+            continue;
+        };
+        let Some(ppid) = ppid(&stat) else { continue };
+        // Field 22, counted from the last bracket as ppid() does.
+        let ticks = stat[stat.rfind(')').unwrap_or(0) + 1..]
+            .split_whitespace()
+            .nth(19)
+            .and_then(|t| t.parse::<u64>().ok())
+            .unwrap_or(0);
+        let started = boot_ms + ticks * 10;
+        let argv: Vec<String> = std::fs::read(d.join("cmdline"))
+            .unwrap_or_default()
+            .split(|&b| b == 0)
+            .filter(|a| !a.is_empty())
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect();
+        let tty = std::fs::metadata(d.join("fd/0"))
+            .ok()
+            .filter(|m| {
+                use std::os::unix::fs::FileTypeExt;
+                m.file_type().is_char_device()
+            })
+            .and_then(|m| m.modified().ok())
+            .map(ms);
+        out.push(Proc {
+            pid,
+            ppid,
+            comm: std::fs::read_to_string(d.join("comm"))
+                .unwrap_or_default()
+                .trim_end()
+                .to_owned(),
+            argv,
+            tty: tty.is_some(),
+            cwd: std::fs::read_link(d.join("cwd"))
+                .map(|c| c.display().to_string())
+                .unwrap_or_default(),
+            started,
+            last_output: tty.unwrap_or(started).max(started),
+        });
+    }
+    out
+}
+
+/// The sessions, then the agents running outside one.
+pub fn everything() -> Vec<Value> {
+    let mut list = sessions();
+    let held: Vec<u32> = list
+        .iter()
+        .filter(|v| v["exited"].is_null())
+        .flat_map(|v| [v["holder"].as_u64(), v["pid"].as_u64()])
+        .flatten()
+        .filter_map(|p| u32::try_from(p).ok())
+        .chain([std::process::id()])
+        .collect();
+    let cat = crate::agent::catalogue(&crate::agent::profile_dirs());
+    let programs: Vec<(String, String, String)> = cat
+        .iter()
+        .filter(|e| !e.program.is_empty())
+        .map(|e| (e.id.clone(), e.title.clone(), e.program.clone()))
+        .collect();
+    list.extend(find_loose(&procs(), &programs, &held, now_ms()));
+    list
+}
+
+/// A listed process's pid, from its name.
+fn loose_pid(name: &str) -> Option<u32> {
+    name.strip_prefix(LOOSE)?.parse().ok()
+}
+
 /// The window on `name`, by its app id, from `hyprctl clients -j`.
 pub fn window_address(clients: &Value, name: &str) -> Option<String> {
     let id = app_id(name);
@@ -692,7 +893,10 @@ fn show(name: &str) -> Result<i32> {
     let d = dir();
     let status = d.join(format!("{name}.json"));
     let Some(mut v) = read_status(&status) else {
-        return Err(format!("no session {name}"));
+        return match loose_pid(name) {
+            Some(pid) => show_loose(name, pid),
+            None => Err(format!("no session {name}")),
+        };
     };
     if !live(&d, name) {
         v["seen"] = true.into();
@@ -713,14 +917,7 @@ fn show(name: &str) -> Result<i32> {
                 window_for(&c, name, &viewers, parent_of)
             })
     {
-        let expr = format!(
-            "hl.dsp.focus({{ window = \"address:{}\" }})",
-            addr.replace(['"', '\\'], "")
-        );
-        let _ = Command::new("hyprctl").args(["dispatch", &expr]).status();
-        let _ = Command::new("hyprctl")
-            .args(["dispatch", "hl.dsp.window.bring_to_top()"])
-            .status();
+        focus(&addr);
         return Ok(0);
     }
     let wx = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -745,7 +942,10 @@ fn close(name: &str) -> Result<i32> {
     let d = dir();
     let status = d.join(format!("{name}.json"));
     let Some(v) = read_status(&status) else {
-        return Err(format!("no session {name}"));
+        return match loose_pid(name) {
+            Some(pid) => hang_up(name, pid),
+            None => Err(format!("no session {name}")),
+        };
     };
     if live(&d, name) {
         let pid = v["pid"]
@@ -761,6 +961,49 @@ fn close(name: &str) -> Result<i32> {
     Ok(0)
 }
 
+/// The window an agent outside a session is in, brought forward.
+fn show_loose(name: &str, pid: u32) -> Result<i32> {
+    let clients: Value = Command::new("hyprctl")
+        .args(["clients", "-j"])
+        .output()
+        .ok()
+        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .unwrap_or(Value::Null);
+    let addr = window_for(&clients, name, &[pid], parent_of)
+        .ok_or_else(|| format!("{name} isn't in a window"))?;
+    focus(&addr);
+    Ok(0)
+}
+
+/// Hangs up an agent outside a session, as closing its Terminal would. Only
+/// a catalogued agent of this user's that's still listed.
+fn hang_up(name: &str, pid: u32) -> Result<i32> {
+    if !everything()
+        .iter()
+        .any(|v| v["name"].as_str() == Some(name))
+    {
+        return Err(format!("no agent {name}"));
+    }
+    let p = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .ok_or("not a process")?;
+    rustix::process::kill_process(p, rustix::process::Signal::HUP)
+        .map_err(|e| format!("{name}: {e}"))?;
+    Ok(0)
+}
+
+fn focus(addr: &str) {
+    let expr = format!(
+        "hl.dsp.focus({{ window = \"address:{}\" }})",
+        addr.replace(['"', '\\'], "")
+    );
+    let _ = Command::new("hyprctl").args(["dispatch", &expr]).status();
+    let _ = Command::new("hyprctl")
+        .args(["dispatch", "hl.dsp.window.bring_to_top()"])
+        .status();
+}
+
 pub fn cli(args: &[String]) -> Result<i32> {
     let name = |n: &String| -> Result<String> {
         if plain(n) {
@@ -771,7 +1014,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
     };
     match args {
         [c] if c == "list" => {
-            for v in sessions() {
+            for v in everything() {
                 println!(
                     "{:<20} {:<8} {:<16} {}",
                     v["name"].as_str().unwrap_or(""),
@@ -783,7 +1026,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         [c, j] if c == "list" && j == "--json" => {
-            println!("{}", Value::Array(sessions()));
+            println!("{}", Value::Array(everything()));
             Ok(0)
         }
         [c, n] if c == "show" => show(&name(n)?),
@@ -904,5 +1147,71 @@ mod tests {
         // A process name with spaces and brackets in it.
         assert_eq!(ppid("900 (wx (x) y) S 800 900 800 0 -1"), Some(800));
         assert_eq!(ppid("garbage"), None);
+    }
+
+    fn p(pid: u32, ppid: u32, comm: &str, argv: &[&str]) -> Proc {
+        Proc {
+            pid,
+            ppid,
+            comm: comm.into(),
+            argv: argv.iter().map(|a| a.to_string()).collect(),
+            cwd: "/home/a/shop".into(),
+            tty: true,
+            started: 1000,
+            last_output: 9000,
+        }
+    }
+
+    #[test]
+    fn agents_outside_a_session_are_listed_once_each() {
+        let programs = [
+            (
+                "claude".to_owned(),
+                "Claude Code".to_owned(),
+                "claude".to_owned(),
+            ),
+            ("codex".to_owned(), "Codex".to_owned(), "codex".to_owned()),
+            ("cursor".to_owned(), "Cursor".to_owned(), "agent".to_owned()),
+        ];
+        let mut daemon = p(70, 1, "agent", &["/usr/libexec/agent"]);
+        daemon.tty = false;
+        let procs = [
+            p(10, 1, "foot", &["foot"]),
+            p(11, 10, "bash", &["bash"]),
+            // Typed in a Terminal, and one of its own helpers.
+            p(12, 11, "claude", &["/home/a/.local/bin/claude"]),
+            p(13, 12, "claude", &["/home/a/.local/bin/claude", "--mcp"]),
+            // Node runs Codex; the script names it.
+            p(
+                20,
+                11,
+                "node",
+                &["node", "/usr/lib/node_modules/@openai/codex/bin/codex.js"],
+            ),
+            // Held by a session (holder 30, agent 31).
+            p(30, 1, "wx", &["wx", "session", "serve", "claude-1"]),
+            p(31, 30, "setsid", &["setsid"]),
+            p(32, 31, "claude", &["claude"]),
+            p(33, 1, "codex", &["codex"]),
+            // Not an agent, and a daemon that shares a name.
+            p(40, 11, "vim", &["vim", "claude.md"]),
+            daemon,
+        ];
+        let list = find_loose(&procs, &programs, &[30, 31, 33], 10_000);
+        let names: Vec<&str> = list.iter().map(|v| v["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["pid-12", "pid-20"]);
+        assert_eq!(list[0]["agent"], "claude");
+        assert_eq!(list[0]["title"], "Claude Code");
+        assert_eq!(list[0]["project"], "/home/a/shop");
+        assert_eq!(list[0]["state"], "working");
+        assert_eq!(list[1]["agent"], "codex");
+        // Quiet a while: waiting on you.
+        assert_eq!(
+            find_loose(&procs, &programs, &[30, 31], 60_000)[0]["state"],
+            "waiting"
+        );
+        assert_eq!(loose_pid("pid-12"), Some(12));
+        assert_eq!(loose_pid("claude-1"), None);
+        assert!(plain("pid-12"));
     }
 }

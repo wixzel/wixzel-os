@@ -2605,6 +2605,27 @@ fn install_wrappers(args: &[String]) -> Result<i32> {
     Ok(0)
 }
 
+/// What an agent run as the user (outside the sandbox, ADR-0022) gets in
+/// its environment: its profile's settings, and the account in use pointed
+/// at that account's folder.
+pub(crate) fn unboxed_env(
+    dirs: &[PathBuf],
+    home: &Path,
+    agent: &str,
+) -> Result<Vec<(String, String)>> {
+    let Some(profile) = load_profile(dirs, agent)? else {
+        return Ok(Vec::new());
+    };
+    let mut env = profile.env.clone();
+    if let (Some(a), Some(name)) = (&profile.accounts, accounts::active(home, agent)) {
+        env.push((
+            a.env.clone(),
+            accounts::folder(home, agent, &name).display().to_string(),
+        ));
+    }
+    Ok(env)
+}
+
 /// sh that moves `dir` to the front of PATH (taking it out wherever else
 /// it is), for ~/.bashrc.d and /etc/profile.d.
 pub fn path_first(dir: &Path) -> String {

@@ -28,6 +28,8 @@
 
 ## Threats and defences
 
+> **Since [ADR-0022](decisions/0022-agents-run-with-the-users-rights.md) (2026-11-30):** coding agents run outside the sandbox unless the user turns it on for them. For such an agent, the sandbox defences below (T1, T2's egress filter, the protected locations) don't apply: it has the user's rights, as on any desktop. They still apply to agents with the sandbox on, and `capd`'s defences still apply to Wixzel's own AI.
+
 | # | Threat | Defence | Where |
 |---|---|---|---|
 | T1 | An injected instruction makes an agent read `~/.ssh` | Protected locations aren't mounted; `ssh-agent` socket not passed; SELinux denies protected file types | Sandbox, ADR-0009 |

@@ -27,7 +27,8 @@ export struct AgBlock {
     auto-switch: bool,
 }
 // busy: "Updating", "Removing", or "".
-export struct AgInstalled { id: string, name: string, detail: string, updatable: bool, busy: string }
+// sandboxed: runs in its sandbox, not as you (ADR-0022).
+export struct AgInstalled { id: string, name: string, detail: string, updatable: bool, busy: string, sandboxed: bool }
 // A model for this device. state: "installed", "downloading", "failed",
 // "available"; progress 0..1 while downloading; get: what Get fetches.
 export struct AgModel { name: string, title: string, detail: string, state: string, progress: float, get: string }
@@ -71,6 +72,7 @@ export global AgentsData {
     callback auto-switch(string, bool);
     callback update-agent(string);
     callback remove-agent(string);
+    callback sandboxed(string, bool);
     callback more-agents();
     callback crash-toggled(bool);
     callback unmute(string);
@@ -453,6 +455,19 @@ export component AgentsPage inherits VerticalLayout {
             clickable: true;
             clicked => { AgentsData.more-agents(); }
             Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; }
+        }
+    }
+
+    // Off for every agent unless you turn it on (ADR-0022).
+    if AgentsData.installed.length > 0: Group {
+        title: "Run sandboxed";
+        note: "Off, an agent works as you do: your files, network and keys";
+        for a[i] in AgentsData.installed: Row {
+            icon: Icons.shield-check;
+            title: a.name;
+            subtitle: a.sandboxed ? "Only its project folder and the sites it needs. Restart it to apply." : "Runs as you";
+            last: i == AgentsData.installed.length - 1;
+            Switch { checked: a.sandboxed; toggled(on) => { AgentsData.sandboxed(a.id, on); } }
         }
     }
 

@@ -14,7 +14,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0006](0006-ui-toolkit.md) | UI toolkit for the shell and system surfaces: Slint | Accepted |
 | [0007](0007-broker-ipc.md) | JSON-RPC over a Unix socket for broker IPC | Accepted |
 | [0008](0008-licence.md) | Apache-2.0 licence for our own code | Accepted |
-| [0009](0009-agent-sandbox.md) | Agent sandbox: bubblewrap and seccomp inside systemd scopes | Proposed |
+| [0009](0009-agent-sandbox.md) | Agent sandbox: bubblewrap and seccomp inside systemd scopes (optional per agent since 0022) | Proposed |
 | [0010](0010-local-ai.md) | Local AI: llama.cpp engine, Gemma 4 E2B preinstalled | Proposed |
 | [0011](0011-agent-identity.md) | Agent identity: each agent reaches `capd` through its own socket | Accepted |
 | [0012](0012-agents-and-root.md) | Agents and root: approved, fenced steps, never unfenced root | Accepted |
@@ -27,6 +27,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0019](0019-agent-made-apps-and-widgets.md) | Agents make installable apps and desktop widgets through os-mcp | Accepted |
 | [0020](0020-everyday-settings-for-agents.md) | Agents change everyday settings through capd; protected settings stay in Settings | Proposed |
 | [0021](0021-bootc-on-the-pi.md) | The Pi 5 image is a bootc image, booted by the Pi's own firmware | Proposed |
+| [0022](0022-agents-run-with-the-users-rights.md) | Coding agents run with the user's rights by default; the sandbox is a per-agent choice | Accepted |
 
 ## Template
 

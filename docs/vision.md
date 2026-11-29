@@ -28,6 +28,8 @@ What none of them do is **enforce** what an agent may do. MCP servers run with t
 
 What Omarchy does not do is constrain agents. Its launchers start agents in their auto-approve modes with the user's full rights, and its security model is disk encryption, a firewall and fast updates. There's no per-agent sandbox, permission profile, system MCP server, provenance-tracked context store or trusted approval surface. That gap is ours.
 
+**Changed 2026-11-30 ([ADR-0022](decisions/0022-agents-run-with-the-users-rights.md)):** coding agents now run as Omarchy runs them, with the user's full rights, because the sandbox got in the way of everyday work. The sandbox is a switch per agent, off by default. Wixzel's own AI (the ask bar and voice) stays governed: it plans, asks and can be undone.
+
 **Our thesis** (confirmed 2026-11-27)**:** an OS whose system layer starts every agent and tool with zero authority, hands out only what each task needs, tracks where data came from, and asks the user on a surface no AI can fake, can make AI agents safe to use on a personal computer.
 
 ## Who it's for

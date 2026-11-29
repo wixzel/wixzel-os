@@ -1,6 +1,6 @@
 # 0009. Agent sandbox: bubblewrap and seccomp inside systemd scopes
 
-- **Status:** Proposed
+- **Status:** Proposed. Amended by [ADR-0022](0022-agents-run-with-the-users-rights.md) (2026-11-30): coding agents run outside the sandbox unless the user turns it on for them.
 - **Date:** 2026-11-27
 
 ## Context

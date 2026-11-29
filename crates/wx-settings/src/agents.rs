@@ -99,6 +99,8 @@ pub struct Agent {
     pub installs_on_first_use: bool,
     pub default: bool,
     pub accounts_supported: bool,
+    /// Runs in its sandbox; off, it runs as the user (ADR-0022).
+    pub sandboxed: bool,
     /// The accounts made for it, besides its usual one.
     pub accounts: Vec<String>,
     /// The one in use; None is its usual account.
@@ -129,6 +131,7 @@ pub fn parse_agents(json: &str) -> Vec<Agent> {
                 installs_on_first_use: a["installs_on_first_use"].as_bool() == Some(true),
                 default: a["default"].as_bool() == Some(true),
                 accounts_supported: a["accounts_supported"].as_bool() == Some(true),
+                sandboxed: a["sandboxed"].as_bool() == Some(true),
                 accounts: a["accounts"]
                     .as_array()
                     .into_iter()
@@ -1522,7 +1525,7 @@ mod tests {
     fn the_agent_list_is_read_and_junk_is_no_agents() {
         let list = r#"[{"id":"claude","title":"Claude Code","maker":"Anthropic","about":"x",
             "installed":true,"installs_on_first_use":true,"default":true,
-            "accounts_supported":true,"accounts":["work"],"account":"work"},
+            "accounts_supported":true,"accounts":["work"],"account":"work","sandboxed":true},
             {"id":"ori","title":"Ori Code","installed":false,"accounts":[],"account":null},
             {"title":"no id"}]"#;
         let a = parse_agents(list);
@@ -1531,6 +1534,8 @@ mod tests {
         assert_eq!(a[0].accounts, vec!["work".to_owned()]);
         assert_eq!(a[0].account.as_deref(), Some("work"));
         assert_eq!(a[1].account, None);
+        // Run as the user unless the list says otherwise (ADR-0022).
+        assert!(a[0].sandboxed && !a[1].sandboxed);
         assert!(parse_agents("wx: not found").is_empty());
         assert!(parse_agents("").is_empty());
         assert_eq!(title_of(&a, "claude"), "Claude Code");
