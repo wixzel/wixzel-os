@@ -134,13 +134,14 @@ fn window_of(app: &App, clients: &str) -> Option<String> {
 
 /// Pinned in Home and the dock when installed, by desktop file ID (names
 /// are translated): Terminal, Files, Settings and Chromium (Aqeel,
-/// 2026-11-28). Each pin lists the IDs it goes by, first found wins:
+/// 2026-11-28), and the Store (2026-11-29, m4-store.md). Each pin lists the IDs it goes by, first found wins:
 /// Fedora names Chromium chromium-browser, others chromium.
 pub(crate) const PINNED: &[&[&str]] = &[
     &["foot.desktop"],
     &["org.wixzel.Files.desktop"],
     &["wixzel-settings.desktop"],
     &["chromium-browser.desktop", "chromium.desktop"],
+    &["wixzel-store.desktop"],
 ];
 
 /// The pinned apps that are installed, in the order of pins.json
@@ -648,6 +649,7 @@ fn runnable(prog: &str) -> bool {
 /// first.
 pub(crate) fn glyph_for(cats: &[String]) -> &'static str {
     const ORDER: &[(&str, &str)] = &[
+        ("packagemanager", "store"),
         ("terminalemulator", "terminal"),
         ("filemanager", "folder"),
         ("webbrowser", "globe"),
@@ -698,6 +700,7 @@ pub(crate) fn drawn(icons: &crate::Icons<'_>, g: &str) -> Option<slint::Image> {
         "folder" => icons.get_app_files(),
         "globe" => icons.get_app_web(),
         "gear" => icons.get_app_settings(),
+        "store" => icons.get_app_store(),
         "note" => icons.get_app_notes(),
         "image" => icons.get_app_photos(),
         "music" => icons.get_app_music(),
@@ -723,6 +726,7 @@ pub(crate) fn glyph(icons: &crate::Icons<'_>, g: &str) -> slint::Image {
         "command" => icons.get_command(),
         "document" => icons.get_file_text(),
         "cpu" => icons.get_cpu(),
+        "store" => icons.get_download_simple(),
         _ => icons.get_app_window(),
     }
 }
@@ -993,6 +997,8 @@ mod tests {
         assert_eq!(g("system;filemanager"), "folder");
         assert_eq!(g("graphics;viewer"), "image");
         assert_eq!(g("game"), "app");
+        // The Store, before System's chip.
+        assert_eq!(g("system;packagemanager"), "store");
     }
 
     #[test]

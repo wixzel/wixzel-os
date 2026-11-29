@@ -1,0 +1,479 @@
+// 11 · Wixzel Store (proposal, 2026-11-29).
+// A small store over Flathub until the Wixzel Store has its own catalogue:
+// browse, search, an app's page, install with one click, and what's
+// installed with its updates. Remove has no confirm step: an Undo toast.
+// App tiles are coloured monograms standing in for the apps' own icons.
+// Fake data. Rendered by render.sh.
+import {
+    Theme, Type, Radius, Control, Desktop, Icons, Label, Icon, Button, ProgressBar, Frost,
+} from "../../../ui/components/wx.slint";
+
+// An app's icon, standing in: a squircle in its colour with its initial.
+component AppTile inherits Rectangle {
+    in property <string> letter;
+    in property <color> tint;
+    in property <length> size: 48px;
+    width: size;
+    height: size;
+    border-radius: size * 0.24;
+    background: tint;
+    Label { text: root.letter; color: #ffffff; font-size: root.size * 0.46; font-weight: 800; }
+}
+
+struct NavRow { icon: image, label: string, gap: bool, count: string }
+
+component StoreNav inherits Rectangle {
+    in property <int> page;
+    in property <string> query;
+    property <[NavRow]> items: [
+        { icon: Icons.squares-four, label: "Discover", gap: false, count: "" },
+        { icon: Icons.download-simple, label: "Installed", gap: false, count: "" },
+        { icon: Icons.arrows-clockwise, label: "Updates", gap: false, count: "2" },
+        { icon: Icons.note-pencil, label: "Work", gap: true, count: "" },
+        { icon: Icons.palette, label: "Create", gap: false, count: "" },
+        { icon: Icons.terminal-window, label: "Develop", gap: false, count: "" },
+        { icon: Icons.play, label: "Play", gap: false, count: "" },
+        { icon: Icons.globe, label: "Internet", gap: false, count: "" },
+        { icon: Icons.music-notes, label: "Music and video", gap: false, count: "" },
+        { icon: Icons.article, label: "Learn", gap: false, count: "" },
+        { icon: Icons.sliders-horizontal, label: "Tools", gap: false, count: "" },
+    ];
+    width: 248px;
+    background: Frost.on ? Theme.frost-veil : Theme.frame;
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
+    VerticalLayout {
+        padding: 12px;
+        padding-top: Desktop.titlebar-height + 4px;
+        spacing: 2px;
+        alignment: start;
+        Rectangle {
+            height: Control.sm;
+            border-radius: Radius.sm;
+            background: Theme.dark ? #ffffff1f : #ffffffe6;
+            border-width: root.query != "" ? 2px : 0;
+            border-color: Theme.accent;
+            HorizontalLayout {
+                padding-left: 10px;
+                spacing: 8px;
+                Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: root.query != "" ? Theme.fg : Theme.fg-subtle; } }
+                Label {
+                    text: root.query != "" ? root.query : "Search apps";
+                    spec: Type.body-sm;
+                    color: root.query != "" ? Theme.fg : Theme.fg-subtle;
+                }
+            }
+        }
+        Rectangle { height: 10px; }
+        for it[i] in root.items: VerticalLayout {
+            if it.gap: VerticalLayout {
+                Rectangle { height: 14px; }
+                if i == 3: Label { text: "Categories"; spec: Type.overline; color: Theme.fg-subtle; height: 24px; x: 10px; }
+            }
+            Rectangle {
+                height: 34px;
+                border-radius: Radius.md;
+                background: i == root.page ? (Theme.dark ? #ffffff17 : #ffffffcc) : transparent;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Rectangle { width: 18px; Icon { source: it.icon; size: 18px; tint: Theme.fg; } }
+                    Label { text: it.label; spec: Type.body-sm; font-weight: i == root.page ? 700 : 500; horizontal-stretch: 1; }
+                    if it.count != "": VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 20px;
+                            height: 20px;
+                            border-radius: 10px;
+                            background: Theme.bg-inverse;
+                            Label { text: it.count; spec: Type.caption; font-weight: 700; color: Theme.fg-inverse; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Frame inherits Rectangle {
+    in property <int> page;
+    in property <string> query;
+    background: Theme.bg;
+    HorizontalLayout {
+        StoreNav { page: root.page; query: root.query; }
+        Rectangle {
+            clip: true;
+            VerticalLayout {
+                x: (parent.width - self.width) / 2;
+                y: 0;
+                width: min(860px, root.width - 248px - 64px);
+                height: self.preferred-height;
+                padding-top: 28px;
+                padding-bottom: 40px;
+                alignment: start;
+                spacing: 24px;
+                @children
+            }
+        }
+    }
+}
+
+// A small rounded button: Get, Open, Update.
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> strong;
+    height: 30px;
+    width: max(64px, t.preferred-width + 28px);
+    border-radius: 15px;
+    background: strong ? Theme.accent : Theme.bg-muted;
+    t := Label { text: root.text; spec: Type.caption; font-weight: 700; color: root.strong ? Theme.accent-fg : Theme.fg; }
+}
+
+struct App { name: string, line: string, letter: string, tint: color, installed: bool }
+
+component AppCard inherits Rectangle {
+    in property <App> app;
+    height: 84px;
+    border-radius: Radius.xl;
+    background: Theme.card;
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 14px;
+        VerticalLayout { alignment: center; AppTile { letter: root.app.letter; tint: root.app.tint; size: 52px; } }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.app.name; spec: Type.body-sm; font-weight: 700; }
+            Label { text: root.app.line; spec: Type.caption; color: Theme.fg-subtle; overflow: elide; }
+        }
+        VerticalLayout { alignment: center; Pill { text: root.app.installed ? "Open" : "Get"; } }
+    }
+}
+
+component Section inherits VerticalLayout {
+    in property <string> title;
+    in property <string> more;
+    spacing: 12px;
+    HorizontalLayout {
+        Label { text: root.title; spec: Type.heading-md; horizontal-stretch: 1; }
+        if root.more != "": Label { text: root.more; spec: Type.body-sm; font-weight: 600; color: Theme.fg-muted; }
+    }
+    @children
+}
+
+component Grid inherits VerticalLayout {
+    in property <[App]> apps;
+    spacing: 12px;
+    for r in (apps.length + 2) / 3: HorizontalLayout {
+        spacing: 12px;
+        for c in 3: Rectangle {
+            width: (root.width - 24px) / 3;
+            if r * 3 + c < root.apps.length: AppCard { width: parent.width; app: root.apps[r * 3 + c]; }
+        }
+        height: 84px;
+    }
+}
+
+// ---------------- Discover ----------------
+
+export component Discover inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    Frame {
+        page: 0;
+        Label { text: "Discover"; spec: Type.heading-xl; }
+        // The featured app: a wide panel with its picture on the right.
+        Rectangle {
+            height: 232px;
+            border-radius: 26px;
+            background: Theme.card;
+            clip: true;
+            HorizontalLayout {
+                padding: 28px;
+                spacing: 24px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 14px;
+                    width: 340px;
+                    Label { text: "Featured"; spec: Type.overline; color: Theme.fg-subtle; }
+                    HorizontalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        AppTile { letter: "O"; tint: #6E3FD8; size: 60px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Label { text: "Obsidian"; spec: Type.heading-lg; }
+                            Label { text: "Notes that link to each other"; spec: Type.body-sm; color: Theme.fg-muted; }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        Button { text: "Get"; icon: Icons.download-simple; }
+                        Button { text: "See more"; kind: secondary; }
+                    }
+                }
+                // Its screenshot, cropped by the panel's edge.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        x: 0;
+                        y: 6px;
+                        width: parent.width + 60px;
+                        height: parent.height + 60px;
+                        border-radius: 14px;
+                        background: Theme.dark ? #1d1a26 : #ffffff;
+                        drop-shadow-blur: 16px;
+                        drop-shadow-offset-y: 6px;
+                        drop-shadow-color: Theme.shadow;
+                        Rectangle { x: 0; width: 120px; background: Theme.dark ? #17151e : #f4f1fb; border-top-left-radius: 14px; border-bottom-left-radius: 14px; }
+                        for k in 5: Rectangle { x: 16px; y: 22px + k * 22px; width: 80px; height: 8px; border-radius: 4px; background: Theme.dark ? #ffffff1a : #6E3FD826; }
+                        Rectangle { x: 144px; y: 24px; width: 200px; height: 14px; border-radius: 7px; background: Theme.dark ? #ffffff40 : #12182640; }
+                        for k in 4: Rectangle { x: 144px; y: 56px + k * 20px; width: 280px - mod(k, 2) * 60px; height: 8px; border-radius: 4px; background: Theme.dark ? #ffffff1a : #1218261a; }
+                        Rectangle { x: 144px; y: 146px; width: 120px; height: 8px; border-radius: 4px; background: #6E3FD8; opacity: 0.6; }
+                    }
+                }
+            }
+        }
+        Section {
+            title: "Popular";
+            more: "See all";
+            Grid {
+                apps: [
+                    { name: "Firefox", line: "Web browser", letter: "F", tint: #E8590C, installed: false },
+                    { name: "LibreOffice", line: "Documents", letter: "L", tint: #1E8E3E, installed: false },
+                    { name: "VLC", line: "Plays any video", letter: "V", tint: #F08C00, installed: true },
+                    { name: "GIMP", line: "Edit photos", letter: "G", tint: #5C5F66, installed: false },
+                    { name: "Blender", line: "3D modelling", letter: "B", tint: #D9480F, installed: false },
+                    { name: "Spotify", line: "Music, podcasts", letter: "S", tint: #2B8A3E, installed: false },
+                ];
+            }
+        }
+        Section {
+            title: "New and updated";
+            more: "See all";
+            Grid {
+                apps: [
+                    { name: "Inkscape", line: "Vector drawing", letter: "I", tint: #343A40, installed: false },
+                    { name: "Shotcut", line: "Edit videos", letter: "S", tint: #1971C2, installed: false },
+                    { name: "Thunderbird", line: "Email, calendar", letter: "T", tint: #1864AB, installed: false },
+                ];
+            }
+        }
+    }
+}
+
+// ---------------- An app's page ----------------
+
+component Fact inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    horizontal-stretch: 1;
+    spacing: 2px;
+    Label { text: root.name; spec: Type.caption; color: Theme.fg-subtle; }
+    Label { text: root.value; spec: Type.body-sm; font-weight: 700; }
+}
+
+component Shot inherits Rectangle {
+    in property <int> n;
+    width: 300px;
+    height: 188px;
+    border-radius: 14px;
+    background: Theme.card;
+    clip: true;
+    Rectangle { x: 14px; y: 14px; width: parent.width - 28px; height: 20px; border-radius: 6px; background: Theme.dark ? #ffffff10 : #12182610; }
+    Rectangle { x: 14px; y: 46px; width: 110px + n * 30px; height: parent.height - 60px; border-radius: 8px; background: #1971C2; opacity: 0.25 + n * 0.12; }
+    Rectangle { x: 140px + n * 30px; y: 46px; width: parent.width - self.x - 14px; height: 60px; border-radius: 8px; background: Theme.dark ? #ffffff14 : #12182614; }
+    Rectangle { x: 140px + n * 30px; y: 116px; width: parent.width - self.x - 14px; height: 58px; border-radius: 8px; background: Theme.dark ? #ffffff0c : #1218260c; }
+}
+
+component Reach inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> text;
+    spacing: 10px;
+    height: 30px;
+    Rectangle { width: 18px; Icon { source: root.icon; size: 18px; tint: Theme.fg-muted; } }
+    Label { text: root.text; spec: Type.body-sm; color: Theme.fg-muted; }
+}
+
+export component AppPage inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <bool> installing;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    Frame {
+        page: 0;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 4px;
+            Rectangle { width: 16px; Icon { source: Icons.caret-left; size: 16px; tint: Theme.fg-muted; } }
+            Label { text: "Discover"; spec: Type.body-sm; font-weight: 600; color: Theme.fg-muted; }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            AppTile { letter: "S"; tint: #1971C2; size: 96px; }
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                horizontal-stretch: 1;
+                Label { text: "Shotcut"; spec: Type.heading-xl; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    Label { text: "Meltytech"; spec: Type.body-sm; color: Theme.fg-muted; }
+                    Rectangle { width: 15px; Icon { source: Icons.check-circle; size: 15px; tint: Theme.success-ink; } }
+                    Label { text: "Verified"; spec: Type.caption; font-weight: 600; color: Theme.success-ink; }
+                }
+                Label { text: "Edit videos, from a quick trim to a whole film"; spec: Type.body-md; color: Theme.fg-muted; }
+            }
+            VerticalLayout {
+                alignment: center;
+                if !root.installing: Button { text: "Get"; icon: Icons.download-simple; size: Control.lg; width: 140px; }
+                // Installing: the button becomes its progress, with a stop.
+                if root.installing: HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        width: 200px;
+                        HorizontalLayout {
+                            Label { text: "Installing"; spec: Type.caption; font-weight: 700; horizontal-stretch: 1; }
+                            Label { text: "64 of 142 MB"; spec: Type.caption; color: Theme.fg-subtle; }
+                        }
+                        ProgressBar { value: 0.45; tint: Theme.accent; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 30px;
+                            height: 30px;
+                            border-radius: 15px;
+                            background: Theme.bg-muted;
+                            Icon { source: Icons.x; size: 13px; tint: Theme.fg-muted; }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 72px;
+            border-radius: Radius.xl;
+            background: Theme.card;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 16px;
+                Fact { name: "Size"; value: "142 MB"; }
+                Fact { name: "Version"; value: "25.10.31"; }
+                Fact { name: "Updated"; value: "12 Nov 2026"; }
+                Fact { name: "Price"; value: "Free"; }
+                Fact { name: "License"; value: "GPL-3.0"; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            Shot { n: 0; }
+            Shot { n: 1; }
+            Shot { n: 2; }
+        }
+        HorizontalLayout {
+            spacing: 32px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                Label { text: "About"; spec: Type.heading-sm; height: 30px; }
+                Text {
+                    text: "Shotcut cuts, joins and arranges clips on a timeline with as many video and audio tracks as you need. Add titles, transitions and effects, fix colour, and export for the web or for a big screen.";
+                    font-size: 15px;
+                    color: Theme.fg-muted;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                width: 280px;
+                spacing: 4px;
+                Label { text: "It can use"; spec: Type.heading-sm; height: 30px; }
+                Reach { icon: Icons.folder; text: "Videos, Music and Pictures"; }
+                Reach { icon: Icons.globe; text: "The internet"; }
+                Reach { icon: Icons.microphone; text: "Your microphone, when you record"; }
+            }
+        }
+    }
+}
+
+// ---------------- Installed and updates ----------------
+
+component InstalledRow inherits Rectangle {
+    in property <App> app;
+    in property <string> detail;
+    in property <string> action;
+    in property <bool> strong;
+    in property <bool> last;
+    height: 64px;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        VerticalLayout { alignment: center; AppTile { letter: root.app.letter; tint: root.app.tint; size: 40px; } }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.app.name; spec: Type.body-sm; font-weight: 700; }
+            Label { text: root.detail; spec: Type.caption; color: Theme.fg-subtle; }
+        }
+        VerticalLayout { alignment: center; Pill { text: root.action; strong: root.strong; } }
+    }
+    if !root.last: Rectangle { x: 70px; y: parent.height - 1px; width: parent.width - 86px; height: 1px; background: Theme.border; }
+}
+
+component Panel inherits Rectangle {
+    border-radius: Radius.xl;
+    background: Theme.card;
+    height: col.preferred-height;
+    col := VerticalLayout { padding-top: 4px; padding-bottom: 4px; @children }
+}
+
+export component Installed inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    Frame {
+        page: 1;
+        VerticalLayout {
+            spacing: 2px;
+            Label { text: "Installed"; spec: Type.heading-xl; }
+            Label { text: "7 apps · 2.3 GB"; spec: Type.body-sm; color: Theme.fg-subtle; }
+        }
+        VerticalLayout {
+            spacing: 12px;
+            HorizontalLayout {
+                Label { text: "2 updates"; spec: Type.heading-md; horizontal-stretch: 1; }
+                Button { text: "Update all"; icon: Icons.arrows-clockwise; size: Control.sm; }
+            }
+            Panel {
+                InstalledRow { app: { name: "VLC", letter: "V", tint: #F08C00 }; detail: "3.0.21 → 3.0.22 · 38 MB"; action: "Update"; }
+                InstalledRow { app: { name: "Obsidian", letter: "O", tint: #6E3FD8 }; detail: "1.9.10 → 1.9.12 · 112 MB"; action: "Update"; last: true; }
+            }
+        }
+        Section {
+            title: "Apps";
+            Panel {
+                InstalledRow { app: { name: "Chromium", letter: "C", tint: #1C7ED6 }; detail: "Comes with Wixzel · 410 MB"; action: "Open"; }
+                InstalledRow { app: { name: "Firefox", letter: "F", tint: #E8590C }; detail: "Installed today · 280 MB"; action: "Open"; }
+                InstalledRow { app: { name: "LibreOffice", letter: "L", tint: #1E8E3E }; detail: "Installed 20 Nov · 640 MB"; action: "Open"; }
+                InstalledRow { app: { name: "Spotify", letter: "S", tint: #2B8A3E }; detail: "Installed 18 Nov · 330 MB"; action: "Open"; }
+                InstalledRow { app: { name: "GIMP", letter: "G", tint: #5C5F66 }; detail: "Installed 2 Nov · 420 MB"; action: "Open"; last: true; }
+            }
+        }
+    }
+}

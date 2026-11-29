@@ -24,12 +24,13 @@ the MCP bridge for agents; wx and wxctl; wx-sandbox; wx-sys; the orchestrator,
 the AI model service and the voice engine; wx-shell, the desktop, with its
 icon and pointer themes, wallpapers and generated themes; wx-welcome, the
 first-boot welcome setup, with its root helper (turned on per image, by preset);
-wx-settings, Settings; wx-files, the Files app, the default for folders.
+wx-settings, Settings; wx-files, the Files app, the default for folders;
+wx-store, the Store (apps from Flathub).
 
 %install
 # Every program in one folder: wx finds wx-orchestrator, wx-sys and os-mcp
 # beside itself.
-for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice wx-shell wx-welcome wx-settings wx-files; do
+for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice wx-shell wx-welcome wx-settings wx-files wx-store; do
   install -Dm755 %{wx_bin}/$b %{buildroot}%{_bindir}/$b
 done
 mkdir -p %{buildroot}%{_libexecdir}/wixzel/providers %{buildroot}%{_datadir}/wixzel/manifests
@@ -76,6 +77,8 @@ install -Dm755 %{wx_bin}/wx-welcome-helper %{buildroot}%{_libexecdir}/wixzel/wx-
 install -Dm644 $w/dist/hyprland.lua %{buildroot}%{_datadir}/wixzel/welcome/hyprland.lua
 # Settings, as an app Home, the dock and the ask bar list (.desktop entry).
 install -Dm644 %{wx_src}/crates/wx-settings/dist/wixzel-settings.desktop %{buildroot}%{_datadir}/applications/wixzel-settings.desktop
+# The Store (m4-store.md), as an app the same way.
+install -Dm644 %{wx_src}/crates/wx-store/dist/wixzel-store.desktop %{buildroot}%{_datadir}/applications/wixzel-store.desktop
 install -Dm644 $w/dist/wixzel-welcome.service %{buildroot}%{_unitdir}/wixzel-welcome.service
 install -Dm440 $w/dist/sudoers %{buildroot}%{_sysconfdir}/sudoers.d/wixzel-welcome
 install -Dm644 $w/dist/sysusers.conf %{buildroot}%{_sysusersdir}/wixzel-welcome.conf
@@ -121,6 +124,7 @@ cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 %{_datadir}/icons/Wixzel-Dark
 %{_datadir}/backgrounds/wixzel
 %{_datadir}/applications/wixzel-settings.desktop
+%{_datadir}/applications/wixzel-store.desktop
 %{_datadir}/fonts/wixzel
 %{_datadir}/applications/org.wixzel.Files.desktop
 %config(noreplace) %{_sysconfdir}/xdg/mimeapps.list

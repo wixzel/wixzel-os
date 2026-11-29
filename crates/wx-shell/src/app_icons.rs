@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 /// keep the glyph tile.
 const WIXZEL_APPS: &[&str] = &[
     "org.wixzel.Files",
+    "org.wixzel.Store",
     "preferences-system",
     "org.codeberg.dnkl.foot",
     "foot",

@@ -5626,6 +5626,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wx-store"
+version = "0.0.1"
+dependencies = [
+ "i-slint-core",
+ "image",
+ "rustix 1.1.6",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "ureq",
+ "wx-platform",
+]
+
+[[package]]
 name = "wx-sys"
 version = "0.0.1"
 dependencies = [

@@ -169,6 +169,10 @@ done
 grep -q 'hl.plugin.load(so)' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && grep -q 'tile_buttons = true' "$r/usr/share/wixzel/theme/hyprland-theme-light.lua" \
   && ok "titlebar: loaded and themed" || no "titlebar: not loaded or not themed"
+# The Store (m4-store.md): the app and its entry, and Flatpak to install with.
+[ -x "$r/usr/bin/wx-store" ] && ok "store: /usr/bin/wx-store" || no "store: /usr/bin/wx-store is missing"
+grep -qx 'Exec=wx-store' "$r/usr/share/applications/wixzel-store.desktop" 2>/dev/null \
+  && ok "store: listed as an app" || no "store: no .desktop entry"
 # Settings (m4-settings.md): the app, the saved display read at login and
 # on reload, the chosen wallpaper, and the network rule for wheel.
 [ -x "$r/usr/bin/wx-settings" ] && ok "settings: /usr/bin/wx-settings" || no "settings: /usr/bin/wx-settings is missing"
