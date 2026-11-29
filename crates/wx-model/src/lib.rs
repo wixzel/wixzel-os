@@ -72,6 +72,16 @@ pub enum Target {
 
 /// Picks the target for `agent` asking for `model`, by the agent's policy.
 pub fn route(config: &Config, agent: &str, model: &str) -> Result<Target, Refusal> {
+    // Nothing to think with yet: setup's download or cloud key didn't finish,
+    // or was skipped. Say where to fix it, not which file.
+    if config.models.is_empty() && config.backends.is_empty() {
+        return Err(Refusal::new(
+            503,
+            "no_model",
+            "No AI model is set up yet. Add a cloud account or get a model in \
+             Settings > AI Models.",
+        ));
+    }
     let Some(policy) = config.agents.get(agent) else {
         return Err(Refusal::new(
             403,
@@ -886,6 +896,15 @@ mod tests {
                         "picker": { "local": true, "route": "local", "model": "big" } } }"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn with_no_model_at_all_it_says_where_to_get_one() {
+        let c: Config = serde_json::from_str("{}").unwrap();
+        let r = route(&c, "orchestrator", "default").unwrap_err();
+        assert_eq!((r.status, r.kind), (503, "no_model"));
+        assert!(r.message.contains("Settings > AI Models"), "{}", r.message);
+        assert!(!r.message.contains("models.json"));
     }
 
     #[test]

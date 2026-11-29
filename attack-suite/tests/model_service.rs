@@ -167,8 +167,12 @@ fn cloud_config(standin: &StandIn, agent: Value) -> Value {
 
 #[test]
 fn an_agent_without_model_access_is_refused_whatever_it_claims() {
+    // A model exists (a cloud one, never called), so the refusal is about
+    // the agent, not about there being nothing to use.
     let s = Service::start(&json!({
-        "agents": { "trusted": { "local": true } },
+        "backends": { "far": { "kind": "openai", "url": "http://127.0.0.1:9",
+            "models": ["far-model"] } },
+        "agents": { "trusted": { "local": true, "cloud": ["far"] } },
     }));
     let (_task, socket) = s.open("stranger", "t1");
     for (path, body) in [
