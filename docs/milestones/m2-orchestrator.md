@@ -30,15 +30,53 @@ The orchestrator is our own agent, and it's **untrusted**: it holds no standing 
 ] }
 ```
 
-- 1 to 16 steps. Each names a capability and its input.
+- 1 to 16 steps. Each names a capability and its input, and may say `for_each` (below).
 - **Data flow:** a value `{"$step": N, "path": "/json/pointer"}` (exactly those two keys) is filled at run time from step N's output. N must be an earlier step, so a plan has no cycles, and the pointer must name a string in that step's output schema. In v0 such a value may stand only where the input schema takes a string, and the filled-in input is checked against the schema again before the step runs.
+
+### Mixing text with outputs, and repeating a step (2026-11-29)
+
+The Pi check of m4-agents.md Part 2 item 2 found two requests plans couldn't express: "create a text file with system info **and a title line**" (the model's words around a step's output) and "move **every** PDF on my Desktop into a folder called PDFs" (one action per item a step found). Two more value forms and one step key cover them:
+
+```json
+{ "steps": [
+  { "capability": "os.system.info", "input": {} },
+  { "capability": "fs.create_text_file",
+    "input": { "location": "desktop", "folder": "sample", "name": "system-info.txt",
+               "text": { "$concat": ["System information\n\n", { "$step": 0, "path": "/summary" }] } } }
+] }
+```
+
+```json
+{ "steps": [
+  { "capability": "fs.list_directory", "input": { "location": "desktop" } },
+  { "capability": "fs.create_directory", "input": { "location": "desktop", "name": "PDFs" } },
+  { "capability": "fs.rename",
+    "for_each": { "$step": 0, "path": "/entries",
+                  "where": [{ "path": "/kind", "equals": "file" }, { "path": "/name", "ends_with": ".pdf" }] },
+    "input": { "location": "desktop", "from": { "$item": "/name" }, "to": { "$item": "/name" }, "to_folder": "PDFs" } }
+] }
+```
+
+- `fs.rename` gains an optional `to_folder` (one folder inside the same location, never through a symlink) so it can move things, which the second request needs (m1-capd.md).
+- **`{"$concat": [part, …]}`** (exactly that key) is one string: its parts joined in order. A part is a literal string, a `$step` value, a `$context` value (m3-provenance.md) or an `$item` value; never another `$concat`, so there's no nesting to blow up. 1 to 16 parts. At run time the joined string is at most 32 KiB, and the filled-in input is checked against the schema as before.
+- **`"for_each": {"$step": N, "path": "/pointer", "where": [...]}`** on a step makes it repeat once for each element of the array at `path` in earlier step N's output (the same backward-only rule as `$step`; the pointer must name an array in N's output schema). `where` (optional, up to 4 conditions, all must hold) keeps only the elements whose string at `path` `equals`, `ends_with` or `contains` a literal text of up to 100 characters, ignoring case; each condition's path must name a string in the element's schema.
+- **`{"$item": "/pointer"}`** (exactly that key) stands for a string in the element being acted on (`""` when the element is itself a string). It's allowed only in a `for_each` step's input, and the pointer must name a string in the element's schema.
+- **Where they may stand:** like `$step`, only where the input schema takes a string, and never in a fixed choice (`enum`): `capd` looks up each such value's place in the input schema at submit. Any other object whose key starts with `$` is refused, so a misspelt or invented form never passes as data.
+- **Limits:** a step repeats at most **50** times, and a plan makes at most **100** calls in all (each repetition is a call). Both are checked at run time, before the step starts: when the filtered list is longer than 50, or the calls so far plus the list would pass 100, the step fails as a whole (nothing of it runs) and the plan stops there, saying why. Nothing is cut short silently. A list of zero elements runs the step zero times, which succeeds.
+- **What a repeated step returns** to later steps is `{"items": [output, …]}`, one output per repetition in order, so a later step can name `/items/0/to` or repeat over `/items`.
+- **Each repetition** is checked and run as an ordinary call (schema, policy and its constraints, sinks, sandbox, output check, snapshots), so a value built by `$concat` or taken by `$item` can't name a path the plain value couldn't: a file name that comes out as `..` or holds a `/` fails the schema, and a grant's constraints are checked on every repetition's filled-in input.
+- **Approval:** the effect class is the capability's, however many times it repeats, and the rule is unchanged: above `local_write` (or a flag, or `confirmation: "always"`) the plan waits for the user. The request shows each step with its `for_each` and `capd`'s own plain words for it, `repeats`, such as "Repeats for each item in step 1's /entries where /kind is "file" and /name ends with ".pdf" (at most 50 times)". The hash covers `for_each`, so a plan whose list, conditions or repeated step changed is a different plan and waits again.
+- **Provenance:** an `$item` value comes from the `for_each` step's output and carries its trust; a `$concat` part is judged like the value it is (a literal part at a sink is the model's words unless it's in the request). A repeated step's output is untrusted when its `for_each` source is.
+- **Audit:** each repetition is its own call entry with `plan`, `step` and `repeat` (0-based).
+- **The reply** of `plan.run` keeps each step's `ok`, `error` and, for a repeated step, `repeats`; when the outputs would pass 48 KiB in all they're left out of the reply (`outputs_dropped: true`) so it still fits a message. Later steps still get them.
 
 ## `plan.submit {steps}`
 
 `capd` refuses the plan, and nothing is stored, when:
 - the shape is wrong, or there are more than 16 steps;
 - a capability doesn't exist or the user may not use it (refused the same way as an unknown one);
-- a step's input fails its schema (with `$step` values standing in as strings), or a `$step` points forward, at itself, out of range, or at something that isn't a string in the output schema;
+- a step's input fails its schema (with `$step`, `$item` and `$concat` values standing in as strings), or a `$step` or `for_each` points forward, at itself, out of range, or at something that isn't a string (an array, for `for_each`) in the output schema;
+- a `$concat`, `$item` or `for_each` is malformed (a nested `$concat`, more than 16 parts, more than 4 conditions, `$item` outside a `for_each` step, an unknown `$` form), or stands where the input schema doesn't take a free string;
 - a step takes file handles, or is a system change the user applies themself (`applied_by: user`): neither can go in a plan in v0.
 
 Otherwise it stores the plan with the task and answers `{plan, steps, effect_class, needs_approval}`. `plan` is the SHA-256 of the plan's canonical JSON, so the same plan always has the same id and a changed plan has a different one. The effect class is the highest of its steps'. A task keeps at most 8 plans.
@@ -56,7 +94,7 @@ The orchestrator never gets a second chance to slip a step in: after approval it
 
 1. Reads the request from its arguments. Connects to `capd` on the task socket and to the model service on `/run/wx/models.sock` (both bound in by `wx`).
 2. **A few relevant tools:** lists capabilities and keeps up to 6, ranked by how many of the request's words appear in their id, name and description (v0; embeddings later). It describes them with `os-mcp`'s own conversion (`os_mcp::tool_name`, `os_mcp::mcp_schema`), so the model sees what agents see.
-3. **Asks the model** through the OpenAI API (`POST /v1/chat/completions`, HTTP over the Unix socket), with `response_format: {type: "json_schema"}` built from the tools: each step is one of the offered capabilities with that capability's input schema. `llama.cpp` constrains the output to the schema. Every string field that isn't a fixed choice (`enum`) also takes a `$step` value, so the model can pass one step's output into a later step. Without this, a request like "write my system info into a file" got a made-up stand-in for the data (Pi check, 2026-11-29). The system prompt explains `$step` values, lists each tool's output with the string fields a later step may use, and sets plain rules: a folder inside a location goes in its own field, a new text file's name ends in `.txt` unless the user named another, and a file's text is never invented when a tool can supply it. Unverified: how well Gemma 4 E2B and Qwen3 4B follow this on the Pi.
+3. **Asks the model** through the OpenAI API (`POST /v1/chat/completions`, HTTP over the Unix socket), with `response_format: {type: "json_schema"}` built from the tools: each step is one of the offered capabilities with that capability's input schema. `llama.cpp` constrains the output to the schema. Every string field that isn't a fixed choice (`enum`) also takes a `$step` value, so the model can pass one step's output into a later step. Without this, a request like "write my system info into a file" got a made-up stand-in for the data (Pi check, 2026-11-29). The system prompt explains `$step` values, lists each tool's output with the string fields a later step may use, and sets plain rules: a folder inside a location goes in its own field, a new text file's name ends in `.txt` unless the user named another, and a file's text is never invented when a tool can supply it. Unverified: how well Gemma 4 E2B and Qwen3 4B follow this on the Pi. **Since 2026-11-29** the schema also offers `$concat` and `$item` wherever it offers `$step`, and an optional `for_each` on every step; the prompt lists each tool's lists with their elements' text fields, and has an example of each ("save the system info under a title", "move every PDF on the Desktop into PDFs"). `capd` checks all of it again; the prompt only teaches.
 4. **Checks the answer** before sending anything: JSON, the plan shape, and only offered capabilities. Anything else and it says "the model's answer wasn't a usable plan; nothing was run", and exits. `capd` checks again regardless.
 5. `plan.submit`, then `plan.run`, asking again while the user hasn't answered (up to 5 minutes).
 6. **Reports** each step in plain words from the results, without asking the model again: `Done: fs.create_directory`, or what failed and why.
@@ -86,7 +124,10 @@ The ask bar (`wx-shell ask`) runs `wx do --events "…"` and is the trusted surf
 - a consequential plan waits; after the user's yes it runs once; a second `plan.run` is refused; an agent can't answer its own plan's request;
 - a plan changed after approval is a different plan and waits again; a step the plan didn't contain, sent as `capabilities.call`, is refused;
 - malformed plans and out-of-schema steps are refused at submit and nothing runs: bad shapes, unknown and ungranted capabilities, bad inputs, forward and self references, too many steps;
-- `plan.*` on an ordinary agent task and on the main socket is refused.
+- `plan.*` on an ordinary agent task and on the main socket is refused;
+- `$concat`, `$item` and `for_each` (2026-11-29): pointing forward or at itself, `$item` outside a repeated step, nesting, too many parts or conditions, unknown `$` forms and values in a fixed choice are refused at submit; a built file name that escapes (`..`, a `/`) and a built value outside a grant's constraints are refused at run time with nothing run; more than 50 repetitions, or more than 100 calls in a plan, stop the step before it starts; a repeated consequential step waits for the user, whose request shows that it repeats and over what, and a changed `for_each` is a different plan; `$item` and `$concat` from untrusted output reaching a sink are flagged (`provenance.rs`).
+
+**`providers/tests/files.rs`**, with the real providers: the two requests above as plans, end to end (a titled system-info file in a folder on the Desktop; every PDF on the Desktop moved into `PDFs`, nothing else moved).
 
 **`crates/orchestrator` tests**, with a scripted stand-in for the model (a Unix socket answering OpenAI requests) and a test broker:
 - a request becomes a plan, runs through `capd`, and is reported;
