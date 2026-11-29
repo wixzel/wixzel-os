@@ -1,56 +1,136 @@
-Wixzel's patch to Hyprland 0.57.2: windows' own maximise and minimise
-buttons (m4-pi-issues.md R2.9, R2.11). Every Wixzel window floats; an app
-that draws its own title bar (Chromium, Electron apps) shows its own
-buttons, and Hyprland ignored them:
+Wixzel's patch to Hyprland 0.57.2: maximise, and windows' own maximise and
+minimise buttons (m4-pi-issues.md R2.9, R2.11, R2.19). Every Wixzel window
+floats; an app that draws its own title bar (Chromium, Electron apps) shows
+its own buttons.
 
-- Hyprland told every app it was maximised (to stop GTK drawing shadows),
-  so Chromium showed "restore" and its maximise did nothing. Apps now get
-  their real maximised state, and a maximise request is taken as asked.
-- An app's maximise request went through Hyprland's client-request path,
-  which never resized a floating window (Chromium drew itself maximised
-  in an unchanged box, R2.19). It now does what the title bar's maximise
-  does.
+- Maximise was Hyprland's maximised fullscreen mode. That mode hides and
+  blocks every other window on the workspace, so a window brought above a
+  maximised one took no clicks (they went to the maximised one), and only
+  one window could be maximised at a time. A floating window's maximise is
+  now an ordinary resize to the work area, with the box before it kept for
+  restore (Config::Actions::wixzelToggleMaximise). hl.dsp.window.fullscreen
+  with mode "maximized", which the title bar's button and double-click use,
+  goes there; hyprbars shows its restore icon from wixzelIsMaximised.
+- Apps are still told they're maximised, as upstream does, so they draw no
+  shadow or rounded corners. Hyprland's renderer ignores a window's xdg
+  geometry, so an app told the truth drew its shadow inside its box: a
+  see-through band on its top and left (R2.19). An earlier version of this
+  patch told apps their real state and caused that band.
+- An app's own maximise button (set_maximized or unset_maximized) toggles
+  the same maximise, as upstream's inverted request did. It's ignored while
+  the window is fullscreen, and a request before the window maps is dropped.
 - xdg_toplevel.set_minimized was dropped. It now fires the window.minimize
   hook, as a foreign-toplevel minimise does; desktop.lua moves the window
   to special:minimized, like the title bar's own minimise. The minimise
   capability is advertised.
 
-diff -ru a/src/desktop/view/window/WaylandBackend.cpp b/src/desktop/view/window/WaylandBackend.cpp
---- a/src/desktop/view/window/WaylandBackend.cpp	2026-11-28 19:07:01
-+++ b/src/desktop/view/window/WaylandBackend.cpp	2026-11-28 19:07:26
-@@ -175,10 +175,9 @@
-             // This is tricky, but we essentially check if the app requested any type of maximize.
-             // If it did, we send the inverse of our internal state.
-             // This is because apps are always "maximized" under Hyprland + Wayland, check setMaximized().
--            const auto REQUESTED_MAXIMIZE = TOPLEVEL->m_state.requestsMaximize.has_value();
--            auto       requestsMaximize   = std::optional<bool>{std::nullopt};
--            if (REQUESTED_MAXIMIZE)
--                requestsMaximize = !Fullscreen::controller()->isFullscreen(m_window.lock(), Fullscreen::FSMODE_MAXIMIZED);
-+            // Wixzel: apps are told their real state (setMaximized), so take the
-+            // request as asked; a set_maximized echo of a maximised window then changes nothing.
-+            const auto requestsMaximize = TOPLEVEL->m_state.requestsMaximize;
+--- a/src/config/shared/actions/ConfigActions.cpp
++++ b/src/config/shared/actions/ConfigActions.cpp
+@@ -44,6 +44,8 @@
  
-             m_events.stateRequest.emit({
-                 .fullscreen        = TOPLEVEL->m_state.requestsFullscreen,
-@@ -343,9 +342,11 @@
-     // and our MR to w-p to fix this problem has gotten the classic gnome "usecase????"
-     // so we can't fucking do shit with this idiotic, braindead bs
+ #include <numbers>
+ #include <utility>
++#include <algorithm> // Wixzel: wixzelToggleMaximise
++#include <cmath>
+ #include <type_traits>
  
--    // const auto RESOURCE = m_resource.lock();
--    // if (RESOURCE && RESOURCE->m_toplevel)
--    //     RESOURCE->m_toplevel->setMaximized(maximized);
-+    // Wixzel: windows float, and an app that draws its own title bar
-+    // (Chromium) needs its real state for its maximise button to work.
-+    const auto RESOURCE = m_resource.lock();
-+    if (RESOURCE && RESOURCE->m_toplevel)
-+        RESOURCE->m_toplevel->setMaximized(maximized);
+ using namespace Config;
+@@ -338,10 +340,79 @@
+     return {};
  }
  
- void CWaylandBackend::setResizing(bool resizing) {
-diff -ru a/src/desktop/view/window/Window.cpp b/src/desktop/view/window/Window.cpp
---- a/src/desktop/view/window/Window.cpp	2026-11-28 19:07:02
-+++ b/src/desktop/view/window/Window.cpp	2026-11-28 19:07:16
-@@ -846,7 +846,26 @@
++// Wixzel: every window floats, and maximise was Hyprland's maximised fullscreen
++// mode, which hides and blocks every other window on the workspace: a window
++// brought above a maximised one took no clicks (they went to the maximised
++// one), and only one window could be maximised. A floating window's maximise
++// is now an ordinary resize to the work area, the box before it kept for
++// restore, so stacking and clicks stay as for any window (m4-pi-issues.md R2.19).
++static std::vector<std::pair<PHLWINDOWREF, CBox>> s_wixzelRestoreBoxes;
++
++static bool wixzelFillsWorkArea(PHLWINDOW window) {
++    if (!window->m_workspace || !window->m_workspace->space() || !window->layoutTarget())
++        return false;
++
++    const auto NOW  = window->layoutTarget()->position();
++    const auto AREA = window->m_workspace->space()->workArea(true);
++    return std::abs(NOW.x - AREA.x) < 2 && std::abs(NOW.y - AREA.y) < 2 && std::abs(NOW.w - AREA.w) < 2 && std::abs(NOW.h - AREA.h) < 2;
++}
++
++bool Actions::wixzelIsMaximised(PHLWINDOW window) {
++    if (!window)
++        return false;
++
++    for (auto const& [ref, box] : s_wixzelRestoreBoxes) {
++        if (ref.lock() == window)
++            return wixzelFillsWorkArea(window);
++    }
++
++    return false;
++}
++
++ActionResult Actions::wixzelToggleMaximise(std::optional<PHLWINDOW> w) {
++    auto window = xtract(w);
++    if (!window || !window->mapped())
++        return {};
++
++    if (!window->isFloating() || Fullscreen::controller()->isFullscreen(window) || !window->m_workspace || !window->m_workspace->space() || !window->layoutTarget())
++        return actionError("Window can't be maximised", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
++
++    std::erase_if(s_wixzelRestoreBoxes, [](const auto& e) { return e.first.expired(); });
++
++    const auto TARGET = window->layoutTarget();
++    const auto NOW    = TARGET->position();
++    auto       it     = std::ranges::find_if(s_wixzelRestoreBoxes, [&](const auto& e) { return e.first.lock() == window; });
++
++    CBox       goal;
++    if (it != s_wixzelRestoreBoxes.end() && wixzelFillsWorkArea(window)) {
++        goal = it->second;
++        s_wixzelRestoreBoxes.erase(it);
++    } else {
++        // Not maximised, or moved or resized since: keep the box it has now.
++        if (it != s_wixzelRestoreBoxes.end())
++            it->second = NOW;
++        else
++            s_wixzelRestoreBoxes.emplace_back(window, NOW);
++        goal = window->m_workspace->space()->workArea(true);
++    }
++
++    g_layoutManager->resizeTarget(goal.size() - NOW.size(), TARGET);
++    g_layoutManager->moveTarget(goal.pos() - TARGET->position().pos(), TARGET);
++    Desktop::windowState()->raise(window);
++    g_pHyprRenderer->damageWindow(window, true);
++
++    return {};
++}
++
+ ActionResult Actions::fullscreenWindow(Fullscreen::eFullscreenMode mode, bool layoutAware, std::optional<PHLWINDOW> w) {
+     auto window = xtract(w);
+     if (!window)
+         return {};
++
++    // Wixzel: see wixzelToggleMaximise. A window still in the maximised mode
++    // (from a rule or an older request) leaves it as before.
++    if (mode == Fullscreen::FSMODE_MAXIMIZED && window->isFloating() && !Fullscreen::controller()->isFullscreen(window))
++        return wixzelToggleMaximise(window);
+ 
+     if (Fullscreen::controller()->isFullscreen(window, mode))
+         Fullscreen::controller()->setFullscreenMode(window, Fullscreen::FSMODE_NONE, std::nullopt, layoutAware);
+--- a/src/config/shared/actions/ConfigActions.hpp
++++ b/src/config/shared/actions/ConfigActions.hpp
+@@ -45,6 +45,10 @@
+     ActionResult fullscreenWindow(Fullscreen::eFullscreenMode mode, bool layoutAware, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
+     ActionResult fullscreenWindow(Fullscreen::eFullscreenMode internalMode, Fullscreen::eFullscreenMode clientMode, bool layoutAware,
+                                   std::optional<PHLWINDOW> window = std::nullopt /* Active */);
++    // Wixzel: a floating window's maximise is its box set to the work area, and
++    // restore puts the box back; it is not a fullscreen mode (m4-pi-issues.md R2.19).
++    ActionResult wixzelToggleMaximise(std::optional<PHLWINDOW> window = std::nullopt /* Active */);
++    bool         wixzelIsMaximised(PHLWINDOW window);
+     ActionResult moveToWorkspace(PHLWORKSPACE ws, bool silent, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
+     ActionResult moveToWorkspace(const std::string& ws, bool silent, std::optional<PHLWINDOW> window = std::nullopt /* Active */);
+     ActionResult moveFocus(Math::eDirection dir);
+--- a/src/desktop/view/window/Window.cpp
++++ b/src/desktop/view/window/Window.cpp
+@@ -846,9 +846,24 @@
  }
  
  void CWindow::onUpdateState(const SBackendStateRequest& request) {
@@ -60,39 +140,24 @@ diff -ru a/src/desktop/view/window/Window.cpp b/src/desktop/view/window/Window.c
 +        Event::bus()->m_events.window.minimize.emit(m_self.lock(), true);
 +
 +    // Wixzel: an app's own maximise button (set_maximized, unset_maximized) does
-+    // what the title bar's does (hl.dsp.window.fullscreen, mode "maximized"):
-+    // the client-request path never resized a floating window, so Chromium drew
-+    // itself maximised in an unchanged box (m4-pi-issues.md R2.19).
-+    if (request.maximized.has_value() && m_isMapped && !m_fullscreenPolicy->requestSuppression().maximize) {
-+        const auto SELF  = m_self.lock();
-+        const auto MODES = Fullscreen::controller()->getFullscreenModes(SELF);
-+        if (request.maximized.value() && MODES.internal == Fullscreen::FSMODE_NONE)
-+            Fullscreen::controller()->setFullscreenMode(SELF, Fullscreen::FSMODE_MAXIMIZED, std::nullopt, true);
-+        else if (!request.maximized.value() && MODES.internal == Fullscreen::FSMODE_MAXIMIZED)
-+            Fullscreen::controller()->setFullscreenMode(SELF, Fullscreen::FSMODE_NONE, std::nullopt, true);
-+    }
++    // what the title bar's does, Config::Actions::wixzelToggleMaximise. Apps are
++    // always told they're maximised (so they draw no shadow, R2.19), so their
++    // button asks for restore every time: any request toggles, as upstream's
++    // inverted request does. Ignored while fullscreen, so leaving fullscreen
++    // can't maximise; a request before the window maps is dropped.
++    const bool WIXZEL_MAXIMISE = request.maximized.has_value() && (!m_isMapped || isFloating());
++    if (WIXZEL_MAXIMISE && m_isMapped && !m_fullscreenPolicy->requestSuppression().maximize && !Fullscreen::controller()->isFullscreen(m_self.lock()))
++        Config::Actions::wixzelToggleMaximise(m_self.lock());
 +
      requestClientFullscreen({
          .fullscreen        = request.fullscreen,
 -        .maximized         = request.maximized,
-+        // Wixzel: a mapped window's maximise is handled above.
-+        .maximized         = m_isMapped ? std::optional<bool>{} : request.maximized,
++        .maximized         = WIXZEL_MAXIMISE ? std::optional<bool>{} : request.maximized,
          .fullscreenMonitor = request.fullscreenMonitor,
-diff -ru a/src/managers/fullscreen/FullscreenController.cpp b/src/managers/fullscreen/FullscreenController.cpp
---- a/src/managers/fullscreen/FullscreenController.cpp	2026-11-28 19:07:03
-+++ b/src/managers/fullscreen/FullscreenController.cpp	2026-11-28 19:07:16
-@@ -518,6 +518,8 @@
-     FS_HANDLER->setTargetFullscreenModeClient(window->windowTarget(), mode);
- 
-     window->backend().setFullscreen(mode == FSMODE_FULLSCREEN);
-+    // Wixzel: tell the app it's maximised (or not), see CWaylandBackend::setMaximized.
-+    window->backend().setMaximized(mode == FSMODE_MAXIMIZED);
- }
- 
- WP<IFullscreenHandler> CFullscreenController::getFsHandler(const PHLWINDOW window, std::optional<bool> layoutHandled) {
-diff -ru a/src/protocols/XDGShell.cpp b/src/protocols/XDGShell.cpp
---- a/src/protocols/XDGShell.cpp	2026-11-28 19:07:01
-+++ b/src/protocols/XDGShell.cpp	2026-11-28 19:07:16
+         .origin            = SClientFullscreenRequest::ORIGIN_BACKEND,
+     });
+--- a/src/protocols/XDGShell.cpp
++++ b/src/protocols/XDGShell.cpp
 @@ -173,6 +173,8 @@
          *p     = XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN;
          p      = sc<uint32_t*>(wl_array_add(&arr, sizeof(uint32_t)));
@@ -102,16 +167,3 @@ diff -ru a/src/protocols/XDGShell.cpp b/src/protocols/XDGShell.cpp
          m_resource->sendWmCapabilities(&arr);
          wl_array_release(&arr);
      }
-@@ -562,10 +564,8 @@
-         }
- 
-         if (m_surface->m_current.texture && !m_mapped) {
--            // this forces apps to not draw CSD.
--            if (m_toplevel)
--                m_toplevel->setMaximized(true);
--
-+            // Wixzel: apps learn their real maximised state (CWaylandBackend::setMaximized),
-+            // so a window's own maximise button works; it isn't forced on at map.
-             m_mapped = true;
-             m_surface->map();
-             m_events.map.emit();

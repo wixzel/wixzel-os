@@ -21,11 +21,12 @@ design: ui/shell/window-frame.slint, direction E).
 
 --- a/hyprbars/barDeco.cpp
 +++ b/hyprbars/barDeco.cpp
-@@ -24,6 +24,13 @@
+@@ -24,6 +24,14 @@
  #include <hyprland/src/layout/LayoutManager.hpp>
  #include <hyprland/src/render/OpenGL.hpp>
  #include <hyprland/src/state/MonitorState.hpp>
 +#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
++#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
 +#include <hyprland/src/render/Context.hpp>
 +#include <hyprland/src/protocols/XDGDecoration.hpp>
 +#include <hyprland/src/protocols/XDGShell.hpp>
@@ -35,7 +36,7 @@ design: ui/shell/window-frame.slint, direction E).
  
  #include "globals.hpp"
  #include "BarPassElement.hpp"
-@@ -32,10 +39,89 @@
+@@ -32,10 +40,89 @@
  
  using namespace Render::GL;
  
@@ -125,7 +126,7 @@ design: ui/shell/window-frame.slint, direction E).
  CHyprBar::CHyprBar(PHLWINDOW pWindow) : IHyprWindowDecoration(pWindow) {
      m_pWindow = pWindow;
  
-@@ -152,6 +238,15 @@
+@@ -152,6 +239,15 @@
  }
  
  void CHyprBar::onMouseMove(Vector2D coords) {
@@ -141,7 +142,7 @@ design: ui/shell/window-frame.slint, direction E).
      // ensure proper redraws of button icons on hover when using hardware cursors
      if (g_pGlobalState->config.iconOnHover->value())
          damageOnButtonHover();
-@@ -290,7 +385,37 @@
+@@ -290,7 +386,37 @@
      return;
  }
  
@@ -179,7 +180,7 @@ design: ui/shell/window-frame.slint, direction E).
      //check if on a button
      float offset = barPadding;
  
-@@ -334,7 +459,8 @@
+@@ -334,7 +460,8 @@
          return;
      }
  
@@ -189,7 +190,7 @@ design: ui/shell/window-frame.slint, direction E).
      m_pTextTex             = g_pHyprRenderer->renderText(m_szLastTitle, COLOR, scaledSize, false, FONT, maxWidth, WEIGHT.m_value);
  }
  
-@@ -393,6 +519,81 @@
+@@ -393,6 +520,82 @@
      }
  }
  
@@ -236,7 +237,8 @@ design: ui/shell/window-frame.slint, direction E).
 +    const bool BUTTONSRIGHT = g_pGlobalState->config.barButtonsAlignment->value() != "left";
 +    const auto VISIBLE      = getVisibleButtonCount(0, g_pGlobalState->config.barPadding->value(), Vector2D{barBox->w, barBox->h}, scale);
 +    const auto PWINDOW      = m_pWindow.lock();
-+    const bool MAXIMISED    = PWINDOW && Fullscreen::controller()->isFullscreen(PWINDOW, Fullscreen::FSMODE_MAXIMIZED);
++    // Wixzel's maximise is a resize, not a fullscreen mode (hyprland-xdg-states.patch).
++    const bool MAXIMISED    = PWINDOW && (Config::Actions::wixzelIsMaximised(PWINDOW) || Fullscreen::controller()->isFullscreen(PWINDOW, Fullscreen::FSMODE_MAXIMIZED));
 +
 +    float      offset = 0;
 +    for (size_t i = 0; i < VISIBLE; ++i) {
@@ -271,7 +273,7 @@ design: ui/shell/window-frame.slint, direction E).
  void CHyprBar::renderBarButtonsText(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a) {
      if (g_pGlobalState->config.buttonsOnHover->value() && !m_bBarHovered)
          return;
-@@ -485,11 +686,14 @@
+@@ -485,11 +688,14 @@
      const auto  ENABLEBLUR        = g_pGlobalState->config.barBlur->value();
      const auto  INACTIVECOLOR     = g_pGlobalState->config.inactiveButtonColor->value();
  
@@ -287,7 +289,7 @@ design: ui/shell/window-frame.slint, direction E).
          }
      }
  
-@@ -608,12 +812,21 @@
+@@ -608,12 +814,21 @@
          g_pHyprOpenGL->renderTexture(ctx, m_pTextTex, titleBox, {.a = a});
      }
  
@@ -311,7 +313,7 @@ design: ui/shell/window-frame.slint, direction E).
  
      m_bWindowSizeChanged = false;
      m_bTitleColorChanged = false;
-@@ -691,6 +904,8 @@
+@@ -691,6 +906,8 @@
  
      if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pGlobalState->nobarRuleIdx))
          m_hidden = truthy(PWINDOW->m_ruleApplicator->m_otherProps.props.at(g_pGlobalState->nobarRuleIdx)->effect);
