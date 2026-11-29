@@ -77,14 +77,58 @@ impl Shared {
 
     /// Show the entries again, from the pins and the last window list.
     pub(crate) fn rebuild(&self, d: &Dock) {
-        let next = apps::dock_entries(
+        let next = self.next();
+        self.present(d, next);
+    }
+
+    /// The same, at once: no app grows in or shrinks away.
+    fn rebuild_now(&self, d: &Dock) {
+        let next = self.next();
+        self.apply(d, next);
+    }
+
+    fn next(&self) -> Vec<DockEntry> {
+        apps::dock_entries(
             &self.pinned.borrow(),
             &self.installed.borrow(),
             &self.wins.borrow(),
-        );
+        )
+    }
+
+    fn apply(&self, d: &Dock, next: Vec<DockEntry>) {
         crate::show_apps(d, &next, &self.counts.borrow());
         d.set_pins(self.pinned.borrow().len() as i32);
         *self.entries.borrow_mut() = next;
+    }
+
+    /// Show `next`, animating one app joining or leaving the dock
+    /// (docs/design/dock-motion.md). One leaving shrinks away first, still
+    /// in the list; the dock calls `left` when it's gone, and that shows
+    /// the list as it is by then.
+    fn present(&self, d: &Dock, next: Vec<DockEntry>) {
+        if d.get_leaving() >= 0 {
+            return;
+        }
+        let old: Vec<String> = self.entries.borrow().iter().map(key).collect();
+        let new: Vec<String> = next.iter().map(key).collect();
+        match one_change(&old, &new) {
+            Change::Left(k) => d.set_leaving(k as i32),
+            Change::Joined(k) => {
+                // Small and faded at once, then grown in: the reset waits a
+                // few frames so the small state is drawn first.
+                d.set_snap(true);
+                d.set_arriving(k as i32);
+                self.apply(d, next);
+                let w = d.as_weak();
+                Timer::single_shot(Duration::from_millis(60), move || {
+                    if let Some(d) = w.upgrade() {
+                        d.set_snap(false);
+                        d.set_arriving(-1);
+                    }
+                });
+            }
+            Change::Other => self.apply(d, next),
+        }
     }
 
     /// A new window list: show it if it changed what the dock shows.
@@ -97,8 +141,7 @@ impl Shared {
             return;
         }
         if *self.entries.borrow() != next {
-            crate::show_apps(d, &next, &self.counts.borrow());
-            *self.entries.borrow_mut() = next;
+            self.present(d, next);
         }
     }
 
@@ -135,13 +178,63 @@ impl Shared {
 
     /// Save a change to the shown pins, keeping the file's other pins.
     fn save(&self, d: &Dock, after: Vec<String>) {
+        self.save_as(d, after, true);
+    }
+
+    /// The same; `animate` false shows it at once (a pin dragged off the
+    /// dock has already left the row).
+    fn save_as(&self, d: &Dock, after: Vec<String>, animate: bool) {
         let before = self.shown();
         if let Err(e) = pins::save_shown(&pins::path(), &before, after) {
             eprintln!("wx-shell: couldn't save the pins: {e}");
         }
         self.stamp.set(stamp());
         *self.pinned.borrow_mut() = apps::pinned(&self.installed.borrow());
-        self.rebuild(d);
+        if animate {
+            self.rebuild(d);
+        } else {
+            self.rebuild_now(d);
+        }
+    }
+}
+
+/// What tells one dock entry from another across rebuilds.
+fn key(e: &DockEntry) -> String {
+    format!(
+        "{}|{}",
+        apps::pin_id(&e.app),
+        e.window_id.as_deref().unwrap_or("")
+    )
+}
+
+/// How the dock's list changed: one entry joined at `k` of the new list, or
+/// left from `k` of the old one, with the rest as they were.
+#[derive(Debug, PartialEq, Eq)]
+enum Change {
+    Joined(usize),
+    Left(usize),
+    Other,
+}
+
+fn one_change(old: &[String], new: &[String]) -> Change {
+    // The one place where the longer list has an entry the shorter doesn't.
+    fn extra(long: &[String], short: &[String]) -> Option<usize> {
+        if long.len() != short.len() + 1 {
+            return None;
+        }
+        let k = long
+            .iter()
+            .zip(short)
+            .position(|(a, b)| a != b)
+            .unwrap_or(short.len());
+        (long[k + 1..] == short[k..]).then_some(k)
+    }
+    if let Some(k) = extra(new, old) {
+        Change::Joined(k)
+    } else if let Some(k) = extra(old, new) {
+        Change::Left(k)
+    } else {
+        Change::Other
     }
 }
 
@@ -154,6 +247,24 @@ fn stamp() -> Option<SystemTime> {
 /// Wire the dock's drags. Returns the timer that follows pins.json.
 pub(crate) fn wire(dock: &Dock, sh: &Rc<Shared>) -> Timer {
     dock.set_pins(sh.pinned.borrow().len() as i32);
+
+    // An app that was leaving has shrunk away: take it off, at once, from
+    // the list as it is now.
+    dock.on_left({
+        let (w, sh) = (dock.as_weak(), sh.clone());
+        move || {
+            let Some(d) = w.upgrade() else { return };
+            d.set_snap(true);
+            d.set_leaving(-1);
+            sh.rebuild_now(&d);
+            let w = d.as_weak();
+            Timer::single_shot(Duration::from_millis(60), move || {
+                if let Some(d) = w.upgrade() {
+                    d.set_snap(false);
+                }
+            });
+        }
+    });
 
     // A pin, dragged along the dock or off it.
     dock.on_pin_lifted({
@@ -200,7 +311,7 @@ pub(crate) fn wire(dock: &Dock, sh: &Rc<Shared>) -> Timer {
                     .map(|a| a.name.clone())
                     .unwrap_or_default();
                 let (after, at) = pins::remove(&shown, &id);
-                sh.save(&d, after);
+                sh.save_as(&d, after, false);
                 let at = at.unwrap_or(from).to_string();
                 crate::me(&["unpinned", "--id", &id, "--at", &at, "--name", &name]);
                 return;
@@ -448,4 +559,46 @@ pub(crate) fn unpinned(args: &[String]) -> crate::Result<()> {
         },
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn one_app_joining_or_leaving_is_found_and_more_is_not() {
+        let old = v(&["term", "files", "web"]);
+        assert_eq!(
+            one_change(&old, &v(&["term", "files", "web", "vlc"])),
+            Change::Joined(3)
+        );
+        assert_eq!(
+            one_change(&old, &v(&["term", "vlc", "files", "web"])),
+            Change::Joined(1)
+        );
+        assert_eq!(
+            one_change(&old, &v(&["vlc", "term", "files", "web"])),
+            Change::Joined(0)
+        );
+        assert_eq!(one_change(&old, &v(&["term", "web"])), Change::Left(1));
+        assert_eq!(one_change(&old, &v(&["files", "web"])), Change::Left(0));
+        assert_eq!(one_change(&old, &v(&["term", "files"])), Change::Left(2));
+        // Nothing, a move, two at once, or one in and one out: shown at once.
+        assert_eq!(one_change(&old, &old), Change::Other);
+        assert_eq!(
+            one_change(&old, &v(&["files", "term", "web"])),
+            Change::Other
+        );
+        assert_eq!(
+            one_change(&old, &v(&["term", "files", "web", "a", "b"])),
+            Change::Other
+        );
+        assert_eq!(one_change(&old, &v(&["term", "web", "vlc"])), Change::Other);
+        assert_eq!(one_change(&[], &v(&["term"])), Change::Joined(0));
+        assert_eq!(one_change(&v(&["term"]), &[]), Change::Left(0));
+    }
 }

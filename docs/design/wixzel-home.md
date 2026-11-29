@@ -42,9 +42,9 @@ There are no "AI" labels and no sparkle icons anywhere in Home (Aqeel, 2026-11-2
 
 ## Motion
 
-Home grows out of the mark. `transform-origin` sits at the mark's x on the panel's bottom edge. Opening scales from 0.92 to 1 and fades in over `Motion.enter` (270 ms) with ease-out `cubic-bezier(0.16, 1, 0.3, 1)`; closing runs back over `Motion.base` (150 ms). While Home is open, the mark gets a 2 px ink ring.
+Home opens the way the Agents popover does (Aqeel, 2026-11-29, R2.38): it fades in while it slides 6 px up, over `Motion.enter` (270 ms) with `cubic-bezier(0.2, 0, 0, 1)`, and closing runs it back. Its bottom edge sits at `Desktop.popover-bottom`, where every popover the dock opens ends (R2.41). While Home is open, the mark is inked.
 
-Only opacity and transform animate: no blur, no layout animation, and one shadow on the panel. That should keep it cheap to composite on the Pi 5, but this is unmeasured until it runs there.
+Only opacity and position animate: no blur, no layout animation, and one shadow on the panel. That should keep it cheap to composite on the Pi 5, but this is unmeasured until it runs there.
 
 ## Why it isn't a Start menu
 

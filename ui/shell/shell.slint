@@ -35,6 +35,11 @@ export component Dock inherits Window {
     in-out property <int> lifted: -1;
     in-out property <int> drop-gap: -1;
     in-out property <int> drop-app: -1;
+    // An app joining or leaving (docs/design/dock-motion.md).
+    in-out property <int> arriving: -1;
+    in-out property <int> leaving: -1;
+    in-out property <bool> snap;
+    callback left();
     out property <length> apps-x: tb.apps-x;
     out property <length> apps-pitch: tb.apps-pitch;
     callback pin-lifted(int);
@@ -71,6 +76,10 @@ export component Dock inherits Window {
         lifted: root.lifted;
         drop-gap: root.drop-gap;
         drop-app: root.drop-app;
+        arriving: root.arriving;
+        leaving: root.leaving;
+        snap: root.snap;
+        left => { root.left(); }
         pin-lifted(i) => { root.pin-lifted(i); }
         pin-dragged(i, x, y) => { root.pin-dragged(i, x, y); }
         pin-let-go(i, x, y) => { root.pin-let-go(i, x, y); }
