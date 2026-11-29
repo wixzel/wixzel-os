@@ -233,6 +233,8 @@ pub(crate) enum Ask {
 
 /// Reads the current selection offer: given a type, its bytes.
 type Reader = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
+/// Reads what's being dragged over the surface.
+pub(crate) type DragReader = Box<dyn Fn() -> Option<Payload>>;
 
 thread_local! {
     static ASKS: RefCell<Vec<Ask>> = const { RefCell::new(Vec::new()) };
@@ -247,6 +249,10 @@ thread_local! {
     /// What letting go here would do, as the app said for the last motion.
     static DROP_ACTION: RefCell<Action> = const { RefCell::new(Action::None) };
     static ON_DRAG: RefCell<Listener<DragEvent>> = const { RefCell::new(None) };
+    /// Reads what's being dragged over the surface now (set on enter), and
+    /// what it read, so it's read once per drag.
+    static DRAG_READ: RefCell<Option<DragReader>> = const { RefCell::new(None) };
+    static DRAG_SEEN: RefCell<Option<Payload>> = const { RefCell::new(None) };
 }
 
 /// Put something on the clipboard. Done right after the key press or click
@@ -270,6 +276,38 @@ pub fn on_drag(f: impl Fn(DragEvent) + 'static) {
 /// [`DragEvent::Motion`] named would do: `Action::None` refuses the drop.
 pub fn set_drop_action(action: Action) {
     DROP_ACTION.with(|a| *a.borrow_mut() = action);
+}
+
+/// What's being dragged over the surface, read before it's dropped, so the
+/// app can say what letting go would do (a move on the same drive, a copy
+/// to another). Read once per drag; None outside a drag.
+pub fn drag_payload() -> Option<Payload> {
+    if let Some(p) = dragging() {
+        return Some(p);
+    }
+    if let Some(p) = DRAG_SEEN.with(|d| d.borrow().clone()) {
+        return Some(p);
+    }
+    let p = DRAG_READ.with(|r| r.borrow().as_ref().and_then(|read| read()))?;
+    DRAG_SEEN.with(|d| *d.borrow_mut() = Some(p.clone()));
+    Some(p)
+}
+
+/// What kind of thing the clipboard holds, without reading it.
+pub fn clipboard_kind() -> Option<Kind> {
+    if let Some(p) = HELD.with(|h| h.borrow().clone()) {
+        return Some(match p {
+            Payload::Text(_) => Kind::Text,
+            Payload::Files { .. } => Kind::Files,
+            Payload::Items(_) => Kind::Items,
+        });
+    }
+    OFFER.with(|o| {
+        o.borrow()
+            .as_ref()
+            .and_then(|(m, _)| best(m))
+            .map(|(k, _)| k)
+    })
 }
 
 /// What's on the clipboard, read as the best kind it offers.
@@ -328,6 +366,12 @@ pub(crate) fn set_dragging(p: Option<Payload>) {
 
 pub(crate) fn dragging() -> Option<Payload> {
     DRAGGING.with(|d| d.borrow().clone())
+}
+
+/// The drag over the surface now: how to read it, or None when it's gone.
+pub(crate) fn set_drag_reader(r: Option<DragReader>) {
+    DRAG_READ.with(|x| *x.borrow_mut() = r);
+    DRAG_SEEN.with(|d| *d.borrow_mut() = None);
 }
 
 pub(crate) fn drop_action() -> Action {

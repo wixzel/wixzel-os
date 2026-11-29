@@ -6,7 +6,7 @@
 import {
     Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Button, ButtonKind,
     Switch, Slider, ProgressBar, Lockup, TextField, Spinner, ScrollArea,
-    ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, DragArea, Desktop, Frost,
+    ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, MoveArea, Desktop, Frost,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
 import { AgentsPage, ActivityPage, ContextPage, AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow } from "agents.slint";
@@ -756,7 +756,7 @@ export component SettingsApp inherits Window {
 
     // The frame's row: drag its empty space to move the window, double-click
     // to maximise; the window buttons in the corner.
-    DragArea {
+    MoveArea {
         x: 0;
         y: 0;
         width: root.width - Desktop.titlebar-button * 3;

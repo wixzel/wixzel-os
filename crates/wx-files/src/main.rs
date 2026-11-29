@@ -13,6 +13,9 @@ mod exact_icons;
 // The Slint platform, shared with the shell and Settings (crates/wx-platform).
 use wx_platform as window;
 
+// The selection, drags and drops, and the clipboard (ADR-0018).
+mod drag;
+
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -26,9 +29,12 @@ use wx_files::{
     agent, apps,
     drives::{self, Drive},
     format,
-    ops::{self, Entry, TrashItem, Trashed},
+    ops::{self, Entry, TrashItem},
     places::{self, Kind},
 };
+use wx_platform::data;
+
+use drag::Undo;
 
 slint::include_modules!();
 
@@ -46,7 +52,7 @@ enum At {
 /// What a toast's button does.
 enum ToastAct {
     None,
-    Undo(Trashed),
+    Undo(Undo),
 }
 
 struct State {
@@ -58,10 +64,14 @@ struct State {
     /// In the Trash: what each entry in `all` is (found by its path).
     trash: Vec<TrashItem>,
     search: String,
-    /// Copy or cut, waiting for Ctrl V: the path, and whether it was cut.
-    clip: Option<(PathBuf, bool)>,
-    /// The last thing moved to the Trash, for Ctrl Z.
-    last_trash: Option<Trashed>,
+    /// What this window cut and hasn't pasted yet, drawn faded (the cut
+    /// itself is on the system clipboard).
+    cut: Vec<PathBuf>,
+    /// The last thing done that Ctrl Z undoes: a move to the Trash, a drop
+    /// or a paste.
+    last: Option<Undo>,
+    /// The selection and drags (drag.rs).
+    dnd: drag::Dnd,
     toast: ToastAct,
     dirs: apps::Dirs,
     drives: Vec<Drive>,
@@ -98,8 +108,9 @@ fn main() -> Result<()> {
         shown: Vec::new(),
         trash: Vec::new(),
         search: String::new(),
-        clip: None,
-        last_trash: None,
+        cut: Vec::new(),
+        last: None,
+        dnd: drag::Dnd::default(),
         toast: ToastAct::None,
         dirs: apps::Dirs::from_env(),
         drives: drives::mounted(),
@@ -127,6 +138,7 @@ fn main() -> Result<()> {
     sidebar(&st);
     load(&st, select.as_deref());
     wire(&ui, &st);
+    drag::wire(&ui, &st);
 
     // Every 1.5 s: the folder and the drives, for changes made elsewhere;
     // the theme every tick, as the dock does (500 ms there).
@@ -348,16 +360,18 @@ fn folder(at: &At) -> Option<&Path> {
 /// Read the place again and redraw it. Keeps the selection by name, or
 /// selects `select`.
 fn load(st: &Rc<RefCell<State>>, select: Option<&str>) {
-    let keep = {
-        let s = st.borrow();
-        let Some(ui) = s.ui.upgrade() else { return };
-        select.map(str::to_string).or_else(|| {
-            usize::try_from(ui.get_selected())
-                .ok()
-                .and_then(|i| s.shown.get(i))
-                .map(|e| e.name.clone())
-        })
+    let keep = match select {
+        Some(n) => vec![n.to_string()],
+        None => drag::selected(st).into_iter().map(|e| e.name).collect(),
     };
+    load_keeping(st, &keep);
+}
+
+/// Read the place again and redraw it, with these names selected.
+fn load_keeping(st: &Rc<RefCell<State>>, keep: &[String]) {
+    if st.borrow().ui.upgrade().is_none() {
+        return;
+    }
     {
         let mut s = st.borrow_mut();
         let (all, stamp) = match s.at.clone() {
@@ -379,12 +393,12 @@ fn load(st: &Rc<RefCell<State>>, select: Option<&str>) {
         s.all = all;
         s.stamp = stamp;
     }
-    filter(st, keep.as_deref());
+    filter(st, keep);
     chrome(st);
 }
 
 /// Apply the search to what's loaded and draw the items.
-fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
+fn filter(st: &Rc<RefCell<State>>, keep: &[String]) {
     let mut guard = st.borrow_mut();
     let s = &mut *guard;
     let Some(ui) = s.ui.upgrade() else { return };
@@ -413,15 +427,16 @@ fn filter(st: &Rc<RefCell<State>>, keep: Option<&str>) {
         })
         .collect();
     ui.set_items(ModelRc::new(VecModel::from(items)));
-    let sel = keep
-        .and_then(|n| s.shown.iter().position(|e| e.name == n))
-        .map_or(-1, |i| i as i32);
-    ui.set_selected(sel);
-    let cut = match &s.clip {
-        Some((p, true)) => s.shown.iter().position(|e| &e.path == p),
-        _ => None,
-    };
-    ui.set_cut_item(cut.map_or(-1, |i| i as i32));
+    let sel: Vec<usize> = s
+        .shown
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| keep.contains(&e.name))
+        .map(|(i, _)| i)
+        .collect();
+    drag::show_pick(&ui, &mut s.dnd, s.shown.len(), &sel);
+    let cut: Vec<bool> = s.shown.iter().map(|e| s.cut.contains(&e.path)).collect();
+    ui.set_cut_items(ModelRc::new(VecModel::from(cut)));
 
     // The empty state: the place's words, or no matches for the search.
     let kind = match &s.at {
@@ -651,7 +666,7 @@ fn empty_trash(st: &Rc<RefCell<State>>) {
         .iter()
         .map(|(t, _)| ops::empty_trash(t))
         .sum();
-    st.borrow_mut().last_trash = None;
+    st.borrow_mut().last = None;
     load(st, None);
     match failed {
         0 => toast(st, "Emptied the Trash", ToastAct::None),
@@ -678,6 +693,7 @@ fn go(st: &Rc<RefCell<State>>, at: At, select: Option<&str>) {
             ui.set_search("".into());
             ui.set_renaming(-1);
             ui.set_selected(-1);
+            ui.set_picked(ModelRc::default());
         }
     }
     load(st, select);
@@ -695,7 +711,7 @@ fn toast(st: &Rc<RefCell<State>>, text: &str, act: ToastAct) {
     ui.invoke_show_toast();
 }
 
-/// The selected item.
+/// The item under the cursor (the one Open and Rename act on).
 fn selected(st: &Rc<RefCell<State>>) -> Option<Entry> {
     let s = st.borrow();
     let ui = s.ui.upgrade()?;
@@ -715,70 +731,6 @@ fn open(st: &Rc<RefCell<State>>, e: &Entry) {
     }
 }
 
-fn trash(st: &Rc<RefCell<State>>, e: &Entry) {
-    let when = format::iso(SystemTime::now(), st.borrow().offset);
-    match ops::trash(&e.path, &ops::home_trash(), &when) {
-        Ok(t) => {
-            st.borrow_mut().last_trash = Some(t.clone());
-            load(st, None);
-            toast(
-                st,
-                &format!("Moved {} to the Trash", t.name()),
-                ToastAct::Undo(t),
-            );
-        }
-        Err(err) => toast(
-            st,
-            &format!("Couldn't move {} to the Trash: {err}", e.name),
-            ToastAct::None,
-        ),
-    }
-}
-
-fn undo(st: &Rc<RefCell<State>>) {
-    let t = st.borrow_mut().last_trash.take();
-    let Some(t) = t else { return };
-    match t.undo() {
-        Ok(()) => {
-            let name = t.name();
-            let back_here = t.from.parent().map(Path::to_path_buf);
-            if folder(&st.borrow().at).map(Path::to_path_buf) == back_here {
-                load(st, Some(&name));
-            } else {
-                load(st, None);
-            }
-        }
-        Err(e) => toast(st, &format!("Couldn't put it back: {e}"), ToastAct::None),
-    }
-}
-
-fn paste(st: &Rc<RefCell<State>>) {
-    let (clip, dir) = {
-        let s = st.borrow();
-        (s.clip.clone(), folder(&s.at).map(Path::to_path_buf))
-    };
-    let Some((src, cut)) = clip else { return };
-    let Some(dir) = dir else {
-        toast(st, "Open a folder to paste into", ToastAct::None);
-        return;
-    };
-    let r = if cut {
-        ops::move_into(&src, &dir)
-    } else {
-        ops::copy_into(&src, &dir)
-    };
-    match r {
-        Ok(to) => {
-            if cut {
-                st.borrow_mut().clip = None;
-            }
-            let name = to.file_name().map(|n| n.to_string_lossy().into_owned());
-            load(st, name.as_deref());
-        }
-        Err(e) => toast(st, &format!("Couldn't paste: {e}"), ToastAct::None),
-    }
-}
-
 fn command(st: &Rc<RefCell<State>>, cmd: &str) {
     let sel = selected(st);
     if st.borrow().at == At::Trash {
@@ -786,8 +738,11 @@ fn command(st: &Rc<RefCell<State>>, cmd: &str) {
         // is renamed, copied or pasted here.
         match (cmd, sel) {
             ("open", Some(e)) => open(st, &e),
-            ("restore", Some(e)) => restore(st, &e),
-            ("trash", Some(e)) => delete_forever(st, &e),
+            ("restore", _) => drag::selected(st).iter().for_each(|e| restore(st, e)),
+            ("trash", _) => drag::selected(st)
+                .iter()
+                .for_each(|e| delete_forever(st, e)),
+            ("select-all", _) => drag::select_all(st),
             ("empty", _) => empty_trash(st),
             _ => {}
         }
@@ -795,23 +750,18 @@ fn command(st: &Rc<RefCell<State>>, cmd: &str) {
     }
     match (cmd, sel) {
         ("open", Some(e)) => open(st, &e),
-        ("trash", Some(e)) => trash(st, &e),
+        ("trash", _) => drag::trash(st),
         ("rename", Some(_)) => {
             if let Some(ui) = st.borrow().ui.upgrade() {
                 ui.set_renaming(ui.get_selected());
             }
         }
-        ("copy", Some(e)) => {
-            st.borrow_mut().clip = Some((e.path, false));
-            filter(st, Some(&e.name));
-        }
-        ("cut", Some(e)) => {
-            st.borrow_mut().clip = Some((e.path, true));
-            filter(st, Some(&e.name));
-        }
-        ("paste", _) => paste(st),
+        ("copy", _) => drag::copy(st, false),
+        ("cut", _) => drag::copy(st, true),
+        ("paste", _) => drag::paste(st),
+        ("select-all", _) => drag::select_all(st),
         ("new-folder", _) => new_folder(st),
-        ("undo", _) => undo(st),
+        ("undo", _) => drag::undo(st),
         ("up", _) => {
             let at = st.borrow().at.clone();
             if let At::Folder(p) = at {
@@ -1017,7 +967,10 @@ fn folder_menu(st: &Rc<RefCell<State>>) -> Vec<MenuItem> {
     }
     items.extend([
         MenuItem {
-            disabled: s.clip.is_none(),
+            disabled: !matches!(
+                data::clipboard_kind(),
+                Some(data::Kind::Files | data::Kind::Text)
+            ),
             ..row("paste", "Paste", i.get_clipboard_text(), "Ctrl V")
         },
         row(
@@ -1188,6 +1141,7 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
         let items = if i < 0 {
             folder_menu(&s)
         } else {
+            drag::menu_pick(&s, i as usize);
             let e = s.borrow().shown.get(i as usize).cloned();
             let Some(e) = e else { return };
             menu(&s, &e)
@@ -1208,7 +1162,7 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
     let s = st.clone();
     ui.on_search_edited(move |t| {
         s.borrow_mut().search = t.to_string();
-        filter(&s, None);
+        filter(&s, &[]);
     });
     ui.on_view_changed(save_view);
     let s = st.clone();
@@ -1226,9 +1180,9 @@ fn wire(ui: &FilesWindow, st: &Rc<RefCell<State>>) {
     let s = st.clone();
     ui.on_toast_acted(move || {
         let act = std::mem::replace(&mut s.borrow_mut().toast, ToastAct::None);
-        if let ToastAct::Undo(t) = act {
-            s.borrow_mut().last_trash = Some(t);
-            undo(&s);
+        if let ToastAct::Undo(u) = act {
+            s.borrow_mut().last = Some(u);
+            drag::undo(&s);
         }
     });
 }

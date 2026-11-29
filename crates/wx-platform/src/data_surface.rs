@@ -232,6 +232,15 @@ impl DataDeviceHandler for Surface {
         let position = LogicalPosition::new(x as f32, y as f32);
         self.pointer_at = position;
         data::set_drop_action(Action::None);
+        // The app may read it before the drop, to decide what a drop does.
+        // From this very surface it's never read (data::drag_payload has it).
+        let (o, conn) = (offer.clone(), self.conn.clone());
+        let read: data::DragReader = Box::new(move || {
+            let pipe = o.receive(mime.to_owned()).ok()?;
+            let _ = conn.flush();
+            data::read(pipe).and_then(|b| Payload::parse(mime, &b))
+        });
+        data::set_drag_reader(Some(read));
         self.drag_in = Some((offer, mime));
         self.window
             .dispatch_event(WindowEvent::PointerMoved { position });
@@ -245,6 +254,7 @@ impl DataDeviceHandler for Surface {
 
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
         if self.drag_in.take().is_some() {
+            data::set_drag_reader(None);
             self.window.dispatch_event(WindowEvent::PointerExited);
             data::emit(DragEvent::Leave);
         }
@@ -286,6 +296,9 @@ impl DataDeviceHandler for Surface {
         let Some((offer, mime)) = self.drag_in.take() else {
             return;
         };
+        // Already read while it was held over us: no second pipe.
+        let seen = data::drag_payload();
+        data::set_drag_reader(None);
         let agreed = self
             .data_device
             .as_ref()
@@ -298,7 +311,7 @@ impl DataDeviceHandler for Surface {
         };
         // A drag from this very surface: the payload is here, and reading
         // our own pipe while we must write it would hang.
-        let payload = data::dragging().or_else(|| {
+        let payload = seen.or_else(|| {
             let pipe = offer.receive(mime.to_owned()).ok()?;
             let _ = self.conn.flush();
             data::read(pipe).and_then(|b| Payload::parse(mime, &b))

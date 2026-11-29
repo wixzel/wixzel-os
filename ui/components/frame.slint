@@ -2,7 +2,7 @@
 // window buttons sit in the top-right corner as 46 × 40 tiles, clear at rest,
 // a light fill under the pointer and red for close; the close tile follows
 // the window's corner. The app's own header shares their row; dragging its
-// empty space moves the window (DragArea). The app asks for client-side
+// empty space moves the window (MoveArea). The app asks for client-side
 // decorations so hyprbars draws no bar (WindowSpec.own_frame).
 import { Theme, Desktop, Motion } from "../tokens.slint";
 import { Icons } from "../icons.slint";
@@ -72,7 +72,7 @@ export component WindowButtons inherits HorizontalLayout {
 // Empty header space that moves the window: press and drag to move it,
 // double-click to maximise or restore. Put it under the header's controls,
 // so they still get their own clicks.
-export component DragArea inherits TouchArea {
+export component MoveArea inherits TouchArea {
     callback drag();
     callback maximise();
     // Moving starts once the pointer has gone 4 px with the button held, so

@@ -15,7 +15,7 @@
 //
 // The host (crates/wx-files) fills the models and does everything; this
 // file only draws and reports clicks and keys.
-import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, DragArea, Desktop, Frost } from "../components/wx.slint";
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, MoveArea, Desktop, Frost } from "../components/wx.slint";
 
 export { Icons, IconsLarge, MenuItem, MenuLeaf, MenuKind, Frost }
 
@@ -129,7 +129,9 @@ component Tile inherits Rectangle {
     in property <bool> cut;
     // Drag and drop (ADR-0018): files are held over this folder.
     in property <bool> target;
-    callback clicked();
+    callback pressed(bool, bool);
+    callback clicked(bool, bool);
+    callback drag-out(bool);
     callback opened();
     callback menu(length, length);
     callback rename-done(string);
@@ -146,12 +148,31 @@ component Tile inherits Rectangle {
     accessible-checked: selected;
     accessible-action-default => { root.opened(); }
 
+    // The button going down picks (Ctrl and Shift as held); coming up
+    // without a drag is a click; moving 6 px with it held drags the
+    // selection out (ADR-0018).
+    property <bool> dragged;
+    property <bool> ctrl;
+    property <bool> shift;
     touch := TouchArea {
-        clicked => { root.clicked(); }
+        clicked => { if !root.dragged { root.clicked(root.ctrl, root.shift); } }
         double-clicked => { root.opened(); }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.dragged = false;
+                root.ctrl = e.modifiers.control;
+                root.shift = e.modifiers.shift;
+                root.pressed(root.ctrl, root.shift);
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        moved => {
+            if self.pressed && !root.dragged && !root.renaming
+                && (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                root.dragged = true;
+                root.drag-out(root.ctrl);
             }
         }
     }
@@ -220,7 +241,9 @@ component Row inherits Rectangle {
     in property <length> size-w;
     // Drag and drop (ADR-0018): files are held over this folder.
     in property <bool> target;
-    callback clicked();
+    callback pressed(bool, bool);
+    callback clicked(bool, bool);
+    callback drag-out(bool);
     callback opened();
     callback menu(length, length);
     callback rename-done(string);
@@ -238,12 +261,31 @@ component Row inherits Rectangle {
     accessible-checked: selected;
     accessible-action-default => { root.opened(); }
 
+    // The button going down picks (Ctrl and Shift as held); coming up
+    // without a drag is a click; moving 6 px with it held drags the
+    // selection out (ADR-0018).
+    property <bool> dragged;
+    property <bool> ctrl;
+    property <bool> shift;
     touch := TouchArea {
-        clicked => { root.clicked(); }
+        clicked => { if !root.dragged { root.clicked(root.ctrl, root.shift); } }
         double-clicked => { root.opened(); }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.dragged = false;
+                root.ctrl = e.modifiers.control;
+                root.shift = e.modifiers.shift;
+                root.pressed(root.ctrl, root.shift);
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        moved => {
+            if self.pressed && !root.dragged && !root.renaming
+                && (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                root.dragged = true;
+                root.drag-out(root.ctrl);
             }
         }
     }
@@ -361,11 +403,11 @@ export component FilesWindow inherits Window {
     // flag per item, set by Ctrl-click, Shift-click and the rubber band.
     in-out property <[bool]> picked;
     // The rubber band while it's drawn, in the folder's own coordinates.
-    in property <bool> band;
-    in property <length> band-x;
-    in property <length> band-y;
-    in property <length> band-w;
-    in property <length> band-h;
+    in-out property <bool> band;
+    in-out property <length> band-x;
+    in-out property <length> band-y;
+    in-out property <length> band-w;
+    in-out property <length> band-h;
     // Files held over this window: a folder item (-1 none), a sidebar row
     // (places, then devices; -1 none), or the folder on show itself, with the
     // line saying what letting go does ("Move to Documents").
@@ -373,8 +415,8 @@ export component FilesWindow inherits Window {
     in property <int> drop-place: -1;
     in property <bool> drop-here;
     in property <string> drop-line;
-    // An item whose cut is waiting to be pasted, drawn faded; -1 for none.
-    in property <int> cut-item: -1;
+    // Items whose cut is waiting to be pasted, drawn faded: one flag each.
+    in property <[bool]> cut-items;
     in-out property <bool> list-view;
     in property <string> folder-name;
     in-out property <string> search;
@@ -398,8 +440,19 @@ export component FilesWindow inherits Window {
     callback search-edited(string);
     callback view-changed(bool);
     callback rename-done(int, string);
+    // The selection and drags (ADR-0018); the host keeps the selection.
+    // Ctrl and Shift as held: the button down on an item, and up without
+    // a drag; a drag out of item i (Ctrl: the files stay, a copy).
+    callback item-pressed(int, bool, bool);
+    callback item-clicked(int, bool, bool);
+    callback drag-out(int, bool);
+    // The rubber band: started (Ctrl: adding to the selection), moved to
+    // a new rectangle in the folder's coordinates, let go.
+    callback band-start(bool);
+    callback band-moved(length, length, length, length);
+    callback band-end();
     // Keys the host handles: "open", "trash", "rename", "copy", "cut",
-    // "paste", "new-folder", "up", "undo"; in the Trash, "trash" deletes
+    // "paste", "new-folder", "up", "undo", "select-all"; in the Trash, "trash" deletes
     // for good.
     callback command(string);
     callback toast-acted();
@@ -422,11 +475,15 @@ export component FilesWindow inherits Window {
     changed dark => { Theme.dark = root.dark; }
     init => { Theme.dark = root.dark; keys.focus(); }
 
-    // Grid sizes from the width the content has.
-    property <length> content-w: root.width - Grid.sidebar - Grid.pad * 2;
-    property <int> cols: max(1, floor((content-w + Grid.gap) / (Grid.tile-min + Grid.gap)));
-    property <length> tile-w: (content-w - (cols - 1) * Grid.gap) / cols;
-    property <length> top: drive.shown || trash-bar ? 56px + 68px : 56px;
+    // Grid sizes from the width the content has (out: the host places
+    // the rubber band and drops with them).
+    out property <length> content-w: root.width - Grid.sidebar - Grid.pad * 2;
+    out property <int> cols: max(1, floor((content-w + Grid.gap) / (Grid.tile-min + Grid.gap)));
+    out property <length> tile-w: (content-w - (cols - 1) * Grid.gap) / cols;
+    out property <length> top: drive.shown || trash-bar ? 56px + 68px : 56px;
+    out property <length> sidebar-top: Desktop.titlebar-height;
+    // How far the folder is scrolled (0 at the top, growing down).
+    out property <length> scroll-y: -flick.content-y;
 
     function reveal(i: int) {
         if i < 0 { return; }
@@ -437,6 +494,7 @@ export component FilesWindow inherits Window {
     }
     function step(d: int) {
         if items.length == 0 { return; }
+        picked = [];
         if selected < 0 { selected = 0; reveal(0); return; }
         selected = clamp(selected + d, 0, items.length - 1);
         reveal(selected);
@@ -450,19 +508,20 @@ export component FilesWindow inherits Window {
             if e.modifiers.control && (e.text == "v" || e.text == "V") { root.command("paste"); return accept; }
             if e.modifiers.control && e.modifiers.shift && (e.text == "n" || e.text == "N") { root.command("new-folder"); return accept; }
             if e.modifiers.control && (e.text == "z" || e.text == "Z") { root.command("undo"); return accept; }
+            if e.modifiers.control && (e.text == "a" || e.text == "A") { root.command("select-all"); return accept; }
             if e.modifiers.control && (e.text == "f" || e.text == "F") { search-field.focus-input(); return accept; }
             if e.modifiers.alt && e.text == Key.LeftArrow { root.command("up"); return accept; }
             if e.text == Key.Backspace { root.command("up"); return accept; }
             if e.text == Key.Return { root.command("open"); return accept; }
             if e.text == Key.Delete { root.command("trash"); return accept; }
             if e.text == Key.F2 { root.command("rename"); return accept; }
-            if e.text == Key.Escape { selected = -1; return accept; }
+            if e.text == Key.Escape { selected = -1; picked = []; return accept; }
             if e.text == Key.RightArrow { step(list-view ? 0 : 1); return accept; }
             if e.text == Key.LeftArrow { step(list-view ? 0 : -1); return accept; }
             if e.text == Key.DownArrow { step(list-view ? 1 : cols); return accept; }
             if e.text == Key.UpArrow { step(list-view ? -1 : -cols); return accept; }
-            if e.text == Key.Home { selected = items.length > 0 ? 0 : -1; reveal(selected); return accept; }
-            if e.text == Key.End { selected = items.length - 1; reveal(selected); return accept; }
+            if e.text == Key.Home { picked = []; selected = items.length > 0 ? 0 : -1; reveal(selected); return accept; }
+            if e.text == Key.End { picked = []; selected = items.length - 1; reveal(selected); return accept; }
             reject
         }
     }
@@ -478,7 +537,7 @@ export component FilesWindow inherits Window {
         // frost texture, or the flat tint without it.
         background: Frost.on ? Theme.frost-veil : Theme.frame;
         Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
-        DragArea {
+        MoveArea {
             y: 0;
             height: Desktop.titlebar-height;
             drag => { root.window-drag(); }
@@ -514,7 +573,7 @@ export component FilesWindow inherits Window {
         y: 0;
         width: root.width - Grid.sidebar;
         height: 56px;
-        DragArea {
+        MoveArea {
             drag => { root.window-drag(); }
             maximise => { root.window-maximise(); }
         }
@@ -656,19 +715,64 @@ export component FilesWindow inherits Window {
         height: root.height - root.top;
         content-height: (root.list-view ? 32px + root.items.length * Grid.row-h
             : ceil(root.items.length / root.cols) * (Grid.tile-h + Grid.gap)) + Grid.pad;
+        // A mouse drag on empty space draws the rubber band; the wheel and
+        // touch still scroll.
+        mouse-drag-pan-enabled: false;
 
         // A click on nothing clears the selection; a right-click there
-        // opens the folder's own menu (Paste, New folder…).
+        // opens the folder's own menu (Paste, New folder…); pressing and
+        // dragging draws the rubber band (ADR-0018), scrolling at the edges.
+        property <length> band-x0;
+        property <length> band-y0;
+        property <bool> band-ctrl;
+        property <bool> banded;
         TouchArea {
             width: flick.width;
             height: max(flick.height, flick.content-height);
-            clicked => { root.selected = -1; root.renaming = -1; keys.focus(); }
+            clicked => {
+                if !flick.banded { root.selected = -1; root.picked = []; root.renaming = -1; }
+                keys.focus();
+            }
             pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    flick.banded = false;
+                    flick.band-x0 = self.mouse-x;
+                    flick.band-y0 = self.mouse-y;
+                    flick.band-ctrl = e.modifiers.control;
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.band {
+                    root.band = false;
+                    root.band-end();
+                }
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                     root.selected = -1;
+                    root.picked = [];
                     root.renaming = -1;
                     root.menu-requested(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
+            }
+            moved => {
+                if !self.pressed { return; }
+                if !root.band && (abs(self.mouse-x - flick.band-x0) > 4px || abs(self.mouse-y - flick.band-y0) > 4px) {
+                    root.band = true;
+                    flick.banded = true;
+                    root.renaming = -1;
+                    root.band-start(flick.band-ctrl);
+                }
+                if !root.band { return; }
+                if self.mouse-y + flick.content-y > flick.height - 24px {
+                    flick.content-y = max(min(0px, flick.height - flick.content-height), flick.content-y - 16px);
+                }
+                if self.mouse-y + flick.content-y < 24px {
+                    flick.content-y = min(0px, flick.content-y + 16px);
+                }
+                let mx = clamp(self.mouse-x, 0px, flick.width);
+                let my = clamp(self.mouse-y, 0px, max(flick.height, flick.content-height));
+                root.band-x = min(mx, flick.band-x0);
+                root.band-y = min(my, flick.band-y0);
+                root.band-w = abs(mx - flick.band-x0);
+                root.band-h = abs(my - flick.band-y0);
+                root.band-moved(root.band-x, root.band-y, root.band-w, root.band-h);
             }
         }
 
@@ -697,11 +801,13 @@ export component FilesWindow inherits Window {
                 item: it;
                 selected: root.selected == i || (i < root.picked.length && root.picked[i]);
                 renaming: root.renaming == i;
-                cut: root.cut-item == i;
+                cut: i < root.cut-items.length && root.cut-items[i];
                 target: root.drop-item == i;
-                clicked => { root.selected = i; root.renaming = -1; keys.focus(); }
-                opened => { root.selected = i; root.opened(i); }
-                menu(x, y) => { root.selected = i; root.menu-requested(i, x, y); }
+                pressed(c, s) => { root.renaming = -1; root.item-pressed(i, c, s); keys.focus(); }
+                clicked(c, s) => { root.item-clicked(i, c, s); }
+                drag-out(c) => { root.drag-out(i, c); }
+                opened => { root.opened(i); }
+                menu(x, y) => { root.menu-requested(i, x, y); }
                 rename-done(t) => { root.renaming = -1; root.rename-done(i, t); keys.focus(); }
                 rename-cancelled => { root.renaming = -1; keys.focus(); }
             }
@@ -711,13 +817,15 @@ export component FilesWindow inherits Window {
                 item: it;
                 selected: root.selected == i || (i < root.picked.length && root.picked[i]);
                 renaming: root.renaming == i;
-                cut: root.cut-item == i;
+                cut: i < root.cut-items.length && root.cut-items[i];
                 target: root.drop-item == i;
                 modified-w: 170px;
                 size-w: 90px;
-                clicked => { root.selected = i; root.renaming = -1; keys.focus(); }
-                opened => { root.selected = i; root.opened(i); }
-                menu(x, y) => { root.selected = i; root.menu-requested(i, x, y); }
+                pressed(c, s) => { root.renaming = -1; root.item-pressed(i, c, s); keys.focus(); }
+                clicked(c, s) => { root.item-clicked(i, c, s); }
+                drag-out(c) => { root.drag-out(i, c); }
+                opened => { root.opened(i); }
+                menu(x, y) => { root.menu-requested(i, x, y); }
                 rename-done(t) => { root.renaming = -1; root.rename-done(i, t); keys.focus(); }
                 rename-cancelled => { root.renaming = -1; keys.focus(); }
             }
