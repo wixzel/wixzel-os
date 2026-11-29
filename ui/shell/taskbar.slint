@@ -451,9 +451,10 @@ component FrostChip inherits Press {
     animate background { duration: Motion.fast; }
 }
 
-// An app at 48 px: the drawn icon in colour, no tile and no running mark.
-// Notifications waiting show as a count; the name shows on hover; a click
-// that starts it gives a small hop.
+// An app at 48 px: the drawn icon in colour, no tile. An open app has a dot
+// under it, a short bar while it's focused (Aqeel, 2026-11-29; ADR-0016
+// first had none). Notifications waiting show as a count; the name shows on
+// hover; a click that starts it gives a small hop.
 component FrostApp inherits Rectangle {
     in property <AppItem> app;
     callback clicked();
@@ -484,6 +485,15 @@ component FrostApp inherits Rectangle {
             background: Theme.danger;
             n := Label { text: root.app.badge > 9 ? "9+" : "\{root.app.badge}"; spec: Type.overline; letter-spacing: 0px; font-weight: 700; color: Theme.danger-fg; }
         }
+    }
+    // In the 8 px between the icon and the bar's bottom edge.
+    if root.app.running: Rectangle {
+        y: root.height + 1px;
+        width: root.app.focused ? 14px : 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.app.focused ? Theme.fg : Theme.fg-subtle;
+        animate width { duration: Motion.move; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
     }
     NameLabel { y: -self.height - 10px - root.lift; text: root.app.name; show: ta.has-hover; }
     ta := TouchArea {
@@ -876,7 +886,7 @@ export component Taskbar inherits Rectangle {
 
     // 4 · Frost (ADR-0016): one glass bar floating over the bottom edge. In
     // order: Home and the apps at 48 px, Ask, the agents (while any run),
-    // the status pill and the clock. No running marks under the apps.
+    // the status pill and the clock. A dot under each open app.
     // Live blur behind it is the compositor's (a Hyprland layer rule on
     // wx-dock); the panel veil alone keeps it readable without that.
     if style == 4: Rectangle {

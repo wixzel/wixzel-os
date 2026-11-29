@@ -32,7 +32,7 @@ Wixzel OS uses the **Frost** design system. The previews are the reference:
 
 ### Bar and Ask
 - **One combined glass bar** at the bottom, 64 px tall, floating with a margin. It replaces the separate dock and top bar. In order: app icons (48 px), the Ask field, an agents pill, a status pill, and the clock.
-- **No running indicators** under app icons.
+- **Running indicators:** a 4 px dot under each open app, a 14 px bar under the focused one. (First decided: none. Changed by Aqeel on 2026-11-29, after using the dock on the Pi: "Active app dots are not visible in dock. Fix that too.")
 - **Ask is a search field** in the bar ("Ask or search", Super Space). When opened, it is one frosted panel: the input on top, a hairline, then the results.
 - The agents pill shows the number of running agents with a drawn robot icon. The status pill groups network, sound and battery.
 
