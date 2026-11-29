@@ -18,6 +18,7 @@
 //!   wx-shell lock     the lock screen (lock.rs), until the password; the
 //!                     dock also starts it on loginctl lock-session and
 //!                     before sleep (logind.rs)
+//!   wx-shell login    the login screen (login.rs), as greetd's greeter
 //!   wx-shell unpinned --id ID --at N --name NAME  the Undo toast for a pin
 //!                     dragged off the dock (dock_dnd.rs)
 //!   wx-shell theme [light|dark]  print or set the light/dark choice, and
@@ -47,6 +48,7 @@ mod home;
 // The Slint platform, shared with Settings and Files (crates/wx-platform).
 use wx_platform as layer;
 mod lock;
+mod login;
 mod logind;
 mod notify;
 mod pins;
@@ -98,10 +100,11 @@ fn run() -> Result<()> {
         Some("voice") => voice::run(&args[1..]),
         Some("switch") => switch::run(&args[1..]),
         Some("lock") => lock::run(&args[1..]),
+        Some("login") => login::run(&args[1..]),
         Some("theme") => theme::cli(&args[1..]),
         Some("unpinned") => dock_dnd::unpinned(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, pick-agent, status, switch, voice or theme"
+            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, login, pick-agent, status, switch, voice or theme"
         )
         .into()),
     }

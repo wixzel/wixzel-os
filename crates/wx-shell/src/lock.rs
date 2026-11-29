@@ -174,7 +174,7 @@ pub(crate) fn initial(name: &str) -> String {
 }
 
 /// "11:42" and "Saturday 28 November", from `date`.
-fn clock() -> (String, String) {
+pub(crate) fn clock() -> (String, String) {
     let out = Command::new("date").arg("+%H:%M|%A %-d %B").output();
     let text = out
         .ok()
@@ -188,7 +188,7 @@ fn clock() -> (String, String) {
 
 /// The desktop's wallpaper, as desktop.lua picks it: the word in
 /// ~/.config/wixzel/wallpaper, else pastel sea.
-fn wallpaper_path() -> PathBuf {
+pub(crate) fn wallpaper_path() -> PathBuf {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -209,9 +209,9 @@ fn wallpaper_path() -> PathBuf {
 
 /// The wallpaper decoded at most 1920 px wide (the dimmed ground needs no
 /// more), as RGB pixels for Slint.
-type Pixels = (u32, u32, Vec<u8>);
+pub(crate) type Pixels = (u32, u32, Vec<u8>);
 
-fn decode_wallpaper(path: &Path) -> Option<Pixels> {
+pub(crate) fn decode_wallpaper(path: &Path) -> Option<Pixels> {
     let img = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
@@ -227,7 +227,7 @@ fn decode_wallpaper(path: &Path) -> Option<Pixels> {
     Some((rgb.width(), rgb.height(), rgb.into_raw()))
 }
 
-fn has_battery() -> bool {
+pub(crate) fn has_battery() -> bool {
     std::fs::read_dir("/sys/class/power_supply")
         .map(|d| {
             d.filter_map(Result::ok)

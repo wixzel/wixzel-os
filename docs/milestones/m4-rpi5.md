@@ -100,7 +100,7 @@ Aqeel ran the first image with the welcome setup, on a 2K (2560 × 1440) MSI mon
 6. **The account fields' examples were a real person's name:** now "First and last name" and "Made from your name" (the username is still made from the name as it's typed). The tests and `dev/welcome-run.sh` use "Alex Morgan".
 7. **The account page's buttons overlapped the fields:** the same fit bug as 3; the page now scrolls above the footer (checked at 1024 × 768, scale 2, and 2560 × 1440).
 
-After a restart the text login on tty1 is by design in v0: the autologin lasts one boot, and the graphical login screen is v1. `check.sh` checks the iwd backend, the iwd unit, polkit and its rule, start-hyprland and the exit dispatcher.
+After a restart, and after Log out, the login screen shows: greetd on tty1 runs `wx-shell login` (`LoginScreen` in `ui/lock/lock.slint`, direction A) in a Hyprland session of its own as the unprivileged `wx-greeter` user (`etc/greetd/config.toml`, `usr/share/wixzel/login/hyprland.lua`). The password goes to greetd, so PAM checks it and unlocks the keyring; greetd then starts the person's desktop. The welcome's one-boot autologin is greetd's `[initial_session]` in `/run/wixzel/greetd-welcome.toml`. `check.sh` checks greetd, its config, its PAM file and the greeter user, and also the iwd backend, the iwd unit, polkit and its rule, start-hyprland and the exit dispatcher.
 
 ## The Wixzel desktop in the image (wired 2026-11-28, branch `m4-desktop`)
 

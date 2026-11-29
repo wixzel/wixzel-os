@@ -11,6 +11,13 @@ set -eux
 # (usr/lib/systemd/system-preset/15-wixzel-desktop.preset) say the same,
 # for builders that apply presets after this (mkosi).
 systemctl enable wixzel-welcome.service wixzel-firstboot-user.service iwd.service
+# The login screen (greetd on tty1, etc/greetd/config.toml): every boot after
+# the first, and after Log out. Its user and home come from sysusers.d and
+# tmpfiles.d at boot. greetd is the display manager, so boot to graphical.
+systemctl enable greetd.service
+systemctl set-default graphical.target
+grep -q 'wx-shell login' /usr/share/wixzel/login/hyprland.lua
+grep -q 'user = "wx-greeter"' /etc/greetd/config.toml
 # The welcome setup sets the language and keyboard, and root stays locked:
 # no systemd-firstboot questions on the console before it.
 systemctl mask systemd-firstboot.service

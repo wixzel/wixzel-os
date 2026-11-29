@@ -5,7 +5,7 @@
 Description=Give a monitor without an EDID Wixzel's fallback EDID
 After=sys-kernel-debug.mount systemd-udev-trigger.service
 Wants=sys-kernel-debug.mount
-Before=getty@tty1.service wixzel-welcome.service
+Before=greetd.service getty@tty1.service wixzel-welcome.service
 
 [Service]
 Type=oneshot

@@ -22,12 +22,15 @@ pub type Result<T> = std::result::Result<T, String>;
 pub const MARKER: &str = "var/lib/wixzel/welcome-done";
 /// What the helper remembers between its runs (root's, not the UI's).
 pub const STATE: &str = "var/lib/wixzel/welcome.json";
-/// One-boot autologin for the new user, so Ready goes straight to the desktop.
-pub const AUTOLOGIN: &str = "run/systemd/system/getty@tty1.service.d/wixzel-welcome.conf";
-/// The autologin's ticket: tty1's login takes it (removes it) the one time
-/// it logs the new user in. Without it, Log out ended the session and tty1
-/// logged the same user straight back in (on the Pi, 2026-11-28).
-pub const AUTOLOGIN_ONCE: &str = "run/wixzel/autologin-once";
+/// One-boot autologin for the new user, so Ready goes straight to the
+/// desktop: this boot's greetd (the login screen, etc/greetd/config.toml)
+/// reads [`AUTOLOGIN_ONCE`] instead of its own config.
+pub const AUTOLOGIN: &str = "run/systemd/system/greetd.service.d/wixzel-welcome.conf";
+/// greetd's config for this boot: the login screen's, plus an
+/// `[initial_session]` for the new user. greetd runs that once (its runfile
+/// in /run says so); after Log out the login screen shows, not the same user
+/// logged straight back in (on the Pi, 2026-11-28).
+pub const AUTOLOGIN_ONCE: &str = "run/wixzel/greetd-welcome.toml";
 
 pub struct LanguageInfo {
     /// In English, as the list shows it.
@@ -1190,8 +1193,8 @@ fn finish(
         )?;
     }
 
-    // Ready → desktop: tty1 logs the new user in once, this boot only.
-    write_root_file(&sys.path(AUTOLOGIN_ONCE), "")?;
+    // Ready → desktop: greetd logs the new user in once, this boot only.
+    write_root_file(&sys.path(AUTOLOGIN_ONCE), &greetd_once(&username))?;
     write_root_file(&sys.path(AUTOLOGIN), &autologin_conf(&username))?;
     sys.command("/usr/bin/systemctl", &["daemon-reload"], None)?;
     write_root_file(&sys.path(MARKER), "")?;
@@ -1224,15 +1227,35 @@ const INSTALL: &str = "/usr/bin/nm-online -q -t 600 || true; \
      echo \"$(date -Is) $1: installing\"; \
      exec /usr/bin/wx agent install \"$1\"";
 
-/// tty1's login for the boot setup finishes on: the new user, once (while
-/// the ticket is there), then the usual login.
+/// greetd's command for the boot setup finishes on: this boot's config,
+/// which logs the new user in once (in /run, gone at the next restart).
 fn autologin_conf(username: &str) -> String {
-    let once = format!("/{AUTOLOGIN_ONCE}");
     format!(
-        "# Written by the welcome setup: this boot only (in /run), log {username} in on tty1 once.\n\
+        "# Written by the welcome setup: this boot only (in /run), log {username} in once.\n\
          [Service]\n\
          ExecStart=\n\
-         ExecStart=-/usr/bin/sh -c 'if rm {once} 2>/dev/null; then exec /usr/sbin/agetty --autologin {username} --noclear - ${{TERM}}; fi; exec /usr/sbin/agetty --noclear - ${{TERM}}'\n"
+         ExecStart=greetd --config /{AUTOLOGIN_ONCE}\n"
+    )
+}
+
+/// The login screen's greetd config (image/rootfs/etc/greetd/config.toml)
+/// with the new user's desktop as the session greetd starts first.
+fn greetd_once(username: &str) -> String {
+    format!(
+        "# Written by the welcome setup: /etc/greetd/config.toml, and {username}'s desktop once.\n\
+         [terminal]\n\
+         vt = 1\n\
+         \n\
+         [general]\n\
+         runfile = \"/run/wixzel/greetd.run\"\n\
+         \n\
+         [default_session]\n\
+         command = \"start-hyprland -- --config /usr/share/wixzel/login/hyprland.lua\"\n\
+         user = \"wx-greeter\"\n\
+         \n\
+         [initial_session]\n\
+         command = \"start-hyprland\"\n\
+         user = \"{username}\"\n"
     )
 }
 
@@ -1544,13 +1567,23 @@ mod tests {
                 .exists()
         );
         let conf = std::fs::read_to_string(sys.root.join(AUTOLOGIN)).unwrap();
-        assert!(conf.contains("--autologin alex "), "{conf}");
-        // Once: the login takes the ticket, and without it it's the usual one.
-        assert!(sys.root.join(AUTOLOGIN_ONCE).exists());
-        assert!(conf.contains("if rm /run/wixzel/autologin-once 2>/dev/null; then exec /usr/sbin/agetty --autologin alex "), "{conf}");
         assert!(
-            conf.contains("fi; exec /usr/sbin/agetty --noclear - ${TERM}'"),
+            conf.contains(
+                "ExecStart=\nExecStart=greetd --config /run/wixzel/greetd-welcome.toml\n"
+            ),
             "{conf}"
+        );
+        // Once: greetd's initial session is alex's desktop; after it, the
+        // login screen.
+        let once = std::fs::read_to_string(sys.root.join(AUTOLOGIN_ONCE)).unwrap();
+        assert!(
+            once.contains("[initial_session]\ncommand = \"start-hyprland\"\nuser = \"alex\"\n"),
+            "{once}"
+        );
+        assert!(once.contains("user = \"wx-greeter\""), "{once}");
+        assert!(
+            once.contains("runfile = \"/run/wixzel/greetd.run\""),
+            "{once}"
         );
         assert!(sys.done());
 

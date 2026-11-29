@@ -18,6 +18,9 @@ udisks2
 # Logins: the PAM setup that lets the login password unlock the keyring.
 authselect
 sudo
+# The login screen: greetd runs `wx-shell login` on tty1 (etc/greetd,
+# usr/share/wixzel/login), so the Linux text login never shows.
+greetd
 # curl and bash for agent installs (`wx agent install`, the vendors' scripts).
 curl
 bash

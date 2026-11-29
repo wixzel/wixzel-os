@@ -1,0 +1,33 @@
+// What `wx-shell login` shows: the login screen (direction A, quiet, approved
+// 2026-11-28) filling the screen, as greetd's greeter (crates/wx-shell/src/login.rs).
+import { Theme, Type } from "../components/wx.slint";
+import { LoginScreen, Person } from "../lock/lock.slint";
+
+export component LoginWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <image> wallpaper <=> screen.wallpaper;
+    in property <string> time <=> screen.time;
+    in property <string> date <=> screen.date;
+    in property <[Person]> people <=> screen.people;
+    in-out property <int> selected <=> screen.selected;
+    in property <bool> checking <=> screen.checking;
+    in property <string> error <=> screen.error;
+    in property <int> errors <=> screen.errors;
+    in property <bool> has-battery <=> screen.has-battery;
+    callback login <=> screen.login;
+    callback language <=> screen.language;
+    callback network <=> screen.network;
+    callback power <=> screen.power;
+    public function focus-field() { screen.focus-field(); }
+
+    background: #191815;
+    default-font-family: Type.sans;
+    accessible-role: groupbox;
+    accessible-label: "Log in";
+
+    screen := LoginScreen {
+        width: 100%;
+        height: 100%;
+    }
+    init => { screen.focus-field(); }
+}

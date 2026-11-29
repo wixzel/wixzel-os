@@ -203,6 +203,20 @@ grep -q 'start-hyprland' "$r/usr/lib/systemd/system/wixzel-welcome.service" 2>/d
   && ok "welcome: Hyprland starts through start-hyprland" || no "welcome: Hyprland isn't started through start-hyprland"
 grep -q 'hl.dsp.exit()' "$r/usr/share/wixzel/welcome/hyprland.lua" 2>/dev/null \
   && ok "welcome: Hyprland exits when setup ends" || no "welcome: Hyprland's exit isn't the 0.57 dispatcher"
+# The login screen: greetd on tty1 runs wx-shell login (etc/greetd).
+[ -x "$r/usr/bin/greetd" ] || [ -x "$r/usr/sbin/greetd" ] \
+  && ok "login: greetd is installed" || no "login: greetd isn't installed"
+ls "$r"/etc/systemd/system/*.wants/greetd.service "$r/etc/systemd/system/display-manager.service" >/dev/null 2>&1 \
+  && ok "login: greetd starts at boot" || no "login: greetd.service isn't enabled"
+grep -q 'user = "wx-greeter"' "$r/etc/greetd/config.toml" 2>/dev/null \
+  && ok "login: greetd runs the Wixzel login screen" || no "login: /etc/greetd/config.toml isn't ours"
+grep -q 'wx-shell login' "$r/usr/share/wixzel/login/hyprland.lua" 2>/dev/null \
+  && ok "login: its Hyprland starts wx-shell login" || no "login: /usr/share/wixzel/login/hyprland.lua is missing"
+grep -q 'Conflicts=getty@tty1.service' "$r/usr/lib/systemd/system/greetd.service.d/wixzel.conf" 2>/dev/null \
+  && ok "login: tty1's text login gives way" || no "login: greetd doesn't replace getty@tty1"
+ls "$r"/etc/pam.d/greetd "$r"/usr/lib/pam.d/greetd >/dev/null 2>&1 \
+  && ok "login: greetd's PAM service" || no "login: no PAM service for greetd"
+[ -f "$r/usr/lib/sysusers.d/wixzel-greeter.conf" ] && ok "login: its own user" || no "login: no wx-greeter user"
 # Wi-Fi in the welcome: NetworkManager drives iwd, and polkit lets the
 # welcome user scan and join.
 grep -qx 'wifi.backend=iwd' "$r/usr/lib/NetworkManager/conf.d/50-wixzel-iwd.conf" 2>/dev/null \
