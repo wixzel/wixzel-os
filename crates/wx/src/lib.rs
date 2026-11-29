@@ -86,8 +86,9 @@ commands:
   log [AGENT] [--last N]
                         what agents did and what was refused, in plain words
   deny N [same scopes]  refuse it
-  timeline [--day YYYY-MM-DD] [--agent A] [--task T] [--json]
-                        the day's story (default today, UTC): each task, what it
+  timeline [--day YYYY-MM-DD] [--offset SECONDS] [--agent A] [--task T] [--json]
+                        the day's story (default today, UTC; with --offset, the
+                        local day that many seconds east of UTC): each task, what it
                         read, changed, sent and was refused. The audit log is
                         checked first; a tampered one is reported, not told
   allow AGENT HOST [--project DIR]   allow ahead of time (deny works too)
@@ -138,9 +139,11 @@ pub fn cli_main() -> ExitCode {
         Some("deny") => answer(&args[1..], false),
         Some("undo") => match &args[1..] {
             [] => undo_list(),
-            [id] if id.starts_with("f-") => file_undo(id),
+            [id] if id.starts_with("f-") => file_undo(id, false),
+            // For Settings' toast: {"path", "kept"}, kept being what takes it back.
+            [id, j] if id.starts_with("f-") && j == "--json" => file_undo(id, true),
             [id] => sys_undo(id),
-            _ => Err("usage: wx undo [ID]".into()),
+            _ => Err("usage: wx undo [ID [--json]]".into()),
         },
         Some("log") => log(&args[1..]),
         Some("timeline") => timeline(&args[1..]),
@@ -763,7 +766,8 @@ fn run(args: &[String]) -> Result<i32> {
     if plan_only {
         approve_plans(capd_socket.clone(), task.clone(), events);
     }
-    let code = wx_sandbox::run_with(&config, &command, Some(ask));
+    let reached = reporter(capd_socket.clone(), task.clone());
+    let code = wx_sandbox::run_with(&config, &command, Some(ask), Some(reached));
     drop(models);
     drop(launcher);
     match stopped.lock().unwrap_or_else(|p| p.into_inner()).take() {
@@ -913,6 +917,16 @@ fn asker(capd: PathBuf, task: String, wait_ms: u64) -> wx_sandbox::egress::Ask {
                  access through os-mcp.",
                 r["id"]
             )),
+        }
+    })
+}
+
+/// Tells `capd` each host the task first reached, for the timeline
+/// (m3-timeline.md §10). Best effort: an answer or a failure changes nothing.
+fn reporter(capd: PathBuf, task: String) -> wx_sandbox::egress::Reached {
+    Arc::new(move |host: &str| {
+        if let Ok(mut c) = Client::connect(&capd) {
+            let _ = c.request("net.reached", json!({ "task": task, "host": host }), &[]);
         }
     })
 }
@@ -1616,10 +1630,14 @@ fn undo_list() -> Result<i32> {
     Ok(0)
 }
 
-fn file_undo(id: &str) -> Result<i32> {
+fn file_undo(id: &str, as_json: bool) -> Result<i32> {
     let r = capd_client()?
         .request("undo.restore", json!({ "id": id }), &[])
         .map_err(|e| e.message)?;
+    if as_json {
+        println!("{}", json!({ "path": r["path"], "kept": r["kept"] }));
+        return Ok(0);
+    }
     println!("put back {}", shown(r["path"].as_str().unwrap_or("?")));
     if let Some(kept) = r["kept"].as_str() {
         println!("what was there is kept: `wx undo {kept}` brings it back");
@@ -1776,7 +1794,8 @@ fn log(args: &[String]) -> Result<i32> {
 
 /// `wx timeline`: `capd`'s story of the audit log (docs/milestones/m3-timeline.md).
 fn timeline(args: &[String]) -> Result<i32> {
-    let usage = "usage: wx timeline [--day YYYY-MM-DD] [--agent A] [--task T] [--json]";
+    let usage =
+        "usage: wx timeline [--day YYYY-MM-DD] [--offset SECONDS] [--agent A] [--task T] [--json]";
     let mut params = serde_json::Map::new();
     let mut as_json = false;
     let mut it = args.iter();
@@ -1784,6 +1803,12 @@ fn timeline(args: &[String]) -> Result<i32> {
         let key = match a.as_str() {
             "--json" => {
                 as_json = true;
+                continue;
+            }
+            // Seconds east of UTC: --day is then that local day.
+            "--offset" => {
+                let o: i64 = it.next().and_then(|v| v.parse().ok()).ok_or(usage)?;
+                params.insert("offset".into(), o.into());
                 continue;
             }
             "--day" => "day",
@@ -1815,6 +1840,7 @@ fn timeline(args: &[String]) -> Result<i32> {
         return Ok(0);
     }
     match params.get("day").and_then(Value::as_str) {
+        Some(day) if params.contains_key("offset") => println!("{day}\n"),
         Some(day) => println!("{day} (UTC)\n"),
         None => println!("times in UTC\n"),
     }
@@ -1948,7 +1974,7 @@ fn sys_command(args: &[&str], stdin: Option<&str>) -> Result<std::result::Result
 const CONTEXT_USAGE: &str = "usage: wx context [CATEGORY]
        wx context add CATEGORY JSON [--readers A,B|*] [--sensitivity normal|personal|sensitive]
                                     [--expires-days N]
-       wx context show ID | rm ID | edit ID JSON | readers ID A,B|*|none
+       wx context show ID | rm ID | restore ID | edit ID JSON | readers ID A,B|*|none
        wx context export FILE
        wx context walls | wall READER SOURCE | unwall READER SOURCE
            (READER doesn't get SOURCE's shared project facts; ADR-0015)";
@@ -1978,8 +2004,10 @@ fn context(args: &[String]) -> Result<i32> {
             println!("{}", call("context.walls", json!({}))?)
         }
         [c] if !c.starts_with('-')
-            && !["add", "show", "rm", "edit", "readers", "export", "walls"]
-                .contains(&c.as_str()) =>
+            && ![
+                "add", "show", "rm", "restore", "edit", "readers", "export", "walls",
+            ]
+            .contains(&c.as_str()) =>
         {
             context_print(&call("context.all", json!({ "category": c }))?)
         }
@@ -2018,7 +2046,11 @@ fn context(args: &[String]) -> Result<i32> {
         }
         [cmd, id] if cmd == "rm" => {
             call("context.delete", json!({ "id": id }))?;
-            println!("deleted {id}");
+            println!("deleted {id}; `wx context restore {id}` puts it back for 10 minutes");
+        }
+        [cmd, id] if cmd == "restore" => {
+            call("context.restore", json!({ "id": id }))?;
+            println!("put back {id}");
         }
         [cmd, id, value] if cmd == "edit" => {
             call(

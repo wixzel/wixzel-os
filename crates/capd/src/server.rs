@@ -29,6 +29,9 @@ use crate::snapshot::{self, Place, Store};
 
 /// Most connections served at once.
 const MAX_CONNECTIONS: usize = 64;
+/// Most hosts a task's log tells as reached (`net.reached`); more aren't
+/// logged, so a launcher can't fill the log (m3-timeline.md §10).
+pub const MAX_REACHED: usize = 64;
 
 /// How `capd` finds a caller's home folder, for named locations.
 #[derive(Debug, Clone)]
@@ -120,6 +123,8 @@ struct Task {
     request: String,
     /// What first gave this task untrusted content, if anything has.
     tainted: Option<String>,
+    /// The hosts its egress filter said it reached, each logged once.
+    reached: std::collections::BTreeSet<String>,
 }
 
 /// Which socket a connection came in on, which decides who the caller is.
@@ -364,6 +369,7 @@ impl Broker {
                 value
             }),
             "net.decide" => self.net_decide(who, &request.params),
+            "net.reached" => self.net_reached(who, &request.params),
             "net.requests" => self.may_read_audit(who).map(|()| self.net.requests()),
             "net.allow" => self.net_answer(who, &request.params, true),
             "net.deny" => self.net_answer(who, &request.params, false),
@@ -382,8 +388,8 @@ impl Broker {
             "undo.list" => self
                 .owner_only(who, "undo.list")
                 .map(|()| self.snapshots.list()),
-            "context.add" | "context.update" | "context.delete" | "context.all"
-            | "context.wall" | "context.walls" => {
+            "context.add" | "context.update" | "context.delete" | "context.restore"
+            | "context.all" | "context.wall" | "context.walls" => {
                 self.context_user(who, &request.method, &request.params)
             }
             "context.list" | "context.read" | "context.propose" => {
@@ -479,6 +485,7 @@ impl Broker {
                 plans: BTreeMap::new(),
                 request: request.clone(),
                 tainted: None,
+                reached: std::collections::BTreeSet::new(),
             },
         );
         let broker = Arc::clone(self);
@@ -543,6 +550,42 @@ impl Broker {
             Duration::from_millis(wait),
         );
         Ok(decision(verdict))
+    }
+
+    /// `net.reached`: the launcher's egress filter says the task reached
+    /// HOST (its connection is open). Logged once per host per task, at
+    /// most `MAX_REACHED` hosts, as the host name alone. Like `net.decide`,
+    /// only the user who started the task may tell, and it only writes the
+    /// log: no answer or rule changes (m3-timeline.md §10).
+    fn net_reached(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        if who.is_agent() {
+            return Err(not_permitted("net.reached"));
+        }
+        let task = params.get("task").and_then(Value::as_str).unwrap_or("");
+        let host = params
+            .get("host")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !net::valid_host(&host) {
+            return Err(rpc::Error::new(rpc::INVALID_PARAMS, "not a host name"));
+        }
+        let agent = {
+            let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+            match tasks.get_mut(task) {
+                Some(t) if t.uid == who.uid => {
+                    if t.reached.contains(&host) || t.reached.len() >= MAX_REACHED {
+                        return Ok(json!({ "recorded": false }));
+                    }
+                    t.reached.insert(host.clone());
+                    t.agent.clone()
+                }
+                _ => return Err(not_permitted("net.reached")),
+            }
+        };
+        let input = json!({ "task": task, "agent": agent, "host": host });
+        self.log(Record::new(who, "net.reached", &input).finish("ok", None));
+        Ok(json!({ "recorded": true }))
     }
 
     fn applied_by(&self, capability: &str) -> AppliedBy {
@@ -1936,6 +1979,13 @@ impl Broker {
                 )
             }),
             "context.delete" => self.context.delete(&id_of(params), now).map(|category| {
+                (
+                    json!({}),
+                    json!({ "id": id_of(params), "category": category }),
+                )
+            }),
+            // Settings' Undo after a Delete: the item as it was.
+            "context.restore" => self.context.restore(&id_of(params), now).map(|category| {
                 (
                     json!({}),
                     json!({ "id": id_of(params), "category": category }),

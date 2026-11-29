@@ -404,15 +404,16 @@ pub fn set_label(path: &Path, ty: &str) -> io::Result<()> {
 
 /// Runs `command` in the sandbox and returns its exit code.
 pub fn run(config: &Config, command: &[String]) -> Result<i32, String> {
-    run_with(config, command, None)
+    run_with(config, command, None, None)
 }
 
 /// Like `run`, with the egress filter asking `ask` about hosts that aren't
-/// on its list.
+/// on its list, and telling `reached` each host the agent first reaches.
 pub fn run_with(
     config: &Config,
     command: &[String],
     ask: Option<egress::Ask>,
+    reached: Option<egress::Reached>,
 ) -> Result<i32, String> {
     if command.is_empty() {
         return Err("nothing to run".into());
@@ -435,7 +436,8 @@ pub fn run_with(
         config.log.as_deref(),
     )
     .map_err(|e| format!("can't open the activity log: {e}"))?
-    .with_ask(ask);
+    .with_ask(ask)
+    .with_reached(reached);
     let filter = Arc::new(filter);
     std::thread::spawn(move || filter.serve(listener));
 

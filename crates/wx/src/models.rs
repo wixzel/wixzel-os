@@ -20,7 +20,9 @@
 //! `~/.config/wixzel/models.json` gets the entry (the first one becomes the
 //! default). While a download runs, `~/.local/state/wixzel/models/NAME.lock`
 //! is held and `NAME.json` says what's coming, so `wx model list` can show
-//! how far it is; a failure leaves `NAME.error`.
+//! how far it is; a failure leaves `NAME.error`. `wx model cancel NAME`
+//! leaves `NAME.cancel`, which the download sees within a fifth of a
+//! second: it stops curl, deletes the `.part` file and clears its notes.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -298,22 +300,38 @@ pub fn download(
         return Err("the SHA-256 should be 64 hex digits".into());
     }
     let _lock = lock(home, name)?;
+    // A cancel meant for an earlier download isn't for this one.
+    let cancel = state_dir(home).join(format!("{name}.cancel"));
+    let _ = std::fs::remove_file(&cancel);
     if installed_models(home)["models"][name].is_object() {
         return Ok(());
     }
     note_coming(home, name, title, size);
+    let mut cancelled = false;
     let r = (|| {
         let dir = get::models_dir(home);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let file = dir.join(format!("{name}.gguf"));
         let part = dir.join(format!("{name}.gguf.part"));
-        let ok = Command::new("curl")
+        let mut curl = Command::new("curl")
             .args(["-fL", "--proto", "=https", "--retry", "3", "-C", "-", "-o"])
             .arg(&part)
             .arg(url)
-            .status()
-            .map_err(|e| format!("curl: {e}"))?
-            .success();
+            .spawn()
+            .map_err(|e| format!("curl: {e}"))?;
+        let ok = loop {
+            if let Some(status) = curl.try_wait().map_err(|e| format!("curl: {e}"))? {
+                break status.success();
+            }
+            if cancel.exists() {
+                let _ = curl.kill();
+                let _ = curl.wait();
+                let _ = std::fs::remove_file(&part);
+                cancelled = true;
+                return Err(format!("{title} was cancelled"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
         if !ok {
             return Err(format!("couldn't download {title} (offline?)"));
         }
@@ -335,11 +353,53 @@ pub fn download(
         Ok(()) => {
             let _ = std::fs::remove_file(d.join(format!("{name}.json")));
         }
+        // Nothing is left of a cancelled one: no row, no error.
+        Err(_) if cancelled => clear_notes(home, name),
         Err(e) => {
             let _ = std::fs::write(d.join(format!("{name}.error")), e);
         }
     }
     r
+}
+
+/// Forgets a download that isn't running: its notes, its error, its lock
+/// file and what arrived.
+fn clear_notes(home: &Path, name: &str) {
+    let d = state_dir(home);
+    for ext in ["json", "error", "cancel", "lock"] {
+        let _ = std::fs::remove_file(d.join(format!("{name}.{ext}")));
+    }
+    let _ = std::fs::remove_file(get::models_dir(home).join(format!("{name}.gguf.part")));
+}
+
+/// `wx model cancel NAME`: stops `name`'s download and deletes what
+/// arrived; a failed or stale one is cleared away. Waits up to ten seconds
+/// for the download to stop.
+pub fn cancel(home: &Path, name: &str) -> Result<()> {
+    if !plain(name) {
+        return Err(format!("{name:?} isn't a model name"));
+    }
+    let d = state_dir(home);
+    let known = d.join(format!("{name}.lock")).exists()
+        || d.join(format!("{name}.json")).exists()
+        || d.join(format!("{name}.error")).exists();
+    if !known {
+        return Err(format!("{name} isn't being downloaded"));
+    }
+    if downloading(home, name) {
+        std::fs::write(d.join(format!("{name}.cancel")), b"")
+            .map_err(|e| format!("{}: {e}", d.display()))?;
+        let mut waited = 0;
+        while downloading(home, name) {
+            if waited >= 50 {
+                return Err(format!("{name}'s download didn't stop"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            waited += 1;
+        }
+    }
+    clear_notes(home, name);
+    Ok(())
 }
 
 /// A model file already on this device, pinned to its SHA-256 now.
@@ -571,7 +631,8 @@ usage: wx model COMMAND
                        your own .gguf, pinned to its SHA-256 when added
   use NAME             the model the ask bar and others use by default
   remove NAME          deletes a model from this device (your own file stays
-                       where it is); jobs using it use the default";
+                       where it is); jobs using it use the default
+  cancel NAME          stops a download and deletes what arrived";
 
 /// The whole usage, with the cloud commands.
 fn usage() -> String {
@@ -680,6 +741,11 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 }
             }
             println!("{name} is removed");
+            Ok(0)
+        }
+        Some("cancel") if args.len() == 2 => {
+            cancel(&home, &args[1])?;
+            println!("{} is cancelled", args[1]);
             Ok(0)
         }
         Some("use") if args.len() == 2 => {
@@ -873,6 +939,61 @@ mod tests {
         assert!(download(&home, "m", "M", "http://x/m.gguf", None, None, 1).is_err());
         assert!(download(&home, "m", "M", "https://x/m.gguf", Some("zz"), None, 1).is_err());
         assert!(download(&home, "../m", "M", "https://x/m.gguf", None, None, 1).is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn cancel_stops_a_download_and_clears_what_arrived() {
+        let home = std::env::temp_dir().join(format!("wx-model-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let d = state_dir(&home);
+        let part = get::models_dir(&home).join("m.gguf.part");
+        assert!(cancel(&home, "m").is_err(), "nothing to cancel");
+        assert!(cancel(&home, "../m").is_err());
+
+        // A download, played by a thread: it holds the lock until it sees
+        // the cancel, as `download`'s curl loop does.
+        note_coming(&home, "m", "M", Some(10));
+        std::fs::create_dir_all(get::models_dir(&home)).unwrap();
+        std::fs::write(&part, b"half").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = home.clone();
+        let t = std::thread::spawn(move || {
+            let held = lock(&h, "m").unwrap();
+            tx.send(()).unwrap();
+            let marker = state_dir(&h).join("m.cancel");
+            for _ in 0..100 {
+                if marker.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            drop(held);
+        });
+        rx.recv().unwrap();
+        assert!(downloading(&home, "m"));
+        cancel(&home, "m").unwrap();
+        t.join().unwrap();
+        assert!(!downloading(&home, "m"));
+        for ext in ["json", "error", "cancel", "lock"] {
+            assert!(!d.join(format!("m.{ext}")).exists(), "{ext}");
+        }
+        assert!(!part.exists());
+        let rows = list(&home, &[]);
+        assert!(
+            rows["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|r| r["name"] != "m"),
+            "{rows}"
+        );
+
+        // A failed one, with nothing running, is cleared at once.
+        note_coming(&home, "f", "F", None);
+        std::fs::write(d.join("f.error"), "offline").unwrap();
+        cancel(&home, "f").unwrap();
+        assert!(!d.join("f.error").exists() && !d.join("f.json").exists());
         let _ = std::fs::remove_dir_all(&home);
     }
 }
