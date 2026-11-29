@@ -1327,14 +1327,18 @@ fn do_cmd(args: &[String]) -> Result<i32> {
     .ok_or("wx-orchestrator isn't installed")?;
     // Planning needs the model service; say so plainly rather than let the
     // planner fail on a socket path inside its sandbox.
-    if !run_args.iter().any(|a| a == "--models")
-        && std::os::unix::net::UnixStream::connect(default_models_socket()).is_err()
-    {
-        return Err(
-            "the model service isn't running, so requests can't be planned \
-             (systemctl --user start wixzel-model.service)"
-                .into(),
-        );
+    if !run_args.iter().any(|a| a == "--models") {
+        let socket = default_models_socket();
+        if let Err(e) = std::os::unix::net::UnixStream::connect(&socket) {
+            // The path and the reason, so a service that is running but
+            // unreachable (another runtime folder, a refused socket) can be
+            // told apart from one that isn't running.
+            return Err(format!(
+                "the model service can't be reached at {} ({e}), so requests \
+                 can't be planned (systemctl --user start wixzel-model.service)",
+                socket.display()
+            ));
+        }
     }
     // Its own empty folder to work in: plans act through capd, not files.
     // Not under the home layers (~/.local/share/wixzel), which the sandbox
