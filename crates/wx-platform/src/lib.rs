@@ -226,6 +226,49 @@ fn scroll_pixels(axis: &smithay_client_toolkit::seat::pointer::AxisScroll) -> f3
     }
 }
 
+/// Whether a window is maximised, under Hyprland. Hyprland tells every
+/// window it's maximised (so apps draw no shadow), so the configure's state
+/// can't say, and the app's maximise icon never changed (R2.28). The window
+/// is maximised from the size our maximise gave until its size changes
+/// again: restored, resized, or maximised by a shortcut we don't see (which
+/// leaves the icon showing maximise).
+#[derive(Default)]
+struct MaxTrack {
+    /// The maximise asked for and not yet seen as a new size: true to
+    /// maximise, false to restore.
+    pending: Option<bool>,
+    /// The size our maximise gave, while the window keeps it.
+    size: Option<(u32, u32)>,
+}
+
+impl MaxTrack {
+    /// Our maximise button toggled the window.
+    fn asked(&mut self) {
+        self.pending = Some(self.size.is_none());
+    }
+
+    /// A configure came, `resized` to `size` or not: maximised now?
+    fn configured(&mut self, resized: bool, size: (u32, u32)) -> bool {
+        if resized {
+            match self.pending.take() {
+                Some(true) => self.size = Some(size),
+                Some(false) => self.size = None,
+                None => {
+                    if self.size.is_some_and(|s| s != size) {
+                        self.size = None;
+                    }
+                }
+            }
+        }
+        self.size.is_some()
+    }
+}
+
+/// Whether the compositor is Hyprland.
+fn under_hyprland() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+}
+
 /// Toggle the active window's maximise as the title bar's button does
 /// (crates/design's `tile_maximise_cmd`), without waiting for it. False if
 /// hyprctl couldn't be started.
@@ -349,6 +392,8 @@ struct Surface {
     seat: Option<wl_seat::WlSeat>,
     /// The window's last (maximised, focused) state, to report changes only.
     frame_state: (bool, bool),
+    /// Whether the window is maximised, under Hyprland.
+    maximised: MaxTrack,
     // The compositor draws the pointer from its cursor theme (Wixzel); we
     // only name the shape. None when the compositor lacks cursor-shape-v1.
     cursor_shapes: Option<CursorShapeManager>,
@@ -600,6 +645,7 @@ fn serve(
         seat: None,
         last_press: None,
         frame_state: (false, false),
+        maximised: MaxTrack::default(),
         cursor_shapes: CursorShapeManager::bind(&globals, &qh).ok(),
         shape_device: None,
         window: window.clone(),
@@ -1034,12 +1080,18 @@ impl WindowHandler for Surface {
             .new_size
             .1
             .map_or(keep(self.height, *dh), |v| v.get());
-        if (w, h) != (self.width, self.height) {
+        let resized = (w, h) != (self.width, self.height);
+        if resized {
             self.width = w;
             self.height = h;
             self.resized();
         }
-        let state = (configure.is_maximized(), configure.is_activated());
+        let maximised = if under_hyprland() {
+            self.maximised.configured(resized, (w, h))
+        } else {
+            configure.is_maximized()
+        };
+        let state = (maximised, configure.is_activated());
         if state != self.frame_state {
             self.frame_state = state;
             ON_FRAME.with(|l| {
@@ -1224,8 +1276,8 @@ impl Surface {
                 // the window was just clicked, so it's the active one. The
                 // xdg request below never took effect there (Hyprland tells
                 // every app it's maximised, and the requests went nowhere).
-                if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() && hyprland_maximise()
-                {
+                if under_hyprland() && hyprland_maximise() {
+                    self.maximised.asked();
                     return;
                 }
                 if self.frame_state.0 {
@@ -1448,5 +1500,31 @@ impl KeyboardHandler for Surface {
                 f(m.alt);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MaxTrack;
+
+    #[test]
+    fn maximise_shows_until_the_size_changes() {
+        let mut m = MaxTrack::default();
+        assert!(
+            !m.configured(true, (800, 600)),
+            "a new window isn't maximised"
+        );
+        m.asked();
+        assert!(!m.configured(false, (800, 600)), "not before the new size");
+        assert!(
+            m.configured(true, (1900, 1000)),
+            "maximised at the new size"
+        );
+        assert!(m.configured(false, (1900, 1000)), "a focus change keeps it");
+        m.asked();
+        assert!(!m.configured(true, (800, 600)), "restored");
+        m.asked();
+        assert!(m.configured(true, (1900, 1000)));
+        assert!(!m.configured(true, (1200, 900)), "a resize ends it");
     }
 }
