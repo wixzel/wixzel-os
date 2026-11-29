@@ -16,8 +16,8 @@ systemctl enable wixzel-welcome.service wixzel-firstboot-user.service iwd.servic
 # tmpfiles.d at boot. greetd is the display manager, so boot to graphical.
 systemctl enable greetd.service
 # Apps until the Wixzel Store exists: Flathub, added on the first boot with
-# a network (wixzel-flathub.service; architecture §4.13).
-systemctl enable wixzel-flathub.service
+# a network (wixzel-flathub.timer; architecture §4.13).
+systemctl enable wixzel-flathub.timer
 systemctl set-default graphical.target
 grep -q 'wx-shell login' /usr/share/wixzel/login/hyprland.lua
 grep -q 'user = "wx-greeter"' /etc/greetd/config.toml

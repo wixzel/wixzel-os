@@ -1,0 +1,11 @@
+# Tries to add Flathub a minute after boot and each minute after, until it's
+# there (wixzel-flathub.service; m4-pi-issues.md R2.27).
+[Unit]
+Description=Add Flathub for apps, once there's a network
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

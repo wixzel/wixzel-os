@@ -217,8 +217,8 @@ grep -q 'hl.dsp.exit()' "$r/usr/share/wixzel/welcome/hyprland.lua" 2>/dev/null \
 any() { for p in "$@"; do [ -e "$p" ] || [ -L "$p" ] && return 0; done; return 1; }
 # Apps until the Wixzel Store: Flatpak, Flathub added on the first boot.
 [ -x "$r/usr/bin/flatpak" ] && ok "apps: flatpak is installed" || no "apps: flatpak isn't installed"
-ls "$r"/etc/systemd/system/*.wants/wixzel-flathub.service >/dev/null 2>&1 \
-  && ok "apps: Flathub is added on the first boot" || no "apps: wixzel-flathub.service isn't enabled"
+ls "$r"/etc/systemd/system/*.wants/wixzel-flathub.timer >/dev/null 2>&1 \
+  && ok "apps: Flathub is added on the first boot" || no "apps: wixzel-flathub.timer isn't enabled"
 # The login screen: greetd on tty1 runs wx-shell login (etc/greetd).
 [ -x "$r/usr/bin/greetd" ] || [ -x "$r/usr/sbin/greetd" ] \
   && ok "login: greetd is installed" || no "login: greetd isn't installed"

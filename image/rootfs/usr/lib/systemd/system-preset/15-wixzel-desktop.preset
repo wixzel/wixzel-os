@@ -7,5 +7,5 @@ enable iwd.service
 # The login screen on tty1 (etc/greetd/config.toml): after the first boot,
 # and after Log out.
 enable greetd.service
-# Flathub for apps, on the first boot with a network (architecture §4.13).
-enable wixzel-flathub.service
+# Flathub for apps, tried each minute until there's a network (architecture §4.13).
+enable wixzel-flathub.timer
