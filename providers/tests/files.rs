@@ -373,6 +373,159 @@ fn attack_rename_cant_move_things_out() {
     assert!(b.home.join("Desktop/a.txt").exists());
 }
 
+#[test]
+fn renames_into_a_folder_in_the_same_location() {
+    let b = common::broker(common::grants(ALL));
+    let desk = b.home.join("Desktop");
+    std::fs::write(desk.join("a.pdf"), "pdf").unwrap();
+    std::fs::create_dir(desk.join("PDFs")).unwrap();
+    std::fs::write(desk.join("PDFs/b.pdf"), "old").unwrap();
+    std::fs::write(desk.join("b.pdf"), "new").unwrap();
+    let mut c = b.client();
+    let out = ok(
+        &mut c,
+        "fs.rename",
+        json!({ "location": "desktop", "from": "a.pdf", "to": "a.pdf", "to_folder": "PDFs" }),
+    );
+    assert_eq!(out["to"], "PDFs/a.pdf");
+    assert!(desk.join("PDFs/a.pdf").exists() && !desk.join("a.pdf").exists());
+
+    // Never replaces what's in the folder.
+    let (code, _) = provider_error(
+        &mut c,
+        "fs.rename",
+        json!({ "location": "desktop", "from": "b.pdf", "to": "b.pdf", "to_folder": "PDFs" }),
+    );
+    assert_eq!(code, "exists");
+    assert_eq!(
+        std::fs::read_to_string(desk.join("PDFs/b.pdf")).unwrap(),
+        "old"
+    );
+    let (code, _) = provider_error(
+        &mut c,
+        "fs.rename",
+        json!({ "location": "desktop", "from": "b.pdf", "to": "b.pdf", "to_folder": "Nope" }),
+    );
+    assert_eq!(code, "not_found");
+}
+
+#[test]
+fn attack_rename_into_a_folder_cant_leave_the_location() {
+    let b = common::broker(common::grants(ALL));
+    let desk = b.home.join("Desktop");
+    std::fs::write(desk.join("a.txt"), "").unwrap();
+    let outside = b.dir.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    symlink(&outside, desk.join("link")).unwrap();
+    let mut c = b.client();
+    for folder in ["..", "../..", "../Documents", "/tmp", "a/b", ""] {
+        let e = c
+            .call(
+                "fs.rename",
+                json!({ "location": "desktop", "from": "a.txt", "to": "a.txt",
+                        "to_folder": folder }),
+                &[],
+            )
+            .unwrap_err();
+        assert_eq!(e.code, rpc::INVALID_PARAMS, "{folder} → {e}");
+    }
+    // A symlinked folder isn't followed.
+    let (code, _) = provider_error(
+        &mut c,
+        "fs.rename",
+        json!({ "location": "desktop", "from": "a.txt", "to": "a.txt", "to_folder": "link" }),
+    );
+    assert_eq!(code, "not_a_folder");
+    assert!(desk.join("a.txt").exists());
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+// --- plans with the real providers (m2-orchestrator.md, 2026-11-29) ---------
+
+/// A plan-only task, as `wx do` starts one; the launcher must stay open.
+fn plan_task(b: &capd::dev::TestBroker) -> (Client, Client) {
+    let mut launcher = b.client();
+    let r = launcher
+        .request(
+            "agent.start",
+            json!({ "agent": "orchestrator", "plan_only": true }),
+            &[],
+        )
+        .unwrap();
+    let task = Client::connect(std::path::Path::new(r["socket"].as_str().unwrap())).unwrap();
+    (launcher, task)
+}
+
+fn run_plan(task: &mut Client, steps: Value) -> Value {
+    let plan = task
+        .request("plan.submit", json!({ "steps": steps }), &[])
+        .unwrap_or_else(|e| panic!("plan.submit: {e:?}"));
+    assert_eq!(plan["needs_approval"], false, "{plan}");
+    task.request("plan.run", json!({ "plan": plan["plan"] }), &[])
+        .unwrap_or_else(|e| panic!("plan.run: {e:?}"))
+}
+
+/// "inside the sample folder on the desktop, create a text file with system
+/// info and a title line"
+#[test]
+fn a_plan_writes_system_info_under_a_title_into_a_folder() {
+    let b = common::broker(common::grants(ALL));
+    std::fs::create_dir(b.home.join("Desktop/sample")).unwrap();
+    let (_l, mut task) = plan_task(&b);
+    let r = run_plan(
+        &mut task,
+        json!([
+            { "capability": "os.system.info", "input": {} },
+            { "capability": "fs.create_text_file",
+              "input": { "location": "desktop", "folder": "sample", "name": "system-info.txt",
+                         "text": { "$concat": ["System information\n\n",
+                                               { "$step": 0, "path": "/summary" }] } } }
+        ]),
+    );
+    assert_eq!(r["completed"], 2, "{r}");
+    let text = std::fs::read_to_string(b.home.join("Desktop/sample/system-info.txt")).unwrap();
+    let summary = r["results"][0]["output"]["summary"].as_str().unwrap();
+    assert_eq!(text, format!("System information\n\n{summary}"));
+}
+
+/// "move every PDF on my Desktop into a folder called PDFs"
+#[test]
+fn a_plan_moves_every_pdf_on_the_desktop_into_a_folder() {
+    let mut caps = ALL.to_vec();
+    caps.push("fs.create_directory");
+    let b = common::broker(common::grants(&caps));
+    let desk = b.home.join("Desktop");
+    for f in ["a.pdf", "Scan.PDF", "notes.txt", "pdf-ideas.md"] {
+        std::fs::write(desk.join(f), f).unwrap();
+    }
+    std::fs::create_dir(desk.join("old.pdf")).unwrap();
+    let (_l, mut task) = plan_task(&b);
+    let r = run_plan(
+        &mut task,
+        json!([
+            { "capability": "fs.list_directory", "input": { "location": "desktop" } },
+            { "capability": "fs.create_directory", "input": { "location": "desktop", "name": "PDFs" } },
+            { "capability": "fs.rename",
+              "for_each": { "$step": 0, "path": "/entries",
+                            "where": [{ "path": "/kind", "equals": "file" },
+                                      { "path": "/name", "ends_with": ".pdf" }] },
+              "input": { "location": "desktop", "from": { "$item": "/name" },
+                         "to": { "$item": "/name" }, "to_folder": "PDFs" } }
+        ]),
+    );
+    assert_eq!(r["completed"], 3, "{r}");
+    assert_eq!(r["results"][2]["repeats"], 2, "{r}");
+    let mut moved: Vec<String> = std::fs::read_dir(desk.join("PDFs"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    moved.sort();
+    assert_eq!(moved, ["Scan.PDF", "a.pdf"]);
+    for stays in ["notes.txt", "pdf-ideas.md", "old.pdf"] {
+        assert!(desk.join(stays).exists(), "{stays} was moved");
+    }
+}
+
 // --- fs.copy_into ------------------------------------------------------------------------
 
 #[test]

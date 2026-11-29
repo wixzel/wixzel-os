@@ -1206,6 +1206,10 @@ fn plan_lines(q: &Value) -> Vec<String> {
             shown(s["capability"].as_str().unwrap_or("?")),
             shown(&s["input"].to_string())
         ));
+        // capd's own words for a repeated step (m2-orchestrator.md).
+        if let Some(r) = s["repeats"].as_str() {
+            lines.push(format!("     {}", shown(r)));
+        }
     }
     lines
 }
@@ -2685,6 +2689,26 @@ mod tests {
         assert_eq!(bare["flags"], json!([]));
         // One line, so it can't be split across the orchestrator's output.
         assert!(!e.to_string().contains('\n'));
+    }
+
+    #[test]
+    fn a_repeated_step_shows_what_it_repeats_over() {
+        let q = json!({
+            "agent": "orchestrator",
+            "detail": { "effect_class": "local_write", "steps": [
+                { "capability": "fs.list_directory", "input": { "location": "desktop" } },
+                { "capability": "fs.rename", "input": { "from": { "$item": "/name" } },
+                  "repeats": "Repeats for each item in step 1's /entries (at most 50 times)" },
+            ] },
+        });
+        let lines = plan_lines(&q);
+        assert!(lines[2].starts_with("  2. fs.rename"), "{lines:?}");
+        assert_eq!(
+            lines[3],
+            "     Repeats for each item in step 1's /entries (at most 50 times)"
+        );
+        let e = plan_event(1, &q);
+        assert!(e["steps"][1]["repeats"].is_string(), "the bar gets it too");
     }
 
     const CLAUDE: &str = include_str!("../../../profiles/claude.json");

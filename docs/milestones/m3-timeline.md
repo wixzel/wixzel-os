@@ -42,7 +42,7 @@ Where it happened comes from the manifest, not from the agent: the directory res
 | `fs.copy_into` | copied a file into ~/Documents/a.txt | copied n files into ~/Documents |
 | `fs.replace_text_file` | replaced ~/Documents/a.txt (a copy is kept: wx undo ID) | never folded |
 | `fs.delete` | deleted ~/Documents/a.txt (a copy is kept: wx undo ID) | never folded |
-| `fs.rename` | renamed ~/Documents/a to b | never folded |
+| `fs.rename` | renamed ~/Documents/a to b; with `to_folder`, moved ~/Documents/a into PDFs | never folded |
 | `git.push` | pushed BRANCH to URL | never folded |
 | anything else | used "Manifest name" | used "Manifest name" n times |
 

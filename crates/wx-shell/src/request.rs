@@ -677,14 +677,19 @@ fn plan_steps(e: &Value) -> Vec<AskStep> {
                     }
                 })
                 .unwrap_or_default();
+            let mut text = format!(
+                "{} {}",
+                s["capability"].as_str().unwrap_or("?"),
+                values.join(" · ")
+            )
+            .trim()
+            .to_string();
+            // capd's own words for a repeated step: that it repeats, and over what.
+            if let Some(r) = s["repeats"].as_str() {
+                text = format!("{text} · {}", clip(r, 120));
+            }
             AskStep {
-                text: format!(
-                    "{} {}",
-                    s["capability"].as_str().unwrap_or("?"),
-                    values.join(" · ")
-                )
-                .trim()
-                .into(),
+                text: text.into(),
                 status: 0,
                 flag: flag.into(),
             }
@@ -735,6 +740,19 @@ mod tests {
             "control characters are shown as spaces"
         );
         assert_eq!(s[1].flag.as_str(), "from an email you got");
+    }
+
+    #[test]
+    fn a_repeated_step_says_it_repeats_and_over_what() {
+        let e = json!({ "steps": [
+            { "capability": "fs.rename", "input": { "location": "desktop" },
+              "repeats": "Repeats for each item in step 1's /entries (at most 50 times)" },
+        ] });
+        let s = plan_steps(&e);
+        assert_eq!(
+            s[0].text.as_str(),
+            "fs.rename desktop · Repeats for each item in step 1's /entries (at most 50 times)"
+        );
     }
 
     #[test]

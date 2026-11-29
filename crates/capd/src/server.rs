@@ -1153,7 +1153,7 @@ impl Broker {
                 .peek(agent, id, &granted, now)
                 .map_or_else(|_| "unknown".to_owned(), |i| i.trust)
         };
-        let mut outputs: Vec<&Value> = Vec::new();
+        let mut outputs: Vec<Value> = Vec::new();
         let mut untrusted: Vec<bool> = Vec::new();
         let mut names: Vec<&str> = Vec::new();
         let mut flags: Vec<Value> = Vec::new();
@@ -1179,30 +1179,27 @@ impl Broker {
                     s.capability
                 )));
             }
-            let checked =
-                plan::check_references(&s.input, n, &outputs, &check_context).map_err(invalid)?;
+            let checked = plan::check_step(s, n, &outputs, &m.input_schema, &check_context)
+                .map_err(invalid)?;
             schema::validate(&m.input_schema, &checked)
                 .map_err(|e| invalid(format!("step {n}: {e}")))?;
             flags.extend(plan::sink_flags(
-                n, &s.input, &m.sinks, &request, &untrusted, &names, &trust_of,
+                n, s, &m.sinks, &request, &untrusted, &names, &trust_of,
             ));
             untrusted.push(plan::output_untrusted(
-                &s.input,
+                s,
                 m.output_trust == Trust::Untrusted,
                 &untrusted,
                 &trust_of,
             ));
-            outputs.push(&m.output_schema);
+            outputs.push(plan::output_schema(s, &m.output_schema));
             names.push(&m.id);
             class = class.max(m.effect_class);
             confirm |= m.confirmation == "always";
         }
         let needs_approval = class > MAX_V0_CLASS || confirm || !flags.is_empty();
         let id = plan::id(&steps);
-        let shown: Vec<Value> = steps
-            .iter()
-            .map(|s| json!({ "capability": s.capability, "input": s.input }))
-            .collect();
+        let shown: Vec<Value> = steps.iter().map(plan::shown).collect();
         {
             let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
             let t = tasks
@@ -1262,11 +1259,7 @@ impl Broker {
         }
         let entry = json!({ "plan": id });
         if p.needs_approval {
-            let steps: Vec<Value> = p
-                .steps
-                .iter()
-                .map(|s| json!({ "capability": s.capability, "input": s.input }))
-                .collect();
+            let steps: Vec<Value> = p.steps.iter().map(plan::shown).collect();
             let wait = params
                 .get("wait_ms")
                 .and_then(Value::as_u64)
@@ -1338,42 +1331,115 @@ impl Broker {
                 .cloned()
                 .ok_or_else(|| format!("context item {id} has no string at {path}"))
         };
-        let mut outputs = Vec::new();
-        let mut results = Vec::new();
-        for (n, s) in p.steps.iter().enumerate() {
-            let input = match plan::fill(&s.input, &outputs, &read_context) {
-                Ok(i) => i,
-                Err(e) => {
-                    results.push(json!({ "capability": s.capability, "ok": false, "error": e }));
-                    break;
-                }
-            };
+        // One call: the step's input filled in (with `item` for a repeated
+        // step), checked and run as the user. The user's approval of the
+        // whole plan stands in for each call's confirmation.
+        let call_once = |n: usize,
+                         s: &plan::Step,
+                         outputs: &[Value],
+                         item: Option<(usize, &Value)>|
+         -> Result<Value, String> {
+            let input = plan::fill(&s.input, outputs, item.map(|i| i.1), &read_context)?;
             let mut record = Record::new(who, &s.capability, &input);
             record.entry.insert("plan".into(), id.into());
             record.entry.insert("step".into(), n.into());
-            // The user's approval of the whole plan stands in for each step's.
-            let result = self.call_inner(&user, &s.capability, &input, Vec::new(), &mut record);
-            match result {
+            if let Some((k, _)) = item {
+                record.entry.insert("repeat".into(), k.into());
+            }
+            match self.call_inner(&user, &s.capability, &input, Vec::new(), &mut record) {
                 Ok(r) => {
                     self.log(record.finish("ok", None));
-                    outputs.push(r["output"].clone());
-                    results.push(json!({ "capability": s.capability, "ok": true,
-                                         "output": r["output"], "provenance": r["provenance"] }));
+                    Ok(r)
                 }
                 Err(e) => {
                     let outcome = record.outcome;
                     self.log(record.finish(outcome, Some(e.message.clone())));
-                    results.push(
-                        json!({ "capability": s.capability, "ok": false, "error": e.message }),
-                    );
+                    Err(e.message)
+                }
+            }
+        };
+        let mut outputs = Vec::new();
+        let mut results = Vec::new();
+        let mut calls = 0;
+        for (n, s) in p.steps.iter().enumerate() {
+            let failed = |e: String| json!({ "capability": s.capability, "ok": false, "error": e });
+            let Some(f) = &s.for_each else {
+                calls += 1;
+                match call_once(n, s, &outputs, None) {
+                    Ok(r) => {
+                        outputs.push(r["output"].clone());
+                        results.push(json!({ "capability": s.capability, "ok": true,
+                                             "output": r["output"], "provenance": r["provenance"] }));
+                        continue;
+                    }
+                    Err(e) => {
+                        results.push(failed(e));
+                        break;
+                    }
+                }
+            };
+            // A repeated step: checked as a whole before any of it runs.
+            let items = match plan::each_items(f, &outputs) {
+                Ok(items) if calls + items.len() > plan::MAX_CALLS => Err(format!(
+                    "it would repeat {} times after {calls} calls, and a plan makes at most {} calls; none of it ran",
+                    items.len(),
+                    plan::MAX_CALLS
+                )),
+                other => other,
+            };
+            let items = match items {
+                Ok(items) => items,
+                Err(e) => {
+                    results.push(failed(e));
                     break;
+                }
+            };
+            let mut outs = Vec::new();
+            let mut provenance = Vec::new();
+            let mut error = None;
+            for (k, item) in items.iter().enumerate() {
+                calls += 1;
+                match call_once(n, s, &outputs, Some((k, item))) {
+                    Ok(r) => {
+                        outs.push(r["output"].clone());
+                        provenance.push(r["provenance"].clone());
+                    }
+                    Err(e) => {
+                        error = Some(format!("repetition {} of {}: {e}", k + 1, items.len()));
+                        break;
+                    }
+                }
+            }
+            if let Some(e) = error {
+                let mut r = failed(e);
+                r["repeats"] = outs.len().into();
+                results.push(r);
+                break;
+            }
+            let output = json!({ "items": outs });
+            results.push(
+                json!({ "capability": s.capability, "ok": true, "repeats": items.len(),
+                                 "output": output, "provenance": provenance }),
+            );
+            outputs.push(output);
+        }
+        // The reply must fit in one message; later steps had the outputs.
+        let size: usize = results.iter().map(|r| r.to_string().len()).sum();
+        let dropped = size > plan::REPLY_BUDGET;
+        if dropped {
+            for r in &mut results {
+                if let Some(o) = r.as_object_mut() {
+                    o.remove("output");
+                    o.remove("provenance");
                 }
             }
         }
-        Ok(
-            json!({ "plan": id, "completed": outputs.len(), "of": p.steps.len(),
-                   "results": results }),
-        )
+        let mut reply = json!({ "plan": id, "completed": outputs.len(), "of": p.steps.len(),
+                                "results": results });
+        if dropped {
+            reply["outputs_dropped"] = true.into();
+        }
+        Ok(reply)
     }
 
     fn call_inner(
