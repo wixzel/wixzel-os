@@ -89,6 +89,35 @@ pub fn complete(
     })
 }
 
+/// Posts a decision request (Jev's API) to `url` with the backend's key and
+/// returns the answer as it came.
+// ureq's error is large; it's handled right where it's returned.
+#[allow(clippy::result_large_err)]
+pub fn decide(key: Option<&str>, url: &str, body: &Value) -> Result<Value, Failure> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .redirects(0)
+        .build();
+    let mut req = agent.post(url).set("Content-Type", "application/json");
+    if let Some(k) = key {
+        req = req.set("Authorization", &format!("Bearer {k}"));
+    }
+    let reply = match req.send_string(&body.to_string()) {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, r)) => {
+            let text = r.into_string().unwrap_or_default();
+            return Err(Failure::Refused(code, text.chars().take(500).collect()));
+        }
+        Err(ureq::Error::Transport(t)) => return Err(Failure::Unreachable(t.to_string())),
+    };
+    let text = reply
+        .into_string()
+        .map_err(|e| Failure::Refused(502, e.to_string()))?;
+    serde_json::from_str(&text)
+        .map_err(|_| Failure::Refused(502, "the decision model's reply isn't JSON".into()))
+}
+
 /// The request again without `temperature` and `top_p`, when a 400 names
 /// one of them and the request had it.
 pub fn without_sampling(payload: &Value, code: u16, text: &str) -> Option<Value> {

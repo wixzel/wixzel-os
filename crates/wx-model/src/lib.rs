@@ -27,6 +27,11 @@ use serde_json::{Value, json};
 
 use crate::api::{Api, Call};
 use crate::config::{Config, Route};
+
+/// TypeSafe's decision model on OpenRouter (ADR-0023).
+pub const JEV: &str = "typesafe/jev-1.14";
+/// Its price, for when an answer gives no cost: input only, output is free.
+const JEV_USD_PER_MTOK_IN: f64 = 0.042;
 use crate::engine::Engine;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -157,6 +162,47 @@ pub fn route(config: &Config, agent: &str, model: &str) -> Result<Target, Refusa
         "model_not_found",
         format!("model {model} not found"),
     ))
+}
+
+/// Where an agent's decision request goes (ADR-0023): `decide` in the
+/// config when the agent may use its backend; otherwise Jev, when the model
+/// the agent asked about is routed to OpenRouter anyway, so the request goes
+/// nowhere it wasn't already going. Backend, model and URL.
+pub fn decision_target(
+    config: &Config,
+    agent: &str,
+    model: &str,
+) -> Result<(String, String, String), Refusal> {
+    let none = || Refusal::new(404, "no_decision_model", "no decision model is set up");
+    let Some(policy) = config.agents.get(agent) else {
+        return Err(none());
+    };
+    let decisions = |base: &str| {
+        let b = base.trim_end_matches('/');
+        format!("{}/alpha/decisions", b.strip_suffix("/v1").unwrap_or(b))
+    };
+    if let Some(d) = &config.decide {
+        let b = &config.backends[&d.backend];
+        let local = ["http://127.0.0.1", "http://localhost"]
+            .iter()
+            .any(|p| b.url.starts_with(p));
+        if policy.cloud.contains(&d.backend) && (local || policy.route != Route::Local) {
+            let url = d.url.clone().unwrap_or_else(|| decisions(&b.url));
+            return Ok((d.backend.clone(), d.model.clone(), url));
+        }
+        return Err(none());
+    }
+    match route(config, agent, model) {
+        Ok(Target::Cloud(name, _))
+            if config.backends[&name]
+                .url
+                .starts_with("https://openrouter.ai/") =>
+        {
+            let url = decisions(&config.backends[&name].url);
+            Ok((name, JEV.to_owned(), url))
+        }
+        _ => Err(none()),
+    }
 }
 
 /// One task's counts and limits.
@@ -652,6 +698,25 @@ impl Service {
             ("POST", "/api/show") => {
                 return json_ok(json!({ "modelfile": "", "parameters": "", "details": {} }));
             }
+            ("POST", "/v1/decisions") => {
+                return match self.decision(&req.body, agent, task, pid) {
+                    Ok(v) => json_ok(v),
+                    Err(r) => {
+                        if let Some(u) = lock(&self.usage).get_mut(task) {
+                            u.refused += 1;
+                        }
+                        self.record(json!({ "event": "decision", "agent": agent, "task": task,
+                            "pid": pid, "decision": "refused", "reason": r.kind,
+                            "message": r.message }));
+                        (
+                            r.status,
+                            "application/json",
+                            vec![],
+                            api::error_body(None, r.kind, &r.message),
+                        )
+                    }
+                };
+            }
             ("POST", "/v1/chat/completions") => Api::OpenAiChat,
             ("POST", "/v1/completions") => Api::OpenAiCompletion,
             ("POST", "/api/chat") => Api::OllamaChat,
@@ -820,6 +885,85 @@ impl Service {
             "decision": "allowed", "routed_local": routed }),
         );
         Ok((model, reply, routed))
+    }
+
+    /// Sends one decision request (Jev's shape: model, state, questions) to
+    /// the agent's decision model, with the same checks as a completion: the
+    /// task's limits, the secret scan, its spend and the log.
+    fn decision(&self, body: &[u8], agent: &str, task: &str, pid: i32) -> Result<Value, Refusal> {
+        let mut call: Value = serde_json::from_slice(body)
+            .ok()
+            .filter(|v: &Value| v["questions"].is_object() && v["state"].is_string())
+            .ok_or_else(|| {
+                Refusal::new(
+                    400,
+                    "bad_request",
+                    "a decision request has a state and questions",
+                )
+            })?;
+        let live = self.live();
+        let asked = call["model"].as_str().unwrap_or("default").to_owned();
+        let (backend, model, url) = decision_target(&live.config, agent, &asked)?;
+        if let Some(reason) = self.charge(task) {
+            return Err(Refusal::new(
+                429,
+                "task_stopped",
+                format!("Stopped by Wixzel OS: this task was stopped ({reason})."),
+            ));
+        }
+        if let Some(u) = lock(&self.usage).get(task) {
+            u.check()?;
+        }
+        call["model"] = model.clone().into();
+        let known: Vec<&str> = live.keys.values().map(String::as_str).collect();
+        let found = scan::scan(&call, &known);
+        if !found.is_empty() {
+            return Err(Refusal::new(
+                403,
+                "secret_blocked",
+                format!(
+                    "Blocked by Wixzel OS: this request to {backend} contains {}. Nothing was sent.",
+                    found.join(", ")
+                ),
+            ));
+        }
+        let reply = cloud::decide(live.keys.get(&backend).map(String::as_str), &url, &call)
+            .map_err(|f| match f {
+                cloud::Failure::Unreachable(why) => Refusal::new(
+                    502,
+                    "backend_unreachable",
+                    format!("{backend} can't be reached: {why}"),
+                ),
+                cloud::Failure::Refused(status, why) => Refusal::new(
+                    if status == 429 { 429 } else { 502 },
+                    "backend_error",
+                    format!("{backend} answered {status}: {why}"),
+                ),
+            })?;
+        let input = reply["usage"]["input_tokens"].as_u64().unwrap_or(0);
+        let output = reply["usage"]["output_tokens"].as_u64().unwrap_or(0);
+        let spend = match reply["usage"]["cost"].as_f64() {
+            Some(usd) => usd_to_micro(usd),
+            None if model == JEV => (input as f64 * JEV_USD_PER_MTOK_IN).round() as u64,
+            None => {
+                let b = &live.config.backends[&backend];
+                (input as f64 * b.usd_per_mtok_in + output as f64 * b.usd_per_mtok_out).round()
+                    as u64
+            }
+        };
+        if let Some(u) = lock(&self.usage).get_mut(task) {
+            u.requests += 1;
+            u.prompt_tokens += input;
+            u.completion_tokens += output;
+            u.spend_microusd += spend;
+        }
+        self.charge(task);
+        self.record(
+            json!({ "event": "decision", "agent": agent, "task": task, "pid": pid,
+            "backend": backend, "model": model, "prompt_tokens": input,
+            "completion_tokens": output, "spend_microusd": spend, "decision": "allowed" }),
+        );
+        Ok(reply)
     }
 
     fn local(&self, name: &str, call: &Call) -> Result<Value, Refusal> {
@@ -1040,6 +1184,84 @@ mod tests {
         u.limit_tokens = None;
         u.spend_microusd = 500_000;
         assert_eq!(u.check().unwrap_err().kind, "spend_limit");
+    }
+
+    /// ADR-0023: Jev only where the agent's model already goes to
+    /// OpenRouter; a configured decision model only for agents that may use
+    /// its backend; otherwise none, and the orchestrator plans instead.
+    #[test]
+    fn decisions_go_only_where_the_agent_already_may() {
+        let c = Config::parse(
+            r#"{ "backends": {
+                "openrouter": { "kind": "openai", "url": "https://openrouter.ai/api/v1",
+                                "models": ["anthropic/claude-haiku"] },
+                "anthropic": { "kind": "anthropic", "url": "https://a", "models": ["claude-x"] } },
+              "agents": { "orchestrator": { "cloud": ["openrouter", "anthropic"] },
+                          "stayhome": { "cloud": ["openrouter"], "route": "local" } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            decision_target(&c, "orchestrator", "anthropic/claude-haiku"),
+            Ok((
+                "openrouter".into(),
+                JEV.into(),
+                "https://openrouter.ai/api/alpha/decisions".into()
+            ))
+        );
+        let none = |r: Result<_, Refusal>| r.unwrap_err().kind;
+        assert_eq!(
+            none(decision_target(&c, "orchestrator", "claude-x")),
+            "no_decision_model"
+        );
+        assert_eq!(
+            none(decision_target(&c, "stayhome", "anthropic/claude-haiku")),
+            "no_decision_model"
+        );
+        assert_eq!(
+            none(decision_target(&c, "nobody", "anthropic/claude-haiku")),
+            "no_decision_model"
+        );
+
+        let laya = Config::parse(
+            r#"{ "backends": { "laya": { "kind": "openai", "url": "http://127.0.0.1:8888/v1",
+                                         "models": [] } },
+                 "decide": { "backend": "laya", "model": "laya-multilingual",
+                             "url": "http://127.0.0.1:8888/v1/systemone" },
+                 "agents": { "orchestrator": { "local": true, "cloud": ["laya"], "route": "local" },
+                             "other": { "local": true } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            decision_target(&laya, "orchestrator", "default").unwrap().2,
+            "http://127.0.0.1:8888/v1/systemone"
+        );
+        assert_eq!(
+            none(decision_target(&laya, "other", "default")),
+            "no_decision_model"
+        );
+    }
+
+    #[test]
+    fn a_decision_url_stays_with_its_backends_key() {
+        let bad = r#"{ "backends": { "openrouter": { "kind": "openai",
+                         "url": "https://openrouter.ai/api/v1", "models": [] } },
+                       "decide": { "backend": "openrouter", "model": "m",
+                                   "url": "https://elsewhere.example/decide" } }"#;
+        assert!(
+            Config::parse(bad)
+                .unwrap_err()
+                .contains("must be at https://openrouter.ai")
+        );
+        let missing = r#"{ "decide": { "backend": "gone", "model": "m" } }"#;
+        assert!(Config::parse(missing).is_err());
+        assert_eq!(
+            config::origin("https://openrouter.ai/api/v1"),
+            "https://openrouter.ai"
+        );
+        assert_eq!(
+            config::origin("http://127.0.0.1:8888"),
+            "http://127.0.0.1:8888"
+        );
     }
 
     #[test]

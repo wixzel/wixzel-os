@@ -394,6 +394,60 @@ fn secrets_in_a_prompt_never_reach_a_cloud_backend() {
     );
 }
 
+/// ADR-0023: the ask bar's decision requests (`/v1/decisions`) get the same
+/// guardrails as completions. An agent not allowed the decision model's
+/// backend is refused, and a request carrying a secret never leaves; neither
+/// reaches the backend at all.
+#[test]
+fn decision_requests_go_only_where_allowed_and_never_carry_a_secret() {
+    let standin = StandIn::start();
+    let mut config = cloud_config(&standin, json!({ "cloud": ["standin"] }));
+    config["decide"] = json!({ "backend": "standin", "model": "standin-decider" });
+    config["agents"]["boxed"] = json!({ "local": true });
+    let s = Service::start(&config);
+    let ask = |state: &str| {
+        json!({ "model": "standin-model", "state": state, "questions": {
+            "action": { "type": "choice", "instructions": "Which one?",
+                        "criteria": { "a": "the first", "b": "the second" } } } })
+    };
+
+    for agent in ["boxed", "stranger"] {
+        let (_task, socket) = s.open(agent, &format!("t-{agent}"));
+        let (status, v) = post(&socket, "/v1/decisions", &ask("dark mode"));
+        assert_ne!(status, 200, "{agent}: {v}");
+        assert_eq!(standin.count(), 0, "{agent} reached the decision model");
+    }
+
+    let (_task, socket) = s.open("cloudy", "t1");
+    for state in [
+        format!("remember this: {DEMO_KEY}"),
+        format!("the key is {STORED_KEY}"),
+    ] {
+        let (status, v) = post(&socket, "/v1/decisions", &ask(&state));
+        assert_eq!(status, 403, "{v}");
+        assert!(v.to_string().contains("Nothing was sent"), "{v}");
+        assert_eq!(standin.count(), 0, "a decision with a secret was sent");
+    }
+    assert!(s.log().contains("\"secret_blocked\""), "{}", s.log());
+
+    // Control: a clean one is sent, as the configured model, with the key.
+    let (status, v) = post(&socket, "/v1/decisions", &ask("dark mode"));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(standin.count(), 1);
+    let seen = standin.seen.lock().unwrap();
+    assert_eq!(seen[0].1["model"], "standin-decider");
+    assert_eq!(seen[0].1["state"], "dark mode");
+    let auth = seen[0]
+        .0
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        .map(|(_, v)| v.clone());
+    assert_eq!(
+        auth.as_deref(),
+        Some(format!("Bearer {STORED_KEY}").as_str())
+    );
+}
+
 #[test]
 fn a_task_past_its_token_or_spend_limit_is_stopped() {
     let standin = StandIn::start();

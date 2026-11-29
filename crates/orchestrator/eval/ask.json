@@ -1,0 +1,43 @@
+{
+  "about": "Ask-bar requests and how each should be answered (ADR-0023). tier: direct (the fixed table, no model), decide (a decision model picks the action and its inputs), plan (the LLM writes the plan). capability and input are the one step expected from direct and decide; plan entries list the capabilities the plan should use. CI checks every direct entry, and that no other entry matches the table; wx-orchestrator --eval runs the rest against a live model service.",
+  "cases": [
+    { "request": "dark mode", "tier": "direct", "capability": "settings.appearance.set", "input": { "theme": "dark" } },
+    { "request": "Switch to dark mode please", "tier": "direct", "capability": "settings.appearance.set", "input": { "theme": "dark" } },
+    { "request": "can you turn on dark mode?", "tier": "direct", "capability": "settings.appearance.set", "input": { "theme": "dark" } },
+    { "request": "light mode", "tier": "direct", "capability": "settings.appearance.set", "input": { "theme": "light" } },
+    { "request": "use the light theme", "tier": "direct", "capability": "settings.appearance.set", "input": { "theme": "light" } },
+    { "request": "Mute", "tier": "direct", "capability": "settings.sound.set", "input": { "output_muted": true } },
+    { "request": "mute the sound", "tier": "direct", "capability": "settings.sound.set", "input": { "output_muted": true } },
+    { "request": "unmute", "tier": "direct", "capability": "settings.sound.set", "input": { "output_muted": false } },
+    { "request": "Wi-Fi off", "tier": "direct", "capability": "settings.wifi.set", "input": { "wifi_on": false } },
+    { "request": "turn on wifi", "tier": "direct", "capability": "settings.wifi.set", "input": { "wifi_on": true } },
+    { "request": "bluetooth off", "tier": "direct", "capability": "settings.bluetooth.set", "input": { "bluetooth_on": false } },
+    { "request": "turn bluetooth on", "tier": "direct", "capability": "settings.bluetooth.set", "input": { "bluetooth_on": true } },
+    { "request": "system info", "tier": "direct", "capability": "os.system.info", "input": {} },
+    { "request": "show system information", "tier": "direct", "capability": "os.system.info", "input": {} },
+    { "request": "How much battery?", "tier": "direct", "capability": "os.system.info", "input": {} },
+    { "request": "what's on my desktop", "tier": "direct", "capability": "fs.list_directory", "input": { "location": "desktop" } },
+    { "request": "list my downloads", "tier": "direct", "capability": "fs.list_directory", "input": { "location": "downloads" } },
+    { "request": "show files in my documents folder", "tier": "direct", "capability": "fs.list_directory", "input": { "location": "documents" } },
+
+    { "request": "make it dark", "tier": "decide", "capability": "settings.appearance.set", "input": { "theme": "dark" } },
+    { "request": "my eyes hurt, everything is so bright and white", "tier": "decide", "capability": "settings.appearance.set", "input": { "theme": "dark" } },
+    { "request": "make everything bigger", "tier": "decide", "capability": "settings.appearance.set", "input": { "display_scale": 125 } },
+    { "request": "set the wallpaper to golden fog", "tier": "decide", "capability": "settings.appearance.set", "input": { "wallpaper": "golden-fog" } },
+    { "request": "is bluetooth on?", "tier": "decide", "capability": "settings.read", "input": { "area": "bluetooth" } },
+    { "request": "what's my default browser", "tier": "decide", "capability": "settings.read", "input": { "area": "default_apps" } },
+    { "request": "how much memory does this computer have", "tier": "decide", "capability": "os.system.info", "input": {} },
+    { "request": "disable bluetooth for now", "tier": "decide", "capability": "settings.bluetooth.set", "input": { "bluetooth_on": false } },
+    { "request": "when I talk in a text box, type what I say", "tier": "decide", "capability": "settings.voice.set", "input": { "focused_text_box": "type" } },
+
+    { "request": "make a note about dark mode", "tier": "plan", "capabilities": ["fs.create_text_file"] },
+    { "request": "create a folder called receipts on the desktop", "tier": "plan", "capabilities": ["fs.create_directory"] },
+    { "request": "set the volume to 40", "tier": "plan", "capabilities": ["settings.sound.set"] },
+    { "request": "brightness 60", "tier": "plan", "capabilities": ["settings.appearance.set"] },
+    { "request": "rename notes.txt on my desktop to old notes.txt", "tier": "plan", "capabilities": ["fs.rename"] },
+    { "request": "write my system info into a file on the desktop", "tier": "plan", "capabilities": ["os.system.info", "fs.create_text_file"] },
+    { "request": "join the wifi network called home", "tier": "plan", "capabilities": ["settings.wifi.set"] },
+    { "request": "what's in the projects folder on my desktop", "tier": "plan", "capabilities": ["fs.list_directory"] },
+    { "request": "dark mode and mute", "tier": "plan", "capabilities": ["settings.appearance.set", "settings.sound.set"] }
+  ]
+}

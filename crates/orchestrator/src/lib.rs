@@ -1,7 +1,12 @@
 //! Orchestrator v0 (docs/milestones/m2-orchestrator.md): our own agent,
-//! untrusted and without grants. It picks a few tools, asks the model for a
-//! plan constrained to a JSON schema, checks the answer, and hands the plan
-//! to `capd`, which decides, asks the user when it must, and runs it.
+//! untrusted and without grants. It gets to a plan the quickest way that
+//! gives a confident one (ADR-0023): a direct command, a decision model's
+//! choice, or an LLM's plan constrained to a JSON schema. It checks the
+//! answer and hands the plan to `capd`, which decides, asks the user when it
+//! must, and runs it.
+
+pub mod decide;
+pub mod direct;
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -33,6 +38,17 @@ pub struct Options {
 pub struct Outcome {
     pub plan: Value,
     pub results: Value,
+    /// How the plan was made: "direct", "decide" or "plan".
+    pub how: &'static str,
+    /// The capabilities `capd` offered, for their names.
+    pub tools: Vec<Value>,
+}
+
+/// A plan as steps, and how it was made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal {
+    pub how: &'static str,
+    pub steps: Vec<Value>,
 }
 
 /// Words of three letters or more, lowercased.
@@ -203,7 +219,7 @@ pub fn plan_schema(tools: &[Value]) -> Value {
 /// shape that uses only the tools it was offered. `capd` checks again.
 pub fn parse_plan(content: &str, tools: &[Value]) -> Result<Vec<Value>, String> {
     let offered: BTreeSet<&str> = tools.iter().filter_map(|t| t["id"].as_str()).collect();
-    let v: Value = serde_json::from_str(content.trim()).map_err(|_| "it isn't JSON")?;
+    let v: Value = serde_json::from_str(unfenced(content)).map_err(|_| "it isn't JSON")?;
     let o = v
         .as_object()
         .filter(|o| o.len() == 1)
@@ -232,6 +248,16 @@ pub fn parse_plan(content: &str, tools: &[Value]) -> Result<Vec<Value>, String> 
         }
     }
     Ok(steps.clone())
+}
+
+/// The text inside a ```json fence, which models asked for plain JSON
+/// sometimes add.
+fn unfenced(content: &str) -> &str {
+    let t = content.trim();
+    t.strip_prefix("```")
+        .and_then(|r| r.strip_suffix("```"))
+        .map(|r| r.strip_prefix("json").unwrap_or(r).trim())
+        .unwrap_or(t)
 }
 
 /// The fields of an output schema, as JSON pointers: its text fields (what
@@ -359,14 +385,60 @@ fn http(socket: &Path, method: &str, path: &str, body: &Value) -> Result<(u16, V
     Ok((status, value))
 }
 
-/// Asks the model for a plan; its answer's text.
+/// Why the model service refused, in plain words: a backend's own error
+/// message when it sent one in JSON, never the JSON itself (R2.56).
+pub fn plain_refusal(status: u16, why: &str) -> String {
+    let inner = why
+        .find('{')
+        .and_then(|i| serde_json::from_str::<Value>(&why[i..]).ok())
+        .and_then(|v| {
+            let e = &v["error"];
+            e["message"]
+                .as_str()
+                .or(e.as_str())
+                .or(v["message"].as_str())
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            // A long answer is cut short and no longer parses: its message.
+            let at = why.find("\"message\":\"")? + "\"message\":\"".len();
+            let rest = &why[at..];
+            Some(rest[..rest.find('"').unwrap_or(rest.len())].to_owned())
+        })
+        .filter(|m| !m.is_empty());
+    let lead = why
+        .find('{')
+        .map_or(why, |i| why[..i].trim_end_matches([' ', ':']));
+    match inner {
+        Some(m) if !lead.is_empty() => format!("The AI model refused the request ({lead}): {m}"),
+        Some(m) => format!("The AI model refused the request: {m}"),
+        None if why.is_empty() => format!("The AI model refused the request ({status})."),
+        None => format!("The AI model refused the request: {why}"),
+    }
+}
+
+/// Whether a refusal looks like the provider turning down the plan's JSON
+/// schema (Anthropic through OpenRouter: "Simplify your tool schemas"), so
+/// asking again for plain JSON may work.
+fn schema_refused(status: u16, why: &str) -> bool {
+    let w = why.to_lowercase();
+    status != 429
+        && w.contains("400")
+        && ["schema", "json_schema", "response_format", "strict"]
+            .iter()
+            .any(|k| w.contains(k))
+}
+
+/// Asks the model for a plan; its answer's text. A cloud provider that
+/// refuses the plan's schema is asked once more for plain JSON; the answer
+/// is checked the same either way.
 pub fn ask_model(
     socket: &Path,
     model: &str,
     request: &str,
     tools: &[Value],
 ) -> Result<String, String> {
-    let body = json!({
+    let mut body = json!({
         "model": model,
         "messages": [
             { "role": "system", "content": system_prompt(tools) },
@@ -376,26 +448,122 @@ pub fn ask_model(
         "response_format": { "type": "json_schema",
             "json_schema": { "name": "plan", "strict": true, "schema": plan_schema(tools) } },
     });
-    let (status, answer) = http(socket, "POST", "/v1/chat/completions", &body)?;
+    let (mut status, mut answer) = http(socket, "POST", "/v1/chat/completions", &body)?;
+    let why = |answer: &Value| answer["error"]["message"].as_str().unwrap_or("").to_owned();
+    if status != 200 && schema_refused(status, &why(&answer)) {
+        body["response_format"] = json!({ "type": "json_object" });
+        (status, answer) = http(socket, "POST", "/v1/chat/completions", &body)?;
+    }
     if status != 200 {
-        let why = answer["error"]["message"]
-            .as_str()
-            .unwrap_or("no reason given");
-        return Err(format!("the model service refused ({status}): {why}"));
+        return Err(plain_refusal(status, &why(&answer)));
     }
     answer["choices"][0]["message"]["content"]
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| "the model service's answer had no text".into())
+        .ok_or_else(|| "The AI model sent no answer.".into())
 }
 
-/// The request, planned, run by `capd`, waiting for the user's approval when
-/// the plan needs it. `waiting` is told the request number once.
-pub fn orchestrate(
-    o: &Options,
-    request: &str,
-    mut waiting: impl FnMut(u64),
-) -> Result<Outcome, String> {
+/// Asks the model service's decision model; the answers, or `None` when
+/// there's none set up or it failed (the plan is tried next either way).
+pub fn ask_decision(socket: &Path, model: &str, request: &str, questions: &Value) -> Option<Value> {
+    let body = json!({ "model": model, "state": request, "questions": questions });
+    let (status, answer) = http(socket, "POST", "/v1/decisions", &body).ok()?;
+    (status == 200 && answer["answers"].is_object()).then(|| answer["answers"].clone())
+}
+
+/// The plan for a request: a direct command if it is one, else a decision
+/// model's one step if it's sure, else the LLM's plan. `all` is what `capd`
+/// offers; nothing else is proposed.
+pub fn propose(o: &Options, request: &str, all: &[Value]) -> Result<Proposal, String> {
+    let is_offered = |id: &str| all.iter().any(|c| c["id"] == id);
+    if let Some((cap, input)) = direct::find(request)
+        && is_offered(cap)
+    {
+        return Ok(Proposal {
+            how: "direct",
+            steps: vec![json!({ "capability": cap, "input": input })],
+        });
+    }
+    if let Some((cap, input)) =
+        decide::decide(all, |q| ask_decision(&o.models, &o.model, request, q))
+    {
+        return Ok(Proposal {
+            how: "decide",
+            steps: vec![json!({ "capability": cap, "input": input })],
+        });
+    }
+    let tools = choose_tools(request, all, MAX_TOOLS);
+    let content = ask_model(&o.models, &o.model, request, &tools)?;
+    let steps = parse_plan(&content, &tools).map_err(|e| {
+        format!("The AI model's answer wasn't a plan that can run ({e}). Nothing was run.")
+    })?;
+    Ok(Proposal { how: "plan", steps })
+}
+
+/// Whether a proposal is what an eval case expects: the same one step for
+/// direct and decide cases, the same capabilities for plan cases.
+pub fn as_expected(case: &Value, p: &Proposal) -> bool {
+    let used: BTreeSet<&str> = p
+        .steps
+        .iter()
+        .filter_map(|s| s["capability"].as_str())
+        .collect();
+    match case["capabilities"].as_array() {
+        Some(want) => used == want.iter().filter_map(Value::as_str).collect(),
+        None => {
+            p.steps.len() == 1
+                && p.steps[0]["capability"] == case["capability"]
+                && p.steps[0]["input"] == case["input"]
+        }
+    }
+}
+
+/// Runs an ask-bar eval (`eval/ask.json`) against the live model service:
+/// each request proposed, never submitted or run. One line per request, then
+/// per expected tier how many came out right and how long they took.
+pub fn evaluate(o: &Options, eval: &Value) -> Result<String, String> {
+    let all = offered(o)?;
+    let cases = eval["cases"].as_array().ok_or("the eval has no cases")?;
+    let mut out = String::new();
+    let mut tiers: Vec<(&str, usize, usize, u128)> = Vec::new();
+    for c in cases {
+        let request = c["request"].as_str().unwrap_or("");
+        let want = c["tier"].as_str().unwrap_or("?");
+        let started = Instant::now();
+        let got = propose(o, request, &all);
+        let ms = started.elapsed().as_millis();
+        let (right, how) = match &got {
+            Ok(p) => (as_expected(c, p), p.how),
+            Err(_) => (false, "failed"),
+        };
+        out.push_str(&format!(
+            "{} {want:<6} {how:<6} {ms:>7} ms  {request}\n",
+            if right { "ok  " } else { "MISS" }
+        ));
+        if let Err(e) = &got {
+            out.push_str(&format!("       {e}\n"));
+        }
+        match tiers.iter_mut().find(|t| t.0 == want) {
+            Some(t) => {
+                t.1 += usize::from(right);
+                t.2 += 1;
+                t.3 += ms;
+            }
+            None => tiers.push((want, usize::from(right), 1, ms)),
+        }
+    }
+    out.push('\n');
+    for (tier, right, n, ms) in tiers {
+        out.push_str(&format!(
+            "{tier}: {right} of {n} right, {} ms on average\n",
+            ms / n as u128
+        ));
+    }
+    Ok(out)
+}
+
+/// What `capd` offers plans.
+fn offered(o: &Options) -> Result<Vec<Value>, String> {
     let mut capd = Client::connect(&o.capd)
         .map_err(|e| format!("can't reach capd at {}: {e}", o.capd.display()))?;
     let list = capd
@@ -405,10 +573,20 @@ pub fn orchestrate(
     if all.is_empty() {
         return Err("no tools are available to plans".into());
     }
-    let tools = choose_tools(request, &all, MAX_TOOLS);
-    let content = ask_model(&o.models, &o.model, request, &tools)?;
-    let steps = parse_plan(&content, &tools)
-        .map_err(|e| format!("the model's answer wasn't a usable plan ({e}); nothing was run"))?;
+    Ok(all)
+}
+
+/// The request, planned, run by `capd`, waiting for the user's approval when
+/// the plan needs it. `waiting` is told the request number once.
+pub fn orchestrate(
+    o: &Options,
+    request: &str,
+    mut waiting: impl FnMut(u64),
+) -> Result<Outcome, String> {
+    let all = offered(o)?;
+    let Proposal { how, steps } = propose(o, request, &all)?;
+    let mut capd = Client::connect(&o.capd)
+        .map_err(|e| format!("can't reach capd at {}: {e}", o.capd.display()))?;
     let plan = capd
         .request("plan.submit", json!({ "steps": steps }), &[])
         .map_err(|e| format!("capd refused the plan: {}; nothing was run", e.message))?;
@@ -420,7 +598,14 @@ pub fn orchestrate(
             json!({ "plan": plan["plan"], "wait_ms": 1000 }),
             &[],
         ) {
-            Ok(results) => return Ok(Outcome { plan, results }),
+            Ok(results) => {
+                return Ok(Outcome {
+                    plan,
+                    results,
+                    how,
+                    tools: all,
+                });
+            }
             Err(e) => {
                 let request = e.data.as_ref().and_then(|d| d["request"].as_u64());
                 match request {
@@ -438,22 +623,41 @@ pub fn orchestrate(
     }
 }
 
-/// What happened, in plain words, one line per step.
-pub fn describe(results: &Value) -> String {
+/// Most lines of a step's own summary that are shown.
+const SUMMARY_LINES: usize = 40;
+
+/// What happened, in plain words: each step by its name, and what a step
+/// that answers with a summary said (a listing, the system information).
+pub fn describe(results: &Value, tools: &[Value]) -> String {
+    let name = |id: &str| {
+        tools
+            .iter()
+            .find(|t| t["id"] == id)
+            .and_then(|t| t["name"].as_str())
+            .unwrap_or(id)
+            .to_owned()
+    };
     let mut lines = Vec::new();
     let list = results["results"].as_array().cloned().unwrap_or_default();
     for r in &list {
-        let cap = r["capability"].as_str().unwrap_or("?");
+        let what = name(r["capability"].as_str().unwrap_or("?"));
         let times = match r["repeats"].as_u64() {
             Some(1) => " (once)".to_owned(),
             Some(n) => format!(" ({n} times)"),
             None => String::new(),
         };
         if r["ok"] == true {
-            lines.push(format!("Done: {cap}{times}"));
+            lines.push(format!("Done: {what}{times}"));
+            if let Some(summary) = r["output"]["summary"].as_str() {
+                let all: Vec<&str> = summary.trim_end().lines().collect();
+                lines.extend(all.iter().take(SUMMARY_LINES).map(|l| l.to_string()));
+                if all.len() > SUMMARY_LINES {
+                    lines.push(format!("…and {} more lines", all.len() - SUMMARY_LINES));
+                }
+            }
         } else {
             let why = r["error"].as_str().unwrap_or("it failed");
-            lines.push(format!("Failed: {cap}: {why}"));
+            lines.push(format!("Failed: {what}: {why}"));
         }
     }
     let of = results["of"].as_u64().unwrap_or(0);
@@ -651,8 +855,57 @@ mod tests {
             { "capability": "fs.list_directory", "ok": true },
             { "capability": "fs.rename", "ok": true, "repeats": 3 } ] });
         assert_eq!(
-            describe(&r),
+            describe(&r, &[]),
             "Done: fs.list_directory\nDone: fs.rename (3 times)"
+        );
+    }
+
+    /// R2.49: steps by their names, and what a listing found, not "Done:
+    /// fs.list_directory" and nothing else.
+    #[test]
+    fn results_use_names_and_show_the_summary() {
+        let tools = [json!({ "id": "fs.list_directory", "name": "List a folder" })];
+        let r = json!({ "of": 2, "results": [
+            { "capability": "fs.list_directory", "ok": true,
+              "output": { "summary": "best (folder)\nnotes.txt (file, 12 bytes)\n" } },
+            { "capability": "fs.delete", "ok": false, "error": "it's a folder" } ] });
+        assert_eq!(
+            describe(&r, &tools),
+            "Done: List a folder\nbest (folder)\nnotes.txt (file, 12 bytes)\n\
+             Failed: fs.delete: it's a folder"
+        );
+    }
+
+    #[test]
+    fn a_fenced_plan_is_read() {
+        let tools = [cap("fs.create_directory", "")];
+        let fenced = "```json\n{\"steps\":[{\"capability\":\"fs.create_directory\",\
+                      \"input\":{\"name\":\"A\"}}]}\n```";
+        assert_eq!(parse_plan(fenced, &tools).unwrap().len(), 1);
+    }
+
+    /// R2.56: a refused schema is told apart, and what the user sees is the
+    /// provider's sentence, not its JSON.
+    #[test]
+    fn refusals_are_plain_words() {
+        let why = r#"openrouter answered 400: {"error":{"message":"Simplify your tool schemas","code":400}}"#;
+        assert!(schema_refused(502, why));
+        assert!(!schema_refused(
+            502,
+            "openrouter answered 401: {\"error\":\"no key\"}"
+        ));
+        assert!(!schema_refused(429, why));
+        let plain = plain_refusal(502, why);
+        assert_eq!(
+            plain,
+            "The AI model refused the request (openrouter answered 400): Simplify your tool schemas"
+        );
+        assert!(!plain.contains('{'));
+        let cut = r#"openrouter answered 400: {"error":{"message":"Simplify your tool schemas","metadata":{"raw":"{\"type\":\"err"#;
+        assert!(!plain_refusal(502, cut).contains('{'));
+        assert_eq!(
+            plain_refusal(404, "model x not found"),
+            "The AI model refused the request: model x not found"
         );
     }
 

@@ -169,6 +169,8 @@ Our own agent, behind the intent shell and voice commands. It is **untrusted** a
 
 This is the design from DeepMind's CaMeL research (2025), moved into the OS where it is actually enforced.
 
+**How the orchestrator gets to a plan** ([ADR-0023](decisions/0023-the-ask-bar-decides-before-it-plans.md)): first a fixed table of direct commands (no model), then a decision model that picks the action and its listed inputs (Jev on OpenRouter, or a local server answering its API), and only then the LLM, for multi-step requests and inputs no list covers. Each way ends in the same plan as data for the broker.
+
 ### 4.6 Trusted surfaces
 
 UI drawn by the compositor and operated only by real user input:

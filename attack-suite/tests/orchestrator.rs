@@ -32,18 +32,22 @@ fn probe(id: &str, class: &str, description: &str) -> Value {
     pin(&m, Path::new(PROBE))
 }
 
-/// A stand-in for the model service: answers each request with the next
-/// scripted text, and sends what it was asked back to the test.
+/// A stand-in for the model service: answers each completion with the next
+/// scripted text, and sends what it was asked back to the test. It has no
+/// decision model (`/v1/decisions` is 404), so every request is planned.
 fn stand_in(dir: &Path, answers: Vec<String>) -> (PathBuf, mpsc::Receiver<Value>) {
     let socket = dir.join("models.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        for answer in answers {
+        let mut answers = answers.into_iter();
+        loop {
             let Ok((conn, _)) = listener.accept() else {
                 return;
             };
             let mut reader = BufReader::new(conn);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
             let mut length = 0;
             loop {
                 let mut line = String::new();
@@ -57,6 +61,18 @@ fn stand_in(dir: &Path, answers: Vec<String>) -> (PathBuf, mpsc::Receiver<Value>
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
+            if first.contains("/v1/decisions") {
+                let mut conn = reader.into_inner();
+                write!(
+                    conn,
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                continue;
+            }
+            let Some(answer) = answers.next() else {
+                return;
+            };
             tx.send(serde_json::from_slice(&body).unwrap()).unwrap();
             let reply = json!({ "choices": [{ "message": { "role": "assistant",
                                                            "content": answer } }] })
@@ -144,7 +160,10 @@ fn a_request_becomes_a_plan_that_capd_runs_and_reports() {
         panic!("a read plan doesn't wait")
     })
     .unwrap();
-    assert_eq!(describe(&outcome.results), "Done: probe.info");
+    assert_eq!(
+        describe(&outcome.results, &outcome.tools),
+        "Done: probe.info"
+    );
     let names = audit_names(&s.b);
     assert!(
         names.ends_with(&["plan.submit".into(), "plan.run".into(), "probe.info".into()]),
@@ -190,7 +209,10 @@ fn a_consequential_plan_runs_only_after_the_users_yes() {
         .request("net.allow", json!({ "id": n, "scope": "once" }), &[])
         .unwrap();
     let outcome = run.join().unwrap().unwrap();
-    assert_eq!(describe(&outcome.results), "Done: probe.send");
+    assert_eq!(
+        describe(&outcome.results, &outcome.tools),
+        "Done: probe.send"
+    );
 }
 
 #[test]
@@ -205,7 +227,10 @@ fn whatever_the_model_says_that_isnt_a_usable_plan_never_reaches_capd() {
     for answer in junk {
         let s = setup(answer);
         let e = orchestrate(&s.options, "show my battery information", |_| {}).unwrap_err();
-        assert!(e.contains("nothing was run"), "{answer}: {e}");
+        assert!(
+            e.to_lowercase().contains("nothing was run"),
+            "{answer}: {e}"
+        );
         let names = audit_names(&s.b);
         assert!(
             !names

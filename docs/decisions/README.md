@@ -28,6 +28,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0020](0020-everyday-settings-for-agents.md) | Agents change everyday settings through capd; protected settings stay in Settings | Proposed |
 | [0021](0021-bootc-on-the-pi.md) | The Pi 5 image is a bootc image, booted by the Pi's own firmware | Proposed |
 | [0022](0022-agents-run-with-the-users-rights.md) | Coding agents run with the user's rights by default; the sandbox is a per-agent choice | Accepted |
+| [0023](0023-the-ask-bar-decides-before-it-plans.md) | The ask bar decides before it plans: direct commands, a decision model, then the LLM | Accepted |
 
 ## Template
 

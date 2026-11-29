@@ -43,6 +43,29 @@ pub struct Config {
     /// Runs the engine in bubblewrap when it's installed.
     #[serde(default = "yes")]
     pub sandbox_engine: bool,
+    /// The decision model the ask bar asks first (ADR-0023). Unset, it's Jev
+    /// on OpenRouter for an agent whose model is already an OpenRouter one.
+    #[serde(default)]
+    pub decide: Option<Decide>,
+}
+
+/// A decision model that answers Jev's API: a backend in `backends` (for its
+/// key and who may use it), the model, and the full URL to post to when it
+/// isn't the backend's own `/alpha/decisions`. A local server such as
+/// Laya's is a backend at `http://127.0.0.1`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decide {
+    pub backend: String,
+    pub model: String,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+/// Where a URL goes: its scheme, host and port.
+pub fn origin(url: &str) -> &str {
+    let after = url.find("://").map_or(0, |i| i + 3);
+    url[after..].find('/').map_or(url, |i| &url[..after + i])
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -160,6 +183,20 @@ impl Config {
             {
                 return Err(format!(
                     "backend {name}: key_file must be a plain file name"
+                ));
+            }
+        }
+        if let Some(d) = &self.decide {
+            let Some(b) = self.backends.get(&d.backend) else {
+                return Err(format!("decide: no backend {}", d.backend));
+            };
+            // The backend's key goes only where the backend is.
+            if let Some(u) = &d.url
+                && origin(u) != origin(&b.url)
+            {
+                return Err(format!(
+                    "decide: the URL must be at {}, where its backend is",
+                    origin(&b.url)
                 ));
             }
         }
