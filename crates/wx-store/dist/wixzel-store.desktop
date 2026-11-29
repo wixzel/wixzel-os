@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Store
+Comment=Find, install and update apps
+Exec=wx-store
+Icon=org.wixzel.Store
+Categories=System;PackageManager;
+Keywords=apps;install;flathub;flatpak;software;update;
+StartupWMClass=wixzel-store
+# One window: opening it again brings that one forward (wx-store checks too).
+SingleMainWindow=true

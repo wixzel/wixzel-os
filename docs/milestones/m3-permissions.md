@@ -37,7 +37,7 @@ M2 already asks at the moment of need and remembers answers (once, task, project
 ## Expiry with a way back
 
 - A remembered answer unused for 30 days moves to an **expired** list in the same file, with the time it lapsed, instead of being dropped. Expired answers decide nothing.
-- `permissions.expired` lists them for 14 days, then they're gone. `permissions.restore {kind, agent, target, where?}` puts one back with `last_used` set to now.
+- `permissions.expired` lists them for 14 days, then they're gone, each with when it lapsed (`expired`) and when it was last used (`last_used`, which Settings shows). `permissions.restore {kind, agent, target, where?}` puts one back with `last_used` set to now.
 - Policy grants don't expire for being unused in v0: they're the user's deliberate configuration, with their own `expires_unix`. Answers to prompts are what pile up unnoticed.
 
 ## Context categories, just in time
@@ -55,7 +55,7 @@ Every request's `detail` carries `tainted_by` when the asking task has read untr
 
 ## `wx`
 
-`wx permissions [--agent A | --resource R]` shows the merged view; `wx permissions revoke KIND AGENT TARGET [--project DIR]`; `wx permissions expired`; `wx permissions restore KIND AGENT TARGET [--project DIR]`. The M2 commands (`wx revoke`, `wx allow AGENT HOST`) keep working.
+`wx permissions [--agent A | --resource R]` shows the merged view; `wx permissions revoke KIND AGENT TARGET [--project DIR]`; `wx permissions expired`; `wx permissions restore KIND AGENT TARGET [--project DIR]`. `--json` after a listing (`wx permissions --json`, `wx permissions expired --json`) prints `capd`'s answer as it is, for Settings › Permissions (M4), which turns things off and back on with the same `revoke` and `restore` (and `wx untrust` for a folder). The M2 commands (`wx revoke`, `wx allow AGENT HOST`) keep working.
 
 ## Tests
 

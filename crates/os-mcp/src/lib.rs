@@ -464,6 +464,13 @@ pub fn mcp_schema(schema: &Value) -> Value {
             "x-filename" => {
                 out.insert("pattern".into(), json!("^[^/]+$"));
             }
+            // Only a hint for the client: capd checks the id itself.
+            "x-format" if value == "desktop-id" => {
+                out.insert(
+                    "pattern".into(),
+                    json!("^[A-Za-z0-9_][A-Za-z0-9._-]*\\.desktop$"),
+                );
+            }
             k if k.starts_with("x-") => {}
             "properties" => {
                 let props = value
@@ -538,6 +545,16 @@ mod tests {
         assert_eq!(s["properties"]["name"]["pattern"], "^[^/]+$");
         assert!(s["properties"]["name"].get("x-filename").is_none());
         assert_eq!(s["additionalProperties"], false);
+    }
+
+    #[test]
+    fn desktop_ids_become_a_pattern() {
+        let s = mcp_schema(&json!({
+            "type": "string", "x-format": "desktop-id", "maxLength": 255
+        }));
+        assert_eq!(s["pattern"], "^[A-Za-z0-9_][A-Za-z0-9._-]*\\.desktop$");
+        assert!(s.get("x-format").is_none());
+        assert_eq!(s["maxLength"], 255);
     }
 
     #[test]

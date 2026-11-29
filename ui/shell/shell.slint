@@ -27,6 +27,17 @@ export component Dock inherits Window {
     callback right-moved(length);
     changed right-x => { root.right-moved(self.right-x); }
     callback app-clicked(int);
+    // Drag and drop (ADR-0018): pins dragged along or off the dock, files or
+    // an app from Home held over it.
+    in property <int> pins;
+    in-out property <int> lifted: -1;
+    in-out property <int> drop-gap: -1;
+    in-out property <int> drop-app: -1;
+    out property <length> apps-x: tb.apps-x;
+    out property <length> apps-pitch: tb.apps-pitch;
+    callback pin-lifted(int);
+    callback pin-dragged(int, length, length);
+    callback pin-let-go(int, length, length);
     callback ask-clicked();
     // The Ask pill's centre: the Agents popover sits over it.
     out property <length> ask-x: tb.ask-x;
@@ -51,6 +62,13 @@ export component Dock inherits Window {
         state: root.state;
         apps: root.apps;
         app-clicked(i) => { root.app-clicked(i); }
+        pins: root.pins;
+        lifted: root.lifted;
+        drop-gap: root.drop-gap;
+        drop-app: root.drop-app;
+        pin-lifted(i) => { root.pin-lifted(i); }
+        pin-dragged(i, x, y) => { root.pin-dragged(i, x, y); }
+        pin-let-go(i, x, y) => { root.pin-let-go(i, x, y); }
         ask-clicked => { root.ask-clicked(); }
         home-open: root.home-open;
         mark-clicked => { root.mark-clicked(); }

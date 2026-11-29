@@ -411,40 +411,9 @@ fn trash_in(abs: &Path, trash: &Path, shown: &str, when: &str) -> io::Result<Tra
     unreachable!()
 }
 
-/// Percent-encode a path for a .trashinfo file (RFC 2396, '/' kept).
-pub fn encode(path: &str) -> String {
-    let mut out = String::new();
-    for b in path.bytes() {
-        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-/// Undo of [`encode`], for paths in file:// URIs and trash info.
-pub fn decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Some(v) = std::str::from_utf8(&b[i + 1..i + 3])
-                .ok()
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(v);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
+// Percent-encoding lives in wx-platform, shared with drag and drop's
+// text/uri-list; kept here under its old names.
+pub use wx_platform::uri::{decode, encode};
 
 /// One thing in a Trash, as the Trash view lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]

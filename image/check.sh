@@ -169,6 +169,10 @@ done
 grep -q 'hl.plugin.load(so)' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && grep -q 'tile_buttons = true' "$r/usr/share/wixzel/theme/hyprland-theme-light.lua" \
   && ok "titlebar: loaded and themed" || no "titlebar: not loaded or not themed"
+# The Store (m4-store.md): the app and its entry, and Flatpak to install with.
+[ -x "$r/usr/bin/wx-store" ] && ok "store: /usr/bin/wx-store" || no "store: /usr/bin/wx-store is missing"
+grep -qx 'Exec=wx-store' "$r/usr/share/applications/wixzel-store.desktop" 2>/dev/null \
+  && ok "store: listed as an app" || no "store: no .desktop entry"
 # Settings (m4-settings.md): the app, the saved display read at login and
 # on reload, the chosen wallpaper, and the network rule for wheel.
 [ -x "$r/usr/bin/wx-settings" ] && ok "settings: /usr/bin/wx-settings" || no "settings: /usr/bin/wx-settings is missing"
@@ -179,6 +183,11 @@ grep -q 'wixzel/display' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && ok "settings: display and wallpaper read at login" || no "settings: display or wallpaper not read at login"
 grep -q 'isInGroup("wheel")' "$r/usr/share/polkit-1/rules.d/50-wixzel-settings-network.rules" 2>/dev/null \
   && ok "settings: network rule for wheel" || no "settings: no network rule"
+# Sound reads PipeWire with pw-dump and sets it with wpctl; the input level
+# and the voice record with arecord (m4-settings.md, "Sound and Voice").
+for b in pw-dump wpctl arecord; do
+  [ -x "$r/usr/bin/$b" ] && ok "settings: sound: $b" || no "settings: sound: no $b"
+done
 # The first-boot welcome setup (m4-gui-checklist.md §5).
 for f in usr/bin/wx-welcome usr/libexec/wixzel/wx-welcome-helper usr/bin/wx usr/bin/nm-online \
   usr/bin/curl usr/bin/bash; do
@@ -203,6 +212,27 @@ grep -q 'start-hyprland' "$r/usr/lib/systemd/system/wixzel-welcome.service" 2>/d
   && ok "welcome: Hyprland starts through start-hyprland" || no "welcome: Hyprland isn't started through start-hyprland"
 grep -q 'hl.dsp.exit()' "$r/usr/share/wixzel/welcome/hyprland.lua" 2>/dev/null \
   && ok "welcome: Hyprland exits when setup ends" || no "welcome: Hyprland's exit isn't the 0.57 dispatcher"
+# Any of these paths there (a link counts: its target is inside the image,
+# not on this machine). `ls a b` fails when either is missing.
+any() { for p in "$@"; do [ -e "$p" ] || [ -L "$p" ] && return 0; done; return 1; }
+# Apps until the Wixzel Store: Flatpak, Flathub added on the first boot.
+[ -x "$r/usr/bin/flatpak" ] && ok "apps: flatpak is installed" || no "apps: flatpak isn't installed"
+ls "$r"/etc/systemd/system/*.wants/wixzel-flathub.service >/dev/null 2>&1 \
+  && ok "apps: Flathub is added on the first boot" || no "apps: wixzel-flathub.service isn't enabled"
+# The login screen: greetd on tty1 runs wx-shell login (etc/greetd).
+[ -x "$r/usr/bin/greetd" ] || [ -x "$r/usr/sbin/greetd" ] \
+  && ok "login: greetd is installed" || no "login: greetd isn't installed"
+any "$r"/etc/systemd/system/*.wants/greetd.service "$r/etc/systemd/system/display-manager.service" \
+  && ok "login: greetd starts at boot" || no "login: greetd.service isn't enabled"
+grep -q 'user = "wx-greeter"' "$r/etc/greetd/config.toml" 2>/dev/null \
+  && ok "login: greetd runs the Wixzel login screen" || no "login: /etc/greetd/config.toml isn't ours"
+grep -q 'wx-shell login' "$r/usr/share/wixzel/login/hyprland.lua" 2>/dev/null \
+  && ok "login: its Hyprland starts wx-shell login" || no "login: /usr/share/wixzel/login/hyprland.lua is missing"
+grep -q 'Conflicts=getty@tty1.service' "$r/usr/lib/systemd/system/greetd.service.d/wixzel.conf" 2>/dev/null \
+  && ok "login: tty1's text login gives way" || no "login: greetd doesn't replace getty@tty1"
+any "$r"/etc/pam.d/greetd "$r"/usr/lib/pam.d/greetd \
+  && ok "login: greetd's PAM service" || no "login: no PAM service for greetd"
+[ -f "$r/usr/lib/sysusers.d/wixzel-greeter.conf" ] && ok "login: its own user" || no "login: no wx-greeter user"
 # Wi-Fi in the welcome: NetworkManager drives iwd, and polkit lets the
 # welcome user scan and join.
 grep -qx 'wifi.backend=iwd' "$r/usr/lib/NetworkManager/conf.d/50-wixzel-iwd.conf" 2>/dev/null \
@@ -240,6 +270,9 @@ done
 # The browser (R2.16): installed, and its entry is the one mimeapps.list names.
 [ -x "$r/usr/bin/chromium-browser" ] && [ -f "$r/usr/share/applications/chromium-browser.desktop" ] \
   && ok "browser: Chromium" || no "browser: Chromium isn't installed"
+# Signing in to an agent's new account opens its page here (M4).
+[ -x "$r/usr/libexec/wixzel/private-browser" ] \
+  && ok "browser: the private window for agents' sign-ins" || no "browser: no /usr/libexec/wixzel/private-browser"
 # bootc images carry their kernel arguments; the Pi's are in cmdline.txt.
 if [ -d /usr/lib/bootc ]; then
   check "quiet boot arguments" grep -q quiet /usr/lib/bootc/kargs.d/10-wixzel.toml

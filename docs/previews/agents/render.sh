@@ -48,4 +48,11 @@ want 09-ai-models     && shot 09-ai-models 1200x860 SettingsModels 09-ai-models
 want 09-ai-models     && shot 09-ai-models 1200x860 SettingsModels 09-ai-models-adding-key '"adding":true'
 want 09-ai-models     && shot 09-ai-models 1200x1060 SettingsAgentsNew 09-agents-models
 want 09-ai-models     && shot 09-ai-models 1200x1180 SettingsAgentsNew 09-agents-model-menu '"menu":true'
+want 10-settings-search && shot 10-settings-search 1200x860 SettingsSearch 10-search-results
+want 10-settings-search && shot 10-settings-search 1200x860 SettingsSearchOpened 10-search-opened
+want 10-settings-search && shot 10-settings-search 1200x860 SettingsSearchEmpty 10-search-none
+want 11-store         && shot 11-store 1200x860 Discover 11-store-discover
+want 11-store         && shot 11-store 1200x860 AppPage 11-store-app
+want 11-store         && shot 11-store 1200x860 AppPage 11-store-installing '"installing":true'
+want 11-store         && shot 11-store 1200x860 Installed 11-store-installed
 true

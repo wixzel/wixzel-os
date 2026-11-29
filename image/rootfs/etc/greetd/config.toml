@@ -1,0 +1,15 @@
+# The Wixzel login screen (ui/lock/lock.slint, direction A, approved
+# 2026-11-28): greetd on tty1 runs `wx-shell login` in a Hyprland session of
+# its own, as the unprivileged wx-greeter user. The person's password goes to
+# greetd (PAM), which then starts their desktop. After Log out, this comes
+# back. The welcome setup's one-boot autologin is a copy of this file with an
+# [initial_session] (crates/wx-welcome, /run/wixzel/greetd-welcome.toml).
+[terminal]
+vt = 1
+
+[general]
+runfile = "/run/wixzel/greetd.run"
+
+[default_session]
+command = "start-hyprland -- --config /usr/share/wixzel/login/hyprland.lua"
+user = "wx-greeter"

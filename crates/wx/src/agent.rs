@@ -28,9 +28,12 @@ usage: wx agent COMMAND
                        project, else the start folder), installing it first
   launch ID [-- ARGS]  run it here through wx run, installing it first
   pick                 choose the default from a list, then start it
-  account ID [add NAME | use NAME | usual | rename OLD NEW | remove NAME]
+  account ID [add NAME | use NAME | usual | rename OLD NEW | remove NAME
+             | sign-in NAME]
                        more than one account: each its own sign-in, and
-                       new sessions start with the one in use
+                       new sessions start with the one in use. Adding one
+                       signs in to it (Claude Code, Codex: their page opens
+                       in a private browser window; others: on first start)
   theme [light|dark]   put agents in Wixzel's light or dark (default: the
                        stored choice); `wx-shell theme` runs it";
 
@@ -942,6 +945,117 @@ pub fn terminal_command(
     c
 }
 
+/// After `account ID add NAME`: the agent's own sign-in for the new account,
+/// with its page in a private browser window (crate::sign_in). Here when
+/// there's a terminal to answer in; otherwise (Settings' Add account) in a
+/// new Terminal window. Agents without a documented sign-in command sign in
+/// the first time they start, as before.
+fn open_sign_in(e: &Entry, at: &Places, name: &str) -> Result<()> {
+    use std::io::IsTerminal;
+    if crate::sign_in::login_args(&e.id).is_none() {
+        println!("sign in when {} starts", e.title);
+        return Ok(());
+    }
+    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        sign_in(e, at, name, false)?;
+        return Ok(());
+    }
+    let wx = wx_path()?;
+    let window = Command::new("foot")
+        .arg(format!("--title=Sign in to {}", e.title))
+        .arg(format!("--working-directory={}", at.home.display()))
+        .arg("--")
+        .arg(&wx)
+        .args(sign_in_args(&e.id, name))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match window {
+        Ok(_) => println!("sign in to {name} in the window that opened"),
+        Err(_) => println!("sign in when {} starts", e.title),
+    }
+    Ok(())
+}
+
+/// `wx`'s arguments for the sign-in window.
+fn sign_in_args(id: &str, name: &str) -> Vec<String> {
+    ["agent", "account", id, "sign-in", name, "--window"]
+        .map(str::to_owned)
+        .into()
+}
+
+/// Where sign-ins run: an empty folder of Wixzel's own, so there's no
+/// project to trust and nothing of the user's in reach.
+fn sign_in_folder(at: &Places) -> PathBuf {
+    at.home.join(".cache/wixzel/sign-in")
+}
+
+/// The command a sign-in runs in the sandbox: the agent's program and its
+/// documented sign-in arguments, without the no-questions switches.
+fn sign_in_command(e: &Entry, program: &Path, login: &[&str]) -> Vec<String> {
+    let mut c = vec![program.display().to_string()];
+    c.extend(e.command_args.iter().cloned());
+    c.extend(login.iter().map(|s| (*s).to_owned()));
+    c
+}
+
+/// `account ID sign-in NAME [--window]`: the agent's own sign-in command
+/// with that account's folder, through `wx run --sign-in`, installing the
+/// agent first. In its own window, a failure stays on screen until read.
+fn sign_in(e: &Entry, at: &Places, name: &str, window: bool) -> Result<i32> {
+    let login = crate::sign_in::login_args(&e.id)
+        .ok_or_else(|| format!("{} signs in the first time it starts", e.title))?;
+    if !crate::accounts::list(&at.home, &e.id)
+        .iter()
+        .any(|n| n == name)
+    {
+        return Err(format!("{} has no account {name}", e.title));
+    }
+    let hold = |why: &str| {
+        eprintln!("{why}");
+        if window {
+            eprintln!("Press Enter to close.");
+            let mut line = String::new();
+            let _ = std::io::stdin().read_line(&mut line);
+        }
+    };
+    let program = match installed(e, at) {
+        Some(p) => p,
+        None => {
+            eprintln!("Installing {}…", e.title);
+            match install_if_missing(e, at, false) {
+                Ok(p) => p,
+                Err(err) => {
+                    hold(&format!("Couldn't install {}: {err}", e.title));
+                    return Ok(1);
+                }
+            }
+        }
+    };
+    let dir = sign_in_folder(at);
+    std::fs::create_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    let dir = dir.canonicalize().map_err(|err| err.to_string())?;
+    // Wixzel made the folder for this; no question about it.
+    crate::trust_project(&crate::settings_dir(&at.home), &e.id, &dir, true)?;
+    println!(
+        "Signing in to {} for the account {name}. Its page opens in a private window.",
+        e.title
+    );
+    let status = Command::new(wx_path()?)
+        .args(["run", "--account", name, "--sign-in", e.id.as_str()])
+        .arg(&dir)
+        .arg("--")
+        .args(sign_in_command(e, &program, login))
+        .status()
+        .map_err(|err| format!("wx run: {err}"))?;
+    if !status.success() {
+        hold(&format!("{} didn't finish signing in.", e.title));
+        return Ok(status.code().unwrap_or(1));
+    }
+    Ok(0)
+}
+
 fn wx_path() -> Result<PathBuf> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
@@ -1178,7 +1292,25 @@ pub fn cli(args: &[String]) -> Result<i32> {
         }
         [c, id, rest @ ..] if c == "account" => {
             let e = find(&cat, id)?;
-            crate::accounts::cli(&at.home, &e.id, e.accounts, rest)
+            match rest {
+                [s, name, more @ ..] if s == "sign-in" && more.len() <= 1 => {
+                    let window = match more {
+                        [] => false,
+                        [w] if w == "--window" => true,
+                        _ => return Err(USAGE.into()),
+                    };
+                    sign_in(e, &at, name, window)
+                }
+                _ => {
+                    let code = crate::accounts::cli(&at.home, &e.id, e.accounts, rest)?;
+                    if let [a, name] = rest
+                        && a == "add"
+                    {
+                        open_sign_in(e, &at, name)?;
+                    }
+                    Ok(code)
+                }
+            }
         }
         [c, rest @ ..] if c == "theme" && rest.len() <= 1 => {
             let dark = match rest.first().map(String::as_str) {
@@ -1280,6 +1412,32 @@ mod tests {
         format!(
             r#"{{"name": "gemini", "title": "Gemini CLI", "command": ["gemini"], {BASE}{extra}}}"#
         )
+    }
+
+    #[test]
+    fn a_sign_in_runs_the_documented_command_for_the_named_account() {
+        let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../profiles"));
+        let cat = catalogue(&[dir]);
+        for (id, want) in [("claude", "claude auth login"), ("codex", "codex login")] {
+            let e = find(&cat, id).unwrap();
+            assert!(e.accounts, "{id} keeps accounts apart");
+            let login = crate::sign_in::login_args(id).unwrap();
+            let c = sign_in_command(e, Path::new(&e.program), login);
+            assert_eq!(c.join(" "), want);
+            // No no-questions switches for a sign-in.
+            assert!(e.free.iter().all(|f| !c.contains(f)), "{c:?}");
+        }
+        assert_eq!(
+            sign_in_args("codex", "work"),
+            ["agent", "account", "codex", "sign-in", "work", "--window"]
+        );
+        let at = Places {
+            home: "/home/u".into(),
+        };
+        assert_eq!(
+            sign_in_folder(&at),
+            Path::new("/home/u/.cache/wixzel/sign-in")
+        );
     }
 
     #[test]

@@ -1,18 +1,18 @@
 # First boot: the welcome setup, full screen on tty1, before any login.
 # Runs as the unprivileged wx-welcome user in a Hyprland session that exists
 # only for setup; the root changes go through wx-welcome-helper (sudoers).
-# Ends when setup is done; tty1's login (one-boot autologin for the new
-# user) starts after it. Never again once the marker is written.
+# Ends when setup is done; the login screen (greetd, logging the new user
+# in once this boot) starts after it. Never again once the marker is written.
 [Unit]
 Description=Wixzel OS welcome setup
 ConditionPathExists=!/var/lib/wixzel/welcome-done
 ConditionKernelCommandLine=!wixzel.firstboot=no
 After=systemd-user-sessions.service systemd-logind.service NetworkManager.service plymouth-quit-wait.service
 Wants=NetworkManager.service
-Before=getty@tty1.service wixzel-firstboot-user.service
+Before=greetd.service getty@tty1.service wixzel-firstboot-user.service
 
 [Service]
-# oneshot: tty1's getty (and the console prompt, the fallback) wait for it.
+# oneshot: greetd (and the console prompt, the fallback) wait for it.
 Type=oneshot
 TimeoutStartSec=infinity
 User=wx-welcome

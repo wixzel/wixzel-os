@@ -26,6 +26,15 @@
     "oauth2.googleapis.com",
     "accounts.google.com"
   ],
+  "theme": {
+    "kind": "json",
+    "file": ".gemini/antigravity-cli/settings.json",
+    "key": [
+      "colorScheme"
+    ],
+    "light": "light",
+    "dark": "dark"
+  },
   "mcp": {
     "kind": "json",
     "file": ".gemini/config/mcp_config.json",

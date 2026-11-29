@@ -42,7 +42,8 @@ The orchestrator is an agent like any other (`orchestrator`), with no standing g
 |---|---|
 | `context.add {category, value, sensitivity?, readers?, expires_unix?}` | New item, `user_entered`; returns `{id}` |
 | `context.update {id, value?, sensitivity?, readers?, expires_unix?}` | Changes the user's view of an item. Changing `value` of an agent's item makes it `user_entered`: the user has now vouched for it |
-| `context.delete {id}` | Gone for real |
+| `context.delete {id}` | Gone from the store and its file. For Settings' Undo toast, `capd` keeps the item in memory only (never on disk) for 10 minutes, at most 32 of them, and forgets them when it stops (2026-11-29) |
+| `context.restore {id}` | Puts back an item deleted in the last 10 minutes exactly as it was: source, trust, readers, who read it. Agents are refused, like every method here (attack-suite `context.rs`); `wx context restore ID` |
 | `context.all {category?}` | Every item, with `read_by` |
 
 **Task sockets (agents, and `os-mcp` on their behalf):**

@@ -27,6 +27,16 @@
     "env": "GROK_HOME",
     "dir": ".grok"
   },
+  "theme": {
+    "kind": "toml",
+    "file": ".grok/config.toml",
+    "key": [
+      "ui",
+      "theme"
+    ],
+    "light": "grokday",
+    "dark": "groknight"
+  },
   "mcp": {
     "kind": "toml",
     "file": ".grok/config.toml"

@@ -29,6 +29,9 @@ use crate::snapshot::{self, Place, Store};
 
 /// Most connections served at once.
 const MAX_CONNECTIONS: usize = 64;
+/// Most hosts a task's log tells as reached (`net.reached`); more aren't
+/// logged, so a launcher can't fill the log (m3-timeline.md §10).
+pub const MAX_REACHED: usize = 64;
 
 /// How `capd` finds a caller's home folder, for named locations.
 #[derive(Debug, Clone)]
@@ -58,6 +61,9 @@ pub struct Config {
     /// The model service's control socket, for providers with a `model`
     /// resource (the quarantined reader).
     pub models: Option<PathBuf>,
+    /// The session's `$XDG_RUNTIME_DIR`, for providers with a `session`
+    /// resource (the everyday settings, ADR-0020).
+    pub runtime: Option<PathBuf>,
 }
 
 /// Model tasks opened so far, for unique task names.
@@ -75,6 +81,7 @@ pub struct Broker {
     tasks_dir: PathBuf,
     ssh_agent: Option<PathBuf>,
     models: Option<PathBuf>,
+    runtime: Option<PathBuf>,
     confirm_wait: Duration,
     tasks: Mutex<BTreeMap<String, Task>>,
     net: Net,
@@ -120,6 +127,8 @@ struct Task {
     request: String,
     /// What first gave this task untrusted content, if anything has.
     tainted: Option<String>,
+    /// The hosts its egress filter said it reached, each logged once.
+    reached: std::collections::BTreeSet<String>,
 }
 
 /// Which socket a connection came in on, which decides who the caller is.
@@ -179,6 +188,7 @@ impl Server {
             tasks_dir: config.tasks.clone(),
             ssh_agent: config.ssh_agent.clone(),
             models: config.models.clone(),
+            runtime: config.runtime.clone(),
             confirm_wait: config.confirm_wait,
             tasks: Mutex::new(BTreeMap::new()),
             net,
@@ -364,6 +374,7 @@ impl Broker {
                 value
             }),
             "net.decide" => self.net_decide(who, &request.params),
+            "net.reached" => self.net_reached(who, &request.params),
             "net.requests" => self.may_read_audit(who).map(|()| self.net.requests()),
             "net.allow" => self.net_answer(who, &request.params, true),
             "net.deny" => self.net_answer(who, &request.params, false),
@@ -382,8 +393,8 @@ impl Broker {
             "undo.list" => self
                 .owner_only(who, "undo.list")
                 .map(|()| self.snapshots.list()),
-            "context.add" | "context.update" | "context.delete" | "context.all"
-            | "context.wall" | "context.walls" => {
+            "context.add" | "context.update" | "context.delete" | "context.restore"
+            | "context.all" | "context.wall" | "context.walls" => {
                 self.context_user(who, &request.method, &request.params)
             }
             "context.list" | "context.read" | "context.propose" => {
@@ -479,6 +490,7 @@ impl Broker {
                 plans: BTreeMap::new(),
                 request: request.clone(),
                 tainted: None,
+                reached: std::collections::BTreeSet::new(),
             },
         );
         let broker = Arc::clone(self);
@@ -543,6 +555,42 @@ impl Broker {
             Duration::from_millis(wait),
         );
         Ok(decision(verdict))
+    }
+
+    /// `net.reached`: the launcher's egress filter says the task reached
+    /// HOST (its connection is open). Logged once per host per task, at
+    /// most `MAX_REACHED` hosts, as the host name alone. Like `net.decide`,
+    /// only the user who started the task may tell, and it only writes the
+    /// log: no answer or rule changes (m3-timeline.md §10).
+    fn net_reached(&self, who: &Subject, params: &Value) -> Result<Value, rpc::Error> {
+        if who.is_agent() {
+            return Err(not_permitted("net.reached"));
+        }
+        let task = params.get("task").and_then(Value::as_str).unwrap_or("");
+        let host = params
+            .get("host")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !net::valid_host(&host) {
+            return Err(rpc::Error::new(rpc::INVALID_PARAMS, "not a host name"));
+        }
+        let agent = {
+            let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
+            match tasks.get_mut(task) {
+                Some(t) if t.uid == who.uid => {
+                    if t.reached.contains(&host) || t.reached.len() >= MAX_REACHED {
+                        return Ok(json!({ "recorded": false }));
+                    }
+                    t.reached.insert(host.clone());
+                    t.agent.clone()
+                }
+                _ => return Err(not_permitted("net.reached")),
+            }
+        };
+        let input = json!({ "task": task, "agent": agent, "host": host });
+        self.log(Record::new(who, "net.reached", &input).finish("ok", None));
+        Ok(json!({ "recorded": true }))
     }
 
     fn applied_by(&self, capability: &str) -> AppliedBy {
@@ -1153,7 +1201,7 @@ impl Broker {
                 .peek(agent, id, &granted, now)
                 .map_or_else(|_| "unknown".to_owned(), |i| i.trust)
         };
-        let mut outputs: Vec<&Value> = Vec::new();
+        let mut outputs: Vec<Value> = Vec::new();
         let mut untrusted: Vec<bool> = Vec::new();
         let mut names: Vec<&str> = Vec::new();
         let mut flags: Vec<Value> = Vec::new();
@@ -1179,30 +1227,27 @@ impl Broker {
                     s.capability
                 )));
             }
-            let checked =
-                plan::check_references(&s.input, n, &outputs, &check_context).map_err(invalid)?;
+            let checked = plan::check_step(s, n, &outputs, &m.input_schema, &check_context)
+                .map_err(invalid)?;
             schema::validate(&m.input_schema, &checked)
                 .map_err(|e| invalid(format!("step {n}: {e}")))?;
             flags.extend(plan::sink_flags(
-                n, &s.input, &m.sinks, &request, &untrusted, &names, &trust_of,
+                n, s, &m.sinks, &request, &untrusted, &names, &trust_of,
             ));
             untrusted.push(plan::output_untrusted(
-                &s.input,
+                s,
                 m.output_trust == Trust::Untrusted,
                 &untrusted,
                 &trust_of,
             ));
-            outputs.push(&m.output_schema);
+            outputs.push(plan::output_schema(s, &m.output_schema));
             names.push(&m.id);
             class = class.max(m.effect_class);
             confirm |= m.confirmation == "always";
         }
         let needs_approval = class > MAX_V0_CLASS || confirm || !flags.is_empty();
         let id = plan::id(&steps);
-        let shown: Vec<Value> = steps
-            .iter()
-            .map(|s| json!({ "capability": s.capability, "input": s.input }))
-            .collect();
+        let shown: Vec<Value> = steps.iter().map(plan::shown).collect();
         {
             let mut tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
             let t = tasks
@@ -1262,11 +1307,7 @@ impl Broker {
         }
         let entry = json!({ "plan": id });
         if p.needs_approval {
-            let steps: Vec<Value> = p
-                .steps
-                .iter()
-                .map(|s| json!({ "capability": s.capability, "input": s.input }))
-                .collect();
+            let steps: Vec<Value> = p.steps.iter().map(plan::shown).collect();
             let wait = params
                 .get("wait_ms")
                 .and_then(Value::as_u64)
@@ -1338,42 +1379,115 @@ impl Broker {
                 .cloned()
                 .ok_or_else(|| format!("context item {id} has no string at {path}"))
         };
-        let mut outputs = Vec::new();
-        let mut results = Vec::new();
-        for (n, s) in p.steps.iter().enumerate() {
-            let input = match plan::fill(&s.input, &outputs, &read_context) {
-                Ok(i) => i,
-                Err(e) => {
-                    results.push(json!({ "capability": s.capability, "ok": false, "error": e }));
-                    break;
-                }
-            };
+        // One call: the step's input filled in (with `item` for a repeated
+        // step), checked and run as the user. The user's approval of the
+        // whole plan stands in for each call's confirmation.
+        let call_once = |n: usize,
+                         s: &plan::Step,
+                         outputs: &[Value],
+                         item: Option<(usize, &Value)>|
+         -> Result<Value, String> {
+            let input = plan::fill(&s.input, outputs, item.map(|i| i.1), &read_context)?;
             let mut record = Record::new(who, &s.capability, &input);
             record.entry.insert("plan".into(), id.into());
             record.entry.insert("step".into(), n.into());
-            // The user's approval of the whole plan stands in for each step's.
-            let result = self.call_inner(&user, &s.capability, &input, Vec::new(), &mut record);
-            match result {
+            if let Some((k, _)) = item {
+                record.entry.insert("repeat".into(), k.into());
+            }
+            match self.call_inner(&user, &s.capability, &input, Vec::new(), &mut record) {
                 Ok(r) => {
                     self.log(record.finish("ok", None));
-                    outputs.push(r["output"].clone());
-                    results.push(json!({ "capability": s.capability, "ok": true,
-                                         "output": r["output"], "provenance": r["provenance"] }));
+                    Ok(r)
                 }
                 Err(e) => {
                     let outcome = record.outcome;
                     self.log(record.finish(outcome, Some(e.message.clone())));
-                    results.push(
-                        json!({ "capability": s.capability, "ok": false, "error": e.message }),
-                    );
+                    Err(e.message)
+                }
+            }
+        };
+        let mut outputs = Vec::new();
+        let mut results = Vec::new();
+        let mut calls = 0;
+        for (n, s) in p.steps.iter().enumerate() {
+            let failed = |e: String| json!({ "capability": s.capability, "ok": false, "error": e });
+            let Some(f) = &s.for_each else {
+                calls += 1;
+                match call_once(n, s, &outputs, None) {
+                    Ok(r) => {
+                        outputs.push(r["output"].clone());
+                        results.push(json!({ "capability": s.capability, "ok": true,
+                                             "output": r["output"], "provenance": r["provenance"] }));
+                        continue;
+                    }
+                    Err(e) => {
+                        results.push(failed(e));
+                        break;
+                    }
+                }
+            };
+            // A repeated step: checked as a whole before any of it runs.
+            let items = match plan::each_items(f, &outputs) {
+                Ok(items) if calls + items.len() > plan::MAX_CALLS => Err(format!(
+                    "it would repeat {} times after {calls} calls, and a plan makes at most {} calls; none of it ran",
+                    items.len(),
+                    plan::MAX_CALLS
+                )),
+                other => other,
+            };
+            let items = match items {
+                Ok(items) => items,
+                Err(e) => {
+                    results.push(failed(e));
                     break;
+                }
+            };
+            let mut outs = Vec::new();
+            let mut provenance = Vec::new();
+            let mut error = None;
+            for (k, item) in items.iter().enumerate() {
+                calls += 1;
+                match call_once(n, s, &outputs, Some((k, item))) {
+                    Ok(r) => {
+                        outs.push(r["output"].clone());
+                        provenance.push(r["provenance"].clone());
+                    }
+                    Err(e) => {
+                        error = Some(format!("repetition {} of {}: {e}", k + 1, items.len()));
+                        break;
+                    }
+                }
+            }
+            if let Some(e) = error {
+                let mut r = failed(e);
+                r["repeats"] = outs.len().into();
+                results.push(r);
+                break;
+            }
+            let output = json!({ "items": outs });
+            results.push(
+                json!({ "capability": s.capability, "ok": true, "repeats": items.len(),
+                                 "output": output, "provenance": provenance }),
+            );
+            outputs.push(output);
+        }
+        // The reply must fit in one message; later steps had the outputs.
+        let size: usize = results.iter().map(|r| r.to_string().len()).sum();
+        let dropped = size > plan::REPLY_BUDGET;
+        if dropped {
+            for r in &mut results {
+                if let Some(o) = r.as_object_mut() {
+                    o.remove("output");
+                    o.remove("provenance");
                 }
             }
         }
-        Ok(
-            json!({ "plan": id, "completed": outputs.len(), "of": p.steps.len(),
-                   "results": results }),
-        )
+        let mut reply = json!({ "plan": id, "completed": outputs.len(), "of": p.steps.len(),
+                                "results": results });
+        if dropped {
+            reply["outputs_dropped"] = true.into();
+        }
+        Ok(reply)
     }
 
     fn call_inner(
@@ -1446,7 +1560,10 @@ impl Broker {
             record.outcome = "invalid";
             if matches!(
                 r.kind,
-                ResourceKind::System | ResourceKind::SshAgent | ResourceKind::Model
+                ResourceKind::System
+                    | ResourceKind::SshAgent
+                    | ResourceKind::Model
+                    | ResourceKind::Session
             ) {
                 continue; // no handle: the sandbox gets them bound in instead
             }
@@ -1454,7 +1571,10 @@ impl Broker {
                 .pointer(&r.from_input)
                 .expect("required by the schema");
             let fd = match r.kind {
-                ResourceKind::System | ResourceKind::SshAgent | ResourceKind::Model => {
+                ResourceKind::System
+                | ResourceKind::SshAgent
+                | ResourceKind::Model
+                | ResourceKind::Session => {
                     unreachable!("skipped above")
                 }
                 ResourceKind::File => {
@@ -1536,10 +1656,27 @@ impl Broker {
                 (Some(c), Some(socket))
             }
         };
+        let session = match m.needs_session() {
+            None => None,
+            Some(access) => {
+                let home = self.home(who.uid).map_err(|e| {
+                    record.outcome = "failed";
+                    rpc::Error::new(rpc::PROVIDER_FAILED, e)
+                })?;
+                let s = sandbox::Session {
+                    home,
+                    runtime: self.runtime.clone(),
+                    write: access == crate::manifest::Access::Write,
+                };
+                sandbox::prepare_session(&s);
+                Some(s)
+            }
+        };
         let extras = sandbox::Extras {
             system: m.needs_system(),
             ssh,
             model,
+            session,
         };
         let output = match m.protocol {
             Protocol::Mcp => {
@@ -1875,6 +2012,13 @@ impl Broker {
                     json!({ "id": id_of(params), "category": category }),
                 )
             }),
+            // Settings' Undo after a Delete: the item as it was.
+            "context.restore" => self.context.restore(&id_of(params), now).map(|category| {
+                (
+                    json!({}),
+                    json!({ "id": id_of(params), "category": category }),
+                )
+            }),
             "context.wall" => self.context.wall(params, now).map(|()| {
                 let logged = json!({ "reader": params.get("reader"), "source": params.get("source"),
                     "walled": params.get("walled") });
@@ -2104,7 +2248,7 @@ impl Broker {
             .map(|r| {
                 json!({ "kind": r["kind"], "agent": r["agent"], "target": r["host"],
                         "where": r["project"], "allowed": r["allowed"],
-                        "expired": r["expired"] })
+                        "last_used": r["used"], "expired": r["expired"] })
             })
             .collect();
         Ok(json!({ "permissions": list }))

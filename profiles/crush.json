@@ -12,6 +12,29 @@
     "bin": "crush"
   },
   "hosts": [],
+  "theme": {
+    "kind": "json",
+    "file": ".local/share/crush/crush.json",
+    "key": [
+      "options",
+      "tui",
+      "active_theme"
+    ],
+    "light": "rose-pine-dawn",
+    "dark": "charmtone-panther"
+  },
+  "mcp": {
+    "kind": "json",
+    "file": ".config/crush/crush.json",
+    "at": [
+      "mcp"
+    ],
+    "server": {
+      "type": "stdio",
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {
     "CRUSH_DISABLE_METRICS": "1"

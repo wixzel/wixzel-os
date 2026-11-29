@@ -1,18 +1,30 @@
-//! Slint on a Wayland layer surface, drawn in software.
+//! wx-platform: Slint on Wayland, drawn in software, for every Wixzel app.
 //!
 //! Slint has no layer-shell support, so this is our own small backend
 //! (m4-toolkit.md, decided 2026-11-28): smithay-client-toolkit opens a
 //! wlr-layer-shell surface and a shared-memory buffer, Slint's
 //! `MinimalSoftwareWindow` renders into it, and pointer events are passed
 //! through to Slint. One surface per process. The same backend opens a
-//! normal window (an xdg toplevel) for apps such as Settings, which
-//! Hyprland frames with the Wixzel title bar, and the lock screen
-//! (ext-session-lock-v1, [`run_lock`]).
+//! normal window (an xdg toplevel, [`run_window`]) for apps such as Settings
+//! and Files, which Hyprland frames with the Wixzel title bar, and the lock
+//! screen (ext-session-lock-v1, [`run_lock`]).
+//!
+//! wx-shell, wx-settings and wx-files all use this crate; it used to be
+//! wx-shell's `layer.rs`, included by path, plus a copy of it in Files.
 //!
 //! At a fractional output scale (1.25 on the Pi's monitor) the surface draws
 //! at exactly that scale (wp_fractional_scale_v1 and wp_viewporter), so the
 //! compositor shows our pixels as they are instead of shrinking a scale-2
 //! buffer, which roughened every edge (m4-pi-issues R2.10).
+//!
+//! The clipboard and drag and drop (ADR-0018) go through wl_data_device:
+//! [`data`] is what apps call, and the surface below carries it out. Slint's
+//! text fields copy and paste through it too, so they work with every app.
+//! The middle-click selection (primary selection) isn't served yet.
+
+pub mod data;
+mod data_surface;
+pub mod uri;
 
 use std::{
     cell::Cell,
@@ -25,12 +37,18 @@ use std::{
 use slint::{
     LogicalPosition, PhysicalSize, PlatformError, SharedString,
     platform::{
-        Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
+        Clipboard, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
         software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType},
     },
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
+    data_device_manager::{
+        DataDeviceManagerState,
+        data_device::DataDevice,
+        data_offer::DragOffer,
+        data_source::{CopyPasteSource, DragSource},
+    },
     delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
@@ -104,13 +122,39 @@ impl Platform for LayerPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
         Ok(self.window.clone())
     }
+    // Text fields' Ctrl C, X and V (ADR-0018). The middle-click selection
+    // isn't served yet, so Slint keeps that one to itself.
+    fn set_clipboard_text(&self, text: &str, clipboard: Clipboard) {
+        if matches!(clipboard, Clipboard::DefaultClipboard) {
+            data::copy(data::Payload::Text(text.to_owned()));
+        }
+    }
+    fn clipboard_text(&self, clipboard: Clipboard) -> Option<String> {
+        if matches!(clipboard, Clipboard::DefaultClipboard) {
+            data::paste_text()
+        } else {
+            None
+        }
+    }
 }
 
 /// Install the platform. Call before creating any Slint component.
 pub fn install() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
     // NewBuffer: we hand Slint a fresh buffer each frame and it paints all of
     // it. Fine for a 72 px strip; damage tracking can come with the overlays.
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    install_with(RepaintBufferType::NewBuffer)
+}
+
+/// Install the platform, keeping the window's pixels between frames: Slint
+/// repaints only what changed and only that is sent to the compositor as
+/// damage. For a big window that changes a little at a time (Files).
+pub fn install_reused() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
+    install_with(RepaintBufferType::ReusedBuffer)
+}
+
+fn install_with(repaint: RepaintBufferType) -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
+    REUSE.with(|r| r.set(matches!(repaint, RepaintBufferType::ReusedBuffer)));
+    let window = MinimalSoftwareWindow::new(repaint);
     slint::platform::set_platform(Box::new(LayerPlatform {
         window: window.clone(),
     }))
@@ -137,6 +181,8 @@ thread_local! {
     static ON_SCALE: std::cell::RefCell<Listener<f32>> = const { std::cell::RefCell::new(None) };
     /// The surface's scale: device pixels per logical pixel (1.25, 2…).
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
+    /// The window keeps its pixels between frames ([`install_reused`]).
+    static REUSE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// What a window that draws its own frame (Frost, ADR-0016) asked of the
@@ -158,25 +204,21 @@ thread_local! {
 
 /// Start moving the window with the pointer (call from a press on the
 /// app's header; a window with its own frame only).
-#[allow(dead_code)]
 pub fn begin_move() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Move));
 }
 
 /// Maximise the window, or restore it if it is maximised.
-#[allow(dead_code)]
 pub fn toggle_maximise() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Maximise));
 }
 
 /// Minimise the window (Hyprland moves it to special:minimized).
-#[allow(dead_code)]
 pub fn minimise() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Minimise));
 }
 
 /// Hear the window's (maximised, focused) state as it changes.
-#[allow(dead_code)]
 pub fn on_frame(f: impl Fn((bool, bool)) + 'static) {
     ON_FRAME.with(|l| *l.borrow_mut() = Some(Box::new(f)));
 }
@@ -191,41 +233,48 @@ thread_local! {
 }
 
 /// Hear when the session is locked (see `ON_LOCKED`).
-#[allow(dead_code)]
 pub fn on_locked(f: impl Fn() + 'static) {
     ON_LOCKED.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
 /// Unlock the session and return from [`run_lock`] (the right password).
-#[allow(dead_code)]
 pub fn unlock() {
     UNLOCK.store(true, Ordering::Relaxed);
 }
 
 /// Hear whether Alt is held (see `ON_ALT`). One listener per process (only
-/// the shell's switcher; Settings and Welcome share this file).
-#[allow(dead_code)]
+/// the shell's switcher listens).
 pub fn on_alt(f: impl Fn(bool) + 'static) {
     ON_ALT.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
 /// Hear the pointer enter (true) and leave (false) the surface.
-#[allow(dead_code)]
 pub fn on_pointer(f: impl Fn(bool) + 'static) {
     ON_POINTER.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
 /// Hear the surface's scale change, to redo anything sized to it (the apps'
 /// own icons are scaled to the pixels they're drawn at).
-#[allow(dead_code)]
 pub fn on_scale(f: impl Fn(f32) + 'static) {
     ON_SCALE.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
 /// The surface's scale now: 1 until the compositor has said.
-#[allow(dead_code)]
 pub fn scale() -> f32 {
     SCALE.with(Cell::get)
+}
+
+thread_local! {
+    /// A layer surface's new layer and keyboard mode, applied on the next
+    /// turn of [`run`]'s loop.
+    static LAYER_ASK: Cell<Option<(Layer, KeyboardInteractivity)>> = const { Cell::new(None) };
+}
+
+/// Move a layer surface to another layer and keyboard mode while it runs:
+/// setup steps aside (bottom, no keyboard) while a browser window it opened
+/// is up, and comes back after. Windows and the lock screen ignore it.
+pub fn set_layer(layer: Layer, keyboard: KeyboardInteractivity) {
+    LAYER_ASK.with(|a| a.set(Some((layer, keyboard))));
 }
 
 /// Close the surface and return from [`run`] (Esc in the ask bar, say).
@@ -236,7 +285,6 @@ pub fn quit() {
 /// Whether the compositor draws the Frost texture behind see-through windows
 /// (ADR-0017): only our Hyprland does. `WX_FROST=0` turns it off, and the
 /// frame keeps its flat tint.
-#[allow(dead_code)]
 pub fn frost_drawn() -> bool {
     std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
         && std::env::var("WX_FROST").as_deref() != Ok("0")
@@ -271,6 +319,13 @@ struct Surface {
     shape_device: Option<WpCursorShapeDeviceV1>,
     window: Rc<MinimalSoftwareWindow>,
     pixels: Vec<PremultipliedRgbaColor>,
+    /// `pixels` are kept between frames and Slint paints only what changed
+    /// ([`install_reused`]); otherwise each frame is painted whole.
+    reuse: bool,
+    /// The buffer size (device pixels) of the last frame drawn. When it
+    /// changes, a kept window is painted again whole: its pixels are laid
+    /// out for the old size, and Slint would only paint what changed.
+    drawn_size: (u32, u32),
     /// The surface's size in logical pixels (what the compositor configures).
     width: u32,
     height: u32,
@@ -295,11 +350,28 @@ struct Surface {
     /// frame yet, so drawing now would be wasted.
     waiting_for_frame: bool,
     closed: bool,
+    // The clipboard and drag and drop (ADR-0018, `data`).
+    qh: QueueHandle<Surface>,
+    conn: Connection,
+    /// None when the compositor has no wl_data_device_manager.
+    data_manager: Option<DataDeviceManagerState>,
+    /// The seat's data device, made with the seat's first pointer or keyboard.
+    data_device: Option<DataDevice>,
+    /// The serial of the last key press or button press: the clipboard is
+    /// set with it.
+    input_serial: Option<u32>,
+    /// Where the pointer last was on the surface, logical pixels.
+    pointer_at: LogicalPosition,
+    /// What we offer as the clipboard, while we hold it.
+    selection_src: Option<CopyPasteSource>,
+    /// A drag that started here, while it lasts, and what the target chose.
+    drag_src: Option<DragSource>,
+    drag_action: data::Action,
+    /// A drag over this surface, while it's here: its offer and the type
+    /// it will be read as.
+    drag_in: Option<(DragOffer, &'static str)>,
 }
 
-// Windows are for wx-settings, wx-files and wx-welcome, which include this
-// file with #[path]; wx-shell itself opens only layer surfaces.
-#[allow(dead_code)]
 /// A normal app window: its title, app id and starting size in logical
 /// pixels. The compositor may give it another size (Hyprland tiles it).
 pub struct WindowSpec {
@@ -320,10 +392,8 @@ pub struct WindowSpec {
 enum Role {
     Layer(LayerSurface),
     /// The window, and the size to use when the compositor leaves it to us.
-    #[allow(dead_code)]
     Window(XdgWindow, (u32, u32)),
     /// The lock screen (only wx-shell's `lock` makes one).
-    #[allow(dead_code)]
     Lock(LockRole),
 }
 
@@ -331,7 +401,6 @@ enum Role {
 /// first (`main`); the others are plain dark, as is any output plugged in
 /// while locked. The compositor shows nothing of the session on any of
 /// them until [`unlock`].
-#[allow(dead_code)]
 struct LockRole {
     lock: SessionLock,
     compositor: CompositorState,
@@ -404,7 +473,6 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
 
 /// Open a normal window and run until it's closed (its close button, or
 /// [`quit`]).
-#[allow(dead_code)]
 pub fn run_window(
     window: Rc<MinimalSoftwareWindow>,
     spec: WindowSpec,
@@ -443,7 +511,6 @@ pub fn run_window(
 /// Hyprland then lets a new `wx-shell lock` take over
 /// (`misc:allow_session_lock_restore`). An error if the compositor refused
 /// the lock (another lock screen holds it) or has no session lock.
-#[allow(dead_code)]
 pub fn run_lock(window: Rc<MinimalSoftwareWindow>) -> Result<(), Box<dyn Error>> {
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init(&conn)?;
@@ -501,6 +568,8 @@ fn serve(
         shape_device: None,
         window: window.clone(),
         pixels: Vec::new(),
+        reuse: REUSE.with(Cell::get),
+        drawn_size: (0, 0),
         width: 0,
         height: 0,
         scale: 1,
@@ -511,6 +580,16 @@ fn serve(
         configured: false,
         waiting_for_frame: false,
         closed: false,
+        qh: qh.clone(),
+        conn: conn.clone(),
+        data_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
+        data_device: None,
+        input_serial: None,
+        pointer_at: LogicalPosition::new(0.0, 0.0),
+        selection_src: None,
+        drag_src: None,
+        drag_action: data::Action::None,
+        drag_in: None,
     };
     // Draw at the output's exact scale where the compositor offers it (both
     // protocols, or neither: a fractional scale needs the viewport to show
@@ -542,6 +621,13 @@ fn serve(
             break;
         }
         slint::platform::update_timers_and_animations();
+        if let Some((layer, keyboard)) = LAYER_ASK.with(Cell::take)
+            && let Role::Layer(l) = &surface.role
+        {
+            l.set_layer(layer);
+            l.set_keyboard_interactivity(keyboard);
+            l.commit();
+        }
         surface.draw(&qh)?;
         // Sleep until Wayland has something for us or a Slint timer is due;
         // while something animates, wake for the next frame.
@@ -568,15 +654,39 @@ impl Surface {
         }
         let (bw, bh) = self.buffer_size();
         let (w, h) = (bw as usize, bh as usize);
+        let reuse = self.reuse;
+        let new_size = self.drawn_size != (bw, bh);
+        if reuse && new_size {
+            self.pixels.clear();
+        }
         self.pixels.resize(w * h, PremultipliedRgbaColor::default());
         let pixels = &mut self.pixels;
+        // What changed, for a kept window: (x, y, width, height).
+        let mut dirty = None;
         let drawn = self.window.draw_if_needed(|renderer| {
-            pixels.fill(PremultipliedRgbaColor::default());
-            renderer.render(pixels, w);
+            if !reuse {
+                pixels.fill(PremultipliedRgbaColor::default());
+                renderer.render(pixels, w);
+                return;
+            }
+            // Kept between frames: Slint paints only what changed, and all
+            // of it after a resize (or the output's scale changing after the
+            // window opened). Changing the repaint type drops what the
+            // renderer kept from earlier frames.
+            if new_size {
+                renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            }
+            let region = renderer.render(pixels, w);
+            if new_size {
+                renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+            }
+            let (o, s) = (region.bounding_box_origin(), region.bounding_box_size());
+            dirty = Some((o.x, o.y, s.width as i32, s.height as i32));
         });
         if !drawn {
             return Ok(());
         }
+        self.drawn_size = (bw, bh);
 
         let stride = bw as i32 * 4;
         let (buffer, canvas) =
@@ -601,7 +711,13 @@ impl Surface {
         } else {
             s.set_buffer_scale(self.scale as i32);
         }
-        s.damage_buffer(0, 0, bw as i32, bh as i32);
+        // The whole buffer is new to the compositor, but for a kept window
+        // only the changed part differs from the last frame.
+        let (x, y, dw, dh) = match dirty {
+            Some(d) if !new_size => d,
+            _ => (0, 0, bw as i32, bh as i32),
+        };
+        s.damage_buffer(x, y, dw.max(1), dh.max(1));
         s.frame(qh, FrameCallbackData(s.clone()));
         buffer.attach_to(s)?;
         self.role.commit();
@@ -918,12 +1034,19 @@ impl SeatHandler for Surface {
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             // Client-side repeat for compositors that don't repeat keys themselves.
             let repeat = Box::new(
-                |s: &mut Surface, _: &wl_keyboard::WlKeyboard, e: KeyEvent| s.key(e, true),
+                |s: &mut Surface, _: &wl_keyboard::WlKeyboard, e: KeyEvent| s.key(e, true, None),
             );
             self.keyboard = self
                 .seat_state
                 .get_keyboard_with_repeat(qh, &seat, None, self.loop_handle.clone(), repeat)
                 .ok();
+        }
+        // The clipboard and drag and drop: one data device for the seat.
+        if (capability == Capability::Pointer || capability == Capability::Keyboard)
+            && self.data_device.is_none()
+            && let Some(m) = &self.data_manager
+        {
+            self.data_device = Some(m.get_data_device(qh, &seat));
         }
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
@@ -989,6 +1112,7 @@ impl PointerHandler for Surface {
                 continue;
             }
             let position = LogicalPosition::new(event.position.0 as f32, event.position.1 as f32);
+            self.pointer_at = position;
             let e = match event.kind {
                 PointerEventKind::Enter { serial } => {
                     // Without this the compositor keeps whatever pointer was last shown.
@@ -1007,6 +1131,7 @@ impl PointerHandler for Surface {
                     button: b, serial, ..
                 } => {
                     self.last_press = Some(serial);
+                    self.input_serial = Some(serial);
                     WindowEvent::PointerPressed {
                         position,
                         button: button(b),
@@ -1031,6 +1156,7 @@ impl PointerHandler for Surface {
             };
             self.window.dispatch_event(e);
             self.frame_ask(position);
+            self.data_asks();
         }
     }
 }
@@ -1076,6 +1202,8 @@ impl ShmHandler for Surface {
 }
 
 delegate_registry!(Surface);
+// The data device's objects dispatch through `delegate_dispatch2!` below,
+// to the handlers in `data_surface.rs`.
 
 impl ProvidesRegistryState for Surface {
     fn registry(&mut self) -> &mut RegistryState {
@@ -1169,6 +1297,8 @@ fn special(sym: Keysym) -> Option<Key> {
         Keysym::Control_L | Keysym::Control_R => Key::Control,
         Keysym::Alt_L | Keysym::Alt_R => Key::Alt,
         Keysym::Super_L | Keysym::Super_R => Key::Meta,
+        // Rename, in Files.
+        Keysym::F2 => Key::F2,
         _ => return None,
     })
 }
@@ -1176,7 +1306,10 @@ fn special(sym: Keysym) -> Option<Key> {
 impl Surface {
     /// Pass a key to Slint: a press (or a repeat, which is another press),
     /// or a release.
-    fn key(&mut self, event: KeyEvent, pressed: bool) {
+    fn key(&mut self, event: KeyEvent, pressed: bool, serial: Option<u32>) {
+        if serial.is_some() {
+            self.input_serial = serial;
+        }
         let text: SharedString = match special(event.keysym) {
             Some(k) => k.into(),
             None => match event.utf8.as_deref() {
@@ -1194,6 +1327,8 @@ impl Surface {
             WindowEvent::KeyReleased { text }
         };
         self.window.dispatch_event(e);
+        // Ctrl C in a text field, or an app's copy: set it with this key.
+        self.data_asks();
     }
 }
 
@@ -1227,10 +1362,10 @@ impl KeyboardHandler for Surface {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        serial: u32,
         event: KeyEvent,
     ) {
-        self.key(event, true);
+        self.key(event, true, Some(serial));
     }
     fn repeat_key(
         &mut self,
@@ -1240,7 +1375,7 @@ impl KeyboardHandler for Surface {
         _: u32,
         event: KeyEvent,
     ) {
-        self.key(event, true);
+        self.key(event, true, None);
     }
     fn release_key(
         &mut self,
@@ -1250,7 +1385,7 @@ impl KeyboardHandler for Surface {
         _: u32,
         event: KeyEvent,
     ) {
-        self.key(event, false);
+        self.key(event, false, None);
     }
     fn update_modifiers(
         &mut self,

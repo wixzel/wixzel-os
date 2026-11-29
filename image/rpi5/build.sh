@@ -69,6 +69,8 @@ cp -r "$src/image/rootfs/." "$tree/"
 rm -rf "$tree/usr/lib/bootc"
 cp -r "$here/rootfs/." "$tree/"
 cp "$src/image/os-release" "$tree/usr/share/wixzel/os-release"
+# When it was built, for Settings, Updates (UTC; os-release's BUILD_ID).
+echo "BUILD_ID=$(date -u +%Y-%m-%d.%H%M)" >> "$tree/usr/share/wixzel/os-release"
 # The desktop's shared setup, run and removed by mkosi.postinst.chroot.
 install -Dm755 "$src/image/desktop-setup.sh" "$tree/usr/lib/wixzel-image/desktop-setup.sh"
 

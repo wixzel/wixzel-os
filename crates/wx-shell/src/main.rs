@@ -18,6 +18,9 @@
 //!   wx-shell lock     the lock screen (lock.rs), until the password; the
 //!                     dock also starts it on loginctl lock-session and
 //!                     before sleep (logind.rs)
+//!   wx-shell login    the login screen (login.rs), as greetd's greeter
+//!   wx-shell unpinned --id ID --at N --name NAME  the Undo toast for a pin
+//!                     dragged off the dock (dock_dnd.rs)
 //!   wx-shell theme [light|dark]  print or set the light/dark choice, and
 //!                     update the desktop (--apply: update without setting)
 //!
@@ -37,13 +40,22 @@ mod exact_icons;
 mod agents;
 mod app_icons;
 mod apps;
+mod desk_drop;
 mod desktop;
 mod desktop_menu;
+mod dock_dnd;
 mod home;
-mod layer;
+// The settings index Settings' own search uses (std only).
+#[path = "../../wx-settings/src/search.rs"]
+#[allow(dead_code)] // Settings uses all of it; Home only finds and opens
+mod settings_search;
+// The Slint platform, shared with Settings and Files (crates/wx-platform).
+use wx_platform as layer;
 mod lock;
+mod login;
 mod logind;
 mod notify;
+mod pins;
 mod request;
 mod status;
 mod switch;
@@ -92,9 +104,11 @@ fn run() -> Result<()> {
         Some("voice") => voice::run(&args[1..]),
         Some("switch") => switch::run(&args[1..]),
         Some("lock") => lock::run(&args[1..]),
+        Some("login") => login::run(&args[1..]),
         Some("theme") => theme::cli(&args[1..]),
+        Some("unpinned") => dock_dnd::unpinned(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, pick-agent, status, switch, voice or theme"
+            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, login, pick-agent, status, switch, voice or theme"
         )
         .into()),
     }
@@ -113,22 +127,20 @@ fn dock() -> Result<()> {
     logind::watch();
     let counts: Rc<std::cell::RefCell<std::collections::HashMap<String, i32>>> = Rc::default();
 
-    // The apps: the pinned ones, then whatever else is open, from the
-    // compositor's window list. A click brings an open app forward, or
-    // starts it.
+    // The apps: the pinned ones (pins.json), then whatever else is open,
+    // from the compositor's window list. A click brings an open app
+    // forward, or starts it. Pins move by dragging (dock_dnd).
     let installed = Rc::new(apps::installed());
-    let pinned = Rc::new(apps::pinned(&installed));
-    let entries: Rc<std::cell::RefCell<Vec<apps::DockEntry>>> = Rc::new(std::cell::RefCell::new(
-        apps::dock_entries(&pinned, &installed, &[]),
-    ));
-    show_apps(&dock, &entries.borrow(), &counts.borrow());
+    let shared = dock_dnd::Shared::new(installed, counts.clone());
+    shared.rebuild(&dock);
+    let _pins_timer = dock_dnd::wire(&dock, &shared);
     // Again once the surface's scale is known (or changes): apps' own icons
     // are scaled to the pixels they take.
     layer::on_scale({
-        let (d, e, c) = (dock.as_weak(), entries.clone(), counts.clone());
+        let (d, sh) = (dock.as_weak(), shared.clone());
         move |_| {
             if let Some(d) = d.upgrade() {
-                show_apps(&d, &e.borrow(), &c.borrow());
+                sh.rebuild(&d);
             }
         }
     });
@@ -138,27 +150,17 @@ fn dock() -> Result<()> {
     }
     let windows_timer = Timer::default();
     if let Some(wt) = watcher.clone() {
-        let (w, e, i, p, c) = (
-            dock.as_weak(),
-            entries.clone(),
-            installed.clone(),
-            pinned.clone(),
-            counts.clone(),
-        );
+        let (w, sh) = (dock.as_weak(), shared.clone());
         windows_timer.start(TimerMode::Repeated, Duration::from_millis(120), move || {
             let Some(wins) = wt.latest() else { return };
-            let next = apps::dock_entries(&p, &i, &wins);
-            if *e.borrow() != next {
-                if let Some(d) = w.upgrade() {
-                    show_apps(&d, &next, &c.borrow());
-                }
-                *e.borrow_mut() = next;
+            if let Some(d) = w.upgrade() {
+                sh.windows(&d, wins);
             }
         });
     }
-    let e = entries.clone();
+    let sh = shared.clone();
     dock.on_app_clicked(move |i| {
-        let Some(entry) = e.borrow().get(i as usize).cloned() else {
+        let Some(entry) = sh.entries.borrow().get(i as usize).cloned() else {
             return;
         };
         match (&watcher, entry.running) {
@@ -248,7 +250,7 @@ fn dock() -> Result<()> {
     // Notifications: the clock's red dot and the apps' counts follow the
     // list (a stat a second; it's read again only when it changes).
     let notes_timer = Timer::default();
-    let (w, e, c) = (dock.as_weak(), entries.clone(), counts.clone());
+    let (w, sh, c) = (dock.as_weak(), shared.clone(), counts.clone());
     // None until the first read; then the file's time (None: no file yet).
     let seen: std::cell::Cell<Option<Option<SystemTime>>> = std::cell::Cell::new(None);
     let notes_tick = move || {
@@ -272,7 +274,7 @@ fn dock() -> Result<()> {
         s.unread = notes.len() as i32;
         d.set_state(s);
         *c.borrow_mut() = notify::counts(&notes);
-        show_apps(&d, &e.borrow(), &c.borrow());
+        show_apps(&d, &sh.entries.borrow(), &c.borrow());
     };
     notes_tick();
     notes_timer.start(TimerMode::Repeated, Duration::from_secs(1), notes_tick);
@@ -335,7 +337,7 @@ fn dock() -> Result<()> {
     Ok(())
 }
 
-fn show_apps(
+pub(crate) fn show_apps(
     dock: &Dock,
     entries: &[apps::DockEntry],
     counts: &std::collections::HashMap<String, i32>,
@@ -464,7 +466,63 @@ fn ask(args: &[String]) -> Result<()> {
         }
     });
     let job = request::Job::new(ui.as_weak());
-    let (w, j, all) = (ui.as_weak(), job.clone(), installed.clone());
+    // Files or text dropped on Ask (ADR-0018): chips under the field, and
+    // part of the request when it's sent.
+    let attached: Rc<std::cell::RefCell<Vec<request::Attached>>> = Rc::default();
+    let show_chips = {
+        let (w, a) = (ui.as_weak(), attached.clone());
+        move || {
+            if let Some(ui) = w.upgrade() {
+                let chips: Vec<slint::SharedString> =
+                    a.borrow().iter().map(|x| x.chip().into()).collect();
+                ui.set_attached(ModelRc::new(VecModel::from(chips)));
+            }
+        }
+    };
+    layer::data::on_drag({
+        let (w, a, show) = (ui.as_weak(), attached.clone(), show_chips.clone());
+        move |e| {
+            let Some(ui) = w.upgrade() else { return };
+            use layer::data::{Action, DragEvent, Kind};
+            match e {
+                DragEvent::Enter { kind, .. } => {
+                    let takes = matches!(kind, Kind::Files | Kind::Text);
+                    ui.set_drop_over(takes);
+                    // A copy: nothing moves, Ask only reads the paths.
+                    layer::data::set_drop_action(if takes { Action::Copy } else { Action::None });
+                }
+                DragEvent::Motion { .. } | DragEvent::Done { .. } => {}
+                DragEvent::Leave => ui.set_drop_over(false),
+                DragEvent::Drop { payload, .. } => {
+                    ui.set_drop_over(false);
+                    let mut list = a.borrow_mut();
+                    for x in request::attachments(payload) {
+                        if !list.contains(&x) {
+                            list.push(x);
+                        }
+                    }
+                    drop(list);
+                    show();
+                }
+            }
+        }
+    });
+    ui.on_detach({
+        let (a, show) = (attached.clone(), show_chips.clone());
+        move |i| {
+            let i = i as usize;
+            if i < a.borrow().len() {
+                a.borrow_mut().remove(i);
+            }
+            show();
+        }
+    });
+    let (w, j, all, a) = (
+        ui.as_weak(),
+        job.clone(),
+        installed.clone(),
+        attached.clone(),
+    );
     ui.on_pick(move |i| {
         let Some(ui) = w.upgrade() else { return };
         let q = ui.get_query();
@@ -473,13 +531,13 @@ fn ask(args: &[String]) -> Result<()> {
                 app.launch();
                 layer::quit();
             }
-            None => j.start(&q),
+            None => j.start(&request::with_attached(&q, &a.borrow())),
         }
     });
-    let j = job.clone();
+    let (j, a) = (job.clone(), attached.clone());
     ui.on_submit(move |q| {
         if !q.trim().is_empty() {
-            j.start(&q);
+            j.start(&request::with_attached(&q, &a.borrow()));
         }
     });
     let j = job.clone();

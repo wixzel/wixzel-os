@@ -4,3 +4,8 @@ enable wixzel-welcome.service
 enable wixzel-firstboot-user.service
 # NetworkManager's Wi-Fi backend (usr/lib/NetworkManager/conf.d).
 enable iwd.service
+# The login screen on tty1 (etc/greetd/config.toml): after the first boot,
+# and after Log out.
+enable greetd.service
+# Flathub for apps, on the first boot with a network (architecture §4.13).
+enable wixzel-flathub.service

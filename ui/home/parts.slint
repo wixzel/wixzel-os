@@ -41,7 +41,17 @@ export component AppTileLabeled inherits Rectangle {
     in property <HomeApp> app;
     in property <length> size: 48px;
     in property <bool> show-name: true;
+    // Drag and drop (ADR-0018): press and drag takes the app out (Home's
+    // tiles, onto the dock to pin them).
+    in property <bool> draggable;
+    // Or, for a pin, moves it along its row: where on the tile it was
+    // picked up, then the pointer's x in the window, then letting go.
+    in property <bool> movable;
     callback clicked();
+    callback drag-out();
+    callback picked-up(length);
+    callback dragged(length);
+    callback let-go();
     width: size + 28px;
     height: show-name ? size + 30px : size;
     tile := Rectangle {
@@ -69,7 +79,116 @@ export component AppTileLabeled inherits Rectangle {
         horizontal-alignment: center;
         overflow: elide;
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        property <bool> out;
+        property <bool> holding;
+        property <length> px;
+        property <length> py;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.out = false;
+                self.holding = false;
+                self.px = self.mouse-x;
+                self.py = self.mouse-y;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.holding {
+                self.holding = false;
+                root.let-go();
+            }
+        }
+        moved => {
+            if self.holding {
+                root.dragged(self.absolute-position.x + self.mouse-x);
+            } else if (root.draggable || root.movable) && !self.out && self.pressed && (abs(self.mouse-x - self.px) > 6px || abs(self.mouse-y - self.py) > 6px) {
+                self.out = true;
+                if root.movable {
+                    self.holding = true;
+                    root.picked-up(self.px);
+                    root.dragged(self.absolute-position.x + self.mouse-x);
+                } else {
+                    root.drag-out();
+                }
+            }
+        }
+        clicked => { if !self.out { root.clicked(); } }
+    }
+}
+
+// Home's pinned row (ADR-0018): the tiles spread across its width, and a
+// pin pressed and dragged along it opens a gap where it would land (the
+// dock's gap, at tile size); letting go there moves it. The first `fixed`
+// tiles (the default agent) stay put.
+export component PinRow inherits Rectangle {
+    in property <[HomeApp]> apps;
+    in property <int> fixed;
+    in property <length> size: 46px;
+    callback launch(int);
+    // From, and where to: an index in the row without it.
+    callback moved(int, int);
+    property <length> tile-w: root.size + 28px;
+    property <int> n: root.apps.length;
+    // Spread like a space-between layout: first at the left, last at the right.
+    property <length> step: root.n > 1 ? (root.width - root.tile-w) / (root.n - 1) : 0px;
+    // While a pin is held: which, the slot it would take, the pointer and
+    // where on the tile it was picked up (in-out for the previews).
+    in-out property <int> lifted: -1;
+    in-out property <int> gap: -1;
+    in-out property <length> hold-x;
+    in-out property <length> grab-x;
+    height: root.size + 30px;
+
+    // Where tile i sits: its own slot, or, while a pin is held, the slot
+    // left after it's taken out and the gap put in.
+    function slot-of(i: int) -> int {
+        if root.lifted < 0 || i == root.lifted { return root.lifted < 0 ? i : root.gap; }
+        if (i < root.lifted ? i : i - 1) >= root.gap { return (i < root.lifted ? i : i - 1) + 1; }
+        return i < root.lifted ? i : i - 1;
+    }
+
+    if root.lifted >= 0: Rectangle {
+        x: root.gap * root.step + (root.tile-w - root.size) / 2;
+        y: 0;
+        width: root.size;
+        height: root.size;
+        border-radius: root.size * 0.26;
+        border-width: 1.5px;
+        border-color: Theme.accent-edge;
+        background: Theme.accent-subtle;
+    }
+    for a[i] in root.apps: AppTileLabeled {
+        x: root.slot-of(i) * root.step;
+        animate x { duration: 150ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+        y: 0;
+        // The held pin stays in its slot (its press is still held) but
+        // isn't drawn; a copy follows the pointer.
+        opacity: i == root.lifted ? 0 : 1;
+        app: a;
+        size: root.size;
+        movable: i >= root.fixed && root.n - root.fixed > 1;
+        clicked => { root.launch(i); }
+        picked-up(gx) => {
+            root.grab-x = gx;
+            root.lifted = i;
+            root.gap = i;
+        }
+        dragged(ax) => {
+            root.hold-x = ax - root.absolute-position.x;
+            root.gap = clamp(round((root.hold-x - root.grab-x) / root.step), root.fixed, root.n - 1);
+        }
+        let-go => {
+            if root.gap != i { root.moved(i, root.gap); }
+            root.lifted = -1;
+            root.gap = -1;
+        }
+    }
+    if root.lifted >= 0: AppTileLabeled {
+        x: root.hold-x - root.grab-x;
+        y: -4px;
+        opacity: 0.94;
+        app: root.apps[root.lifted];
+        size: root.size;
+    }
 }
 
 // A round avatar: initials on a tint (user or agent).

@@ -194,7 +194,7 @@ pub fn chat_models(a: &Account, v: &Value) -> Vec<String> {
         })
         .collect();
     // A stable sort keeps the account's own order where `created` is absent.
-    rows.sort_by(|x, y| y.1.cmp(&x.1));
+    rows.sort_by_key(|x| std::cmp::Reverse(x.1));
     let mut ids: Vec<String> = Vec::new();
     for (id, _) in rows {
         if !ids.contains(&id) {

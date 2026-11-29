@@ -52,6 +52,7 @@ fn main() {
                     ("net.allow", json!({ "id": 1 })),
                     ("net.requests", json!({})),
                     ("net.decide", json!({ "task": task, "host": host })),
+                    ("net.reached", json!({ "task": task, "host": host })),
                     (
                         "net.set",
                         json!({ "agent": agent, "host": host, "allowed": true }),

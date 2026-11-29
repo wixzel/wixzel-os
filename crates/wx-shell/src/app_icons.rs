@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 /// keep the glyph tile.
 const WIXZEL_APPS: &[&str] = &[
     "org.wixzel.Files",
+    "org.wixzel.Store",
     "preferences-system",
     "org.codeberg.dnkl.foot",
     "foot",
@@ -30,7 +31,7 @@ pub(crate) fn is_wixzel(icon: &str) -> bool {
 }
 
 /// Where icons live: `$XDG_DATA_HOME/icons`, `~/.icons`, then each of
-/// `$XDG_DATA_DIRS`'s `icons`.
+/// `$XDG_DATA_DIRS`'s `icons`, then Flatpak's exports'.
 fn bases() -> (Vec<PathBuf>, Vec<PathBuf>) {
     let home = std::env::var("HOME").unwrap_or_default();
     let user = std::env::var("XDG_DATA_HOME")
@@ -41,11 +42,20 @@ fn bases() -> (Vec<PathBuf>, Vec<PathBuf>) {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let data: Vec<PathBuf> = std::iter::once(user.as_str())
+    let mut data: Vec<PathBuf> = std::iter::once(user.as_str())
         .chain(sys.split(':'))
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .collect();
+    // Flatpak's apps' icons (Flathub), as for their entries (apps.rs).
+    for d in [
+        PathBuf::from(format!("{home}/.local/share/flatpak/exports/share")),
+        PathBuf::from("/var/lib/flatpak/exports/share"),
+    ] {
+        if !data.contains(&d) {
+            data.push(d);
+        }
+    }
     let mut icons: Vec<PathBuf> = data.iter().map(|d| d.join("icons")).collect();
     icons.insert(1, Path::new(&home).join(".icons"));
     let pixmaps = data.iter().map(|d| d.join("pixmaps")).collect();

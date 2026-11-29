@@ -17,6 +17,11 @@ export component AskOverlay inherits Window {
     in property <string> result-detail;
     in property <string> effect;
     in property <string> elapsed;
+    // Drag and drop (ADR-0018): something held over Ask, and the chips of
+    // what was dropped (x takes one off).
+    in property <bool> drop-over;
+    in property <[string]> attached;
+    callback detach(int);
     callback edited(string);
     callback submit(string);
     callback pick(int);
@@ -45,6 +50,9 @@ export component AskOverlay inherits Window {
         result-detail: root.result-detail;
         effect: root.effect;
         elapsed: root.elapsed;
+        drop-over: root.drop-over;
+        attached: root.attached;
+        detach(i) => { root.detach(i); }
         edited(t) => { root.edited(t); }
         submit(t) => { root.submit(t); }
         pick(i) => { root.pick(i); }

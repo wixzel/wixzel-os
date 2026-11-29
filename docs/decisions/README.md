@@ -23,6 +23,9 @@ Each record captures one important decision: its context, the choice made and it
 | [0015](0015-shared-project-facts.md) | Facts an agent learns about a project are readable by the other agents working in it | Proposed |
 | [0016](0016-frost-design-system.md) | Frost: the Wixzel OS design system (frosted frames, one glass bar, drawn icons) | Accepted |
 | [0017](0017-frost-texture.md) | The Frost texture comes from Hyprland's cached wallpaper blur | Proposed |
+| [0018](0018-drag-and-drop-and-clipboard.md) | Drag and drop and the clipboard work across the whole system | Accepted |
+| [0019](0019-agent-made-apps-and-widgets.md) | Agents make installable apps and desktop widgets through os-mcp | Accepted |
+| [0020](0020-everyday-settings-for-agents.md) | Agents change everyday settings through capd; protected settings stay in Settings | Proposed |
 
 ## Template
 

@@ -28,6 +28,16 @@
     "kind": "section",
     "file": ".qwen/QWEN.md"
   },
+  "theme": {
+    "kind": "json",
+    "file": ".qwen/settings.json",
+    "key": [
+      "ui",
+      "theme"
+    ],
+    "light": "Qwen Light",
+    "dark": "Qwen Dark"
+  },
   "mcp": {
     "kind": "json",
     "file": ".qwen/settings.json",

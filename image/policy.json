@@ -13,6 +13,13 @@
     { "subject": "uid/@UID@", "capability": "fs.delete" },
     { "subject": "uid/@UID@", "capability": "fs.replace_text_file" },
     { "subject": "uid/@UID@", "capability": "os.system.info" },
-    { "subject": "uid/@UID@", "capability": "reader.extract" }
+    { "subject": "uid/@UID@", "capability": "reader.extract" },
+    { "subject": "uid/@UID@", "capability": "settings.read" },
+    { "subject": "uid/@UID@", "capability": "settings.sound.set" },
+    { "subject": "uid/@UID@", "capability": "settings.appearance.set" },
+    { "subject": "uid/@UID@", "capability": "settings.wifi.set" },
+    { "subject": "uid/@UID@", "capability": "settings.bluetooth.set" },
+    { "subject": "uid/@UID@", "capability": "settings.default_apps.set" },
+    { "subject": "uid/@UID@", "capability": "settings.voice.set" }
   ]
 }

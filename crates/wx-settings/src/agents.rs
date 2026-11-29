@@ -28,6 +28,51 @@ pub fn wx_error(stderr: &str) -> String {
     s
 }
 
+/// A download stopped with Cancel (`wx model cancel`): not an error to show.
+pub fn is_cancelled(error: &str) -> bool {
+    error.trim_end_matches('.').ends_with(" was cancelled")
+}
+
+/// `wx`'s first line of output as a sentence: "put back ~/a" → "Put back ~/a".
+pub fn first_line(out: &str) -> String {
+    sentence(
+        out.lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("Done"),
+    )
+}
+
+/// The toast after Activity's Undo, from `wx undo ID --json`: "Put back
+/// a.rs", and what takes it back (`wx undo KEPT --json`, when the undo kept
+/// what was there).
+pub fn undo_toast(out: &str) -> (String, Option<Vec<String>>) {
+    let v: Value = serde_json::from_str(out.trim()).unwrap_or(Value::Null);
+    let path = v["path"].as_str().unwrap_or("");
+    let name = path
+        .rsplit('/')
+        .find(|p| !p.is_empty())
+        .unwrap_or("the file");
+    let undo = v["kept"]
+        .as_str()
+        .filter(|k| !k.is_empty())
+        .map(|k| vec!["undo".to_owned(), k.to_owned(), "--json".to_owned()]);
+    (format!("Put back {name}"), undo)
+}
+
+/// The toast after Context's Delete: `Deleted “…”`, the fact cut short.
+pub fn deleted_toast(title: &str) -> String {
+    const MAX: usize = 40;
+    if title.is_empty() {
+        return "Deleted".into();
+    }
+    let mut t: String = title.chars().take(MAX).collect();
+    if title.chars().count() > MAX {
+        t = format!("{}…", t.trim_end());
+    }
+    format!("Deleted “{t}”")
+}
+
 /// `wx timeline --json`'s answer. A tampered log makes wx fail with an
 /// error naming it, and then nothing is shown; any other failure is an
 /// empty day.
@@ -205,6 +250,10 @@ pub struct Usage {
     pub stale: bool,
     pub documented: bool,
     pub note: String,
+    /// For an agent without limits: "Last 24 hours: 2 sessions · 18.2k
+    /// tokens", and why its limits can't be read.
+    pub counted: String,
+    pub why: String,
     pub auto_switch: bool,
     pub accounts: Vec<UsageAccount>,
 }
@@ -253,6 +302,8 @@ pub fn parse_usage(json: &str) -> Vec<Usage> {
                 stale: r["stale"].as_bool() == Some(true),
                 documented: r["documented"].as_bool() == Some(true),
                 note: text(&r["note"]),
+                counted: text(&r["counted"]),
+                why: text(&r["why"]),
                 auto_switch: r["auto_switch"].as_bool() == Some(true),
                 accounts,
             })
@@ -446,6 +497,8 @@ pub enum Kind {
     Blocked,
     Waiting,
     Other,
+    /// The sites an agent reached (m3-timeline.md §10).
+    Reached,
 }
 
 impl Kind {
@@ -455,8 +508,74 @@ impl Kind {
             Kind::Blocked => 1,
             Kind::Waiting => 2,
             Kind::Other => 3,
+            Kind::Reached => 4,
         }
     }
+}
+
+/// An agent session, from `wx session list --json`: where Open goes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Session {
+    pub name: String,
+    pub agent: String,
+    pub project: String,
+    /// "working", "waiting" or "done".
+    pub state: String,
+    pub started: u64,
+}
+
+pub fn parse_sessions(json: &str) -> Vec<Session> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some(Session {
+                name: s["name"].as_str().filter(|n| !n.is_empty())?.to_owned(),
+                agent: text(&s["agent"]),
+                project: text(&s["project"]),
+                state: text(&s["state"]),
+                started: s["started"].as_u64().unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// The session Open brings forward for an agent waiting on you in
+/// `project` (as the timeline shows it, with `~`): a running one of that
+/// agent, the same project first, then one waiting, then the newest.
+pub fn session_for<'a>(
+    sessions: &'a [Session],
+    agent: &str,
+    project: &str,
+    home: &str,
+) -> Option<&'a Session> {
+    sessions
+        .iter()
+        .filter(|s| s.agent == agent && s.state != "done")
+        .max_by_key(|s| {
+            (
+                shown_folder(&s.project, home) == project,
+                s.state == "waiting",
+                s.started,
+            )
+        })
+}
+
+/// "Reached crates.io", "Reached crates.io and github.com", "Reached a, b,
+/// c and 2 more sites".
+pub fn reached_title(hosts: &[String]) -> String {
+    let list = match hosts {
+        [] => "a site".to_owned(),
+        [a] => a.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        [a, b, c, rest @ ..] => format!(
+            "{a}, {b}, {c} and {}",
+            plural(rest.len(), "more site", "more sites")
+        ),
+    };
+    format!("Reached {list}")
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -466,6 +585,8 @@ pub struct ActLine {
     pub subtitle: String,
     /// What `wx undo` takes to put it back.
     pub undo: Option<String>,
+    /// The session Open brings forward (a line waiting on you).
+    pub open: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -501,29 +622,57 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// One agent's day while it's gathered: its latest time and state, and its
-/// lines with their times.
-type AgentDay = (u64, String, Vec<(u64, ActLine)>);
+/// One agent's day while it's gathered: its latest time and state, its
+/// lines with their times, and the sites it reached (with the latest
+/// reach's time and project).
+struct AgentDay {
+    started: u64,
+    state: String,
+    lines: Vec<(u64, ActLine)>,
+    hosts: Vec<String>,
+    reached: (u64, String),
+}
+
+/// "PROJECT · AT", or AT alone.
+fn at_place(project: &str, at: String) -> String {
+    if project.is_empty() {
+        at
+    } else {
+        format!("{project} · {at}")
+    }
+}
 
 /// `wx timeline --json` as one group per agent, newest first, plus "You";
-/// None when the log was tampered with (then nothing of it is shown).
-pub fn activity(v: &Value, agents: &[Agent], offset: i64) -> Option<Vec<ActGroup>> {
+/// None when the log was tampered with (then nothing of it is shown). An
+/// agent's sites reached are one row; a line waiting on you gets Open when
+/// one of `sessions` is that agent's (`home` shows projects as `~`).
+pub fn activity(
+    v: &Value,
+    agents: &[Agent],
+    sessions: &[Session],
+    home: &str,
+    offset: i64,
+) -> Option<Vec<ActGroup>> {
     if v["tampered"].as_bool() == Some(true) {
         return None;
     }
-    // agent → (latest state, its lines with their times)
     let mut by: BTreeMap<String, AgentDay> = BTreeMap::new();
     for t in v["tasks"].as_array().into_iter().flatten() {
         let agent = t["agent"].as_str().unwrap_or("").to_owned();
         let project = t["project"].as_str().unwrap_or("");
         let started = t["started"].as_u64().unwrap_or(0);
         let state = t["state"].as_str().unwrap_or("").to_owned();
-        let entry = by
-            .entry(agent)
-            .or_insert_with(|| (0, String::new(), Vec::new()));
-        if started >= entry.0 {
-            entry.0 = started;
-            entry.1 = state;
+        let open = session_for(sessions, &agent, project, home).map(|s| s.name.clone());
+        let entry = by.entry(agent).or_insert_with(|| AgentDay {
+            started: 0,
+            state: String::new(),
+            lines: Vec::new(),
+            hosts: Vec::new(),
+            reached: (0, String::new()),
+        });
+        if started >= entry.started {
+            entry.started = started;
+            entry.state = state;
         }
         for item in t["items"].as_array().into_iter().flatten() {
             let ts = item["ts"].as_u64().unwrap_or(0);
@@ -531,32 +680,73 @@ pub fn activity(v: &Value, agents: &[Agent], offset: i64) -> Option<Vec<ActGroup
                 "done" => Kind::Done,
                 "blocked" => Kind::Blocked,
                 "waiting" => Kind::Waiting,
+                "reached" => Kind::Reached,
                 _ => Kind::Other,
             };
+            if kind == Kind::Reached {
+                for h in item["hosts"].as_array().into_iter().flatten() {
+                    if let Some(h) = h.as_str()
+                        && !entry.hosts.iter().any(|x| x == h)
+                    {
+                        entry.hosts.push(h.to_owned());
+                    }
+                }
+                let until = item["until"].as_u64().unwrap_or(ts).max(ts);
+                if until >= entry.reached.0 {
+                    entry.reached = (until, project.to_owned());
+                }
+                continue;
+            }
             let at = clock(ts as i64, offset);
-            let subtitle = if project.is_empty() {
-                at
-            } else {
-                format!("{project} · {at}")
-            };
-            entry.2.push((
+            let waiting = kind == Kind::Waiting;
+            entry.lines.push((
                 ts,
                 ActLine {
                     kind,
                     title: sentence(&without_undo_hint(item["text"].as_str().unwrap_or(""))),
-                    subtitle,
+                    subtitle: at_place(
+                        project,
+                        if waiting {
+                            format!("waiting since {at}")
+                        } else {
+                            at
+                        },
+                    ),
                     undo: item["undo"]
                         .as_str()
                         .filter(|u| !u.is_empty())
                         .map(str::to_owned),
+                    open: if waiting { open.clone() } else { None },
+                },
+            ));
+        }
+    }
+    for day in by.values_mut() {
+        if !day.hosts.is_empty() {
+            let (ts, project) = &day.reached;
+            day.lines.push((
+                *ts,
+                ActLine {
+                    kind: Kind::Reached,
+                    title: reached_title(&day.hosts),
+                    subtitle: at_place(project, clock(*ts as i64, offset)),
+                    undo: None,
+                    open: None,
                 },
             ));
         }
     }
     let mut groups: Vec<(u64, ActGroup)> = by
         .into_iter()
-        .filter(|(_, (_, _, lines))| !lines.is_empty())
-        .map(|(agent, (started, state, mut lines))| {
+        .filter(|(_, day)| !day.lines.is_empty())
+        .map(|(agent, day)| {
+            let AgentDay {
+                started,
+                state,
+                mut lines,
+                hosts,
+                ..
+            } = day;
             lines.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
             let latest = lines.first().map_or(started, |(ts, _)| *ts);
             let waiting = lines.iter().any(|(_, l)| l.kind == Kind::Waiting);
@@ -580,6 +770,9 @@ pub fn activity(v: &Value, agents: &[Agent], offset: i64) -> Option<Vec<ActGroup
             }
             if blocked > 0 {
                 note.push(format!("{blocked} stopped by Wixzel"));
+            }
+            if !hosts.is_empty() {
+                note.push(format!("reached {}", plural(hosts.len(), "site", "sites")));
             }
             let title = if agent.is_empty() {
                 "Agent".to_owned()
@@ -611,6 +804,7 @@ pub fn activity(v: &Value, agents: &[Agent], offset: i64) -> Option<Vec<ActGroup
                     title: sentence(&without_undo_hint(item["text"].as_str().unwrap_or(""))),
                     subtitle: clock(ts as i64, offset),
                     undo: None,
+                    open: None,
                 },
             )
         })
@@ -624,6 +818,12 @@ pub fn activity(v: &Value, agents: &[Agent], offset: i64) -> Option<Vec<ActGroup
         });
     }
     Some(out)
+}
+
+/// "YYYY-MM-DD" of the local day `offset` seconds east of UTC, for
+/// `wx timeline --day D --offset OFFSET`.
+pub fn local_day(ts: i64, offset: i64) -> String {
+    utc_day(ts + offset)
 }
 
 /// "YYYY-MM-DD" (UTC) for Unix seconds, as `wx timeline --day` takes it.
@@ -1380,7 +1580,8 @@ mod tests {
                           {"label":"This week","percent":180,"resets_at":null}],"balance":null},
               {"account":"work","in_use":false,"plan":null,"limits":[],"stale":true,
                 "balance":{"left":"$14.20","of":"$20.00"}}]},
-            {"agent":"gemini","fetched_at":0,"accounts":[],"note":"Limits for this agent can't be read yet."}]"#;
+            {"agent":"gemini","fetched_at":0,"accounts":[],"note":"Limits for this agent can't be read yet.",
+             "counted":"Last 24 hours: 2 sessions","why":"No source, so this is what Wixzel counted."}]"#;
         let u = parse_usage(json);
         assert_eq!(u.len(), 2);
         assert!(u[0].auto_switch);
@@ -1402,6 +1603,9 @@ mod tests {
         );
         assert!(u[1].accounts.is_empty());
         assert!(u[1].note.starts_with("Limits"));
+        assert_eq!(u[1].counted, "Last 24 hours: 2 sessions");
+        assert!(u[1].why.ends_with("counted."));
+        assert_eq!(u[0].counted, "");
         assert!(parse_usage("usage: wx agent ...").is_empty());
     }
 
@@ -1451,6 +1655,8 @@ mod tests {
             stale,
             documented: true,
             note: String::new(),
+            counted: String::new(),
+            why: String::new(),
             auto_switch: false,
             accounts: Vec::new(),
         };
@@ -1558,7 +1764,7 @@ mod tests {
             ]},
             { "agent": "pi", "project": "", "started": 10, "state": "ended", "items": [] },
         ], "you": [{ "kind": "you", "text": "you put back ~/app/a.rs", "ts": 7300 }]});
-        let g = activity(&v, &agents, 0).unwrap();
+        let g = activity(&v, &agents, &[], "", 0).unwrap();
         assert_eq!(g.len(), 3);
         assert_eq!(g[0].title, "Claude Code");
         assert_eq!(
@@ -1571,21 +1777,123 @@ mod tests {
         assert_eq!(g[0].lines[1].kind, Kind::Blocked);
         assert_eq!(g[1].title, "codex");
         assert_eq!(g[1].note, "Waiting on you · 1 step");
-        assert_eq!(g[1].lines[0].subtitle, "00:01");
+        assert_eq!(g[1].lines[0].subtitle, "waiting since 00:01");
         assert_eq!(g[2].title, "You");
         assert_eq!(g[2].lines[0].title, "You put back ~/app/a.rs");
 
         assert_eq!(
-            activity(&json!({ "tampered": true, "at": 2 }), &agents, 0),
+            activity(&json!({ "tampered": true, "at": 2 }), &agents, &[], "", 0),
             None
         );
-        assert_eq!(activity(&Value::Null, &agents, 0), Some(Vec::new()));
+        assert_eq!(
+            activity(&Value::Null, &agents, &[], "", 0),
+            Some(Vec::new())
+        );
         assert_eq!(
             without_undo_hint("a (a copy is kept: wx undo f-1) (you approved)"),
             "a (you approved)"
         );
         assert_eq!(utc_day(0), "1970-01-01");
         assert_eq!(utc_day(1_796_115_600), "2026-12-01");
+    }
+
+    #[test]
+    fn sites_reached_are_one_row_and_waiting_rows_open_their_session() {
+        let agents = vec![Agent {
+            id: "codex".into(),
+            title: "Codex".into(),
+            ..Agent::default()
+        }];
+        let v = json!({ "tampered": false, "tasks": [
+            { "agent": "codex", "project": "~/shop", "started": 100, "state": "running", "items": [
+                { "kind": "reached", "text": "Codex reached crates.io", "hosts": ["crates.io"], "ts": 3600, "until": 3600 },
+                { "kind": "done", "text": "Codex listed 1 file", "ts": 3700 },
+                { "kind": "reached", "text": "x", "hosts": ["github.com", "crates.io"], "ts": 3800, "until": 4000 },
+                { "kind": "waiting", "text": "Codex suggested you run `npm install` (waiting for you)", "ts": 4200 },
+            ]},
+        ]});
+        let sessions = parse_sessions(
+            r#"[{"name":"codex-old","agent":"codex","project":"/h/other","state":"waiting","started":1},
+                {"name":"codex-2","agent":"codex","project":"/h/shop","state":"working","started":2},
+                {"name":"codex-3","agent":"codex","project":"/h/shop","state":"done","started":3},
+                {"name":"","agent":"codex"}]"#,
+        );
+        assert_eq!(sessions.len(), 3);
+        let g = activity(&v, &agents, &sessions, "/h", 0).unwrap();
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].note, "Waiting on you · 3 steps · reached 2 sites");
+        let l = &g[0].lines;
+        assert_eq!(l[0].kind, Kind::Waiting);
+        assert_eq!(l[0].subtitle, "~/shop · waiting since 01:10");
+        // The running session in the same project, not the done one.
+        assert_eq!(l[0].open.as_deref(), Some("codex-2"));
+        assert_eq!(l[1].kind, Kind::Reached);
+        assert_eq!(l[1].title, "Reached crates.io and github.com");
+        assert_eq!(l[1].subtitle, "~/shop · 01:06");
+        assert_eq!((l[1].undo.clone(), l[1].open.clone()), (None, None));
+        assert_eq!(l[2].open, None);
+        // No running session: no Open.
+        let g = activity(&v, &agents, &[], "/h", 0).unwrap();
+        assert_eq!(g[0].lines[0].open, None);
+        // Another project's session still opens, when it's the only one.
+        let other = &sessions[..1];
+        assert_eq!(
+            session_for(other, "codex", "~/shop", "/h").map(|s| s.name.as_str()),
+            Some("codex-old")
+        );
+        assert_eq!(session_for(other, "claude", "~/shop", "/h"), None);
+
+        let hosts = |n: usize| -> Vec<String> { (0..n).map(|i| format!("h{i}.io")).collect() };
+        assert_eq!(reached_title(&hosts(1)), "Reached h0.io");
+        assert_eq!(reached_title(&hosts(3)), "Reached h0.io, h1.io and h2.io");
+        assert_eq!(
+            reached_title(&hosts(4)),
+            "Reached h0.io, h1.io, h2.io and 1 more site"
+        );
+        assert_eq!(
+            reached_title(&hosts(6)),
+            "Reached h0.io, h1.io, h2.io and 3 more sites"
+        );
+    }
+
+    #[test]
+    fn toasts_say_what_was_done_and_how_to_take_it_back() {
+        assert_eq!(
+            undo_toast(r#"{"path":"~/app/src/main.rs","kept":"f-31"}"#),
+            (
+                "Put back main.rs".to_owned(),
+                Some(vec!["undo".into(), "f-31".into(), "--json".into()])
+            )
+        );
+        // A deleted file put back: nothing was there, so nothing to take back.
+        assert_eq!(
+            undo_toast(r#"{"path":"~/notes.txt","kept":null}"#),
+            ("Put back notes.txt".to_owned(), None)
+        );
+        assert_eq!(undo_toast("junk").0, "Put back the file");
+        assert_eq!(first_line("\nput back /etc/x\nmore"), "Put back /etc/x");
+        assert_eq!(
+            deleted_toast("Prices are stored in pence"),
+            "Deleted “Prices are stored in pence”"
+        );
+        assert_eq!(
+            deleted_toast(&"a".repeat(50)),
+            format!("Deleted “{}…”", "a".repeat(40))
+        );
+        assert_eq!(deleted_toast(""), "Deleted");
+        assert!(is_cancelled("Qwen3 4B was cancelled."));
+        assert!(!is_cancelled("Couldn't download Qwen3 4B (offline?)."));
+    }
+
+    #[test]
+    fn the_day_is_the_local_one() {
+        // 2026-12-01 00:30 UTC: still 30 November in New York, and 1
+        // December in Kolkata.
+        let t = 1_796_083_200 + 1800;
+        assert_eq!(local_day(t, 0), "2026-12-01");
+        assert_eq!(local_day(t, -5 * 3600), "2026-11-30");
+        assert_eq!(local_day(t, 19_800), "2026-12-01");
+        assert_eq!(local_day(t - 86_400, -5 * 3600), "2026-11-29");
     }
 
     #[test]

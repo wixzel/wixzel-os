@@ -1,0 +1,19 @@
+# Flathub, system-wide, for apps until the Wixzel Store exists (architecture
+# §4.13). Added on the first boot that has a network: the image is built
+# without fetching it. Once Flathub's key is in place this never runs again.
+[Unit]
+Description=Add Flathub for apps
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/flatpak/repo/flathub.trustedkeys.gpg
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+# No network yet: try again in a minute, for as long as it takes.
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

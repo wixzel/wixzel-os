@@ -25,6 +25,26 @@
     "cli.devin.ai",
     "static.devin.ai"
   ],
+  "theme": {
+    "kind": "json",
+    "file": ".config/devin/config.json",
+    "key": [
+      "theme_mode"
+    ],
+    "light": "light",
+    "dark": "dark"
+  },
+  "mcp": {
+    "kind": "json",
+    "file": ".config/devin/mcp_config.json",
+    "at": [
+      "mcpServers"
+    ],
+    "server": {
+      "command": "{os_mcp}",
+      "args": []
+    }
+  },
   "dev_container": true,
   "env": {},
   "limits": {

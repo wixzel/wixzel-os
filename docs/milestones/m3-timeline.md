@@ -10,6 +10,8 @@ It reads `capd`'s audit log and nothing else. That log holds everything that goe
 
 It does **not** hold what an agent does inside its own sandbox (its shell reading files in its project, its own writes to its home layer), and it doesn't hold the egress filter's per-connection decisions (`net.decide` isn't logged by `capd` today; `wx log` reads those from the filter's own `activity.jsonl`). So "Claude Code read 4 files in ~/code/app" is only told when those reads went through `capd`. Folding the filter's log in, and auditing `net.decide`, are noted as follow-ups below. The timeline never claims more than the log shows.
 
+**Sites reached (2026-11-29, §10):** the filter now tells `capd` each host a task first reached (`net.reached`), so "Claude reached crates.io and github.com" is in the log and the hash chain. Its other decisions (refusals, repeats) still aren't.
+
 ## 2. Checked first, or not told at all
 
 `audit.timeline` reads the log file and the head file once, verifies the whole hash chain on those same bytes (`audit::check_text`, the same check `audit.verify` and `capd`'s start-up run), and only then narrates them. If the chain is broken it returns
@@ -42,7 +44,7 @@ Where it happened comes from the manifest, not from the agent: the directory res
 | `fs.copy_into` | copied a file into ~/Documents/a.txt | copied n files into ~/Documents |
 | `fs.replace_text_file` | replaced ~/Documents/a.txt (a copy is kept: wx undo ID) | never folded |
 | `fs.delete` | deleted ~/Documents/a.txt (a copy is kept: wx undo ID) | never folded |
-| `fs.rename` | renamed ~/Documents/a to b | never folded |
+| `fs.rename` | renamed ~/Documents/a to b; with `to_folder`, moved ~/Documents/a into PDFs | never folded |
 | `git.push` | pushed BRANCH to URL | never folded |
 | anything else | used "Manifest name" | used "Manifest name" n times |
 
@@ -76,6 +78,7 @@ A sentence starts with the agent ("Claude listed …"); a plan's steps start wit
 | `net.allow` / `net.deny` | You allowed / refused NAME to use "Manifest name" (once / for this task / for this project / always); for a host: to reach HOST; for a pause: see `task.resumed`/`task.stopped`, so not repeated |
 | `net.set` | You allowed / refused NAME to reach HOST ahead of time (the user's own line, §4) |
 | `net.revoke` | You took back NAME's access to HOST |
+| `net.reached` | NAME reached HOST; a run of them in a task is one line, "NAME reached a.com and b.com" (§10) |
 | `undo.restore` | You put back PATH |
 | a call by the user (`uid/…`, not in a plan) | You used CAPABILITY / your call to CAPABILITY was refused: REASON |
 | `audit.*`, `net.requests`, `net.permissions`, `task.status`, `task.charge`, `undo.list` | not told (reads by the user and the launcher, not actions) |
@@ -93,7 +96,7 @@ with the task's id, start and end time, and how it ended (ended, stopped, or sti
 
 Entries that belong to no task (the user's own calls, `net.set`, `net.revoke`, `undo.restore`, answers that can't be tied to a task) go in a last group, **You**.
 
-**Filters:** `day` (`YYYY-MM-DD`, UTC, the same clock as `wx log`) keeps entries on that day; a task's heading still comes from its `agent.start` even if that was the day before. `agent` keeps that agent's tasks (and, in **You**, the user's answers and settings about that agent). `task` keeps one task. Filters combine.
+**Filters:** `day` (`YYYY-MM-DD`, UTC, the same clock as `wx log`, unless `offset` is given) keeps entries on that day; `offset` (seconds east of UTC, at most 14 hours either way; 2026-11-29) makes `day` that local day, so Settings' Today and Yesterday are the user's days, not UTC's; a task's heading still comes from its `agent.start` even if that was the day before. `agent` keeps that agent's tasks (and, in **You**, the user's answers and settings about that agent). `task` keeps one task. Filters combine.
 
 ## 5. Tying answers to tasks
 
@@ -137,14 +140,14 @@ Consecutive `ok` entries in the same task with the same **fold key** become one 
 }
 ```
 
-- `kind`: `done` · `blocked` · `waiting` (asked the user, not answered yet) · `asked` (a request that was answered) · `answer` (the user's answer) · `invalid` · `failed` · `plan` (submitted, run) · `paused` · `stopped` · `resumed` · `ended` · `you` (the user's own actions).
+- `kind`: `reached` (sites, with `hosts`: the host names, in the order first reached) · `done` · `blocked` · `waiting` (asked the user, not answered yet) · `asked` (a request that was answered) · `answer` (the user's answer) · `invalid` · `failed` · `plan` (submitted, run) · `paused` · `stopped` · `resumed` · `ended` · `you` (the user's own actions).
 - `approved: true` on items the user approved; `undo: "f-…"` on items that kept a copy.
 - `seq` is the range of audit entries the item tells, so the UI can open the raw entries.
 - `state` is `running`, `ended` or `stopped`.
 
 ## 8. `wx timeline`
 
-`wx timeline [--day YYYY-MM-DD] [--agent A] [--task T] [--json]`. Without `--day` (and without `--task`) it shows today (UTC). `--json` prints `capd`'s answer as it is. The text:
+`wx timeline [--day YYYY-MM-DD] [--offset SECONDS] [--agent A] [--task T] [--json]`. Without `--day` (and without `--task`) it shows today (UTC). `--offset` passes `offset` (§4). `--json` prints `capd`'s answer as it is. The text:
 
 ```text
 2026-11-27 (UTC)
@@ -164,16 +167,29 @@ The same layout without times is what the golden test checks (`wx::timeline_text
 
 The log is read and verified whole on each call, as `audit.verify` does (and under the same lock, so no entry is half-written). On a log of a few thousand entries that's milliseconds. A large log (months of use) will need the log rotated with a signed hand-over, or an index; that's for M4, when the UI calls this often.
 
+## 10. Sites reached (2026-11-29)
+
+Settings › Activity tells which sites an agent reached ("Reached crates.io and github.com", docs/previews/agents/08-activity-context.slint). The egress filter (`crates/sandbox/src/egress.rs`) is the only way out of a sandbox, so it's where a reach is seen:
+
+- **When:** after the filter has let a request through and its connection to the host is open. A host refused (403) or unreachable (502) isn't "reached"; refusals are already told where they went through `capd`.
+- **What:** the host name alone, as the filter parsed it from `CONNECT host:port` or `http://host/…`: no port, path, query string or headers. `capd` refuses anything that isn't a plain host name (`net::valid_host`).
+- **Once per host per task:** the filter remembers what it has told (at most 256 hosts), and `capd` keeps each task's reached hosts (at most 64; more aren't logged) and logs only the first reach: `net.reached {task, agent, host}` by the launcher's user, outcome `ok`.
+- **Off the agent's path:** the filter tells `capd` from a thread of its own after the connection is open, and ignores the answer, so a slow or missing `capd` never delays or blocks the agent, and the decision to let it through is made before and without it.
+- **Who may tell:** like `net.decide`, only the user who started the task, on the main socket, for a task that's still running. An agent on its task socket is refused (`not permitted`), so it can't write its own history or fill the log.
+- **No new access:** `net.reached` only writes a log entry. It changes no answer or rule: a host recorded as reached still goes through the allowlist and `net.decide` like any other (attack-suite `timeline.rs` checks both).
+- **Told as:** a run of `net.reached` in a task is one line, kind `reached`, `hosts` in the order reached: "Claude reached crates.io", "… crates.io and github.com", "… a, b, c and 2 more sites". Settings joins an agent's lines for the day into one row.
+
 ## Tests
 
 - `attack-suite/tests/timeline.rs`, against a real broker with the shipped `fs.list_directory` and `fs.replace_text_file` providers and a consequential probe:
   - **A scripted day:** a `wx do`-style plan (list, then replace a file) and an agent task with three listings, a write, a refusal, and a call that waits, is approved once, and runs. The timeline, rendered without times and with ids replaced, matches `attack-suite/tests/golden/timeline-day.txt`.
   - **A tampered log** (one entry's text changed in the file, and separately an entry cut from the end) comes back `{tampered: true, at: N}`, with no tasks.
   - **An agent's task socket** can't call `audit.timeline`.
-- Unit tests in `crates/capd/src/timeline.rs` for folding, filters and the day's bounds.
+- Unit tests in `crates/capd/src/timeline.rs` for folding, filters and the day's bounds, sites reached (one line per run, plain host names only) and `offset`.
+- **Sites reached** (§10): `attack-suite/tests/timeline.rs` checks an agent's task socket is refused `net.reached`, only plain host names are taken, each host is logged once and at most 64 a task, a recorded host still needs the user's OK (`net.decide` stays pending, no rule appears), and nothing is taken once the task ends; `launcher.rs`'s rogue agent tries it from inside the sandbox. `crates/sandbox/src/egress.rs` tests the filter tells each reached host once, never a refused or unreachable one, and that a hook that never returns doesn't hold the agent's request.
 
 ## Follow-ups (not in §E)
 
 - Log the request's id and task in `net.allow`/`net.deny` entries, so answers tie to tasks exactly (§5).
-- Audit the egress filter's decisions (`net.decide`) in `capd`'s log, so hosts reached and refused are in the timeline and covered by the hash chain, instead of only in the filter's own file.
+- Audit the egress filter's other decisions (`net.decide` refusals and repeats) in `capd`'s log; the first reach of each host is logged since 2026-11-29 (§10).
 - Display names from profiles ("Claude Code"), and the `wx do` request text once §C passes it at `agent.start`.

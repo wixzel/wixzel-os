@@ -1,8 +1,8 @@
 {
   "id": "fs.rename",
   "version": "0.1.0",
-  "name": "Rename a file or folder",
-  "description": "Renames one file or folder inside one of the user's folders (or one folder inside it). Never replaces anything at the new name, and doesn't move things between folders.",
+  "name": "Rename or move a file or folder",
+  "description": "Renames one file or folder inside one of the user's folders (or one folder inside it), or moves it into another folder in the same place with to_folder. Never replaces anything at the new name, and never moves anything out of that place.",
   "provider": {
     "exec": "fs-rename",
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -35,7 +35,13 @@
         "type": "string",
         "x-filename": true,
         "maxLength": 255,
-        "description": "The new name."
+        "description": "The new name (the same name to keep it when moving)."
+      },
+      "to_folder": {
+        "type": "string",
+        "x-filename": true,
+        "maxLength": 255,
+        "description": "Optional: move it into this folder inside the same location (a single name). Symlinks aren't followed."
       }
     },
     "required": [

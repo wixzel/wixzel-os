@@ -17,6 +17,8 @@ pub enum Failure {
 
 /// Sends an OpenAI-shaped request (`body` already holds `model`) and returns
 /// an OpenAI-shaped reply.
+// ureq's error is large; it's handled right where it's returned, once.
+#[allow(clippy::result_large_err)]
 pub fn complete(
     backend: &Backend,
     key: Option<&str>,

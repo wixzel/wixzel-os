@@ -35,6 +35,15 @@ pub const PROXY: &str = "127.0.0.1:3128";
 pub const INSIDE_MODELS: &str = "/run/wx/models.sock";
 /// Where agents reach the model service, as they would Ollama.
 pub const MODELS: &str = "127.0.0.1:11434";
+/// Signing in to an account (M4): the socket to `wx run`, which opens the
+/// agent's sign-in page in a private browser window and carries the page's
+/// redirect back to the agent's own localhost port. Only sign-in runs have it.
+pub const INSIDE_SIGN_IN: &str = "/run/wx/sign-in.sock";
+/// The `xdg-open` (and `BROWSER`) a sign-in run's agent finds: it hands the
+/// page to `wx-sandbox open`.
+pub const INSIDE_BROWSER: &str = "/run/wx/bin/xdg-open";
+/// The longest line on the sign-in socket (a sign-in page's address).
+pub const SIGN_IN_LINE_MAX: usize = 8192;
 
 /// Variables passed into the sandbox; everything else is dropped.
 const KEEP_ENV: &[&str] = &[
@@ -92,6 +101,9 @@ pub struct Config {
     /// A program and its arguments run in front of bubblewrap, such as
     /// `systemd-run --user --scope` for the agent's caps.
     pub wrapper: Vec<String>,
+    /// A sign-in run (M4): `wx run`'s socket, shown at `INSIDE_SIGN_IN`, and
+    /// `INSIDE_BROWSER` first on `PATH` and as `BROWSER`.
+    pub sign_in: Option<PathBuf>,
 }
 
 impl Config {
@@ -252,6 +264,10 @@ impl Config {
         if let Some(models) = &self.models {
             a.extend(["--bind".into(), s(models), INSIDE_MODELS.into()]);
         }
+        if let Some(sign_in) = &self.sign_in {
+            a.extend(["--bind".into(), s(sign_in), INSIDE_SIGN_IN.into()]);
+            a.extend(["--dir".into(), "/run/wx/bin".into()]);
+        }
         for (outside, inside) in &self.binds {
             if inside.starts_with("/run/wx/") {
                 a.extend(["--ro-bind".into(), s(outside), s(inside)]);
@@ -330,6 +346,13 @@ impl Config {
         if self.models.is_some() {
             env.push(("OLLAMA_HOST".into(), format!("http://{MODELS}")));
         }
+        if self.sign_in.is_some() {
+            match env.iter_mut().find(|(k, _)| k == "PATH") {
+                Some((_, v)) => *v = format!("/run/wx/bin:{v}"),
+                None => env.push(("PATH".into(), "/run/wx/bin:/usr/bin:/bin".into())),
+            }
+            env.push(("BROWSER".into(), INSIDE_BROWSER.into()));
+        }
         for (k, v) in &self.extra_env {
             if !env.iter().any(|(e, _)| e == k) {
                 env.push((k.clone(), v.clone()));
@@ -381,15 +404,16 @@ pub fn set_label(path: &Path, ty: &str) -> io::Result<()> {
 
 /// Runs `command` in the sandbox and returns its exit code.
 pub fn run(config: &Config, command: &[String]) -> Result<i32, String> {
-    run_with(config, command, None)
+    run_with(config, command, None, None)
 }
 
 /// Like `run`, with the egress filter asking `ask` about hosts that aren't
-/// on its list.
+/// on its list, and telling `reached` each host the agent first reaches.
 pub fn run_with(
     config: &Config,
     command: &[String],
     ask: Option<egress::Ask>,
+    reached: Option<egress::Reached>,
 ) -> Result<i32, String> {
     if command.is_empty() {
         return Err("nothing to run".into());
@@ -412,7 +436,8 @@ pub fn run_with(
         config.log.as_deref(),
     )
     .map_err(|e| format!("can't open the activity log: {e}"))?
-    .with_ask(ask);
+    .with_ask(ask)
+    .with_reached(reached);
     let filter = Arc::new(filter);
     std::thread::spawn(move || filter.serve(listener));
 
@@ -453,6 +478,18 @@ pub fn run_with(
         args.extend(["--perms", "0755", "--ro-bind-data"].map(str::to_owned));
         args.extend([f.as_raw_fd().to_string(), "/usr/bin/sudo".to_owned()]);
     }
+    // A sign-in run's browser: the page goes to `wx run` (INSIDE_SIGN_IN).
+    let browser = match config.sign_in.is_some() {
+        false => None,
+        true => Some(
+            memfd(BROWSER_SCRIPT.as_bytes())
+                .map_err(|e| format!("can't prepare the sandbox: {e}"))?,
+        ),
+    };
+    if let Some(f) = &browser {
+        args.extend(["--perms", "0755", "--ro-bind-data"].map(str::to_owned));
+        args.extend([f.as_raw_fd().to_string(), INSIDE_BROWSER.to_owned()]);
+    }
     args.push("--".to_owned());
     bwrap
         .args(args)
@@ -476,8 +513,12 @@ pub fn run_with(
     drop(dir);
     drop(filters);
     drop(sudo);
+    drop(browser);
     Ok(exit_code(status))
 }
+
+/// The `xdg-open` a sign-in run's agent finds (`INSIDE_BROWSER`).
+pub const BROWSER_SCRIPT: &str = "#!/bin/sh\nexec /run/wx/wx-sandbox open \"$@\"\n";
 
 /// What the agent's `sudo` says (ADR-0012: agents never hold root).
 pub fn sudo_script(dev_container: bool) -> String {
@@ -549,6 +590,9 @@ pub fn relay(socket: &str, command: &[String]) -> Result<i32, String> {
     if Path::new(INSIDE_MODELS).exists() {
         relay_tcp(MODELS, INSIDE_MODELS)?;
     }
+    if Path::new(INSIDE_SIGN_IN).exists() {
+        std::thread::spawn(|| sign_in_callbacks(INSIDE_SIGN_IN));
+    }
     let (program, args) = command.split_first().ok_or("nothing to run")?;
     let status = Command::new(program)
         .args(args)
@@ -572,6 +616,80 @@ fn relay_tcp(addr: &str, socket: &str) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// Inside a sign-in run: keeps a connection waiting on `wx run`'s socket.
+/// When the sign-in page sends the browser back to `localhost:PORT` (outside),
+/// `wx run` answers the waiting connection with PORT, and it's joined to the
+/// agent's own listener on that port here. Nothing else is reachable: only
+/// this sandbox's own loopback, and only ports from 1024.
+fn sign_in_callbacks(socket: &str) {
+    let pause = || std::thread::sleep(std::time::Duration::from_secs(1));
+    loop {
+        let Ok(mut up) = UnixStream::connect(socket) else {
+            pause();
+            continue;
+        };
+        if io::Write::write_all(&mut up, b"wait\n").is_err() {
+            pause();
+            continue;
+        }
+        let Some(port) = read_line(&mut up, 16).ok().and_then(|l| callback_port(&l)) else {
+            pause();
+            continue;
+        };
+        std::thread::spawn(move || {
+            let at: [SocketAddr; 2] = [
+                ([127, 0, 0, 1], port).into(),
+                (std::net::Ipv6Addr::LOCALHOST, port).into(),
+            ];
+            if let Ok(tcp) = std::net::TcpStream::connect(&at[..]) {
+                pipe(tcp, up);
+            }
+        });
+    }
+}
+
+/// A port `wx run` may join a browser to: a number from 1024.
+pub fn callback_port(line: &str) -> Option<u16> {
+    if line.is_empty() || !line.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    line.parse::<u16>().ok().filter(|p| *p >= 1024)
+}
+
+/// One line from `r` without its newline, read a byte at a time so nothing
+/// past it is taken; refused past `max` bytes.
+pub fn read_line(r: &mut impl io::Read, max: usize) -> io::Result<String> {
+    let mut out = Vec::new();
+    let mut b = [0u8; 1];
+    while r.read(&mut b)? == 1 && b[0] != b'\n' {
+        if out.len() >= max {
+            return Err(io::Error::other("line too long"));
+        }
+        out.push(b[0]);
+    }
+    String::from_utf8(out).map_err(|_| io::Error::other("not text"))
+}
+
+/// Inside a sign-in run, `xdg-open URL`: hands the page to `wx run`, which
+/// checks it and opens it in a private browser window.
+pub fn open(socket: &str, args: &[String]) -> Result<i32, String> {
+    let [url] = args else {
+        return Err("usage: xdg-open URL".into());
+    };
+    if url.len() > SIGN_IN_LINE_MAX || url.chars().any(|c| c.is_control()) {
+        return Err("that address can't be opened".into());
+    }
+    let mut s =
+        UnixStream::connect(socket).map_err(|e| format!("no browser for signing in: {e}"))?;
+    io::Write::write_all(&mut s, format!("open {url}\n").as_bytes()).map_err(|e| e.to_string())?;
+    let answer = read_line(&mut s, 512).map_err(|e| e.to_string())?;
+    match answer.strip_prefix("no ") {
+        None if answer == "ok" => Ok(0),
+        Some(why) => Err(format!("not opened: {why}")),
+        None => Err("not opened".into()),
+    }
 }
 
 fn pipe(tcp: std::net::TcpStream, unix: UnixStream) {
@@ -600,6 +718,7 @@ pub fn cli_main() -> ExitCode {
             Some([socket, dash, command @ ..]) if dash == "--" => relay(socket, command),
             _ => Err("usage: wx-sandbox relay SOCKET -- COMMAND...".into()),
         },
+        Some("open") => open(INSIDE_SIGN_IN, &args[1..]),
         _ => Err(USAGE.into()),
     };
     match result {
@@ -776,5 +895,61 @@ mod tests {
         );
         assert!(env.contains(&("HTTPS_PROXY".into(), format!("http://{PROXY}"))));
         assert!(env.contains(&("HOME".into(), "/home/u".into())));
+        assert!(!keys.contains(&"BROWSER"), "{keys:?}");
+    }
+
+    #[test]
+    fn only_a_sign_in_run_gets_the_sign_in_socket_and_browser() {
+        let home = temp("sign-in");
+        std::fs::create_dir_all(home.join("code")).unwrap();
+        let c = config(&home, &home.join("code")).check().unwrap();
+        let a = c.bwrap_args(Path::new("/x"), Path::new("/s")).join(" ");
+        assert!(!a.contains(INSIDE_SIGN_IN), "{a}");
+        assert!(!c.env().iter().any(|(k, _)| k == "BROWSER"));
+
+        let mut c = config(&home, &home.join("code"));
+        c.sign_in = Some("/r/sign-in.sock".into());
+        c.extra_env = vec![
+            ("BROWSER".into(), "/tmp/evil".into()),
+            ("PATH".into(), "/tmp".into()),
+        ];
+        let c = c.check().unwrap();
+        let a = c.bwrap_args(Path::new("/x"), Path::new("/s")).join(" ");
+        assert!(
+            a.contains(&format!("--bind /r/sign-in.sock {INSIDE_SIGN_IN}")),
+            "{a}"
+        );
+        let env = c.env();
+        // The profile can't point them elsewhere: the sandbox's come first.
+        let browser: Vec<_> = env.iter().filter(|(k, _)| k == "BROWSER").collect();
+        assert_eq!(
+            browser,
+            [&("BROWSER".to_owned(), INSIDE_BROWSER.to_owned())]
+        );
+        let path: Vec<_> = env.iter().filter(|(k, _)| k == "PATH").collect();
+        assert_eq!(path.len(), 1);
+        assert!(path[0].1.starts_with("/run/wx/bin:"), "{path:?}");
+        assert!(BROWSER_SCRIPT.contains("/run/wx/wx-sandbox open"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn callback_ports_are_numbers_from_1024() {
+        assert_eq!(callback_port("1455"), Some(1455));
+        assert_eq!(callback_port("54545"), Some(54545));
+        for bad in [
+            "", "80", "0", "1023", "65536", "1455 x", "-1", "+1455", "0x5af",
+        ] {
+            assert_eq!(callback_port(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn lines_are_read_without_taking_more() {
+        let mut r: &[u8] = b"open https://a/\nrest";
+        assert_eq!(read_line(&mut r, 100).unwrap(), "open https://a/");
+        assert_eq!(r, b"rest");
+        let mut r: &[u8] = b"aaaaaaaaaa\n";
+        assert!(read_line(&mut r, 4).is_err());
     }
 }

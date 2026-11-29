@@ -19,14 +19,17 @@ name = "wx-welcome-helper"
 path = "src/bin/wx-welcome-helper.rs"
 
 [dependencies]
-# Same renderer and backend as wx-shell (its layer.rs is shared, not copied).
+# Same renderer as wx-shell, and the same backend (wx-platform).
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
 # Slint's svg feature (not offered by the slint crate itself), so icons are
 # drawn from their SVG at the exact size shown (ui/icons/size.sh).
 i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg"] }
+wx-platform.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 serde_json.workspace = true
 rustix.workspace = true
+# The OpenRouter sign-in's PKCE challenge (sign_in.rs).
+sha2.workspace = true
 
 [build-dependencies]
 slint-build = "1.19"

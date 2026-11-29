@@ -128,6 +128,8 @@ Runs by default and is how every agent on the machine reaches the OS. It transla
 
 **Sandbox** (mechanism in [ADR-0009](decisions/0009-agent-sandbox.md), proposed): each agent runs in its own systemd scope (CPU and memory caps) with its own `capd` socket (identity, ADR-0011), a bubblewrap filesystem view, its own process namespace, a seccomp filter, `no-new-privileges`, an SELinux label, and network traffic through an egress filter. The `os-mcp` socket is its only way to reach OS capabilities. When the task ends, the scope is stopped and its grants expire.
 
+**Signing in to an account** (agents plan M4, 2026-11-29) is the one exception, and only for a sign-in run (`wx agent account ID sign-in NAME`, with no `os-mcp`): the run gets a socket to `wx run` and an `xdg-open` that uses it. `wx run` opens a page only if it's https on a host in the agent's own profile, at most four per run, in a private Chromium window with a throwaway profile, and joins the page's redirect back (`localhost:PORT`, port 1024 or higher, only while that port is free on the machine) to the agent's own listener inside. Ordinary runs have no way to open a browser (attack test `an_ordinary_run_has_no_way_to_open_a_browser`).
+
 **Permission levels,** chosen per agent and per project:
 
 | Level | For | What it means |
@@ -371,6 +373,7 @@ The model is the same as on macOS or a phone: **the system can't break, apps are
   - local AI models (§4.8)
   - capability providers
 - Regular apps are **Flatpaks** (Flathub plus a Wixzel remote): sandboxed, portal-based, updated in the background, independent of the base.
+- **Until the Wixzel Store exists (v0, Aqeel 2026-11-29):** every image has Flatpak with Flathub, added system-wide on the first boot with a network (`wixzel-flathub.service`). The first Store window, `wx-store` (docs/milestones/m4-store.md, approved 2026-11-29), browses and searches Flathub, shows each app's page and installs, updates and removes apps for the user with no password. Apps can still be installed with `flatpak install flathub <app>` in the terminal, or by asking an agent. Installed apps show up in Home and the dock like any other, because the shell's app index reads Flatpak's exports.
 - Permissions are shown at install in plain words. If an update asks for more, the user is asked again.
 - Trust labels: verified developer, unverified, made by AI on this device.
 
@@ -442,7 +445,7 @@ Three image variants share one userspace:
 | Model output | Hallucinated or harmful commands | Output is never executed directly. Commands from voice or the intent bar are shown before running, and structured output is validated against schemas | Shell + `capd` |
 | Destructive local writes | Lost work | Snapshot before deleting or overwriting outside the project, so it can be undone | `capd` + filesystem snapshots |
 | Runaway agents | Loops, cost, slowdowns | Per-task limits on actions, time, tokens and cloud spend; loop detection (the same failing call repeated); CPU and memory caps per agent | `capd` + cgroups |
-| Guardrails themselves | An agent disabling them | Agents can't change policy, permissions, settings, the audit log or installed providers. Those change only through Settings on a trusted surface | `capd` + SELinux |
+| Guardrails themselves | An agent disabling them | Agents can't change policy, permissions and grants, agents, AI models and keys, accounts, updates, the audit log, Context or installed providers. Those change only through Settings on a trusted surface. Everyday settings (sound, appearance, Wi-Fi, Bluetooth, default apps, voice) are ordinary granted capabilities, with no Wi-Fi password through an agent ([ADR-0020](decisions/0020-everyday-settings-for-agents.md), proposed) | `capd` + SELinux |
 | Root | An agent with root switches everything off | Agents never hold unfenced root: system changes through approved capabilities; root commands approved one at a time or in a time-limited session, fenced by SELinux away from the guardrails and secrets ([ADR-0012](decisions/0012-agents-and-root.md)) | `capd` + SELinux |
 | Hardware | Physical effects | `hardware_actuation` always asks; adapters enforce safe limits | Hardware adapters, §8 |
 | AI-built apps (Claude's installed apps, Wixzel apps) | Untrusted code | Sandboxed, permissions from a manifest shown at install, access only through portals and capabilities, memory cap per app | App runtime, §4.17 |

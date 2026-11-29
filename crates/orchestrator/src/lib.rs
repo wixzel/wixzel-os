@@ -86,15 +86,66 @@ fn reference_schema() -> Value {
     })
 }
 
+/// An `$item` value: a text field of the element a repeated step acts on.
+fn item_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": { "$item": { "type": "string", "pattern": "^(/.*)?$", "maxLength": 256 } },
+        "required": ["$item"],
+        "additionalProperties": false,
+    })
+}
+
+/// A `$concat` value: literal text and references joined into one string.
+fn concat_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "$concat": { "type": "array", "minItems": 1, "maxItems": capd::plan::MAX_PARTS,
+                         "items": { "anyOf": [{ "type": "string" }, reference_schema(), item_schema()] } },
+        },
+        "required": ["$concat"],
+        "additionalProperties": false,
+    })
+}
+
+/// A step's optional `for_each`: repeat it for each element of an earlier
+/// step's list, keeping the elements that pass every condition.
+fn for_each_schema() -> Value {
+    let condition = |test: &str| {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "pattern": "^(/.*)?$", "maxLength": 256 },
+                test: { "type": "string", "maxLength": 100 },
+            },
+            "required": ["path", test],
+            "additionalProperties": false,
+        })
+    };
+    json!({
+        "type": "object",
+        "properties": {
+            "$step": { "type": "integer", "minimum": 0, "maximum": MAX_STEPS - 1 },
+            "path": { "type": "string", "pattern": "^/", "maxLength": 256 },
+            "where": { "type": "array", "maxItems": capd::plan::MAX_WHERE,
+                       "items": { "anyOf": [condition("equals"), condition("ends_with"),
+                                            condition("contains")] } },
+        },
+        "required": ["$step", "path"],
+        "additionalProperties": false,
+    })
+}
+
 /// `schema` with every free string (one that isn't an `enum`) also taking a
-/// `$step` value.
+/// `$step`, `$concat` or `$item` value.
 fn with_references(schema: &Value) -> Value {
     let Some(s) = schema.as_object() else {
         return schema.clone();
     };
     match s.get("type").and_then(Value::as_str) {
         Some("string") if !s.contains_key("enum") => {
-            json!({ "anyOf": [schema, reference_schema()] })
+            json!({ "anyOf": [schema, reference_schema(), concat_schema(), item_schema()] })
         }
         Some("object") => {
             let mut out = s.clone();
@@ -120,7 +171,7 @@ fn with_references(schema: &Value) -> Value {
 
 /// The JSON schema the model's answer is held to: a list of steps, each one
 /// of `tools` with that tool's own input schema, whose free strings may also
-/// be `$step` values.
+/// be `$step`, `$concat` or `$item` values, and may repeat with `for_each`.
 pub fn plan_schema(tools: &[Value]) -> Value {
     let choices: Vec<Value> = tools
         .iter()
@@ -130,6 +181,7 @@ pub fn plan_schema(tools: &[Value]) -> Value {
                 "properties": {
                     "capability": { "type": "string", "enum": [t["id"]] },
                     "input": with_references(&os_mcp::mcp_schema(&t["input_schema"])),
+                    "for_each": for_each_schema(),
                 },
                 "required": ["capability", "input"],
                 "additionalProperties": false,
@@ -164,12 +216,16 @@ pub fn parse_plan(content: &str, tools: &[Value]) -> Result<Vec<Value>, String> 
         return Err(format!("a plan has 1 to {MAX_STEPS} steps"));
     }
     for (n, s) in steps.iter().enumerate() {
-        let ok_shape = s
-            .as_object()
-            .is_some_and(|o| o.len() == 2 && o.contains_key("input"));
+        let ok_shape = s.as_object().is_some_and(|o| {
+            o.contains_key("capability")
+                && o.contains_key("input")
+                && o.keys()
+                    .all(|k| k == "capability" || k == "input" || k == "for_each")
+                && o.get("for_each").is_none_or(Value::is_object)
+        });
         let id = s["capability"].as_str().unwrap_or("");
         if !ok_shape || !s["input"].is_object() {
-            return Err(format!("step {n} isn't {{capability, input}}"));
+            return Err(format!("step {n} isn't {{capability, input, for_each?}}"));
         }
         if !offered.contains(id) {
             return Err(format!("step {n} uses a tool it wasn't offered"));
@@ -178,17 +234,28 @@ pub fn parse_plan(content: &str, tools: &[Value]) -> Result<Vec<Value>, String> 
     Ok(steps.clone())
 }
 
-/// The string fields of an output schema, as JSON pointers: what a `$step`
-/// value may name.
-fn string_paths(schema: &Value, at: &str, out: &mut Vec<String>) {
+/// The fields of an output schema, as JSON pointers: its text fields (what
+/// a `$step` value may name) and its lists, each with its elements' text
+/// fields (what `for_each` and `$item` may name). Lists inside lists aren't
+/// offered.
+fn output_paths(
+    schema: &Value,
+    at: &str,
+    strings: &mut Vec<String>,
+    lists: &mut Vec<(String, Vec<String>)>,
+) {
     match schema.get("type").and_then(Value::as_str) {
-        Some("string") => out.push(at.to_owned()),
+        Some("string") => strings.push(at.to_owned()),
         Some("object") => {
             for (k, v) in schema["properties"].as_object().into_iter().flatten() {
-                string_paths(v, &format!("{at}/{k}"), out);
+                output_paths(v, &format!("{at}/{k}"), strings, lists);
             }
         }
-        Some("array") => string_paths(&schema["items"], &format!("{at}/0"), out),
+        Some("array") => {
+            let mut fields = Vec::new();
+            output_paths(&schema["items"], "", &mut fields, &mut Vec::new());
+            lists.push((at.to_owned(), fields));
+        }
         _ => {}
     }
 }
@@ -205,13 +272,32 @@ pub fn system_prompt(tools: &[Value]) -> String {
          one of its text fields listed below. For example, to save the system information in \
          a file: step 0 is os.system.info with {}, and step 1's text is \
          {\"$step\": 0, \"path\": \"/summary\"}.\n\n\
+         To put your own words around a step's output, join them with \
+         {\"$concat\": [\"text\", {\"$step\": N, \"path\": \"/field\"}, \"more text\"]}. For \
+         example, a file with the system information under a title line has the text \
+         {\"$concat\": [\"System information\\n\\n\", {\"$step\": 0, \"path\": \"/summary\"}]}.\n\n\
+         To do something to every item in a list an earlier step returns, give the step \
+         \"for_each\": {\"$step\": N, \"path\": \"/list\", \"where\": [...]}, and use \
+         {\"$item\": \"/field\"} for the item's text fields (or {\"$item\": \"\"} when the item \
+         is itself text). Each \"where\" condition is {\"path\": \"/field\", \"equals\" or \
+         \"ends_with\" or \"contains\": \"text\"}, ignoring case, and keeps only the items it \
+         holds for. A step repeats at most 50 times. For example, to move every PDF on the \
+         desktop into a folder called PDFs: step 0 is fs.list_directory with \
+         {\"location\": \"desktop\"}; step 1 is fs.create_directory with \
+         {\"location\": \"desktop\", \"name\": \"PDFs\"}; step 2 is fs.rename with \
+         \"for_each\": {\"$step\": 0, \"path\": \"/entries\", \"where\": [{\"path\": \"/kind\", \
+         \"equals\": \"file\"}, {\"path\": \"/name\", \"ends_with\": \".pdf\"}]} and input \
+         {\"location\": \"desktop\", \"from\": {\"$item\": \"/name\"}, \"to\": \
+         {\"$item\": \"/name\"}, \"to_folder\": \"PDFs\"}.\n\n\
          Rules:\n\
          - Never make up content, placeholders or examples. When a tool can supply it, run that \
          tool first and refer to its output.\n\
          - A folder inside a location (\"the sample folder on the desktop\") goes in the \
          folder field, written exactly as the user or an earlier step named it; the file's own \
          name goes in the name field.\n\
-         - A new text file's name ends in .txt unless the user named another ending.\n\n\
+         - A new text file's name ends in .txt unless the user named another ending.\n\
+         - For \"every\" or \"all\" of something, list or search first, then repeat one step \
+         with for_each; never write out the items yourself.\n\n\
          Tools:\n",
     );
     for t in tools {
@@ -221,10 +307,21 @@ pub fn system_prompt(tools: &[Value]) -> String {
             t["description"].as_str().unwrap_or(""),
             os_mcp::mcp_schema(&t["input_schema"])
         ));
-        let mut paths = Vec::new();
-        string_paths(&t["output_schema"], "", &mut paths);
-        if !paths.is_empty() {
-            text.push_str(&format!("  text fields it returns: {}\n", paths.join(", ")));
+        let (mut strings, mut lists) = (Vec::new(), Vec::new());
+        output_paths(&t["output_schema"], "", &mut strings, &mut lists);
+        if !strings.is_empty() {
+            text.push_str(&format!(
+                "  text fields it returns: {}\n",
+                strings.join(", ")
+            ));
+        }
+        for (list, fields) in &lists {
+            let each = match fields.as_slice() {
+                [] => "items that aren't text".to_owned(),
+                [only] if only.is_empty() => "each item is text".to_owned(),
+                _ => format!("each item's text fields: {}", fields.join(", ")),
+            };
+            text.push_str(&format!("  list it returns: {list} ({each})\n"));
         }
     }
     text
@@ -347,8 +444,13 @@ pub fn describe(results: &Value) -> String {
     let list = results["results"].as_array().cloned().unwrap_or_default();
     for r in &list {
         let cap = r["capability"].as_str().unwrap_or("?");
+        let times = match r["repeats"].as_u64() {
+            Some(1) => " (once)".to_owned(),
+            Some(n) => format!(" ({n} times)"),
+            None => String::new(),
+        };
         if r["ok"] == true {
-            lines.push(format!("Done: {cap}"));
+            lines.push(format!("Done: {cap}{times}"));
         } else {
             let why = r["error"].as_str().unwrap_or("it failed");
             lines.push(format!("Failed: {cap}: {why}"));
@@ -458,6 +560,100 @@ mod tests {
              "text":{"$step":0,"path":"/summary"}}}]}"#;
         let steps = parse_plan(plan, &tools).unwrap();
         assert_eq!(steps[1]["input"]["text"]["$step"], 0);
+    }
+
+    fn list_dir() -> Value {
+        json!({ "id": "fs.list_directory", "name": "List a folder", "description": "",
+                "input_schema": { "type": "object", "properties": {
+                    "location": { "type": "string", "enum": ["desktop"] } },
+                    "required": ["location"] },
+                "output_schema": { "type": "object", "properties": {
+                    "entries": { "type": "array", "items": { "type": "object", "properties": {
+                        "name": { "type": "string" }, "size": { "type": "integer" } } } },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "summary": { "type": "string" } } } })
+    }
+
+    #[test]
+    fn free_text_may_mix_words_with_outputs_and_steps_may_repeat() {
+        let s = plan_schema(&[list_dir(), create_file()]);
+        let step = &s["properties"]["steps"]["items"]["anyOf"][1];
+        let text = &step["properties"]["input"]["properties"]["text"]["anyOf"];
+        assert_eq!(text[2]["required"], json!(["$concat"]));
+        assert_eq!(
+            text[2]["properties"]["$concat"]["maxItems"],
+            capd::plan::MAX_PARTS
+        );
+        let parts = &text[2]["properties"]["$concat"]["items"]["anyOf"];
+        assert!(
+            parts
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p.get("anyOf").is_none() && p["properties"].get("$concat").is_none()),
+            "a $concat never holds another"
+        );
+        assert_eq!(text[3]["required"], json!(["$item"]));
+        let each = &step["properties"]["for_each"];
+        assert_eq!(each["required"], json!(["$step", "path"]));
+        assert_eq!(
+            each["properties"]["where"]["maxItems"],
+            capd::plan::MAX_WHERE
+        );
+        assert!(
+            !step["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("for_each")),
+            "for_each is optional"
+        );
+    }
+
+    #[test]
+    fn the_prompt_teaches_concat_and_for_each_and_lists_what_tools_return() {
+        let p = system_prompt(&[list_dir(), create_file()]);
+        assert!(p.contains("\"$concat\""), "{p}");
+        assert!(p.contains("\"for_each\"") && p.contains("{\"$item\": \"/name\"}"));
+        assert!(p.contains("at most 50"));
+        assert!(p.contains("text fields it returns: /summary"), "{p}");
+        assert!(
+            p.contains("list it returns: /entries (each item's text fields: /name)"),
+            "{p}"
+        );
+        assert!(
+            p.contains("list it returns: /tags (each item is text)"),
+            "{p}"
+        );
+        assert!(p.contains("never write out the items yourself"));
+    }
+
+    #[test]
+    fn a_plan_that_repeats_a_step_is_accepted() {
+        let tools = [list_dir(), create_file()];
+        let plan = r#"{"steps":[{"capability":"fs.list_directory","input":{"location":"desktop"}},
+            {"capability":"fs.create_text_file",
+             "for_each":{"$step":0,"path":"/entries","where":[{"path":"/name","ends_with":".pdf"}]},
+             "input":{"location":"desktop","name":{"$item":"/name"},
+                      "text":{"$concat":["Copy of ",{"$item":"/name"}]}}}]}"#;
+        let steps = parse_plan(plan, &tools).unwrap();
+        assert_eq!(steps[1]["for_each"]["$step"], 0);
+        for bad in [
+            r#"{"steps":[{"capability":"fs.list_directory","input":{},"for_each":3}]}"#,
+            r#"{"steps":[{"capability":"fs.list_directory","for_each":{}}]}"#,
+        ] {
+            assert!(parse_plan(bad, &tools).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_step_is_reported_with_how_many_times() {
+        let r = json!({ "of": 2, "results": [
+            { "capability": "fs.list_directory", "ok": true },
+            { "capability": "fs.rename", "ok": true, "repeats": 3 } ] });
+        assert_eq!(
+            describe(&r),
+            "Done: fs.list_directory\nDone: fs.rename (3 times)"
+        );
     }
 
     #[test]

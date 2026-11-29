@@ -263,6 +263,27 @@ pub fn offers() -> Vec<Offer> {
     )
 }
 
+/// A model's row while it downloads (here, or from setup's background job):
+/// `"downloading": true`, the bytes `received` so far and the `size` in
+/// bytes (the one the download noted, else the catalogue's), as `wx model
+/// list --json` reads them. Home's "Getting it · 42% of 2.8 GB".
+fn with_progress(
+    row: &mut Value,
+    o: &Offer,
+    progress: impl Fn(&str) -> Option<(u64, Option<u64>)>,
+) {
+    let How::Model { name, .. } = &o.how else {
+        return;
+    };
+    if let Some((received, size)) = progress(name) {
+        row["downloading"] = true.into();
+        // For Home's Stop: `wx model cancel MODEL`.
+        row["model"] = name.as_str().into();
+        row["received"] = received.into();
+        row["size"] = size.or(o.size_mb.map(|m| m << 20)).into();
+    }
+}
+
 /// `wx get list [--json] | install ID`.
 pub fn cli(args: &[String]) -> Result<i32> {
     let home = crate::home()?;
@@ -274,12 +295,14 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 .iter()
                 .map(|o| {
                     let (installed, available, why) = state(&home, o, flatpak);
-                    json!({
+                    let mut row = json!({
                         "id": o.id, "title": o.title, "maker": o.maker, "about": o.about,
                         "kind": if matches!(o.how, How::Flatpak(_)) { "app" } else { "model" },
                         "size_mb": o.size_mb, "installed": installed,
                         "available": available, "note": why,
-                    })
+                    });
+                    with_progress(&mut row, o, |name| crate::models::progress(&home, name));
+                    row
                 })
                 .collect();
             if rest.first().map(String::as_str) == Some("--json") {
@@ -318,6 +341,32 @@ pub fn cli(args: &[String]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_downloading_model_says_how_much_has_arrived() {
+        let o = parse(
+            r#"[{"id": "gemma", "title": "Gemma", "size_mb": 2,
+                 "install": {"model": {"name": "gemma-4-e2b", "url": "https://x/g.gguf", "sha256": "ab"}}},
+                {"id": "app", "title": "App", "install": {"flatpak": "org.x.App"}}]"#,
+        );
+        let mut row = json!({});
+        with_progress(&mut row, &o[0], |n| {
+            (n == "gemma-4-e2b").then_some((40, None))
+        });
+        // No size noted by the download: the catalogue's, in bytes.
+        assert_eq!(
+            row,
+            json!({ "downloading": true, "model": "gemma-4-e2b", "received": 40, "size": 2 << 20 })
+        );
+        let mut row = json!({});
+        with_progress(&mut row, &o[0], |_| Some((40, Some(100))));
+        assert_eq!(row["size"], 100);
+        // Not downloading, or not a model: nothing added.
+        let mut row = json!({});
+        with_progress(&mut row, &o[0], |_| None);
+        with_progress(&mut row, &o[1], |_| Some((1, Some(2))));
+        assert_eq!(row, json!({}));
+    }
 
     #[test]
     fn the_shipped_catalogue_is_pinned() {

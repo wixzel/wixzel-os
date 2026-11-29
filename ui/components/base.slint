@@ -112,15 +112,26 @@ export component Spinner {
         stroke-width: size / 9;
         commands: "M 12 2.5 A 9.5 9.5 0 1 1 11.99 2.5";
     }
-    Rectangle {
-        transform-rotation: mod(animation-tick() / 1ms, 800) / 800 * 360deg;
-        Path {
-            viewbox-width: 24;
-            viewbox-height: 24;
-            stroke: tint;
-            stroke-width: size / 9;
-            stroke-line-cap: round;
-            commands: "M 12 2.5 A 9.5 9.5 0 0 1 21.5 12";
+    // The quarter arc is drawn where it is now, not rotated: Slint's
+    // software renderer (every Wixzel app) ignores transform-rotation, so a
+    // rotated arc stood still on the Pi.
+    property <angle> at: mod(animation-tick() / 1ms, 800) / 800 * 360deg;
+    Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: tint;
+        stroke-width: size / 9;
+        stroke-line-cap: round;
+        MoveTo {
+            x: 12 + 9.5 * sin(root.at);
+            y: 12 - 9.5 * cos(root.at);
+        }
+        ArcTo {
+            x: 12 + 9.5 * sin(root.at + 90deg);
+            y: 12 - 9.5 * cos(root.at + 90deg);
+            radius-x: 9.5;
+            radius-y: 9.5;
+            sweep: true;
         }
     }
 }

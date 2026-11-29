@@ -5,7 +5,7 @@
 // It grows out of the Wixzel mark: set `origin-x` to the mark's x inside the
 // panel's width and toggle `open`. Esc and a click outside call dismiss().
 import { Theme, Type, Radius, Control, Motion, Elevation, Icons, Label, Icon, Spinner, SectionHeader, Divider, WixzelMark } from "../components/wx.slint";
-import { HomeApp, HomeSuggestion, HomeAgent, HomeResult, AppTileLabeled, Avatar, Waveform, KeyCap, LinkText, PillButton, AgentRow, SuggestionRow } from "parts.slint";
+import { HomeApp, HomeSuggestion, HomeAgent, HomeResult, AppTileLabeled, PinRow, Avatar, Waveform, KeyCap, LinkText, PillButton, AgentRow, SuggestionRow } from "parts.slint";
 
 export { HomeApp, HomeSuggestion, HomeAgent, HomeResult }
 
@@ -18,6 +18,8 @@ export struct HomeOffer {
     note: string,       // shown beside Get ("5.1 GB"), or empty
     model: bool,        // under "Models for this device"; else "Assistant apps"
     state: int,         // 0 to get, 1 getting it, 2 here (Open), 3 here, 4 not for this device
+    progress: float,    // while getting it: how far (0 to 1), or -1 when not known
+    can-stop: bool,     // while getting a model: Stop cancels it
 }
 
 // One row of "Get more".
@@ -25,6 +27,7 @@ component OfferRow inherits Rectangle {
     in property <HomeOffer> it;
     callback get();
     callback open();
+    callback stop();
     height: 54px;
     border-radius: Radius.md;
     HorizontalLayout {
@@ -48,11 +51,19 @@ component OfferRow inherits Rectangle {
             horizontal-stretch: 1;
             spacing: 2px;
             Label { text: root.it.name; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+            // While getting it, `line` is "Getting it · 42% of 2.8 GB" (or
+            // "Getting it…" until the size is known), over a bar
+            // (docs/previews/agents/06-home-get-more.slint).
             Label {
-                text: root.it.state == 1 ? "Getting it…" : root.it.line;
+                text: root.it.line;
                 spec: Type.caption;
                 color: Theme.fg-subtle;
                 overflow: elide;
+            }
+            if root.it.state == 1 && root.it.progress >= 0: Rectangle {
+                height: 4px;
+                Rectangle { border-radius: 2px; background: Theme.bg-muted; }
+                Rectangle { x: 0; width: parent.width * root.it.progress; border-radius: 2px; background: Theme.fg; }
             }
         }
         VerticalLayout {
@@ -62,7 +73,8 @@ component OfferRow inherits Rectangle {
                 if root.it.note != "": Label { text: root.it.note; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
                 PillButton { text: "Get"; icon: Icons.download-simple; clicked => { root.get(); } }
             }
-            if root.it.state == 1: Spinner { size: 16px; tint: Theme.fg-muted; }
+            if root.it.state == 1 && root.it.can-stop: PillButton { text: "Stop"; icon: Icons.stop; clicked => { root.stop(); } }
+            if root.it.state == 1 && !root.it.can-stop: Spinner { size: 16px; tint: Theme.fg-muted; }
             if root.it.state == 2: PillButton { text: "Open"; clicked => { root.open(); } }
             if root.it.state == 3: Label { text: "Installed"; spec: Type.caption; color: Theme.fg-subtle; }
             if root.it.state == 4: Label { text: root.it.note != "" ? root.it.note : "Not for this device"; spec: Type.caption; color: Theme.fg-subtle; }
@@ -326,8 +338,15 @@ export component WixzelHome inherits Rectangle {
     callback launch(int);             // a pinned app
     callback all-apps();              // switched to the All apps view
     callback launch-app(int);         // an app in the All apps view
+    // Drag and drop (ADR-0018): an app dragged out of All apps (onto the
+    // dock, to pin it), and a pin moved along the pinned row (from, to).
+    // The first `pinned-fixed` pins (the default agent) don't move.
+    in property <int> pinned-fixed;
+    callback drag-app(int);
+    callback move-pin(int, int);
     callback get-offer(int);          // Get, in "Get more"
     callback open-offer(int);         // Open, on one that's here
+    callback stop-offer(int);         // Stop, while a model downloads
     callback open-suggestion(int);
     callback stop-agent(int);
     callback undo-agent(int);
@@ -474,7 +493,9 @@ export component WixzelHome inherits Rectangle {
                         if row * 8 + c < root.apps.length: AppTileLabeled {
                             app: root.apps[row * 8 + c];
                             size: 46px;
+                            draggable: true;
                             clicked => { root.launch-app(row * 8 + c); }
+                            drag-out => { root.drag-app(row * 8 + c); }
                         }
                     }
                 }
@@ -507,6 +528,7 @@ export component WixzelHome inherits Rectangle {
                                     it: o;
                                     get => { root.get-offer(i); }
                                     open => { root.open-offer(i); }
+                                    stop => { root.stop-offer(i); }
                                 }
                             }
                         }
@@ -525,11 +547,12 @@ export component WixzelHome inherits Rectangle {
                     Label { text: "PINNED"; spec: Type.overline; color: Theme.fg-subtle; horizontal-stretch: 1; }
                     LinkText { text: "All apps"; clicked => { root.mode = HomeMode.apps; root.all-apps(); } }
                 }
-                HorizontalLayout {
-                    alignment: space-between;
-                    padding-left: 0px;
-                    padding-right: 0px;
-                    for a[i] in root.pinned: AppTileLabeled { app: a; size: 46px; clicked => { root.launch(i); } }
+                PinRow {
+                    apps: root.pinned;
+                    fixed: root.pinned-fixed;
+                    size: 46px;
+                    launch(i) => { root.launch(i); }
+                    moved(from, to) => { root.move-pin(from, to); }
                 }
 
                 Rectangle { height: 14px; }

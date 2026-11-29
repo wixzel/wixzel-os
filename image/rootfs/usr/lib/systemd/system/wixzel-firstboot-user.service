@@ -5,7 +5,7 @@
 [Unit]
 Description=Create the first Wixzel OS user
 After=systemd-sysusers.service wixzel-welcome.service
-Before=getty@tty1.service serial-getty@ttyAMA10.service
+Before=greetd.service getty@tty1.service serial-getty@ttyAMA10.service
 ConditionKernelCommandLine=!wixzel.firstboot=no
 
 [Service]

@@ -1,0 +1,32 @@
+[package]
+name = "wx-store"
+description = "Wixzel Store: browse, install and update apps from Flathub"
+version.workspace = true
+edition.workspace = true
+# Slint is used under GPLv3 for the shell binaries (ADR-0006, m4-toolkit.md).
+license = "GPL-3.0-only"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "wx-store"
+path = "src/main.rs"
+
+[dependencies]
+# Same renderer and backend as Settings (wx-platform).
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+# Slint's svg feature, so icons are drawn from their SVG at the size shown
+# (ui/icons/size.sh).
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg"] }
+wx-platform.workspace = true
+serde_json.workspace = true
+rustix.workspace = true
+# Flathub's API over HTTPS (rustls), as the model service uses.
+ureq = "2.12"
+# Apps' icons and screenshots from Flathub, decoded off the UI thread.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[build-dependencies]
+slint-build = "1.19"

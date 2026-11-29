@@ -96,7 +96,7 @@ Locations are `desktop`, `documents` and `downloads`. Where a capability takes a
 | `fs.search` | read | Files and folders whose name contains some text, anywhere in a location, and the same as plain lines (`summary`) | 5 levels deep, 200 matches, 20,000 entries scanned, never through symlinks |
 | `fs.read_text` | read | The text of a file handle. Output is labelled untrusted | 32 KiB; refuses binary files |
 | `fs.create_text_file` | local_write | Write a new text file in a location | 16,384 characters; never replaces |
-| `fs.rename` | local_write | Rename something inside a location or folder | Never replaces; doesn't move between folders |
+| `fs.rename` | local_write | Rename something inside a location or folder, or (with `to_folder`, 2026-11-29) move it into one folder in the same location | Never replaces; never leaves the location; symlinks aren't followed |
 | `fs.copy_into` | local_write | Copy a file handle into a location | 512 MiB; never replaces; a partial copy is removed |
 | `os.system.info` | read | OS name, CPU count, memory, disk, uptime, load, battery, and all of it as plain text (`summary`) | |
 

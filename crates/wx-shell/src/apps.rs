@@ -35,6 +35,10 @@ pub(crate) struct App {
     /// Apps without it (browsers, Files) decide for themselves: starting
     /// them again usually opens another window.
     pub single_window: bool,
+    /// The field code its `Exec` takes files with (ADR-0018, files dropped
+    /// on it in the dock): 'f' one file, 'F' several, 'u' and 'U' the same
+    /// as URLs; None when it takes none.
+    pub file_arg: Option<char>,
 }
 
 impl App {
@@ -49,6 +53,7 @@ impl App {
             terminal: false,
             wm_class: None,
             single_window: false,
+            file_arg: None,
         }
     }
 
@@ -129,26 +134,52 @@ fn window_of(app: &App, clients: &str) -> Option<String> {
 
 /// Pinned in Home and the dock when installed, by desktop file ID (names
 /// are translated): Terminal, Files, Settings and Chromium (Aqeel,
-/// 2026-11-28). Each pin lists the IDs it goes by, first found wins:
+/// 2026-11-28), and the Store (2026-11-29, m4-store.md). Each pin lists the IDs it goes by, first found wins:
 /// Fedora names Chromium chromium-browser, others chromium.
 pub(crate) const PINNED: &[&[&str]] = &[
     &["foot.desktop"],
     &["org.wixzel.Files.desktop"],
     &["wixzel-settings.desktop"],
     &["chromium-browser.desktop", "chromium.desktop"],
+    &["wixzel-store.desktop"],
 ];
 
-/// The installed apps in PINNED, in that order; a pin that isn't installed
-/// doesn't show.
+/// The pinned apps that are installed, in the order of pins.json
+/// (crate::pins; PINNED until it's changed).
 pub(crate) fn pinned(installed: &[App]) -> Vec<App> {
+    pinned_from(&crate::pins::load(&crate::pins::path()), installed)
+}
+
+/// The installed apps among `pins`, in that order; a pin that isn't
+/// installed doesn't show. A pin from PINNED also finds the app under its
+/// other IDs (chromium-browser or chromium).
+pub(crate) fn pinned_from(pins: &[String], installed: &[App]) -> Vec<App> {
+    let mut out: Vec<App> = Vec::new();
+    for id in pins {
+        let group: Vec<&str> = PINNED
+            .iter()
+            .find(|g| g.contains(&id.as_str()))
+            .map_or_else(|| vec![id.as_str()], |g| g.to_vec());
+        let found = group
+            .iter()
+            .find_map(|g| installed.iter().find(|a| a.id == *g));
+        if let Some(a) = found
+            && !out.iter().any(|o| o.id == a.id)
+        {
+            out.push(a.clone());
+        }
+    }
+    out
+}
+
+/// The pin ID an app is listed under in pins.json: its PINNED name when it
+/// has one (so the file reads the same on every distribution), else its own.
+pub(crate) fn pin_id(app: &App) -> String {
     PINNED
         .iter()
-        .filter_map(|ids| {
-            ids.iter()
-                .find_map(|id| installed.iter().find(|a| a.id == *id))
-                .cloned()
-        })
-        .collect()
+        .find(|g| g.contains(&app.id.as_str()))
+        .and_then(|g| g.first())
+        .map_or_else(|| app.id.clone(), |s| s.to_string())
 }
 
 /// One app in the dock.
@@ -236,6 +267,7 @@ pub(crate) fn for_window(installed: &[App], app_id: &str, title: &str) -> (App, 
                 terminal: false,
                 wm_class: None,
                 single_window: false,
+                file_arg: None,
             },
             false,
         ),
@@ -289,7 +321,7 @@ pub(crate) fn matching(apps: &[App], q: &str) -> Vec<App> {
 }
 
 /// `$XDG_DATA_HOME/applications` first (the user's own entries win), then
-/// each of `$XDG_DATA_DIRS`.
+/// each of `$XDG_DATA_DIRS`, then Flatpak's exports if those didn't have them.
 fn data_dirs() -> Vec<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_default();
     let user = std::env::var("XDG_DATA_HOME")
@@ -300,11 +332,23 @@ fn data_dirs() -> Vec<PathBuf> {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    std::iter::once(user.as_str())
+    let mut dirs: Vec<PathBuf> = std::iter::once(user.as_str())
         .chain(sys.split(':'))
         .filter(|d| !d.is_empty())
         .map(|d| Path::new(d).join("applications"))
-        .collect()
+        .collect();
+    // Flatpak's apps (Flathub, architecture §4.13), even when the session's
+    // XDG_DATA_DIRS wasn't given them.
+    for d in [
+        format!("{home}/.local/share/flatpak/exports/share/applications"),
+        "/var/lib/flatpak/exports/share/applications".to_string(),
+    ] {
+        let d = PathBuf::from(d);
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs
 }
 
 fn collect(dirs: &[PathBuf], lang: &str, desktops: &[String]) -> Vec<App> {
@@ -442,6 +486,7 @@ pub(crate) fn parse(text: &str, id: &str, lang: &str, desktops: &[String]) -> Op
         terminal: yes("Terminal"),
         wm_class: keys.get("StartupWMClass").map(|v| unescape(v)),
         single_window: yes("SingleMainWindow") || yes("X-GNOME-SingleWindow"),
+        file_arg: keys.get("Exec").and_then(|e| file_code(e)),
     })
 }
 
@@ -523,6 +568,72 @@ pub(crate) fn split_exec(exec: &str) -> Vec<String> {
     args
 }
 
+/// The first file field code in an `Exec` (%f %F %u %U), if any.
+fn file_code(exec: &str) -> Option<char> {
+    let mut it = exec.chars();
+    while let Some(c) = it.next() {
+        if c == '%' {
+            match it.next() {
+                Some(k @ ('f' | 'F' | 'u' | 'U')) => return Some(k),
+                _ => continue,
+            }
+        }
+    }
+    None
+}
+
+/// The arguments to open `paths` with an app that takes files as `code`:
+/// one file for %f and %u (the rest are left out), all of them for %F and
+/// %U; URLs as `file://` URIs. None when it takes no files.
+pub(crate) fn file_args(code: Option<char>, paths: &[PathBuf]) -> Option<Vec<String>> {
+    let as_url = |p: &PathBuf| wx_platform::data::file_uri(p);
+    let as_path = |p: &PathBuf| p.to_string_lossy().into_owned();
+    match code? {
+        'f' => paths.first().map(|p| vec![as_path(p)]),
+        'u' => paths.first().map(|p| vec![as_url(p)]),
+        'F' => Some(paths.iter().map(as_path).collect()),
+        'U' => Some(paths.iter().map(as_url).collect()),
+        _ => None,
+    }
+}
+
+impl App {
+    /// Open `paths` with this app (files dropped on it in the dock). An app
+    /// whose entry takes no files is started with them anyway: most take
+    /// paths as arguments. Terminal opens in the first one's folder.
+    pub(crate) fn open_with(&self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return self.launch();
+        }
+        if self.id == "foot.desktop" {
+            let first = &paths[0];
+            let dir = if first.is_dir() {
+                first.clone()
+            } else {
+                first.parent().map(Path::to_path_buf).unwrap_or_default()
+            };
+            let dir = dir.display().to_string();
+            return crate::spawn_args("foot", &["--working-directory", &dir]);
+        }
+        let files = file_args(self.file_arg, paths)
+            .unwrap_or_else(|| paths.iter().map(|p| p.display().to_string()).collect());
+        let Some((prog, rest)) = self.argv.split_first() else {
+            return;
+        };
+        let mut args: Vec<&str> = Vec::new();
+        if self.terminal {
+            args.extend(["-e", prog.as_str()]);
+        }
+        args.extend(rest.iter().map(String::as_str));
+        args.extend(files.iter().map(String::as_str));
+        if self.terminal {
+            crate::spawn_args("foot", &args);
+        } else {
+            crate::spawn_args(prog, &args);
+        }
+    }
+}
+
 /// An absolute program that exists, or a name found on $PATH.
 fn runnable(prog: &str) -> bool {
     if prog.contains('/') {
@@ -538,6 +649,7 @@ fn runnable(prog: &str) -> bool {
 /// first.
 pub(crate) fn glyph_for(cats: &[String]) -> &'static str {
     const ORDER: &[(&str, &str)] = &[
+        ("packagemanager", "store"),
         ("terminalemulator", "terminal"),
         ("filemanager", "folder"),
         ("webbrowser", "globe"),
@@ -588,6 +700,7 @@ pub(crate) fn drawn(icons: &crate::Icons<'_>, g: &str) -> Option<slint::Image> {
         "folder" => icons.get_app_files(),
         "globe" => icons.get_app_web(),
         "gear" => icons.get_app_settings(),
+        "store" => icons.get_app_store(),
         "note" => icons.get_app_notes(),
         "image" => icons.get_app_photos(),
         "music" => icons.get_app_music(),
@@ -613,6 +726,7 @@ pub(crate) fn glyph(icons: &crate::Icons<'_>, g: &str) -> slint::Image {
         "command" => icons.get_command(),
         "document" => icons.get_file_text(),
         "cpu" => icons.get_cpu(),
+        "store" => icons.get_download_simple(),
         _ => icons.get_app_window(),
     }
 }
@@ -740,6 +854,33 @@ mod tests {
     }
 
     #[test]
+    fn dropped_files_follow_the_field_code() {
+        assert_eq!(file_code("viewer --new %F"), Some('F'));
+        assert_eq!(file_code("app 100%% %u"), Some('u'));
+        assert_eq!(file_code("app %i %c"), None);
+        let paths = vec![PathBuf::from("/tmp/a b.pdf"), PathBuf::from("/tmp/c")];
+        assert_eq!(
+            file_args(Some('f'), &paths),
+            Some(vec!["/tmp/a b.pdf".into()])
+        );
+        assert_eq!(
+            file_args(Some('U'), &paths),
+            Some(vec!["file:///tmp/a%20b.pdf".into(), "file:///tmp/c".into()])
+        );
+        assert_eq!(file_args(Some('F'), &paths).map(|v| v.len()), Some(2));
+        assert_eq!(file_args(None, &paths), None);
+        let a = parse(
+            "[Desktop Entry]\nType=Application\nName=View\nExec=view %U\n",
+            "view.desktop",
+            "",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(a.file_arg, Some('U'));
+        assert_eq!(a.argv, vec!["view"]);
+    }
+
+    #[test]
     fn splits_exec_without_a_shell() {
         assert_eq!(split_exec("foo %f --bar"), vec!["foo", "--bar"]);
         assert_eq!(
@@ -764,6 +905,7 @@ mod tests {
             terminal: false,
             wm_class: None,
             single_window: false,
+            file_arg: None,
         };
         let installed = vec![
             App::terminal(),
@@ -779,7 +921,7 @@ mod tests {
                 ..app("code.desktop", "Editor", "/usr/share/code/code")
             },
         ];
-        let pinned = pinned(&installed);
+        let pinned = pinned_from(&crate::pins::defaults(), &installed);
         assert_eq!(
             pinned.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
             ["Terminal", "Files", "Chromium"]
@@ -845,8 +987,8 @@ mod tests {
             name: "Chromium Web Browser".into(),
             ..app("chromium.desktop", "", "/usr/bin/chromium")
         }];
-        assert_eq!(super::pinned(&renamed).len(), 1);
-        assert!(super::pinned(&[]).is_empty());
+        assert_eq!(pinned_from(&crate::pins::defaults(), &renamed).len(), 1);
+        assert!(pinned_from(&crate::pins::defaults(), &[]).is_empty());
     }
 
     #[test]
@@ -855,6 +997,8 @@ mod tests {
         assert_eq!(g("system;filemanager"), "folder");
         assert_eq!(g("graphics;viewer"), "image");
         assert_eq!(g("game"), "app");
+        // The Store, before System's chip.
+        assert_eq!(g("system;packagemanager"), "store");
     }
 
     #[test]

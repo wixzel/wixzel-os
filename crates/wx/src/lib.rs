@@ -15,6 +15,7 @@ mod get;
 mod guide;
 mod models;
 pub mod session;
+mod sign_in;
 mod theme;
 mod usage;
 
@@ -45,6 +46,9 @@ commands:
                  profile's task_limits, then capd's; tokens and spend: the
                  model service's config)
         options: --os-mcp PATH (default: next to wx, then /usr/libexec/wixzel)
+                 --account NAME (that account, not the one in use)
+                 --sign-in (wx agent account's: the agent's sign-in page
+                 opens in a private browser window)
   do REQUEST [--capd SOCKET] [--models SOCKET] [--no-caps] [-- REQUEST...]
         ask the orchestrator: it plans the request, capd checks the plan, and
         a plan that does more than local changes asks you here first
@@ -82,8 +86,9 @@ commands:
   log [AGENT] [--last N]
                         what agents did and what was refused, in plain words
   deny N [same scopes]  refuse it
-  timeline [--day YYYY-MM-DD] [--agent A] [--task T] [--json]
-                        the day's story (default today, UTC): each task, what it
+  timeline [--day YYYY-MM-DD] [--offset SECONDS] [--agent A] [--task T] [--json]
+                        the day's story (default today, UTC; with --offset, the
+                        local day that many seconds east of UTC): each task, what it
                         read, changed, sent and was refused. The audit log is
                         checked first; a tampered one is reported, not told
   allow AGENT HOST [--project DIR]   allow ahead of time (deny works too)
@@ -134,9 +139,11 @@ pub fn cli_main() -> ExitCode {
         Some("deny") => answer(&args[1..], false),
         Some("undo") => match &args[1..] {
             [] => undo_list(),
-            [id] if id.starts_with("f-") => file_undo(id),
+            [id] if id.starts_with("f-") => file_undo(id, false),
+            // For Settings' toast: {"path", "kept"}, kept being what takes it back.
+            [id, j] if id.starts_with("f-") && j == "--json" => file_undo(id, true),
             [id] => sys_undo(id),
-            _ => Err("usage: wx undo [ID]".into()),
+            _ => Err("usage: wx undo [ID [--json]]".into()),
         },
         Some("log") => log(&args[1..]),
         Some("timeline") => timeline(&args[1..]),
@@ -460,6 +467,8 @@ fn run(args: &[String]) -> Result<i32> {
     let mut events = false;
     let mut request_text: Option<String> = None;
     let mut orchestrator_bin: Option<PathBuf> = None;
+    let mut account: Option<String> = None;
+    let mut signing_in = false;
     let mut positional = Vec::new();
     let mut command = Vec::new();
     let mut it = args.iter();
@@ -514,6 +523,10 @@ fn run(args: &[String]) -> Result<i32> {
             "--events" => events = true,
             "--request" => request_text = Some(value()?.to_string()),
             "--orchestrator" => orchestrator_bin = Some(value()?.into()),
+            // `wx agent account ID sign-in NAME`'s: that account, and a
+            // private browser window for its sign-in page.
+            "--account" => account = Some(value()?),
+            "--sign-in" => signing_in = true,
             "--net-wait" => {
                 net_wait = value()?
                     .parse()
@@ -617,9 +630,16 @@ fn run(args: &[String]) -> Result<i32> {
     config.extra_env.push(("WX_TASK".into(), task.clone()));
     // The account in use, if the user keeps more than one (M4): its folder
     // in place of the agent's own, for this session.
-    if let Some(var) = accounts::apply(&home, &agent, &mut profile) {
+    if let Some(var) = accounts::apply(&home, &agent, account.as_deref(), &mut profile)? {
         config.extra_env.push(var);
     }
+    // Signing in to an account (M4): its page opens in a private browser
+    // window, and comes back to the agent's sign-in command (sign_in.rs).
+    let signer = match signing_in {
+        true => Some(sign_in::Server::start(profile.hosts.clone())?),
+        false => None,
+    };
+    config.sign_in = signer.as_ref().map(|s| s.socket.clone());
     if let Some(bin) = orchestrator_bin {
         config.binds.push((bin, INSIDE_ORCHESTRATOR.into()));
     }
@@ -670,7 +690,13 @@ fn run(args: &[String]) -> Result<i32> {
     // os-mcp, and the agent told where it is.
     let run_dir = layers.join("run").join(&task);
     let _cleanup = RemoveOnDrop(run_dir.clone());
-    let command = match find_os_mcp(os_mcp) {
+    // A sign-in runs only the agent's sign-in command: no Wixzel tools.
+    let os_mcp = if signer.is_some() {
+        None
+    } else {
+        find_os_mcp(os_mcp)
+    };
+    let command = match os_mcp {
         Some(bin) => {
             config.binds.push((bin, INSIDE_OS_MCP.into()));
             match &profile.mcp {
@@ -703,7 +729,9 @@ fn run(args: &[String]) -> Result<i32> {
             }
         }
         None => {
-            eprintln!("wx: os-mcp isn't installed; {agent} won't get Wixzel's tools");
+            if signer.is_none() {
+                eprintln!("wx: os-mcp isn't installed; {agent} won't get Wixzel's tools");
+            }
             command
         }
     };
@@ -738,7 +766,8 @@ fn run(args: &[String]) -> Result<i32> {
     if plan_only {
         approve_plans(capd_socket.clone(), task.clone(), events);
     }
-    let code = wx_sandbox::run_with(&config, &command, Some(ask));
+    let reached = reporter(capd_socket.clone(), task.clone());
+    let code = wx_sandbox::run_with(&config, &command, Some(ask), Some(reached));
     drop(models);
     drop(launcher);
     match stopped.lock().unwrap_or_else(|p| p.into_inner()).take() {
@@ -888,6 +917,16 @@ fn asker(capd: PathBuf, task: String, wait_ms: u64) -> wx_sandbox::egress::Ask {
                  access through os-mcp.",
                 r["id"]
             )),
+        }
+    })
+}
+
+/// Tells `capd` each host the task first reached, for the timeline
+/// (m3-timeline.md §10). Best effort: an answer or a failure changes nothing.
+fn reporter(capd: PathBuf, task: String) -> wx_sandbox::egress::Reached {
+    Arc::new(move |host: &str| {
+        if let Ok(mut c) = Client::connect(&capd) {
+            let _ = c.request("net.reached", json!({ "task": task, "host": host }), &[]);
         }
     })
 }
@@ -1181,6 +1220,10 @@ fn plan_lines(q: &Value) -> Vec<String> {
             shown(s["capability"].as_str().unwrap_or("?")),
             shown(&s["input"].to_string())
         ));
+        // capd's own words for a repeated step (m2-orchestrator.md).
+        if let Some(r) = s["repeats"].as_str() {
+            lines.push(format!("     {}", shown(r)));
+        }
     }
     lines
 }
@@ -1595,10 +1638,14 @@ fn undo_list() -> Result<i32> {
     Ok(0)
 }
 
-fn file_undo(id: &str) -> Result<i32> {
+fn file_undo(id: &str, as_json: bool) -> Result<i32> {
     let r = capd_client()?
         .request("undo.restore", json!({ "id": id }), &[])
         .map_err(|e| e.message)?;
+    if as_json {
+        println!("{}", json!({ "path": r["path"], "kept": r["kept"] }));
+        return Ok(0);
+    }
     println!("put back {}", shown(r["path"].as_str().unwrap_or("?")));
     if let Some(kept) = r["kept"].as_str() {
         println!("what was there is kept: `wx undo {kept}` brings it back");
@@ -1755,7 +1802,8 @@ fn log(args: &[String]) -> Result<i32> {
 
 /// `wx timeline`: `capd`'s story of the audit log (docs/milestones/m3-timeline.md).
 fn timeline(args: &[String]) -> Result<i32> {
-    let usage = "usage: wx timeline [--day YYYY-MM-DD] [--agent A] [--task T] [--json]";
+    let usage =
+        "usage: wx timeline [--day YYYY-MM-DD] [--offset SECONDS] [--agent A] [--task T] [--json]";
     let mut params = serde_json::Map::new();
     let mut as_json = false;
     let mut it = args.iter();
@@ -1763,6 +1811,12 @@ fn timeline(args: &[String]) -> Result<i32> {
         let key = match a.as_str() {
             "--json" => {
                 as_json = true;
+                continue;
+            }
+            // Seconds east of UTC: --day is then that local day.
+            "--offset" => {
+                let o: i64 = it.next().and_then(|v| v.parse().ok()).ok_or(usage)?;
+                params.insert("offset".into(), o.into());
                 continue;
             }
             "--day" => "day",
@@ -1794,6 +1848,7 @@ fn timeline(args: &[String]) -> Result<i32> {
         return Ok(0);
     }
     match params.get("day").and_then(Value::as_str) {
+        Some(day) if params.contains_key("offset") => println!("{day}\n"),
         Some(day) => println!("{day} (UTC)\n"),
         None => println!("times in UTC\n"),
     }
@@ -1927,7 +1982,7 @@ fn sys_command(args: &[&str], stdin: Option<&str>) -> Result<std::result::Result
 const CONTEXT_USAGE: &str = "usage: wx context [CATEGORY]
        wx context add CATEGORY JSON [--readers A,B|*] [--sensitivity normal|personal|sensitive]
                                     [--expires-days N]
-       wx context show ID | rm ID | edit ID JSON | readers ID A,B|*|none
+       wx context show ID | rm ID | restore ID | edit ID JSON | readers ID A,B|*|none
        wx context export FILE
        wx context walls | wall READER SOURCE | unwall READER SOURCE
            (READER doesn't get SOURCE's shared project facts; ADR-0015)";
@@ -1957,8 +2012,10 @@ fn context(args: &[String]) -> Result<i32> {
             println!("{}", call("context.walls", json!({}))?)
         }
         [c] if !c.starts_with('-')
-            && !["add", "show", "rm", "edit", "readers", "export", "walls"]
-                .contains(&c.as_str()) =>
+            && ![
+                "add", "show", "rm", "restore", "edit", "readers", "export", "walls",
+            ]
+            .contains(&c.as_str()) =>
         {
             context_print(&call("context.all", json!({ "category": c }))?)
         }
@@ -1997,7 +2054,11 @@ fn context(args: &[String]) -> Result<i32> {
         }
         [cmd, id] if cmd == "rm" => {
             call("context.delete", json!({ "id": id }))?;
-            println!("deleted {id}");
+            println!("deleted {id}; `wx context restore {id}` puts it back for 10 minutes");
+        }
+        [cmd, id] if cmd == "restore" => {
+            call("context.restore", json!({ "id": id }))?;
+            println!("put back {id}");
         }
         [cmd, id, value] if cmd == "edit" => {
             call(
@@ -2108,14 +2169,19 @@ fn context_print(all: &Value) {
     }
 }
 
-const PERMISSIONS_USAGE: &str = "usage: wx permissions [AGENT | --agent A | --resource R]
-       wx permissions expired
+const PERMISSIONS_USAGE: &str = "usage: wx permissions [AGENT | --agent A | --resource R] [--json]
+       wx permissions expired [--json]
        wx permissions revoke KIND AGENT TARGET [--project DIR]
        wx permissions restore KIND AGENT TARGET [--project DIR]
 KIND is grant, net, call or context";
 
 /// Every permission, by agent or by resource (docs/milestones/m3-permissions.md).
 fn permissions(args: &[String]) -> Result<i32> {
+    // --json, last, prints capd's answer as it is (for Settings).
+    let (args, json_out) = match args.split_last() {
+        Some((last, rest)) if last == "--json" => (rest, true),
+        _ => (args, false),
+    };
     let mut c = capd_client()?;
     let mut call = |method: &str, params: Value| -> Result<Value> {
         c.request(method, params, &[]).map_err(|e| e.message)
@@ -2153,6 +2219,10 @@ fn permissions(args: &[String]) -> Result<i32> {
         [flag, r] if flag == "--resource" => json!({ "by": "resource", "resource": r }),
         [cmd] if cmd == "expired" => {
             let r = call("permissions.expired", json!({}))?;
+            if json_out {
+                println!("{r}");
+                return Ok(0);
+            }
             let list = r["permissions"].as_array().cloned().unwrap_or_default();
             if list.is_empty() {
                 println!("nothing lapsed in the last 14 days");
@@ -2171,7 +2241,7 @@ fn permissions(args: &[String]) -> Result<i32> {
             }
             return Ok(0);
         }
-        [cmd, rest @ ..] if cmd == "revoke" || cmd == "restore" => {
+        [cmd, rest @ ..] if (cmd == "revoke" || cmd == "restore") && !json_out => {
             let method = format!("permissions.{cmd}");
             let n = change(&method, rest, &mut call)?;
             println!("{cmd}d {n}");
@@ -2182,6 +2252,10 @@ fn permissions(args: &[String]) -> Result<i32> {
     };
     let by_resource = params["by"] == "resource";
     let r = call("permissions.list", params)?;
+    if json_out {
+        println!("{r}");
+        return Ok(0);
+    }
     let list = r["permissions"].as_array().cloned().unwrap_or_default();
     if list.is_empty() {
         println!("no permissions");
@@ -2683,6 +2757,26 @@ mod tests {
         assert!(!e.to_string().contains('\n'));
     }
 
+    #[test]
+    fn a_repeated_step_shows_what_it_repeats_over() {
+        let q = json!({
+            "agent": "orchestrator",
+            "detail": { "effect_class": "local_write", "steps": [
+                { "capability": "fs.list_directory", "input": { "location": "desktop" } },
+                { "capability": "fs.rename", "input": { "from": { "$item": "/name" } },
+                  "repeats": "Repeats for each item in step 1's /entries (at most 50 times)" },
+            ] },
+        });
+        let lines = plan_lines(&q);
+        assert!(lines[2].starts_with("  2. fs.rename"), "{lines:?}");
+        assert_eq!(
+            lines[3],
+            "     Repeats for each item in step 1's /entries (at most 50 times)"
+        );
+        let e = plan_event(1, &q);
+        assert!(e["steps"][1]["repeats"].is_string(), "the bar gets it too");
+    }
+
     const CLAUDE: &str = include_str!("../../../profiles/claude.json");
 
     #[test]
@@ -2702,6 +2796,167 @@ mod tests {
         );
         let amp = Profile::parse(include_str!("../../../profiles/amp.json")).unwrap();
         assert!(matches!(&amp.mcp, Mcp::Json { at, .. } if *at == ["amp.mcpServers"]));
+    }
+
+    fn shipped(id: &str) -> Profile {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../profiles"));
+        let text = std::fs::read_to_string(dir.join(format!("{id}.json"))).unwrap();
+        Profile::parse(&text).unwrap_or_else(|e| panic!("{id}: {e}"))
+    }
+
+    const ALL_AGENTS: [&str; 16] = [
+        "amp",
+        "antigravity",
+        "claude",
+        "codex",
+        "copilot",
+        "crush",
+        "cursor",
+        "devin",
+        "gemini",
+        "grok",
+        "kimi",
+        "kiro",
+        "opencode",
+        "ori",
+        "pi",
+        "qwen",
+    ];
+
+    #[test]
+    fn os_mcp_reaches_every_agent_but_ori() {
+        for id in ALL_AGENTS {
+            let p = shipped(id);
+            assert_eq!(p.mcp == Mcp::None, id == "ori", "{id}: {:?}", p.mcp);
+        }
+        // The four added from the vendors' own docs and source.
+        let json = |file: &str, at: &str, server: Value| Mcp::Json {
+            file: file.into(),
+            at: vec![at.into()],
+            server,
+        };
+        assert_eq!(
+            shipped("crush").mcp,
+            json(
+                ".config/crush/crush.json",
+                "mcp",
+                json!({"type": "stdio", "command": "{os_mcp}", "args": []})
+            )
+        );
+        for (id, file) in [
+            ("devin", ".config/devin/mcp_config.json"),
+            ("pi", ".pi/agent/mcp.json"),
+        ] {
+            assert_eq!(
+                shipped(id).mcp,
+                json(
+                    file,
+                    "mcpServers",
+                    json!({"command": "{os_mcp}", "args": []})
+                ),
+                "{id}"
+            );
+        }
+        // Crush's entry, written: os-mcp's path filled in, its own servers kept.
+        let d = capd::dev::temp_dir("crush-mcp");
+        let (home, upper) = (d.join("home"), d.join("layer"));
+        std::fs::create_dir_all(home.join(".config/crush")).unwrap();
+        let real = r#"{"mcp":{"mine":{"type":"http","url":"https://e.com/mcp"}}}"#;
+        std::fs::write(home.join(".config/crush/crush.json"), real).unwrap();
+        let Mcp::Json { file, at, server } = shipped("crush").mcp else {
+            unreachable!()
+        };
+        write_json_entry(&home, &upper, &file, &at, &server).unwrap();
+        let got: Value =
+            serde_json::from_str(&std::fs::read_to_string(upper.join(&file)).unwrap()).unwrap();
+        assert_eq!(
+            got["mcp"]["wixzel"],
+            json!({"type": "stdio", "command": INSIDE_OS_MCP, "args": []})
+        );
+        assert_eq!(got["mcp"]["mine"]["type"], "http");
+    }
+
+    #[test]
+    fn shipped_themes_are_the_documented_light_and_dark_values() {
+        let want: &[(&str, &str, &[&str], &str, &str)] = &[
+            (
+                "claude",
+                ".claude/settings.json",
+                &["theme"],
+                "light",
+                "dark",
+            ),
+            (
+                "gemini",
+                ".gemini/settings.json",
+                &["ui", "theme"],
+                "Default Light",
+                "Default",
+            ),
+            (
+                "opencode",
+                ".config/opencode/cli.json",
+                &["theme", "mode"],
+                "light",
+                "dark",
+            ),
+            ("kimi", ".kimi-code/tui.toml", &["theme"], "light", "dark"),
+            (
+                "grok",
+                ".grok/config.toml",
+                &["ui", "theme"],
+                "grokday",
+                "groknight",
+            ),
+            (
+                "qwen",
+                ".qwen/settings.json",
+                &["ui", "theme"],
+                "Qwen Light",
+                "Qwen Dark",
+            ),
+            (
+                "devin",
+                ".config/devin/config.json",
+                &["theme_mode"],
+                "light",
+                "dark",
+            ),
+            ("pi", ".pi/agent/settings.json", &["theme"], "light", "dark"),
+            (
+                "antigravity",
+                ".gemini/antigravity-cli/settings.json",
+                &["colorScheme"],
+                "light",
+                "dark",
+            ),
+            (
+                "crush",
+                ".local/share/crush/crush.json",
+                &["options", "tui", "active_theme"],
+                "rose-pine-dawn",
+                "charmtone-panther",
+            ),
+        ];
+        for id in ALL_AGENTS {
+            let t = shipped(id).theme;
+            match want.iter().find(|w| w.0 == id) {
+                Some((_, file, key, light, dark)) => {
+                    let t = t.unwrap_or_else(|| panic!("{id} has no theme"));
+                    assert_eq!(
+                        (t.file.as_str(), t.light.as_str(), t.dark.as_str()),
+                        (*file, *light, *dark),
+                        "{id}"
+                    );
+                    assert_eq!(t.key, *key, "{id}");
+                    let toml = file.ends_with(".toml");
+                    assert_eq!(t.format == theme::Format::Toml, toml, "{id}");
+                }
+                // Copilot (palettes only), Codex (follows the terminal),
+                // Cursor, Amp, Kiro and Ori: no light/dark setting.
+                None => assert!(t.is_none(), "{id} has a theme nobody checked"),
+            }
+        }
     }
 
     #[test]

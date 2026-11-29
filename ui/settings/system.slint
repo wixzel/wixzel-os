@@ -1,0 +1,145 @@
+// Settings › Permissions, Default apps and Updates, as the approved design
+// draws them (settings.slint, 2026-11-28), with real data through the
+// SystemData global; crates/wx-settings/src/system_pages.rs fills it from
+// `wx permissions --json`, the .desktop files and mimeapps.list, and
+// os-release. No confirm steps: Turn off acts at once.
+import {
+    Theme, Type, Radius, Control, Icons, Label, Icon, Button, ButtonKind, Switch, MenuItem,
+} from "../components/wx.slint";
+import { Group, Row, Select, Segmented, Heading } from "parts.slint";
+
+// icon: 0 folder, 1 site, 2 capability, 3 context. id: which permission,
+// for Turn off (or Turn back on).
+export struct PermRowData { id: int, icon: int, title: string, subtitle: string }
+export struct PermGroupData { title: string, note: string, rows: [PermRowData] }
+
+export global SystemData {
+    // Permissions
+    in property <bool> perms-ready;
+    in property <string> perms-error;
+    in-out property <int> perms-by: 0;     // 0 by agent, 1 by folder or site
+    in property <[PermGroupData]> perm-groups;
+    in property <[PermRowData]> lapsed;
+    callback perms-by-chosen(int);
+    callback turn-off(int);
+    callback turn-on(int);
+    // Default apps: 0 web browser, 1 code editor, 2 music and video, 3 files.
+    in property <[string]> default-values: ["None installed", "None installed", "None installed", "None installed"];
+    in property <[bool]> default-enabled: [false, false, false, false];
+    in property <string> defaults-error;
+    in property <[MenuItem]> pick-items;
+    callback pick-open(int);
+    callback picked(string);
+    // Updates: "Built 28 Nov 2026", or "".
+    in property <string> built;
+
+    public pure function icon-for(kind: int) -> image {
+        kind == 0 ? Icons.folder : kind == 1 ? Icons.globe : kind == 3 ? Icons.user : Icons.app-window
+    }
+}
+
+export component PermissionsPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Permissions"; subtitle: "What each agent can open, change and reach. Turn anything off and it stops at once."; }
+    HorizontalLayout {
+        alignment: start;
+        Segmented {
+            options: ["By agent", "By folder or site"];
+            selected: SystemData.perms-by;
+            picked(i) => { SystemData.perms-by-chosen(i); }
+        }
+    }
+    if SystemData.perms-error != "": Group {
+        Row { icon: Icons.warning; title: SystemData.perms-error; subtitle: "Permissions can't be shown right now"; last: true; }
+    }
+    if SystemData.perms-ready && SystemData.perms-error == "" && SystemData.perm-groups.length == 0 && SystemData.lapsed.length == 0: Group {
+        Row { icon: Icons.shield-check; title: "No agent can open, change or reach anything yet"; subtitle: "They ask when they need something"; last: true; }
+    }
+    for g in SystemData.perm-groups: Group {
+        title: g.title;
+        note: g.note;
+        for r[i] in g.rows: Row {
+            icon: SystemData.icon-for(r.icon);
+            title: r.title;
+            subtitle: r.subtitle;
+            last: i == g.rows.length - 1;
+            Button { text: "Turn off"; kind: ButtonKind.ghost; size: Control.sm; clicked => { SystemData.turn-off(r.id); } }
+        }
+    }
+    if SystemData.lapsed.length > 0: Group {
+        title: "Not used for 30 days";
+        note: "Turned off for you";
+        for r[i] in SystemData.lapsed: Row {
+            icon: SystemData.icon-for(r.icon);
+            title: r.title;
+            subtitle: r.subtitle;
+            muted: true;
+            last: i == SystemData.lapsed.length - 1;
+            Button { text: "Turn back on"; kind: ButtonKind.secondary; size: Control.sm; clicked => { SystemData.turn-on(r.id); } }
+        }
+    }
+    Group {
+        soon: true;
+        Row { soon: true; icon: Icons.key; title: "Admin session"; subtitle: "Lets an agent change system settings for 15 minutes"; last: true; Button { text: "Start"; kind: ButtonKind.secondary; size: Control.sm; enabled: false; } }
+    }
+}
+
+export component DefaultsPage inherits VerticalLayout {
+    // Which row's list to open, and where (under the field).
+    callback pick(int, length, length);
+    spacing: 22px;
+    Heading { title: "Default apps"; subtitle: "What opens your links and files."; }
+    Group {
+        Row {
+            art: Icons.app-web;
+            title: "Web browser";
+            Select { value: SystemData.default-values[0]; enabled: SystemData.default-enabled[0]; clicked => { root.pick(0, self.absolute-position.x, self.absolute-position.y); } }
+        }
+        // The shell opens foot; nothing to choose between yet.
+        Row { soon: true; art: Icons.app-terminal; title: "Terminal"; Select { value: "Terminal"; enabled: false; } }
+        Row {
+            icon: Icons.app-window;
+            title: "Code editor";
+            Select { value: SystemData.default-values[1]; enabled: SystemData.default-enabled[1]; clicked => { root.pick(1, self.absolute-position.x, self.absolute-position.y); } }
+        }
+        Row {
+            icon: Icons.play;
+            title: "Music and video";
+            Select { value: SystemData.default-values[2]; enabled: SystemData.default-enabled[2]; clicked => { root.pick(2, self.absolute-position.x, self.absolute-position.y); } }
+        }
+        Row {
+            art: Icons.doc-folder;
+            title: "Files";
+            subtitle: SystemData.defaults-error;
+            last: true;
+            Select { value: SystemData.default-values[3]; enabled: SystemData.default-enabled[3]; clicked => { root.pick(3, self.absolute-position.x, self.absolute-position.y); } }
+        }
+    }
+}
+
+export component UpdatesPage inherits VerticalLayout {
+    in property <string> version;
+    spacing: 22px;
+    Heading { title: "Updates"; }
+    Rectangle {
+        height: 96px;
+        border-radius: Radius.lg;
+        background: Theme.card;
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 16px;
+            VerticalLayout { alignment: center; Rectangle { width: 44px; height: 44px; border-radius: 22px; background: Theme.bg-muted; Icon { source: Icons.info; size: 20px; tint: Theme.fg-muted; } } }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: root.version; spec: Type.heading-sm; }
+                Label { text: SystemData.built != "" ? SystemData.built + " · updates come as a new image for now" : "Updates come as a new image for now"; spec: Type.body-sm; color: Theme.fg-muted; }
+            }
+        }
+    }
+    Group {
+        soon: true;
+        Row { soon: true; title: "Install updates"; subtitle: "They download in the background and install when you restart"; Segmented { options: ["Tonight", "When I restart"]; selected: -1; enabled: false; } }
+        Row { title: "Get updates early"; subtitle: "Beta versions, a week before everyone"; last: true; Switch { checked: false; enabled: false; } }
+    }
+}

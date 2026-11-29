@@ -39,8 +39,12 @@ export component HomeWindow inherits Window {
     callback pick-result(int);
     callback launch(int);
     callback launch-app(int);
+    in property <int> pinned-fixed;
+    callback drag-app(int);
+    callback move-pin(int, int);
     callback get-offer(int);
     callback open-offer(int);
+    callback stop-offer(int);
     callback open-suggestion(int);
     callback stop-agent(int);
     callback new-app();
@@ -95,8 +99,12 @@ export component HomeWindow inherits Window {
         pick-result(i) => { root.pick-result(i); }
         launch(i) => { root.launch(i); }
         launch-app(i) => { root.launch-app(i); }
+        pinned-fixed: root.pinned-fixed;
+        drag-app(i) => { root.drag-app(i); }
+        move-pin(from, to) => { root.move-pin(from, to); }
         get-offer(i) => { root.get-offer(i); }
         open-offer(i) => { root.open-offer(i); }
+        stop-offer(i) => { root.stop-offer(i); }
         open-suggestion(i) => { root.open-suggestion(i); }
         stop-agent(i) => { root.stop-agent(i); }
         new-app => { root.new-app(); }

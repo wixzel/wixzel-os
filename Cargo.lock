@@ -286,6 +286,7 @@ dependencies = [
  "wx-model",
  "wx-providers",
  "wx-sandbox",
+ "wx-settings-core",
  "wx-sys",
  "wx-voice",
 ]
@@ -5531,7 +5532,8 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
- "smithay-client-toolkit",
+ "wx-platform",
+ "wx-settings-core",
 ]
 
 [[package]]
@@ -5555,6 +5557,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wx-platform"
+version = "0.0.1"
+dependencies = [
+ "slint",
+ "smithay-client-toolkit",
+]
+
+[[package]]
 name = "wx-providers"
 version = "0.0.1"
 dependencies = [
@@ -5563,6 +5573,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde_json",
  "wx-ipc",
+ "wx-settings-core",
 ]
 
 [[package]]
@@ -5584,8 +5595,18 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
- "smithay-client-toolkit",
+ "wx-files",
+ "wx-platform",
+ "wx-settings-core",
  "wx-welcome",
+]
+
+[[package]]
+name = "wx-settings-core"
+version = "0.0.1"
+dependencies = [
+ "rustix 1.1.6",
+ "serde_json",
 ]
 
 [[package]]
@@ -5601,7 +5622,22 @@ dependencies = [
  "smithay-client-toolkit",
  "wayland-client",
  "wayland-protocols-wlr",
+ "wx-platform",
  "zbus",
+]
+
+[[package]]
+name = "wx-store"
+version = "0.0.1"
+dependencies = [
+ "i-slint-core",
+ "image",
+ "rustix 1.1.6",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "ureq",
+ "wx-platform",
 ]
 
 [[package]]
@@ -5630,9 +5666,11 @@ dependencies = [
  "i-slint-core",
  "rustix 1.1.6",
  "serde_json",
+ "sha2 0.10.9",
  "slint",
  "slint-build",
  "smithay-client-toolkit",
+ "wx-platform",
 ]
 
 [[package]]

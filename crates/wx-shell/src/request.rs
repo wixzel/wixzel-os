@@ -224,7 +224,7 @@ pub fn took(ms: u64) -> String {
     let s = ms / 1000;
     match s {
         0..60 => format!("{s} s"),
-        60..600 if s % 60 > 0 => format!("{} min {} s", s / 60, s % 60),
+        60..600 if !s.is_multiple_of(60) => format!("{} min {} s", s / 60, s % 60),
         60..3600 => format!("{} min", s / 60),
         _ => format!("{} h {} min", s / 3600, (s % 3600) / 60),
     }
@@ -564,6 +564,66 @@ impl Job {
     }
 }
 
+/// Something dropped on Ask (ADR-0018), attached to the request.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Attached {
+    File(PathBuf),
+    Text(String),
+}
+
+impl Attached {
+    /// What its chip says: the file's name, or the text's first words.
+    pub fn chip(&self) -> String {
+        match self {
+            Attached::File(p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| p.display().to_string()),
+            Attached::Text(t) => {
+                let words: Vec<&str> = t.split_whitespace().take(4).collect();
+                format!("\u{201c}{}\u{201d}", clip(&words.join(" "), 24))
+            }
+        }
+    }
+}
+
+/// The request with what was dropped on Ask written after it: the files'
+/// paths and the text, as part of what's asked. It grants nothing: a plan
+/// that reads or changes one of the files asks for it like any other step,
+/// through capd (architecture §4.15), and waits for Run.
+pub fn with_attached(request: &str, attached: &[Attached]) -> String {
+    let mut out = request.trim().to_string();
+    let files: Vec<String> = attached
+        .iter()
+        .filter_map(|a| match a {
+            Attached::File(p) => Some(format!("- {}", p.display())),
+            Attached::Text(_) => None,
+        })
+        .collect();
+    if !files.is_empty() {
+        out.push_str("\n\nAttached files:\n");
+        out.push_str(&files.join("\n"));
+    }
+    for a in attached {
+        if let Attached::Text(t) = a {
+            out.push_str("\n\nAttached text:\n");
+            out.push_str(t.trim());
+        }
+    }
+    out
+}
+
+/// What dropped `payload` attaches: each file, or the text; our own items
+/// (pins, tiles) attach nothing.
+pub fn attachments(payload: wx_platform::data::Payload) -> Vec<Attached> {
+    use wx_platform::data::Payload;
+    match payload {
+        Payload::Files { paths, .. } => paths.into_iter().map(Attached::File).collect(),
+        Payload::Text(t) if !t.trim().is_empty() => vec![Attached::Text(t)],
+        _ => Vec::new(),
+    }
+}
+
 /// `$WX` if set (tests point it at a stand-in), else `wx` next to this
 /// binary, else the installed one.
 pub(crate) fn wx_path() -> PathBuf {
@@ -617,14 +677,19 @@ fn plan_steps(e: &Value) -> Vec<AskStep> {
                     }
                 })
                 .unwrap_or_default();
+            let mut text = format!(
+                "{} {}",
+                s["capability"].as_str().unwrap_or("?"),
+                values.join(" · ")
+            )
+            .trim()
+            .to_string();
+            // capd's own words for a repeated step: that it repeats, and over what.
+            if let Some(r) = s["repeats"].as_str() {
+                text = format!("{text} · {}", clip(r, 120));
+            }
             AskStep {
-                text: format!(
-                    "{} {}",
-                    s["capability"].as_str().unwrap_or("?"),
-                    values.join(" · ")
-                )
-                .trim()
-                .into(),
+                text: text.into(),
                 status: 0,
                 flag: flag.into(),
             }
@@ -675,6 +740,19 @@ mod tests {
             "control characters are shown as spaces"
         );
         assert_eq!(s[1].flag.as_str(), "from an email you got");
+    }
+
+    #[test]
+    fn a_repeated_step_says_it_repeats_and_over_what() {
+        let e = json!({ "steps": [
+            { "capability": "fs.rename", "input": { "location": "desktop" },
+              "repeats": "Repeats for each item in step 1's /entries (at most 50 times)" },
+        ] });
+        let s = plan_steps(&e);
+        assert_eq!(
+            s[0].text.as_str(),
+            "fs.rename desktop · Repeats for each item in step 1's /entries (at most 50 times)"
+        );
     }
 
     #[test]
@@ -745,6 +823,30 @@ mod tests {
         assert_eq!(took(120_000), "2 min");
         assert_eq!(took(12 * 60_000 + 5_000), "12 min");
         assert_eq!(took(65 * 60_000), "1 h 5 min");
+    }
+
+    #[test]
+    fn dropped_files_and_text_go_into_the_request() {
+        use wx_platform::data::Payload;
+        let mut a = attachments(Payload::Files {
+            paths: vec![
+                PathBuf::from("/home/a/march.pdf"),
+                PathBuf::from("/home/a/b c.txt"),
+            ],
+            cut: true,
+        });
+        a.extend(attachments(Payload::Text(
+            "  the quick brown fox jumps over  ".into(),
+        )));
+        assert!(attachments(Payload::Text("   ".into())).is_empty());
+        assert!(attachments(Payload::Items("pin:foot.desktop".into())).is_empty());
+        assert_eq!(a[0].chip(), "march.pdf");
+        assert_eq!(a[2].chip(), "\u{201c}the quick brown fox\u{201d}");
+        assert_eq!(
+            with_attached(" Summarise these ", &a),
+            "Summarise these\n\nAttached files:\n- /home/a/march.pdf\n- /home/a/b c.txt\n\nAttached text:\nthe quick brown fox jumps over"
+        );
+        assert_eq!(with_attached("hi", &[]), "hi");
     }
 
     #[test]

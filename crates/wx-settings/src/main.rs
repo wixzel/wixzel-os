@@ -1,8 +1,9 @@
 //! wx-settings: Wixzel Settings (docs/milestones/m4-settings.md).
 //!
-//!   wx-settings [page]   open on a page: wifi, bluetooth, display, sound,
-//!                        appearance, voice, agents, permissions, activity,
-//!                        context, apps, updates, about (display by default)
+//!   wx-settings [page [row]]  open on a page: wifi, bluetooth, display,
+//!                        sound, appearance, voice, agents, models, permissions,
+//!                        activity, context, apps, updates, about (display by
+//!                        default); a row's title lights it for a moment
 //!
 //! A normal window, drawn in software on the shell's own Slint backend. It
 //! changes the system with the tools the system uses: hyprctl (through
@@ -14,17 +15,16 @@
 //!   WX_MONITORS_JSON=file       monitors as `hyprctl monitors -j` prints them,
 //!                               instead of asking Hyprland
 
-// Shared with the shell; Settings opens a window, not a layer surface, so
-// the layer half goes unused here.
 // Icons drawn from their SVG at the exact size shown (generated).
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
 mod bluetooth;
-#[path = "../../wx-shell/src/layer.rs"]
-#[allow(dead_code)]
-mod layer;
+// The Slint platform, shared with the shell (crates/wx-platform).
+use wx_platform as layer;
 mod pages;
+mod sound_page;
+mod system_pages;
 #[path = "../../wx-shell/src/theme.rs"]
 #[allow(dead_code)]
 mod theme;
@@ -40,7 +40,7 @@ use std::{
 };
 
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use wx_settings::{Mode, Monitor, SCALES, Saved, bt::AgentEvent};
+use wx_settings::{Mode, Monitor, SCALES, Saved, bt::AgentEvent, search};
 use wx_welcome::Wifi;
 
 slint::include_modules!();
@@ -150,6 +150,20 @@ fn run() -> Result<()> {
     // Agents, Activity and Context: read from `wx` when opened.
     let pages = Rc::new(pages::Pages::new(&ui));
     pages.opened(page);
+    // Permissions, Default apps and Updates: read when opened too.
+    let system = Rc::new(system_pages::SystemPages::new(&ui));
+    system.opened(page);
+
+    // Sound and Voice: PipeWire and the voice's settings, read when opened.
+    let sound = Rc::new(sound_page::SoundPage::new(&ui));
+    sound.opened(page);
+
+    // Search in the sidebar: the settings index (wx_settings::search).
+    search_wire(&ui);
+    // `wx-settings PAGE "ROW"` (Home's settings results): light that row.
+    if let Some(lit) = std::env::args().nth(2) {
+        ui.invoke_light(lit.into());
+    }
 
     // Appearance
     ui.set_wallpaper(current_wallpaper());
@@ -196,9 +210,13 @@ fn run() -> Result<()> {
         let bt = bt.clone();
         let tx = tx.clone();
         let pages = pages.clone();
+        let sound = sound.clone();
+        let system = system.clone();
         ui.on_page_opened(move |p| {
             let Some(ui) = w.upgrade() else { return };
             pages.opened(p);
+            sound.opened(p);
+            system.opened(p);
             // Bluetooth searches, and is visible, only while its page is open.
             if p == BT_PAGE {
                 bt_open(&ui, &bt, &tx);
@@ -293,14 +311,20 @@ fn run() -> Result<()> {
         let w = ui.as_weak();
         asked.start(TimerMode::Repeated, Duration::from_millis(400), move || {
             let f = runtime_dir().join("settings-page");
-            if let Ok(word) = std::fs::read_to_string(&f) {
+            if let Ok(text) = std::fs::read_to_string(&f) {
                 let _ = std::fs::remove_file(&f);
-                if let (Some(ui), Some(i)) =
-                    (w.upgrade(), PAGES.iter().position(|p| *p == word.trim()))
-                    && ui.get_page() != i as i32
-                {
-                    ui.set_page(i as i32);
-                    ui.invoke_page_opened(i as i32);
+                let mut lines = text.lines();
+                let word = lines.next().unwrap_or("").trim();
+                let lit = lines.next().unwrap_or("").trim();
+                if let (Some(ui), Some(i)) = (w.upgrade(), PAGES.iter().position(|p| *p == word)) {
+                    if ui.get_page() != i as i32 || !ui.global::<Search>().get_query().is_empty() {
+                        ui.global::<Search>().set_query("".into());
+                        ui.set_page(i as i32);
+                        ui.invoke_page_opened(i as i32);
+                    }
+                    if !lit.is_empty() {
+                        ui.invoke_light(lit.into());
+                    }
                 }
             }
         });
@@ -340,8 +364,10 @@ fn run() -> Result<()> {
             own_frame: true,
         },
     );
-    // Stop searching and being visible before going.
+    // Stop searching and being visible before going, and the input level's
+    // recorder.
     bt_close(&ui, &bt, true);
+    sound.close();
     drop(ui);
     r?;
     Ok(())
@@ -374,8 +400,10 @@ fn only_window() -> Option<std::fs::File> {
         let _ = std::fs::remove_file(dir.join("settings-page"));
         return Some(lock);
     }
+    // The page, and the row to light on a second line (Home's results).
     if let Some(page) = std::env::args().nth(1) {
-        let _ = std::fs::write(dir.join("settings-page"), page);
+        let lit = std::env::args().nth(2).unwrap_or_default();
+        let _ = std::fs::write(dir.join("settings-page"), format!("{page}\n{lit}"));
     }
     let _ = Command::new("hyprctl")
         .args([
@@ -611,13 +639,7 @@ fn radio(id: String, label: String, checked: bool) -> MenuItem {
 }
 
 fn write_display(text: &str) -> std::io::Result<()> {
-    let p = display_file();
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let tmp = p.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &p)?;
+    wx_settings_core::write_whole(&display_file(), text)?;
     if hyprland() {
         let o = Command::new("hyprctl")
             .arg("reload")
@@ -1410,17 +1432,9 @@ fn nmcli(args: &[&str]) -> std::result::Result<String, String> {
 
 // ---------------------------------------------------------------- wallpaper
 
-/// The shipped wallpapers, in app.slint's order (`Thumbs`).
-const WALLPAPERS: &[&str] = &[
-    "pastel-sea",
-    "lilac-peaks",
-    "blue-ridges",
-    "golden-fog",
-    "haze-valley",
-    "white-sands",
-    "dusk-shore",
-    "pink-dune",
-];
+// The shipped wallpapers, in app.slint's order (`Thumbs`), shared with the
+// `settings` provider (ADR-0020).
+use wx_settings_core::appearance::WALLPAPERS;
 
 fn wallpaper_file() -> PathBuf {
     theme::config_dir().join("wixzel/wallpaper")
@@ -1488,4 +1502,97 @@ fn own_pids(comm: &str) -> Vec<i32> {
             (owner == me && c.trim_end() == comm).then_some(pid)
         })
         .collect()
+}
+
+// ---------------------------------------------------------------- search
+
+fn search_wire(ui: &SettingsApp) {
+    let w = ui.as_weak();
+    ui.global::<Search>().on_edited(move |q| {
+        let Some(ui) = w.upgrade() else { return };
+        show_search(&ui, &q);
+    });
+}
+
+/// What `query` finds, grouped by page in sidebar order, and which pages
+/// have something (the others fade in the sidebar).
+fn show_search(ui: &SettingsApp, query: &str) {
+    let mut matches = vec![false; search::PAGES.len()];
+    let mut groups: Vec<SearchGroup> = Vec::new();
+    let mut hits: Vec<SearchHit> = Vec::new();
+    let mut at: Option<usize> = None;
+    let found = search::search(query);
+    for e in &found {
+        let Some(page) = search::page_index(e.page) else {
+            continue;
+        };
+        matches[page] = true;
+        if at != Some(page) {
+            if let Some(prev) = at {
+                groups.push(search_group(prev, std::mem::take(&mut hits)));
+            }
+            at = Some(page);
+        }
+        hits.push(SearchHit {
+            page: page as i32,
+            title: e.title.into(),
+            place: e.place().into(),
+            art: search_art(ui, e),
+            lit: e.lit.into(),
+        });
+    }
+    if let Some(prev) = at {
+        groups.push(search_group(prev, hits));
+    }
+    let s = ui.global::<Search>();
+    s.set_count(found.len() as i32);
+    s.set_matches(ModelRc::new(VecModel::from(matches)));
+    s.set_groups(ModelRc::new(VecModel::from(groups)));
+}
+
+/// The result's icon: the row's own drawing in Settings, or the page's.
+fn search_art(ui: &SettingsApp, e: &search::Entry) -> slint::Image {
+    let i = ui.global::<Icons>();
+    let name = if e.art == "page" { e.page } else { e.art };
+    match name {
+        "mini-wifi" | "wifi" => i.get_mini_wifi(),
+        "mini-bt" | "bluetooth" => i.get_mini_bt(),
+        "mini-display" | "display" => i.get_mini_display(),
+        "mini-moon" => i.get_mini_moon(),
+        "mini-sound" | "sound" => i.get_mini_sound(),
+        "mini-bell" => i.get_mini_bell(),
+        "mini-mic" | "voice" => i.get_mini_mic(),
+        "appearance" => i.get_mini_palette(),
+        "agents" => i.get_mini_agent(),
+        "models" => i.get_mini_models(),
+        "permissions" => i.get_mini_shield(),
+        "activity" => i.get_mini_activity(),
+        "context" => i.get_mini_context(),
+        "apps" => i.get_mini_apps(),
+        "updates" => i.get_mini_updates(),
+        "about" => i.get_mini_info(),
+        "app-web" => i.get_app_web(),
+        "app-terminal" => i.get_app_terminal(),
+        "doc-folder" => i.get_doc_folder(),
+        _ => slint::Image::default(),
+    }
+}
+
+fn search_group(page: usize, hits: Vec<SearchHit>) -> SearchGroup {
+    SearchGroup {
+        title: search::PAGES[page].1.into(),
+        hits: ModelRc::new(VecModel::from(hits)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Search opens pages by the sidebar's index: both lists must agree.
+    #[test]
+    fn search_pages_are_the_sidebars() {
+        let ids: Vec<&str> = search::PAGES.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, PAGES);
+    }
 }

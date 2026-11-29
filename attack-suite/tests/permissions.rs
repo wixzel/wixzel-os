@@ -201,10 +201,11 @@ fn unused_answers_lapse_and_come_back_with_restore_across_restarts() {
         json!({ "kind": "net", "agent": "claude", "project": "", "host": host,
                 "allowed": true, "used": used })
     };
+    let stale_used = now() - 31 * DAY;
     std::fs::write(
         state.join("net.json"),
         json!({
-            "rules": [ rule("fresh.example", now() - DAY), rule("stale.example", now() - 31 * DAY) ],
+            "rules": [ rule("fresh.example", now() - DAY), rule("stale.example", stale_used) ],
             "expired": [ { "rule": rule("ancient.example", now() - 60 * DAY),
                            "expired": now() - 15 * DAY } ]
         })
@@ -222,7 +223,9 @@ fn unused_answers_lapse_and_come_back_with_restore_across_restarts() {
     );
     let expired = me.request("permissions.expired", json!({}), &[]).unwrap();
     let lapsed = entries(&expired);
-    assert!(find(&lapsed, "net", "claude", "stale.example").is_some());
+    let stale = find(&lapsed, "net", "claude", "stale.example").expect("not listed as lapsed");
+    // Settings says when it was last used ("Pictures · last used 2 Oct").
+    assert_eq!(stale["last_used"], stale_used);
     assert!(
         find(&lapsed, "net", "claude", "ancient.example").is_none(),
         "kept past 14 days"

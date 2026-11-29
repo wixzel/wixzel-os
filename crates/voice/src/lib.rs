@@ -8,6 +8,7 @@ pub mod command;
 pub mod live;
 pub mod models;
 pub mod session;
+pub mod settings;
 pub mod utterance;
 pub mod vocab;
 pub mod wer;

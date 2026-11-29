@@ -1,0 +1,346 @@
+//! Drag and drop on the dock (ADR-0018):
+//! - a pin dragged along the dock opens a gap where it would land, and
+//!   letting go there reorders the pins
+//! - a pin dragged up off the dock unpins it, with Undo (`wx-shell
+//!   unpinned`, a toast just above the dock)
+//! - an app dragged from Home opens a gap too, and dropping it pins it there
+//! - files held over an app light it ("Open in X"), and dropping opens them
+//!   with that app
+//!
+//! A pin dragged along the dock is a drag inside this surface, like the
+//! desktop's tiles. Apps from Home and files from Files or the desktop come
+//! from other processes, through the platform's drag and drop.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, SystemTime},
+};
+
+use slint::{ComponentHandle, Timer, TimerMode};
+use wx_platform::data::{self, Action, DragEvent, Kind, Payload};
+
+use crate::{
+    Dock,
+    apps::{self, App, DockEntry},
+    pins,
+    windows::Win,
+};
+
+/// What the dock shows, shared by its timers and handlers.
+pub(crate) struct Shared {
+    pub installed: Rc<Vec<App>>,
+    pub pinned: RefCell<Vec<App>>,
+    pub entries: RefCell<Vec<DockEntry>>,
+    /// The last window list, so a change to the pins can be shown at once.
+    pub wins: RefCell<Vec<Win>>,
+    pub counts: Rc<RefCell<HashMap<String, i32>>>,
+    /// pins.json's time when last read.
+    stamp: Cell<Option<SystemTime>>,
+    /// The first app's left edge and the step between apps when a drag
+    /// started: the bar re-centres as a gap opens, and the slots are worked
+    /// out from where things were.
+    first: Cell<f32>,
+    pitch: Cell<f32>,
+    /// What's being dragged over the dock from elsewhere.
+    over: Cell<Option<Kind>>,
+}
+
+impl Shared {
+    pub(crate) fn new(
+        installed: Rc<Vec<App>>,
+        counts: Rc<RefCell<HashMap<String, i32>>>,
+    ) -> Rc<Shared> {
+        let pinned = apps::pinned(&installed);
+        let entries = apps::dock_entries(&pinned, &installed, &[]);
+        Rc::new(Shared {
+            installed,
+            pinned: RefCell::new(pinned),
+            entries: RefCell::new(entries),
+            wins: RefCell::default(),
+            counts,
+            stamp: Cell::new(stamp()),
+            first: Cell::new(0.0),
+            pitch: Cell::new(56.0),
+            over: Cell::new(None),
+        })
+    }
+
+    /// The pins as pins.json names them, in the order shown.
+    fn shown(&self) -> Vec<String> {
+        self.pinned.borrow().iter().map(apps::pin_id).collect()
+    }
+
+    /// Show the entries again, from the pins and the last window list.
+    pub(crate) fn rebuild(&self, d: &Dock) {
+        let next = apps::dock_entries(&self.pinned.borrow(), &self.installed, &self.wins.borrow());
+        crate::show_apps(d, &next, &self.counts.borrow());
+        d.set_pins(self.pinned.borrow().len() as i32);
+        *self.entries.borrow_mut() = next;
+    }
+
+    /// A new window list: show it if it changed what the dock shows.
+    pub(crate) fn windows(&self, d: &Dock, wins: Vec<Win>) {
+        let next = apps::dock_entries(&self.pinned.borrow(), &self.installed, &wins);
+        *self.wins.borrow_mut() = wins;
+        // Not while a pin is held (letting go shows it): new rows would
+        // take the press away from it.
+        if d.get_lifted() >= 0 {
+            return;
+        }
+        if *self.entries.borrow() != next {
+            crate::show_apps(d, &next, &self.counts.borrow());
+            *self.entries.borrow_mut() = next;
+        }
+    }
+
+    /// Read pins.json again if it changed (Undo in the toast, or by hand).
+    fn reload(&self, d: &Dock) {
+        let now = stamp();
+        if now == self.stamp.get() {
+            return;
+        }
+        self.stamp.set(now);
+        *self.pinned.borrow_mut() = apps::pinned(&self.installed);
+        // Not while a pin is held: the rows are under the pointer.
+        if d.get_lifted() < 0 {
+            self.rebuild(d);
+        }
+    }
+
+    /// Save a change to the shown pins, keeping the file's other pins.
+    fn save(&self, d: &Dock, after: Vec<String>) {
+        let before = self.shown();
+        if let Err(e) = pins::save_shown(&pins::path(), &before, after) {
+            eprintln!("wx-shell: couldn't save the pins: {e}");
+        }
+        self.stamp.set(stamp());
+        *self.pinned.borrow_mut() = apps::pinned(&self.installed);
+        self.rebuild(d);
+    }
+}
+
+fn stamp() -> Option<SystemTime> {
+    std::fs::metadata(pins::path())
+        .and_then(|m| m.modified())
+        .ok()
+}
+
+/// Wire the dock's drags. Returns the timer that follows pins.json.
+pub(crate) fn wire(dock: &Dock, sh: &Rc<Shared>) -> Timer {
+    dock.set_pins(sh.pinned.borrow().len() as i32);
+
+    // A pin, dragged along the dock or off it.
+    dock.on_pin_lifted({
+        let (w, sh) = (dock.as_weak(), sh.clone());
+        move |i| {
+            let Some(d) = w.upgrade() else { return };
+            sh.first.set(d.get_apps_x());
+            sh.pitch.set(d.get_apps_pitch());
+            d.set_lifted(i);
+            d.set_drop_gap(i);
+        }
+    });
+    dock.on_pin_dragged({
+        let (w, sh) = (dock.as_weak(), sh.clone());
+        move |_, x, y| {
+            let Some(d) = w.upgrade() else { return };
+            let n = sh.pinned.borrow().len();
+            let gap = if off_dock(&d, y) {
+                -1
+            } else {
+                pins::slot_at(x, sh.first.get(), sh.pitch.get(), n) as i32
+            };
+            if d.get_drop_gap() != gap {
+                d.set_drop_gap(gap);
+            }
+        }
+    });
+    dock.on_pin_let_go({
+        let (w, sh) = (dock.as_weak(), sh.clone());
+        move |i, x, y| {
+            let Some(d) = w.upgrade() else { return };
+            d.set_lifted(-1);
+            d.set_drop_gap(-1);
+            let shown = sh.shown();
+            let from = i as usize;
+            let Some(id) = shown.get(from).cloned() else {
+                return sh.rebuild(&d);
+            };
+            if off_dock(&d, y) {
+                let name = sh
+                    .pinned
+                    .borrow()
+                    .get(from)
+                    .map(|a| a.name.clone())
+                    .unwrap_or_default();
+                let (after, at) = pins::remove(&shown, &id);
+                sh.save(&d, after);
+                let at = at.unwrap_or(from).to_string();
+                crate::me(&["unpinned", "--id", &id, "--at", &at, "--name", &name]);
+                return;
+            }
+            let slot = pins::slot_at(x, sh.first.get(), sh.pitch.get(), shown.len());
+            // The slot counts the pin itself; where it goes counts without.
+            let to = if slot > from { slot - 1 } else { slot };
+            if to == from {
+                return sh.rebuild(&d);
+            }
+            sh.save(&d, pins::reorder(&shown, from, to));
+        }
+    });
+
+    // Apps from Home and files from anywhere, held over the dock.
+    data::on_drag({
+        let (w, sh) = (dock.as_weak(), sh.clone());
+        move |e| {
+            let Some(d) = w.upgrade() else { return };
+            match e {
+                DragEvent::Enter { kind, x, .. } => {
+                    sh.first.set(d.get_apps_x());
+                    sh.pitch.set(d.get_apps_pitch());
+                    sh.over.set(Some(kind));
+                    over(&d, &sh, x);
+                }
+                DragEvent::Motion { x, .. } => over(&d, &sh, x),
+                DragEvent::Leave => clear(&d, &sh),
+                DragEvent::Drop { payload, x, .. } => {
+                    dropped(&d, &sh, payload, x);
+                    clear(&d, &sh);
+                }
+                DragEvent::Done { .. } => {}
+            }
+        }
+    });
+
+    let t = Timer::default();
+    let (w, sh) = (dock.as_weak(), sh.clone());
+    t.start(TimerMode::Repeated, Duration::from_millis(500), move || {
+        if let Some(d) = w.upgrade() {
+            sh.reload(&d);
+        }
+    });
+    t
+}
+
+/// Above the bar, by more than a nudge: letting go there unpins.
+fn off_dock(d: &Dock, y: f32) -> bool {
+    y < d.get_headroom() - 16.0
+}
+
+/// Something from elsewhere moved over the dock at `x`.
+fn over(d: &Dock, sh: &Shared, x: f32) {
+    match sh.over.get() {
+        Some(Kind::Items) => {
+            let n = sh.pinned.borrow().len();
+            let gap = pins::slot_at(x, sh.first.get(), sh.pitch.get(), n) as i32;
+            if d.get_drop_gap() != gap {
+                d.set_drop_gap(gap);
+            }
+            data::set_drop_action(Action::Copy);
+        }
+        Some(Kind::Files) => {
+            let app = app_under(d, sh, x);
+            d.set_drop_app(app.map_or(-1, |k| k as i32));
+            data::set_drop_action(if app.is_some() {
+                Action::Copy
+            } else {
+                Action::None
+            });
+        }
+        _ => data::set_drop_action(Action::None),
+    }
+}
+
+/// The app at `x` that can open files: an installed one (a window no app
+/// owns has nothing to start).
+fn app_under(d: &Dock, sh: &Shared, x: f32) -> Option<usize> {
+    let entries = sh.entries.borrow();
+    let width = sh.pitch.get() - 8.0;
+    let k = pins::app_at(x, d.get_apps_x(), sh.pitch.get(), width, entries.len())?;
+    (!entries[k].app.argv.is_empty()).then_some(k)
+}
+
+fn clear(d: &Dock, sh: &Shared) {
+    sh.over.set(None);
+    d.set_drop_gap(-1);
+    d.set_drop_app(-1);
+}
+
+fn dropped(d: &Dock, sh: &Shared, payload: Payload, x: f32) {
+    match payload {
+        Payload::Items(s) => {
+            let Some(id) = pins::from_item(&s) else {
+                return;
+            };
+            // Only an app that's here: the item came from another process.
+            let Some(app) = sh
+                .installed
+                .iter()
+                .find(|a| a.id == id || apps::pin_id(a) == id)
+            else {
+                return;
+            };
+            let shown = sh.shown();
+            let slot = pins::slot_at(x, sh.first.get(), sh.pitch.get(), shown.len());
+            sh.save(d, pins::insert(&shown, &apps::pin_id(app), slot));
+        }
+        Payload::Files { paths, .. } => {
+            let Some(k) = app_under(d, sh, x) else {
+                return;
+            };
+            let app = sh.entries.borrow()[k].app.clone();
+            app.open_with(&paths);
+        }
+        Payload::Text(_) => {}
+    }
+}
+
+/// `wx-shell unpinned --id ID --at N --name NAME`: "Unpinned NAME" with
+/// Undo, just above the dock, for the toast's few seconds. Undo pins it
+/// back where it was; the dock sees pins.json change.
+pub(crate) fn unpinned(args: &[String]) -> crate::Result<()> {
+    use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let id = flag("--id").ok_or("unpinned needs --id")?;
+    let at: usize = flag("--at").and_then(|a| a.parse().ok()).unwrap_or(0);
+    let name = flag("--name").unwrap_or_else(|| id.trim_end_matches(".desktop").to_string());
+
+    let window = crate::layer::install()?;
+    let ui = crate::ToastWindow::new()?;
+    ui.set_dark(crate::dark());
+    ui.set_text(format!("Unpinned {name}").into());
+    ui.set_action("Undo".into());
+    ui.on_acted(move || {
+        let path = pins::path();
+        let now = pins::load(&path);
+        if let Err(e) = pins::save(&path, &pins::insert(&now, &id, at)) {
+            eprintln!("wx-shell: couldn't pin it back: {e}");
+        }
+        crate::layer::quit();
+    });
+    ui.on_dismissed(crate::layer::quit);
+    ui.show()?;
+    crate::layer::run(
+        window,
+        crate::layer::Placement {
+            namespace: "wx-toast",
+            layer: Layer::Overlay,
+            anchor: Anchor::BOTTOM,
+            width: 560,
+            height: 64,
+            // Zero: it sits above the dock's reserve, not over it.
+            exclusive_zone: 0,
+            keyboard: KeyboardInteractivity::None,
+            // Only the toast's own height takes clicks.
+            input_height: 56,
+        },
+    )?;
+    Ok(())
+}

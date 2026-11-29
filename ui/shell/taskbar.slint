@@ -457,7 +457,15 @@ component FrostChip inherits Press {
 // hover; a click that starts it gives a small hop.
 component FrostApp inherits Rectangle {
     in property <AppItem> app;
+    // Drag and drop (ADR-0018): files are over this app, which opens them.
+    in property <bool> target;
+    // A pin: press and drag moves it along the dock, or off it. The pointer
+    // is passed up in the window's coordinates.
+    in property <bool> movable;
     callback clicked();
+    callback picked-up();
+    callback drag(length, length);
+    callback let-go(length, length);
     width: Desktop.bar-icon;
     height: Desktop.bar-icon;
     property <length> lift;
@@ -467,11 +475,13 @@ component FrostApp inherits Rectangle {
         triggered => { self.running = false; root.lift = 0px; }
     }
     Press {
-        y: -root.lift;
+        y: root.target ? -4px : -root.lift;
         animate y { duration: 170ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
         down: ta.pressed;
         border-radius: Radius.md;
-        background: ta.has-hover ? (Theme.dark ? #ffffff14 : #ffffff99) : transparent;
+        background: root.target ? Theme.accent-subtle : ta.has-hover ? (Theme.dark ? #ffffff14 : #ffffff99) : transparent;
+        border-width: root.target ? 2px : 0px;
+        border-color: Theme.accent-edge;
         animate background { duration: Motion.fast; }
         if root.app.own: Image { source: root.app.icon; width: 40px; height: 40px; image-fit: contain; }
         // An app with no drawn icon yet: its glyph, still without a tile.
@@ -495,10 +505,36 @@ component FrostApp inherits Rectangle {
         background: root.app.focused ? Theme.fg : Theme.fg-subtle;
         animate width { duration: Motion.move; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
     }
-    NameLabel { y: -self.height - 10px - root.lift; text: root.app.name; show: ta.has-hover; }
+    NameLabel { y: -self.height - 10px - root.lift; text: root.target ? "Open in \{root.app.name}" : root.app.name; show: ta.has-hover || root.target; }
     ta := TouchArea {
         mouse-cursor: pointer;
+        property <bool> dragging;
+        property <length> px;
+        property <length> py;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.dragging = false;
+                self.px = self.mouse-x;
+                self.py = self.mouse-y;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.dragging {
+                root.let-go(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        moved => {
+            if self.dragging {
+                root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if root.movable && self.pressed && (abs(self.mouse-x - self.px) > 6px || abs(self.mouse-y - self.py) > 6px) {
+                self.dragging = true;
+                root.picked-up();
+                root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
         clicked => {
+            if self.dragging {
+                self.dragging = false;
+                return;
+            }
             if !root.app.running {
                 root.lift = 8px;
                 hop-down.running = true;
@@ -688,6 +724,21 @@ export component Taskbar inherits Rectangle {
     in property <int> style: 0;
     in property <BarState> state;
     in property <[AppItem]> apps;
+    // Drag and drop (ADR-0018), Frost style: the pin being dragged (-1 none),
+    // where a gap opens for it or for an app dropped from Home (apps.length
+    // for the end), and an app files are held over.
+    in property <int> lifted: -1;
+    in property <int> drop-gap: -1;
+    in property <int> drop-app: -1;
+    // How many of `apps` are pins (they come first): only those move.
+    in property <int> pins;
+    callback pin-lifted(int);
+    callback pin-dragged(int, length, length);
+    callback pin-let-go(int, length, length);
+    // The first app's left edge and the step to the next (Frost style), for
+    // working out which slot the pointer is over.
+    out property <length> apps-x: (root.width - dock-width) / 2 + 10px + Desktop.bar-icon + 8px;
+    out property <length> apps-pitch: Desktop.bar-icon + 8px;
     callback app-clicked(int);
     callback ask-clicked();
     // The Wixzel mark (style 2): click opens Home, press and hold opens it
@@ -920,9 +971,56 @@ export component Taskbar inherits Rectangle {
                     menu => { root.mark-menu(); }
                 }
             }
-            for a[i] in root.apps: VerticalLayout {
-                alignment: center;
-                FrostApp { app: a; clicked => { root.app-clicked(i); } }
+            for a[i] in root.apps: HorizontalLayout {
+                spacing: 0px;
+                // Reordering pins (ADR-0018): a gap opens where the pin
+                // would land, and the pin being dragged leaves the row.
+                Rectangle {
+                    width: root.drop-gap == i ? Desktop.bar-icon + 8px : 0px;
+                    animate width { duration: 150ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+                    if root.drop-gap == i: Rectangle {
+                        x: 0px;
+                        width: Desktop.bar-icon;
+                        height: Desktop.bar-icon;
+                        border-radius: Radius.md;
+                        border-width: 1.5px;
+                        border-color: Theme.accent-edge;
+                        background: Theme.accent-subtle;
+                    }
+                }
+                // The lifted pin keeps its place in the tree (its press is
+                // still held), but takes no room and isn't drawn.
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: root.lifted == i ? 0px : Desktop.bar-icon;
+                        height: Desktop.bar-icon;
+                        FrostApp {
+                            x: 0px;
+                            opacity: root.lifted == i ? 0 : 1;
+                            app: a;
+                            target: root.drop-app == i;
+                            movable: i < root.pins;
+                            clicked => { root.app-clicked(i); }
+                            picked-up => { root.pin-lifted(i); }
+                            drag(x, y) => { root.pin-dragged(i, x, y); }
+                            let-go(x, y) => { root.pin-let-go(i, x, y); }
+                        }
+                    }
+                }
+            }
+            if root.drop-gap == root.apps.length: Rectangle {
+                width: Desktop.bar-icon;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: Desktop.bar-icon;
+                        border-radius: Radius.md;
+                        border-width: 1.5px;
+                        border-color: Theme.accent-edge;
+                        background: Theme.accent-subtle;
+                    }
+                }
             }
             Rectangle { width: 9px; Rectangle { width: 1px; height: 30px; background: Theme.rim; } }
             VerticalLayout { alignment: center; FrostAsk { clicked => { root.ask-clicked(); } } }
