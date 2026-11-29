@@ -776,7 +776,10 @@ fn block(a: &ag::Agent, u: Option<&ag::Usage>, now: i64, offset: i64) -> AgBlock
             bar: used.is_some(),
         });
     }
-    let (counted, counted_note) = if limits.is_empty() {
+    let counts = u.filter(|u| !u.counted.is_empty());
+    let (counted, counted_note) = if let (true, Some(u)) = (limits.is_empty(), counts) {
+        (u.counted.as_str().into(), u.why.as_str().into())
+    } else if limits.is_empty() {
         let note = u
             .map(|u| u.note.trim())
             .filter(|n| !n.is_empty())

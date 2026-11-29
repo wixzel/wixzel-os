@@ -205,6 +205,10 @@ pub struct Usage {
     pub stale: bool,
     pub documented: bool,
     pub note: String,
+    /// For an agent without limits: "Last 24 hours: 2 sessions · 18.2k
+    /// tokens", and why its limits can't be read.
+    pub counted: String,
+    pub why: String,
     pub auto_switch: bool,
     pub accounts: Vec<UsageAccount>,
 }
@@ -253,6 +257,8 @@ pub fn parse_usage(json: &str) -> Vec<Usage> {
                 stale: r["stale"].as_bool() == Some(true),
                 documented: r["documented"].as_bool() == Some(true),
                 note: text(&r["note"]),
+                counted: text(&r["counted"]),
+                why: text(&r["why"]),
                 auto_switch: r["auto_switch"].as_bool() == Some(true),
                 accounts,
             })
@@ -1380,7 +1386,8 @@ mod tests {
                           {"label":"This week","percent":180,"resets_at":null}],"balance":null},
               {"account":"work","in_use":false,"plan":null,"limits":[],"stale":true,
                 "balance":{"left":"$14.20","of":"$20.00"}}]},
-            {"agent":"gemini","fetched_at":0,"accounts":[],"note":"Limits for this agent can't be read yet."}]"#;
+            {"agent":"gemini","fetched_at":0,"accounts":[],"note":"Limits for this agent can't be read yet.",
+             "counted":"Last 24 hours: 2 sessions","why":"No source, so this is what Wixzel counted."}]"#;
         let u = parse_usage(json);
         assert_eq!(u.len(), 2);
         assert!(u[0].auto_switch);
@@ -1402,6 +1409,9 @@ mod tests {
         );
         assert!(u[1].accounts.is_empty());
         assert!(u[1].note.starts_with("Limits"));
+        assert_eq!(u[1].counted, "Last 24 hours: 2 sessions");
+        assert!(u[1].why.ends_with("counted."));
+        assert_eq!(u[0].counted, "");
         assert!(parse_usage("usage: wx agent ...").is_empty());
     }
 
@@ -1451,6 +1461,8 @@ mod tests {
             stale,
             documented: true,
             note: String::new(),
+            counted: String::new(),
+            why: String::new(),
             auto_switch: false,
             accounts: Vec::new(),
         };

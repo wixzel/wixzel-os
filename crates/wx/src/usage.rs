@@ -1568,6 +1568,20 @@ fn activity_text(a: &Value) -> String {
     t
 }
 
+/// The card's line for an agent without limits: "Last 24 hours: 2
+/// sessions · 18.2k tokens".
+pub fn counted_text(a: &Value) -> String {
+    let s = a["sessions"].as_u64().unwrap_or(0);
+    let mut t = format!(
+        "Last 24 hours: {s} session{}",
+        if s == 1 { "" } else { "s" }
+    );
+    if let Some(n) = a["tokens"].as_u64() {
+        t.push_str(&format!(" · {} tokens", short_count(n)));
+    }
+    t
+}
+
 // ---- records ------------------------------------------------------------------
 
 struct Source {
@@ -1659,6 +1673,10 @@ fn refresh(home: &Path, e: &Entry, force: bool, live: &[Value]) -> Value {
             "agent": e.id, "title": e.title, "fetched_at": now, "stale": false,
             "documented": false, "auto_switch": auto, "accounts": [],
             "note": format!("Limits can't be read: {}. {}", why_not(&e.id), activity_text(&act)),
+            // What Settings shows in the card's place (the approved
+            // preview): the counts as its line, why as the note under it.
+            "counted": counted_text(&act),
+            "why": format!("{}, so this is what Wixzel counted on this device.", why_not(&e.id)),
             "activity": act,
         });
     };
@@ -2269,6 +2287,11 @@ mod tests {
         assert_eq!(short_count(2_500_000), "2.5M");
         let a = json!({"sessions": 1, "tokens": 18_240});
         assert_eq!(activity_text(&a), "Last 24 hours: 1 session, 18.2k tokens.");
+        assert_eq!(counted_text(&a), "Last 24 hours: 1 session · 18.2k tokens");
+        assert_eq!(
+            counted_text(&json!({"sessions": 2})),
+            "Last 24 hours: 2 sessions"
+        );
         assert_eq!(
             activity_text(&json!({"sessions": 2, "tokens": null})),
             "Last 24 hours: 2 sessions."
