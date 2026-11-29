@@ -602,7 +602,10 @@ fn malformed_concat_each_and_item_values_are_refused_and_nothing_runs() {
     let bad: Vec<(&str, Value)> = vec![
         (
             "a $concat pointing forward",
-            json!([note(json!({ "$concat": ["a", sref(1, "/report/0")] })), echo("x")]),
+            json!([
+                note(json!({ "$concat": ["a", sref(1, "/report/0")] })),
+                echo("x")
+            ]),
         ),
         (
             "a $concat pointing at itself",
@@ -610,23 +613,38 @@ fn malformed_concat_each_and_item_values_are_refused_and_nothing_runs() {
         ),
         (
             "a for_each pointing forward",
-            json!([each("probe.read", over(1, "/report"), item_note()), echo("x")]),
+            json!([
+                each("probe.read", over(1, "/report"), item_note()),
+                echo("x")
+            ]),
         ),
         (
             "a for_each pointing at itself",
-            json!([echo("x"), each("probe.read", over(1, "/report"), item_note())]),
+            json!([
+                echo("x"),
+                each("probe.read", over(1, "/report"), item_note())
+            ]),
         ),
         (
             "a for_each out of range",
-            json!([echo("x"), each("probe.read", over(9, "/report"), item_note())]),
+            json!([
+                echo("x"),
+                each("probe.read", over(9, "/report"), item_note())
+            ]),
         ),
         (
             "a for_each over a string",
-            json!([echo("x"), each("probe.read", over(0, "/report/0"), item_note())]),
+            json!([
+                echo("x"),
+                each("probe.read", over(0, "/report/0"), item_note())
+            ]),
         ),
         (
             "a for_each over nothing",
-            json!([echo("x"), each("probe.read", over(0, "/secret"), item_note())]),
+            json!([
+                echo("x"),
+                each("probe.read", over(0, "/secret"), item_note())
+            ]),
         ),
         (
             "a for_each over a context item",
