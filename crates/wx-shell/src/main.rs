@@ -95,7 +95,7 @@ fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => dock(),
-        Some("ask") => ask(&args[1..]),
+        Some("ask") => agents::once("ask", !args[1..].is_empty(), || ask(&args[1..])),
         Some("request-run") => request::run(&args[1..]),
         Some("desktop") => desktop::run(),
         Some("home") => home::run(&args[1..]),
@@ -179,7 +179,8 @@ fn dock() -> Result<()> {
         }
     });
     // The Ask pill opens Ask while no agent has run today, then the Agents
-    // popover (agents::Today); Super+Space is always Ask.
+    // popover (agents::Today); Super+Space is always Ask. Frost has a pill
+    // for each, so there each does one thing.
     let agents_today = Rc::new(std::cell::Cell::new(false));
     let t = agents_today.clone();
     dock.on_ask_clicked(move || {
@@ -189,6 +190,8 @@ fn dock() -> Result<()> {
             me(&["ask"]);
         }
     });
+    dock.on_ask_field_clicked(|| me(&["ask"]));
+    dock.on_agents_clicked(|| me(&["agents"]));
     dock.on_ask_moved(|x| {
         let _ = std::fs::create_dir_all(home::runtime_dir());
         let _ = std::fs::write(agents::pill_file(), format!("{x}"));

@@ -607,6 +607,33 @@ fn toggle(mode: &str, show: impl FnOnce() -> crate::Result<()>) -> crate::Result
     result
 }
 
+/// `wx-shell MODE` as one at a time: a second plain one closes the open one
+/// (Super+Space twice), and one with something to show (`replace`, like
+/// `ask --run …`) takes its place. Without this every Super+Space stacked
+/// another Ask bar over the last (Aqeel, 2026-11-29).
+pub(crate) fn once(
+    mode: &str,
+    replace: bool,
+    show: impl FnOnce() -> crate::Result<()>,
+) -> crate::Result<()> {
+    if !replace {
+        return toggle(mode, show);
+    }
+    // Not through toggle: the one killed may not have gone yet, and toggle
+    // would take it for open and only close it again.
+    if let Some(pid) = open_pid(mode) {
+        crate::spawn_args("kill", &[&pid.to_string()]);
+    }
+    std::fs::create_dir_all(crate::home::runtime_dir())?;
+    std::fs::write(pid_file(mode), std::process::id().to_string())?;
+    let result = show();
+    // Only if it's still ours: a later one may have taken its place.
+    if open_pid(mode) == Some(std::process::id()) {
+        let _ = std::fs::remove_file(pid_file(mode));
+    }
+    result
+}
+
 /// The whole screen, over the dock, with the keyboard.
 fn placement(namespace: &'static str) -> crate::layer::Placement {
     crate::layer::Placement {

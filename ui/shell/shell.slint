@@ -41,6 +41,8 @@ export component Dock inherits Window {
     callback pin-dragged(int, length, length);
     callback pin-let-go(int, length, length);
     callback ask-clicked();
+    callback ask-field-clicked();
+    callback agents-clicked();
     // The Ask pill's centre: the Agents popover sits over it.
     out property <length> ask-x: tb.ask-x;
     callback ask-moved(length);
@@ -73,6 +75,8 @@ export component Dock inherits Window {
         pin-dragged(i, x, y) => { root.pin-dragged(i, x, y); }
         pin-let-go(i, x, y) => { root.pin-let-go(i, x, y); }
         ask-clicked => { root.ask-clicked(); }
+        ask-field-clicked => { root.ask-field-clicked(); }
+        agents-clicked => { root.agents-clicked(); }
         home-open: root.home-open;
         mark-clicked => { root.mark-clicked(); }
         mark-held => { root.mark-held(); }

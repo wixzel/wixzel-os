@@ -750,6 +750,10 @@ export component Taskbar inherits Rectangle {
     // Right-click on an app (Frost style): its menu, at the app's left edge.
     callback app-menu(int, length);
     callback ask-clicked();
+    // Frost (style 4) has two pills: Ask always asks, Agents always opens
+    // the Agents popover (Aqeel, 2026-11-29).
+    callback ask-field-clicked();
+    callback agents-clicked();
     // The Wixzel mark (style 2): click opens Home, press and hold opens it
     // listening, right-click opens the quick menu.
     callback mark-clicked();
@@ -1040,7 +1044,7 @@ export component Taskbar inherits Rectangle {
             Rectangle { width: 9px; Rectangle { width: 1px; height: 30px; background: Theme.rim; } }
             VerticalLayout {
                 alignment: center;
-                FrostAsk { clicked => { root.ask-clicked(); } }
+                FrostAsk { clicked => { root.ask-field-clicked(); } }
                 // Its centre, from the dock's left edge: the Agents popover
                 // opens over it (or over the agents pill when that shows).
                 init => { root.frost-ask-mid = self.x + self.width / 2; }
@@ -1049,7 +1053,7 @@ export component Taskbar inherits Rectangle {
             }
             if root.state.agents-busy > 0: VerticalLayout {
                 alignment: center;
-                FrostAgents { state: root.state; clicked => { root.ask-clicked(); } }
+                FrostAgents { state: root.state; clicked => { root.agents-clicked(); } }
                 init => { root.frost-agents-mid = self.x + self.width / 2; }
                 changed x => { root.frost-agents-mid = self.x + self.width / 2; }
                 changed width => { root.frost-agents-mid = self.x + self.width / 2; }
