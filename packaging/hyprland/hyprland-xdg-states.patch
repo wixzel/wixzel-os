@@ -1,5 +1,5 @@
 Wixzel's patch to Hyprland 0.57.2: maximise, and windows' own maximise and
-minimise buttons (m4-pi-issues.md R2.9, R2.11, R2.19). Every Wixzel window
+minimise buttons (m4-pi-issues.md R2.9, R2.11, R2.19, R2.28). Every Wixzel window
 floats; an app that draws its own title bar (Chromium, Electron apps) shows
 its own buttons.
 
@@ -13,11 +13,16 @@ its own buttons.
   (R2.28). hl.dsp.window.fullscreen
   with mode "maximized", which the title bar's button and double-click use,
   goes there; hyprbars shows its restore icon from wixzelIsMaximised.
-- Apps are still told they're maximised, as upstream does, so they draw no
-  shadow or rounded corners. Hyprland's renderer ignores a window's xdg
-  geometry, so an app told the truth drew its shadow inside its box: a
-  see-through band on its top and left (R2.19). An earlier version of this
-  patch told apps their real state and caused that band.
+- Apps are told their real maximised state, set by the toggle (R2.28).
+  Upstream told every app it was maximised, so they'd draw no shadow:
+  Hyprland's renderer cut an oversized buffer from its top-left corner,
+  ignoring the xdg geometry, so a client-side shadow on the top and left
+  was drawn inside the window's box (the see-through band of R2.19). The
+  main surface is now cut from its xdg geometry, and its subsurfaces move by
+  the same offset, which is where input already put them
+  (CViewHitTester adds the geometry's offset). Without the real state,
+  Chromium's button never asked to restore: told it was maximised, it took
+  restore to mean going back to maximised.
 - An app's own maximise button (set_maximized or unset_maximized) toggles
   the same maximise, as upstream's inverted request did. It's ignored while
   the window is fullscreen, and a request before the window maps is dropped.
@@ -26,7 +31,9 @@ its own buttons.
   to special:minimized, like the title bar's own minimise. The minimise
   capability is advertised.
 - Maximise requests and each maximise are logged at INFO ("wixzel: ..."),
-  for hyprctl rollinglog, while an app's own button is investigated (R2.28).
+  while an app's own button is investigated (R2.28). Hyprland's logs are
+  off by default (debug:disable_logs); with them on, the lines are in
+  $XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.log.
 
 --- a/src/config/shared/actions/ConfigActions.cpp
 +++ b/src/config/shared/actions/ConfigActions.cpp
@@ -39,14 +46,10 @@ its own buttons.
  #include <type_traits>
  
  using namespace Config;
-@@ -332,7 +334,84 @@
+@@ -336,13 +338,100 @@
+     g_pHyprRenderer->damageWindow(window, true);
  
-     IPC::Socket2::sock()->postEvent({.event = "pin", .data = std::format("{:x},{}", rc<uintptr_t>(window.get()), sc<int>(wantPin))});
-     Event::bus()->m_events.window.pin.emit(window);
-+
-+    g_pHyprRenderer->damageWindow(window, true);
-+
-+    return {};
+     return {};
 +}
 +
 +// Wixzel: every window floats, and maximise was Hyprland's maximised fullscreen
@@ -73,8 +76,8 @@ its own buttons.
 +    const auto NOW  = window->layoutTarget()->position();
 +    const auto GOAL = wixzelMaximisedBox(window);
 +    return std::abs(NOW.x - GOAL.x) < 2 && std::abs(NOW.y - GOAL.y) < 2 && std::abs(NOW.w - GOAL.w) < 2 && std::abs(NOW.h - GOAL.h) < 2;
-+}
-+
+ }
+ 
 +bool Actions::wixzelIsMaximised(PHLWINDOW window) {
 +    if (!window)
 +        return false;
@@ -86,7 +89,7 @@ its own buttons.
 +
 +    return false;
 +}
- 
++
 +ActionResult Actions::wixzelToggleMaximise(std::optional<PHLWINDOW> w) {
 +    auto window = xtract(w);
 +    if (!window || !window->mapped())
@@ -104,9 +107,11 @@ its own buttons.
 +    auto       it     = std::ranges::find_if(s_wixzelRestoreBoxes, [&](const auto& e) { return e.first.lock() == window; });
 +
 +    CBox       goal;
++    bool       maximise = true;
 +    if (it != s_wixzelRestoreBoxes.end() && wixzelFillsWorkArea(window)) {
 +        goal = it->second;
 +        s_wixzelRestoreBoxes.erase(it);
++        maximise = false;
 +    } else {
 +        // Not maximised, or moved or resized since: keep the box it has now.
 +        if (it != s_wixzelRestoreBoxes.end())
@@ -118,13 +123,19 @@ its own buttons.
 +
 +    // One step to the box (a resize then a move left it off by the decorations).
 +    g_layoutManager->setTargetGeom(goal, TARGET);
++    // The app hears it too, so its own maximise button shows the right icon
++    // and asks for the opposite next time (m4-pi-issues.md R2.28).
++    window->backend().setMaximized(maximise);
 +    const auto AFTER = TARGET->position();
 +    LOG(Log::INFO, "wixzel: {} from {},{} {}x{} to {},{} {}x{}", window, NOW.x, NOW.y, NOW.w, NOW.h, AFTER.x, AFTER.y, AFTER.w, AFTER.h);
 +    Desktop::windowState()->raise(window);
-     g_pHyprRenderer->damageWindow(window, true);
- 
-     return {};
-@@ -343,6 +422,11 @@
++    g_pHyprRenderer->damageWindow(window, true);
++
++    return {};
++}
++
+ ActionResult Actions::fullscreenWindow(Fullscreen::eFullscreenMode mode, bool layoutAware, std::optional<PHLWINDOW> w) {
+     auto window = xtract(w);
      if (!window)
          return {};
  
@@ -161,10 +172,10 @@ its own buttons.
 +        Event::bus()->m_events.window.minimize.emit(m_self.lock(), true);
 +
 +    // Wixzel: an app's own maximise button (set_maximized, unset_maximized) does
-+    // what the title bar's does, Config::Actions::wixzelToggleMaximise. Apps are
-+    // always told they're maximised (so they draw no shadow, R2.19), so their
-+    // button asks for restore every time: any request toggles, as upstream's
-+    // inverted request does. Ignored while fullscreen, so leaving fullscreen
++    // what the title bar's does, Config::Actions::wixzelToggleMaximise, which
++    // also tells the app its new state. Any request toggles, as upstream's
++    // inverted request does, so an app whose idea of its state is stale still
++    // gets what its button showed. Ignored while fullscreen, so leaving fullscreen
 +    // can't maximise; a request before the window maps is dropped.
 +    const bool WIXZEL_MAXIMISE = request.maximized.has_value() && (!m_isMapped || isFloating());
 +    if (request.maximized.has_value())
@@ -180,6 +191,24 @@ its own buttons.
          .fullscreenMonitor = request.fullscreenMonitor,
          .origin            = SClientFullscreenRequest::ORIGIN_BACKEND,
      });
+--- a/src/desktop/view/window/WaylandBackend.cpp
++++ b/src/desktop/view/window/WaylandBackend.cpp
+@@ -343,9 +343,12 @@
+     // and our MR to w-p to fix this problem has gotten the classic gnome "usecase????"
+     // so we can't fucking do shit with this idiotic, braindead bs
+ 
+-    // const auto RESOURCE = m_resource.lock();
+-    // if (RESOURCE && RESOURCE->m_toplevel)
+-    //     RESOURCE->m_toplevel->setMaximized(maximized);
++    // Wixzel: apps are told their real state, set by wixzelToggleMaximise.
++    // Their shadow no longer shows inside the window (it's cut at the xdg
++    // geometry when drawn), so a CSD app may draw one (m4-pi-issues R2.28).
++    const auto RESOURCE = m_resource.lock();
++    if (RESOURCE && RESOURCE->m_toplevel)
++        RESOURCE->m_toplevel->setMaximized(maximized);
+ }
+ 
+ void CWaylandBackend::setResizing(bool resizing) {
 --- a/src/protocols/XDGShell.cpp
 +++ b/src/protocols/XDGShell.cpp
 @@ -173,6 +173,8 @@
@@ -191,3 +220,89 @@ its own buttons.
          m_resource->sendWmCapabilities(&arr);
          wl_array_release(&arr);
      }
+@@ -562,9 +564,10 @@
+         }
+ 
+         if (m_surface->m_current.texture && !m_mapped) {
+-            // this forces apps to not draw CSD.
+-            if (m_toplevel)
+-                m_toplevel->setMaximized(true);
++            // Wixzel: apps aren't told they're maximised at map. Upstream did,
++            // so they'd draw no shadow; the shadow is now cut at the xdg
++            // geometry when drawn, and an app's own maximise button needs the
++            // real state to toggle (m4-pi-issues.md R2.28).
+ 
+             m_mapped = true;
+             m_surface->map();
+--- a/src/render/ElementRenderer.cpp
++++ b/src/render/ElementRenderer.cpp
+@@ -67,6 +67,8 @@
+ 
+         Vector2D    uvTL;
+         Vector2D    uvBR = Vector2D(1, 1);
++        // Wixzel: whether the buffer was cut down to the window's box below.
++        bool        wixzelCropped = false;
+ 
+         if (pSurface->m_current.viewport.hasSource) {
+             // we stretch it to dest. if no dest, to 1,1
+@@ -120,6 +122,7 @@
+                 if (!SHOULD_SKIP && (RATIO.x < 1 || RATIO.y < 1)) {
+                     const auto FIX = RATIO.clamp(Vector2D{0.0001, 0.0001}, Vector2D{1, 1});
+                     uvBR           = uvBR * FIX;
++                    wixzelCropped  = true;
+                 }
+             }
+         }
+@@ -136,6 +139,24 @@
+         if (!main || !pWindow)
+             return;
+ 
++        // Wixzel: an app that draws its own shadow makes its buffer bigger than
++        // its window and says where the window is in it (xdg geometry). The cut
++        // above keeps the buffer's top-left, so the shadow on the top and left
++        // was drawn inside the window's box (m4-pi-issues.md R2.19, R2.28).
++        // Start the cut at the geometry instead: the box shows the window
++        // itself, and the shadow outside it isn't drawn, as input already
++        // assumes (CViewHitTester adds the geometry's offset). Only when the
++        // buffer was cut to the box and has no viewport of its own.
++        if (wixzelCropped && !pSurface->m_current.viewport.hasSource) {
++            const auto GEOM = pWindow->backend().geometry().box;
++            const auto SIZE = pSurface->m_current.size;
++            if ((GEOM.x > 0 || GEOM.y > 0) && SIZE.x > 0 && SIZE.y > 0) {
++                const auto SHIFT = Vector2D{GEOM.x / SIZE.x, GEOM.y / SIZE.y};
++                uvTL             = uvTL + SHIFT;
++                uvBR             = Vector2D{std::min(uvBR.x + SHIFT.x, 1.0), std::min(uvBR.y + SHIFT.y, 1.0)};
++            }
++        }
++
+         // FIXME: this doesn't work. We always set MAXIMIZED anyways, so this doesn't need to work, but it's problematic.
+ 
+         // CBox geom = pWindow->backend().geometry().box;
+--- a/src/render/Renderer.cpp
++++ b/src/render/Renderer.cpp
+@@ -756,18 +756,22 @@
+         }
+ 
+         renderdata.surfaceCounter = 0;
++        // Wixzel: the main surface is drawn from its xdg geometry (see
++        // IElementRenderer::calculateUVForSurface), so its subsurfaces move by
++        // the same offset, as popups and input already do.
++        const auto WIXZEL_GEOM_POS = pWindow->backend().isX11() ? Vector2D{} : pWindow->backend().geometry().box.pos();
+         pWindow->wlSurface()->resource()->breadthfirst(
+-            [this, &ctx, &renderdata, &pWindow](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
++            [this, &ctx, &renderdata, &pWindow, WIXZEL_GEOM_POS](SP<CWLSurfaceResource> s, const Vector2D& offset, void* data) {
+                 if (!s->m_current.texture)
+                     return;
+ 
+                 if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
+                     return;
+ 
+-                renderdata.localPos    = offset;
++                renderdata.mainSurface = s == pWindow->wlSurface()->resource();
++                renderdata.localPos    = renderdata.mainSurface ? offset : offset - WIXZEL_GEOM_POS;
+                 renderdata.texture     = s->m_current.texture;
+                 renderdata.surface     = s;
+-                renderdata.mainSurface = s == pWindow->wlSurface()->resource();
+                 addPassElement(ctx, makeUnique<CSurfacePassElement>(renderdata));
+                 renderdata.surfaceCounter++;
+             },
