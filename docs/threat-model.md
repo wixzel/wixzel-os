@@ -47,6 +47,7 @@
 | T15 | Sensitive context reaches a cloud model | Routing: sensitive → local only; outbound secret scan | AI model service |
 | T16 | A tampered image, app or model is installed | Signed OS images; Flatpak signatures; models checked by hash from verified sources | Updates, Store |
 | T17 | An AI-built app escapes or overreaches | Sandboxed runtime, manifest permissions shown at install, access only through portals and capabilities | App runtime, §4.17 |
+| T18 | An agent uses an everyday setting to reach a protected one, or to run commands (a Wi-Fi name, wallpaper or app id as shell) | Protected settings have no capability at all; each area's schema is closed, values are enums, bounded numbers or names the system itself listed; commands run as argument lists, never through a shell; no Wi-Fi password field ([ADR-0020](decisions/0020-everyday-settings-for-agents.md)) | `capd`, `settings` provider |
 
 Each defence needs an attack-suite test before it counts as done.
 
@@ -70,4 +71,5 @@ Each defence needs an attack-suite test before it counts as done.
 - **Balanced mode allows reading most of the home folder.** A fooled agent could leak non-secret files through an allowed host. Provenance and egress logging reduce this; Strict mode removes most of it.
 - **Copies of secrets** outside protected locations are caught only on a best-effort basis by the secret scanner.
 - **Trusted surfaces on Hyprland** are best-effort until our own compositor (phase 5).
+- **The `settings` provider holds Hyprland's socket**, through which a compromised provider could run commands in the session. It's first-party, pinned by hash and gets only validated input (ADR-0020).
 - **Small local models** can misread requests. Schema-constrained output and `capd` validation stop malformed or unauthorised calls, but not every wrong-but-allowed one. Undo and approvals limit the damage.
