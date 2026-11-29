@@ -5,7 +5,7 @@
 //! an ordinary API key, so a sign-in gives the model service exactly what a
 //! pasted key does:
 //!
-//! 1. Setup listens on 127.0.0.1 at a free port and opens
+//! 1. Setup listens on 127.0.0.1 (and ::1) at a free port and opens
 //!    `https://openrouter.ai/auth?callback_url=http://localhost:PORT/callback
 //!    &code_challenge=…&code_challenge_method=S256&state=…` in the private
 //!    browser window.
@@ -17,7 +17,7 @@
 //! line: curl reads its whole request, body included, from standard input.
 
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -223,17 +223,26 @@ fn read_head(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy(&head).into_owned()
 }
 
-/// Waits on `listener` for the callback: Ok(Some(code)), Ok(None) when
-/// `gave_up` says so (the window closed) or the time is up, or Err with
-/// what went wrong.
+/// Waits on `listeners` (127.0.0.1, and ::1 when it could listen there:
+/// the browser may try either for `localhost`) for the callback:
+/// Ok(Some(code)), Ok(None) when `gave_up` says so (the window closed) or
+/// the time is up, or Err with what went wrong.
 pub fn wait_for_code(
-    listener: &TcpListener,
+    listeners: &[&TcpListener],
     state: &str,
     until: Instant,
     mut gave_up: impl FnMut() -> bool,
 ) -> Result<Option<String>> {
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    for l in listeners {
+        l.set_nonblocking(true).map_err(|e| e.to_string())?;
+    }
+    if listeners.is_empty() {
+        return Ok(None);
+    }
+    let mut turn = 0usize;
     while Instant::now() < until {
+        let listener = listeners[turn % listeners.len()];
+        turn += 1;
         match listener.accept() {
             Ok((mut stream, _)) => {
                 let _ = stream.set_nonblocking(false);
@@ -356,6 +365,10 @@ pub fn sign_in(browser: &Path) -> Result<Option<String>> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .map_err(|_| "Setup couldn't listen for the sign-in. Try again.".to_owned())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    // The same port on ::1 too, if it's free: Chromium may try it first.
+    let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).ok();
+    let mut listening = vec![&listener];
+    listening.extend(v6.as_ref());
     let pkce = Pkce::from_bytes(&random::<32>().map_err(|e| e.to_string())?);
     let state = base64url(&random::<16>().map_err(|e| e.to_string())?);
     let mut child = Command::new(browser)
@@ -365,10 +378,11 @@ pub fn sign_in(browser: &Path) -> Result<Option<String>> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Setup couldn't open a browser to sign in. Use a key instead.".to_owned())?;
-    let code = wait_for_code(&listener, &state, Instant::now() + SIGN_IN_TIME, || {
+    let code = wait_for_code(&listening, &state, Instant::now() + SIGN_IN_TIME, || {
         !matches!(child.try_wait(), Ok(None))
     });
-    drop(listener);
+    drop(listening);
+    drop((listener, v6));
     close(&mut child);
     match code? {
         Some(code) => exchange("curl", KEYS_URL, &code, &pkce.verifier, true).map(Some),
@@ -490,7 +504,12 @@ mod tests {
             };
             (get("/favicon.ico"), get("/callback?code=the-code&state=st"))
         });
-        let code = wait_for_code(&l, "st", Instant::now() + Duration::from_secs(10), || false);
+        let code = wait_for_code(
+            &[&l],
+            "st",
+            Instant::now() + Duration::from_secs(10),
+            || false,
+        );
         assert_eq!(code, Ok(Some("the-code".into())));
         let (favicon, back) = browser.join().unwrap();
         assert!(favicon.starts_with("HTTP/1.1 404"), "{favicon}");
@@ -500,11 +519,19 @@ mod tests {
         assert!(!back.contains("the-code"));
         // The window closed: given up, nothing changed.
         assert_eq!(
-            wait_for_code(&l, "st", Instant::now() + Duration::from_secs(10), || true),
+            wait_for_code(
+                &[&l],
+                "st",
+                Instant::now() + Duration::from_secs(10),
+                || true
+            ),
             Ok(None)
         );
         // Time's up.
-        assert_eq!(wait_for_code(&l, "st", Instant::now(), || false), Ok(None));
+        assert_eq!(
+            wait_for_code(&[&l], "st", Instant::now(), || false),
+            Ok(None)
+        );
     }
 
     #[test]
