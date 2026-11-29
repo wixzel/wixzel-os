@@ -166,6 +166,11 @@ impl Engine {
             threads.to_string(),
             "-a".into(),
             name.into(),
+            // No thinking before the answer. Qwen3 and other reasoning models
+            // write a long hidden chain first, which took minutes on the Pi
+            // 5's CPU for a one-line request (m4-pi-issues R2.30).
+            "--reasoning".into(),
+            "off".into(),
         ];
         if !self.sandbox || !Path::new(BWRAP).is_file() {
             let mut c = Command::new(&program);
@@ -317,6 +322,31 @@ pub fn tree_rss_kb(root: u32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_answers_without_thinking_first() {
+        let dir = std::env::temp_dir().join(format!("wx-model-args-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("m.gguf");
+        std::fs::write(&file, b"x").unwrap();
+        let engine = Engine::new(file.clone(), dir.clone(), Some(2), false);
+        let model = LocalModel {
+            file,
+            sha256: String::new(),
+            context: 4096,
+        };
+        let c = engine.command("small", &model).unwrap();
+        let args: Vec<String> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--reasoning" && w[1] == "off"),
+            "{args:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn hashes_files() {
