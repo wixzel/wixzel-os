@@ -53,6 +53,9 @@ export component HomeWindow inherits Window {
     callback stop-offer(int);
     callback open-suggestion(int);
     callback stop-agent(int);
+    // Timeline: wx-shell opens the Agents popover (there's no timeline
+    // screen yet) and closes Home.
+    callback open-timeline();
     callback new-app();
     callback new-widget();
     callback settings();
@@ -114,6 +117,7 @@ export component HomeWindow inherits Window {
         stop-offer(i) => { root.stop-offer(i); }
         open-suggestion(i) => { root.open-suggestion(i); }
         stop-agent(i) => { root.stop-agent(i); }
+        open-timeline => { root.open-timeline(); }
         new-app => { root.new-app(); }
         new-widget => { root.new-widget(); }
         account => { root.settings(); }

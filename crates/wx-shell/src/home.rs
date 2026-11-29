@@ -560,6 +560,11 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
             );
         }
     });
+    // Timeline: the dock's Agents popover, the activity there is so far.
+    ui.on_open_timeline(|| {
+        crate::me(&["agents"]);
+        crate::layer::quit();
+    });
     ui.on_new_app(|| open(&Pick::Make("Make an app that ".into())));
     ui.on_new_widget(|| open(&Pick::Make("Make a widget that ".into())));
     ui.on_dismiss(crate::layer::quit);

@@ -773,8 +773,13 @@ export component Taskbar inherits Rectangle {
     property <length> dock-width;
     // The Ask pill's centre, from the bar's left edge (style 2): the Agents
     // popover sits over it.
-    out property <length> ask-x: (root.width - dock-width) / 2 + ask-mid;
+    // Frost (style 4) measures its agents pill, or its Ask button while the
+    // pill is hidden; style 2 its Ask pill.
+    out property <length> ask-x: (root.width - dock-width) / 2
+        + (style == 4 ? (root.state.agents-busy > 0 ? frost-agents-mid : frost-ask-mid) : ask-mid);
     property <length> ask-mid;
+    property <length> frost-ask-mid;
+    property <length> frost-agents-mid;
     // Height the bar takes from the screen (windows stop above it).
     out property <length> reserve: style == 0 ? 52px : style == 3 ? 56px : style == 4 ? Desktop.bar-height + Desktop.bar-margin * 2 : 72px;
     // Room above the reserve for app names and the launch hop (style 2).
@@ -1033,10 +1038,21 @@ export component Taskbar inherits Rectangle {
                 }
             }
             Rectangle { width: 9px; Rectangle { width: 1px; height: 30px; background: Theme.rim; } }
-            VerticalLayout { alignment: center; FrostAsk { clicked => { root.ask-clicked(); } } }
+            VerticalLayout {
+                alignment: center;
+                FrostAsk { clicked => { root.ask-clicked(); } }
+                // Its centre, from the dock's left edge: the Agents popover
+                // opens over it (or over the agents pill when that shows).
+                init => { root.frost-ask-mid = self.x + self.width / 2; }
+                changed x => { root.frost-ask-mid = self.x + self.width / 2; }
+                changed width => { root.frost-ask-mid = self.x + self.width / 2; }
+            }
             if root.state.agents-busy > 0: VerticalLayout {
                 alignment: center;
                 FrostAgents { state: root.state; clicked => { root.ask-clicked(); } }
+                init => { root.frost-agents-mid = self.x + self.width / 2; }
+                changed x => { root.frost-agents-mid = self.x + self.width / 2; }
+                changed width => { root.frost-agents-mid = self.x + self.width / 2; }
             }
             VerticalLayout {
                 alignment: center;
