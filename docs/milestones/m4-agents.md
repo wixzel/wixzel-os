@@ -255,6 +255,7 @@ What the screens read, all from `wx`, so the screens never reach a network or an
   - The dock's pill shows an amber count of sessions waiting on you.
 - **Crash help:** the clock's panel draws a notification's buttons. Ask runs `wx crash help PID` and Mute runs `wx crash mute NAME`. Other apps' buttons go back to them as the standard ActionInvoked signal.
 - **Home:** the default agent pinned first, and "Get more", hidden while `wx get list` is empty, as it is now.
+  - **Download percent (2026-11-29; CI builds it, not tried on the Pi):** while a model downloads (from Get more, or setup's background job), `wx get list --json` gives its row `"downloading": true`, `received` (the `.part` file's size, as `wx model list --json` reads it) and `size` in bytes (what the download noted, else the catalogue's `size_mb`). The row says "Getting it · 42% of 2.8 GB" over a bar, as drawn, and Home reads the list again every two seconds while anything is being got. The percent stops at 99 until the file is checked and installed; with no size known it says "Getting it…". The drawing's Stop isn't built: downloads have no cancel yet, so the spinner stays.
 - **Files:** "Open in *the default agent*" (Super A) heads a folder's menu and an open folder's background menu.
 - **Setup:** "Where should Wixzel think?" is step 5 of 8. Keys go to `~/.config/wixzel/keys/<id>` (folder 0700, file 0600, owned by the user), where the model service reads them. Setup's record holds the choice, never the keys.
   - **Cloud or Both picks a model (2026-11-29):** setup's background model job, as the user, first runs `wx model cloud use ACCOUNT` for the first account given a key (Claude, OpenAI, Gemini, OpenRouter, in that order), which puts the ask bar and voice on its small model, then `wx model offline on` (Both) or `off` (Cloud); after that, for On this device or Both, it downloads the local model. One job, so the two never write `models.json` at once. Offline or with a key the account refuses, the cloud step is noted in `~/.cache/wixzel/agent-install.log` and the jobs stay on this device and Agents' drop-downs can choose one. Not built or tried on the Pi.
@@ -281,7 +282,7 @@ What the screens read, all from `wx`, so the screens never reach a network or an
 - **Not drawn yet:**
   - Setup has no cloud sign-in (only a key) and no "already here" model line, since none ships.
   - Activity has no reached-sites rows (the timeline doesn't have them) and no Open on waiting rows.
-  - Get more shows "Getting it…" with no percent.
+  - Get more's Stop while getting (downloads have no cancel yet). Its percent is built (Home, above).
   - The Undo toast.
 - The day filter in Activity uses UTC days, like `wx timeline`.
 

@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     rc::Rc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use serde_json::Value;
@@ -32,6 +32,9 @@ use crate::apps::App;
 use crate::{
     HomeAgent, HomeApp, HomeMode, HomeOffer, HomeResult, HomeSuggestion, HomeWindow, Icons,
 };
+
+/// How often "Get more" reads how far a download is.
+const PROGRESS_EVERY: Duration = Duration::from_secs(2);
 
 /// What a row in Home opens.
 #[derive(Clone)]
@@ -248,21 +251,29 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
             let rows: Vec<HomeOffer> = o
                 .borrow()
                 .iter()
-                .map(|x| HomeOffer {
-                    icon: if x.model {
-                        icons.get_cpu()
-                    } else {
-                        icons.get_chat_circle()
-                    },
-                    name: x.title.as_str().into(),
-                    line: if f.borrow().contains(&x.id) {
-                        "Couldn't get it. Try again.".into()
-                    } else {
-                        x.line().into()
-                    },
-                    note: x.note.as_str().into(),
-                    model: x.model,
-                    state: offer_state(x, g.borrow().contains(&x.id), offer_app(&all, x).is_some()),
+                .map(|x| {
+                    let state =
+                        offer_state(x, g.borrow().contains(&x.id), offer_app(&all, x).is_some());
+                    let (getting, progress) = getting_line(x.downloading);
+                    HomeOffer {
+                        icon: if x.model {
+                            icons.get_cpu()
+                        } else {
+                            icons.get_chat_circle()
+                        },
+                        name: x.title.as_str().into(),
+                        line: if state == 1 {
+                            getting.into()
+                        } else if f.borrow().contains(&x.id) {
+                            "Couldn't get it. Try again.".into()
+                        } else {
+                            x.line().into()
+                        },
+                        note: x.note.as_str().into(),
+                        model: x.model,
+                        state,
+                        progress: if state == 1 { progress } else { -1.0 },
+                    }
                 })
                 .collect();
             ui.set_offers(ModelRc::new(VecModel::from(rows)));
@@ -278,10 +289,20 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
         show_offers.clone(),
     );
     let refetch = fetch_offers.clone();
+    // While something is being got, the list is read again every two
+    // seconds (as Settings reads `wx model list`), so its percent moves.
+    let mut last_read = Instant::now();
+    let mut reading = true;
     fetched_timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(40),
         move || {
+            let busy = !g.borrow().is_empty() || o.borrow().iter().any(|x| x.downloading.is_some());
+            if busy && !reading && last_read.elapsed() >= PROGRESS_EVERY {
+                reading = true;
+                last_read = Instant::now();
+                refetch();
+            }
             while let Ok(msg) = grx.try_recv() {
                 match msg {
                     Fetched::Default(name) => {
@@ -289,6 +310,7 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
                         t();
                     }
                     Fetched::Offers(list) => {
+                        reading = false;
                         *o.borrow_mut() = list;
                         so();
                     }
@@ -730,6 +752,35 @@ struct Offer {
     installed: bool,
     available: bool,
     note: String,
+    /// A model being downloaded (by this click, or setup's background job):
+    /// the bytes that have arrived, and the size in bytes if known.
+    downloading: Option<(u64, Option<u64>)>,
+}
+
+/// "Getting it · 42% of 2.8 GB" and the bar's fraction, from what has
+/// arrived of how much; "Getting it…" (and no bar, -1) while the size isn't
+/// known. Never 100% until it's checked and installed.
+fn getting_line(arrived: Option<(u64, Option<u64>)>) -> (String, f32) {
+    match arrived {
+        Some((received, Some(size))) if size > 0 => {
+            let percent = (u128::from(received) * 100 / u128::from(size)).min(99) as u64;
+            (
+                format!("Getting it · {percent}% of {}", gb(size)),
+                percent as f32 / 100.0,
+            )
+        }
+        _ => ("Getting it…".into(), -1.0),
+    }
+}
+
+/// "2.8 GB", "12 GB": one decimal under 10 (Settings' sizes).
+fn gb(bytes: u64) -> String {
+    let g = bytes as f64 / 1e9;
+    if g < 10.0 {
+        format!("{g:.1} GB")
+    } else {
+        format!("{} GB", g.round() as u64)
+    }
 }
 
 impl Offer {
@@ -764,6 +815,8 @@ fn parse_offers(v: &Value) -> Vec<Offer> {
                 installed: e["installed"].as_bool() == Some(true),
                 available: e["available"].as_bool() != Some(false),
                 note: text(e, "note"),
+                downloading: (e["downloading"].as_bool() == Some(true))
+                    .then(|| (e["received"].as_u64().unwrap_or(0), e["size"].as_u64())),
             })
         })
         .collect()
@@ -776,9 +829,10 @@ fn offers_now() -> Vec<Offer> {
         .unwrap_or_default()
 }
 
-/// HomeOffer's state: 0 to get, 1 getting it, 2 here and opens, 3 here,
-/// 4 not for this device.
+/// HomeOffer's state: 0 to get, 1 getting it (clicked here, or a download
+/// under way), 2 here and opens, 3 here, 4 not for this device.
 fn offer_state(o: &Offer, getting: bool, has_app: bool) -> i32 {
+    let getting = getting || o.downloading.is_some();
     match (getting, o.installed, has_app, o.available) {
         (true, ..) => 1,
         (false, true, true, _) => 2,
@@ -853,6 +907,45 @@ mod tests {
         // A model is never matched to an app.
         assert_eq!(offer_app(&[], &o[1]), None);
         assert_eq!(parse_offers(&json!({"error": "no"})), vec![]);
+    }
+
+    #[test]
+    fn a_download_shows_its_percent_of_the_size() {
+        let v = json!([
+            { "id": "gemma", "title": "Gemma 4 E2B", "kind": "model", "installed": false, "available": true,
+              "downloading": true, "received": 1_190_000_000u64, "size": 2_841_640_960u64 },
+            { "id": "qwen", "title": "Qwen3", "kind": "model", "installed": false, "available": true,
+              "downloading": true, "received": 5 },
+            { "id": "other", "title": "Other", "kind": "model", "installed": false, "available": true },
+        ]);
+        let o = parse_offers(&v);
+        assert_eq!(o[0].downloading, Some((1_190_000_000, Some(2_841_640_960))));
+        // A download started elsewhere (setup's) shows as getting it too.
+        assert_eq!(offer_state(&o[0], false, false), 1);
+        assert_eq!(offer_state(&o[2], false, false), 0);
+        let (line, bar) = getting_line(o[0].downloading);
+        assert_eq!(line, "Getting it · 41% of 2.8 GB");
+        assert!((bar - 0.41).abs() < 1e-6);
+        // No size known: no percent, no bar.
+        assert_eq!(getting_line(o[1].downloading), ("Getting it…".into(), -1.0));
+        assert_eq!(getting_line(None), ("Getting it…".into(), -1.0));
+        assert_eq!(
+            getting_line(Some((0, Some(0)))),
+            ("Getting it…".into(), -1.0)
+        );
+        // Never 100% (nor more) before it's checked and installed.
+        assert_eq!(
+            getting_line(Some((10, Some(10)))).0,
+            "Getting it · 99% of 0.0 GB"
+        );
+        assert_eq!(
+            getting_line(Some((u64::MAX, Some(12_000_000_000)))).0,
+            "Getting it · 99% of 12 GB"
+        );
+        assert_eq!(
+            getting_line(Some((0, Some(1_000_000_000)))).0,
+            "Getting it · 0% of 1.0 GB"
+        );
     }
 
     #[test]

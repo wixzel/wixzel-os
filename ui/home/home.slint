@@ -18,6 +18,7 @@ export struct HomeOffer {
     note: string,       // shown beside Get ("5.1 GB"), or empty
     model: bool,        // under "Models for this device"; else "Assistant apps"
     state: int,         // 0 to get, 1 getting it, 2 here (Open), 3 here, 4 not for this device
+    progress: float,    // while getting it: how far (0 to 1), or -1 when not known
 }
 
 // One row of "Get more".
@@ -48,11 +49,19 @@ component OfferRow inherits Rectangle {
             horizontal-stretch: 1;
             spacing: 2px;
             Label { text: root.it.name; spec: Type.body-sm; font-weight: 600; overflow: elide; }
+            // While getting it, `line` is "Getting it · 42% of 2.8 GB" (or
+            // "Getting it…" until the size is known), over a bar
+            // (docs/previews/agents/06-home-get-more.slint).
             Label {
-                text: root.it.state == 1 ? "Getting it…" : root.it.line;
+                text: root.it.line;
                 spec: Type.caption;
                 color: Theme.fg-subtle;
                 overflow: elide;
+            }
+            if root.it.state == 1 && root.it.progress >= 0: Rectangle {
+                height: 4px;
+                Rectangle { border-radius: 2px; background: Theme.bg-muted; }
+                Rectangle { x: 0; width: parent.width * root.it.progress; border-radius: 2px; background: Theme.fg; }
             }
         }
         VerticalLayout {
