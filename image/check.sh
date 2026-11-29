@@ -68,6 +68,8 @@ grep -q '^local terminal *= *"foot"' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/
   && ok "desktop: new users get a Hyprland config with foot" || no "desktop: no default Hyprland config"
 grep -q 'disable_hyprland_guiutils_check *= *true' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && ok "desktop: no Hyprland branding or nags" || no "desktop: Hyprland's branding and nags are on"
+grep -q '^suppressMaximizeRule:set_enabled(false)' "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
+  && ok "desktop: apps' own maximise buttons aren't ignored" || no "desktop: every app's maximise request is ignored"
 ls "$r"/usr/share/fonts/google-noto*/ >/dev/null 2>&1 && ok "desktop: fonts" || no "desktop: no fonts"
 grep -q "wx-shell desktop" "$r/etc/skel/.config/hypr/hyprland.lua" 2>/dev/null \
   && ok "desktop: the Wixzel shell starts with Hyprland" || no "desktop: the Wixzel shell doesn't start"

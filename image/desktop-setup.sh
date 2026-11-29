@@ -46,7 +46,12 @@ if [ -f "$ex" ]; then
   mkdir -p /etc/skel/.config/hypr
   sed -e 's/^local terminal *= *"kitty"/local terminal    = "foot"/' \
       -e 's/^local fileManager *= *"dolphin"/local fileManager = "foot"/' \
-      -e 's/^local menu *= *"hyprlauncher"/local menu        = "foot"/' "$ex" > /etc/skel/.config/hypr/hyprland.lua
+      -e 's/^local menu *= *"hyprlauncher"/local menu        = "foot"/' \
+      -e 's/^-- *suppressMaximizeRule:set_enabled(false)/suppressMaximizeRule:set_enabled(false)/' "$ex" > /etc/skel/.config/hypr/hyprland.lua
+  # The example ignores every app's maximise request (suppress_event =
+  # "maximize" for all windows); its own commented-out line turns that off,
+  # so an app's maximise button works (m4-pi-issues R2.28).
+  grep -q '^suppressMaximizeRule:set_enabled(false)' /etc/skel/.config/hypr/hyprland.lua
   cat >> /etc/skel/.config/hypr/hyprland.lua <<'LUA'
 
 -- Wixzel OS: none of Hyprland's own branding, nags or warnings (seen on

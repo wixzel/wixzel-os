@@ -1274,8 +1274,9 @@ impl Surface {
             FrameAsk::Maximise => {
                 // Under Hyprland, ask for the title bar's own maximise (R2.28):
                 // the window was just clicked, so it's the active one. The
-                // xdg request below never took effect there (Hyprland tells
-                // every app it's maximised, and the requests went nowhere).
+                // xdg request below was ignored there: the config new users
+                // got from Hyprland's example suppressed every app's maximise
+                // request (fixed in image/desktop-setup.sh).
                 if under_hyprland() && hyprland_maximise() {
                     self.maximised.asked();
                     return;
