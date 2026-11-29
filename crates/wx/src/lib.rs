@@ -1309,6 +1309,20 @@ fn do_args(args: &[String]) -> Result<(Vec<String>, String, Option<PathBuf>)> {
     Ok((run_args, request, given))
 }
 
+/// Whether the model service answers at `socket`. Its socket is a
+/// SEQPACKET one (wx-ipc), so the check connects the way clients do: a
+/// stream socket is refused even while the service runs (the Pi,
+/// 2026-11-29). The error names the path and the reason.
+fn models_reachable(socket: &Path) -> Result<()> {
+    Client::connect(socket).map(drop).map_err(|e| {
+        format!(
+            "the model service can't be reached at {} ({e}), so requests \
+             can't be planned (systemctl --user start wixzel-model.service)",
+            socket.display()
+        )
+    })
+}
+
 /// `wx do "…"`: the orchestrator, in its sandbox, with a plan-only task.
 fn do_cmd(args: &[String]) -> Result<i32> {
     let (mut run_args, request, given) = do_args(args)?;
@@ -1328,17 +1342,7 @@ fn do_cmd(args: &[String]) -> Result<i32> {
     // Planning needs the model service; say so plainly rather than let the
     // planner fail on a socket path inside its sandbox.
     if !run_args.iter().any(|a| a == "--models") {
-        let socket = default_models_socket();
-        if let Err(e) = std::os::unix::net::UnixStream::connect(&socket) {
-            // The path and the reason, so a service that is running but
-            // unreachable (another runtime folder, a refused socket) can be
-            // told apart from one that isn't running.
-            return Err(format!(
-                "the model service can't be reached at {} ({e}), so requests \
-                 can't be planned (systemctl --user start wixzel-model.service)",
-                socket.display()
-            ));
-        }
+        models_reachable(&default_models_socket())?;
     }
     // Its own empty folder to work in: plans act through capd, not files.
     // Not under the home layers (~/.local/share/wixzel), which the sandbox
@@ -2605,6 +2609,19 @@ fn stop(args: &[String]) -> Result<i32> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_model_service_is_reached_as_clients_reach_it() {
+        let dir = std::env::temp_dir().join(format!("wx-models-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("models.sock");
+        let _ = std::fs::remove_file(&socket);
+        let err = models_reachable(&socket).unwrap_err();
+        assert!(err.contains(&socket.display().to_string()), "{err}");
+        let _listener = wx_ipc::listen(&socket).unwrap();
+        models_reachable(&socket).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_orchestrator_work_folder_passes_the_sandbox_check() {
