@@ -5530,7 +5530,7 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
- "smithay-client-toolkit",
+ "wx-platform",
 ]
 
 [[package]]
@@ -5575,6 +5575,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wx-platform"
+version = "0.0.1"
+dependencies = [
+ "slint",
+ "smithay-client-toolkit",
+]
+
+[[package]]
 name = "wx-settings"
 version = "0.0.1"
 dependencies = [
@@ -5583,7 +5591,7 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
- "smithay-client-toolkit",
+ "wx-platform",
  "wx-welcome",
 ]
 
@@ -5600,6 +5608,7 @@ dependencies = [
  "smithay-client-toolkit",
  "wayland-client",
  "wayland-protocols-wlr",
+ "wx-platform",
  "zbus",
 ]
 
@@ -5632,6 +5641,7 @@ dependencies = [
  "slint",
  "slint-build",
  "smithay-client-toolkit",
+ "wx-platform",
 ]
 
 [[package]]
