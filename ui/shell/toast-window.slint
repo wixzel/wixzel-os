@@ -1,0 +1,24 @@
+// What `wx-shell unpinned` shows: the toast with Undo, on its own small
+// surface just above the dock (ADR-0018: a pin dragged off the dock). It
+// closes itself when the toast goes.
+import { Theme, Toast } from "../components/wx.slint";
+
+export component ToastWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <string> text;
+    in property <string> action;
+    callback acted();
+    callback dismissed();
+    preferred-width: 560px;
+    preferred-height: 64px;
+    background: transparent;
+    t := Toast {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 8px;
+        text: root.text;
+        action-text: root.action;
+        acted => { root.acted(); }
+        dismissed => { root.dismissed(); }
+    }
+    init => { t.show(); }
+}

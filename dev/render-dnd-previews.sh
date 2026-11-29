@@ -19,6 +19,7 @@ for t in light dark; do
     shot "5-dock-reorder-$t" DndDockReorder "{\"dark\":$dark}"
     shot "6-dock-open-in-$t" DndDockOpen "{\"dark\":$dark}"
     shot "7-ask-$t" DndAsk "{\"dark\":$dark}"
+    shot "8-home-reorder-$t" DndHomeReorder "{\"dark\":$dark}"
 done
 rm -f "$out/p.json"
 echo "rendered to $out"

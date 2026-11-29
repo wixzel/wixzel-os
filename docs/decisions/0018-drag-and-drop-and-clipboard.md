@@ -40,6 +40,7 @@ Foot and Chromium already speak `wl_data_device`, and Hyprland passes drags betw
 - **Built so far (2026-11-29):**
   - `crates/wx-platform/src/data.rs` (what apps call: `copy`, `paste`, `start_drag`, `on_drag`, `set_drop_action`, and `drag_payload`, which reads a drag before it's dropped so a target can say whether letting go moves or copies) and `data_surface.rs` (the Wayland side).
   - Files: the selection, the rubber band, dragging out, drops on folders, the sidebar and the folder on show, text drops, and the system clipboard (`crates/wx-files/src/drag.rs`; the rules in `pick.rs` and `drop.rs`). The frame's own `DragArea`, which moves the window, is now `MoveArea`.
+  - The shell (steps 4–6): the desktop takes dropped files, drags file tiles out and has the rubber band and Ctrl-click; pins live in `pins.json` and move by dragging on the dock and in Home's pinned row; Home's apps drag onto the dock; files dropped on a dock app open in it; Ask attaches dropped files and text. A drop on the desktop or Ask answers *Copy* to the source and does the move itself, so a source never deletes anything after a drop there.
   - Not built yet: the drag image's own surface (until then the compositor shows only the pointer), the middle-click selection, and Ctrl or Shift held during a drag (only Ctrl held when the drag starts counts: a copy). Copies and moves show no progress bar yet; the toast comes when they're done.
 
 ### What a drop does
