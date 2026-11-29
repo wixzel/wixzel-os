@@ -440,6 +440,16 @@ fn act(capability: &str, info: Option<&CapInfo>, input: &Value, project: &str) -
         ),
         "fs.replace_text_file" => a("replaced", "replace", file("name"), None),
         "fs.delete" => a("deleted", "delete", file("name"), None),
+        "fs.rename" if !str_at(input, "to_folder").is_empty() => a(
+            "moved",
+            "move",
+            format!(
+                "{} into {}",
+                file("from"),
+                shown(str_at(input, "to_folder"))
+            ),
+            None,
+        ),
         "fs.rename" => a(
             "renamed",
             "rename",
@@ -993,8 +1003,42 @@ mod tests {
                 "fs.delete".to_owned(),
                 info("Delete a file", EffectClass::LocalWrite),
             ),
+            (
+                "fs.rename".to_owned(),
+                info("Rename or move a file or folder", EffectClass::LocalWrite),
+            ),
         ]
         .into()
+    }
+
+    #[test]
+    fn a_rename_into_a_folder_reads_as_a_move() {
+        let rename = |ts: u64, input: Value| {
+            json!({ "ts": ts, "subject": "agent/claude", "task": T, "capability": "fs.rename",
+                    "input": input, "outcome": "ok" })
+        };
+        let v = tell(
+            &[
+                start(1),
+                rename(
+                    2,
+                    json!({ "location": "documents", "from": "a.txt", "to": "b.txt" }),
+                ),
+                rename(
+                    3,
+                    json!({ "location": "documents", "from": "a.pdf", "to": "a.pdf",
+                            "to_folder": "PDFs" }),
+                ),
+            ],
+            &Filter::default(),
+        );
+        assert_eq!(
+            texts(&v),
+            [
+                "Claude renamed ~/Documents/a.txt to b.txt",
+                "Claude moved ~/Documents/a.pdf into PDFs",
+            ]
+        );
     }
 
     /// A verified log of these entries, as `capd` would write them.
