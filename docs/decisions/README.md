@@ -20,6 +20,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0012](0012-agents-and-root.md) | Agents and root: approved, fenced steps, never unfenced root | Accepted |
 | [0013](0013-context-store.md) | The context store lives in `capd`, encrypted with a key in a protected file | Accepted |
 | [0014](0014-shell-processes-and-events.md) | One shell process, a separate approval panel, and an event stream from `capd` | Proposed |
+| [0015](0015-agent-made-apps-and-widgets.md) | Agents make installable apps and desktop widgets through os-mcp | Accepted |
 
 ## Template
 
