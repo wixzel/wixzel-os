@@ -162,10 +162,34 @@ It was checked by rendering the pages in slint-viewer with sample data.
   Install updates and Get updates early stay "Not available yet", and the
   design's Check now, metered-network and Go back rows aren't shown.
 
+## Search, in detail
+
+Approved preview: `docs/previews/agents/10-settings-search.slint` (Aqeel,
+2026-11-29).
+
+- The index is `crates/wx-settings/src/search.rs`: every row and section the
+  pages draw, the page it's on, and other words people use ("mic",
+  "dark", "hostname"). Home reads the same file (`wx-shell`'s
+  `settings_search`).
+- Each word typed has to start a word of the entry (title, section, page or
+  extra words). Words of four letters or more may be one letter off, eight or
+  more two, so "blutooth" and "volme" still match.
+- Typing in the sidebar's field swaps the page for the results, grouped by
+  page in sidebar order; pages with nothing that matches fade. Enter opens the
+  first result, Esc or × clears and goes back to the page you were on.
+- Opening a result shows its page and lights the row (or section) with that
+  title for 1.5 s. `wx-settings PAGE "ROW"` does the same, which is how Home's
+  settings results open (also when Settings is already open).
+- Home shows up to three settings results, after apps and files, with the
+  page's icon.
+
 ## Not done yet
 
 - A drop-down's list is the context menu's look, opened under the field.
-- Search in the sidebar, and the account row, are drawn but do nothing.
+- The account row is drawn but does nothing.
+- Search doesn't scroll a long page to the row it lights; every page but
+  Agents fits the window at the default size.
+- Search hasn't been built in CI or tried on the Pi.
 - Settings doesn't follow changes made elsewhere while it's open (it reads
   each page when it's opened).
 - Seen running only on headless Sway in the dev VM; Hyprland (title bar,

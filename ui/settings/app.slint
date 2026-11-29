@@ -8,7 +8,8 @@ import {
     Switch, Slider, ProgressBar, Lockup, TextField, Spinner, ScrollArea,
     ContextMenu, MenuItem, MenuKind, Badge, Tone, WindowButtons, MoveArea, Desktop, Frost, Toast,
 } from "../components/wx.slint";
-import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard } from "parts.slint";
+import { Group, Row, Select, Segmented, Keycap, Signal, Heading, Nav, ThemeCard, Search, SearchHit, SearchGroup, SearchResults } from "parts.slint";
+export { Search, SearchHit, SearchGroup }
 import { SoundPage, VoicePage, SoundData } from "sound.slint";
 // For the host: the Sound and Voice pages' data (src/sound_page.rs).
 export { SoundData }
@@ -568,6 +569,26 @@ export component SettingsApp inherits Window {
     callback window-minimise();
     callback window-maximise();
     callback window-close();
+    // The page drawn: none while search shows its results.
+    property <int> shown: Search.query != "" ? -1 : root.page;
+    // Open a search result: its page, with the row lit for a moment.
+    function open-result(page: int, lit: string) {
+        nav.clear();
+        root.page = page;
+        root.page-opened(page);
+        root.light(lit);
+    }
+    // Light the row or section titled `lit` for a moment (a search result,
+    // or `wx-settings PAGE "ROW"` from Home).
+    public function light(lit: string) {
+        Search.lit = lit;
+        lit-timer.running = lit != "";
+    }
+    lit-timer := Timer {
+        interval: 1500ms;
+        running: false;
+        triggered => { Search.lit = ""; self.running = false; }
+    }
     property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device, 3 the agents pages' drop-downs, 4 Sound and Voice's, 5 Default apps
 
     // A drop-down on the Agents, Activity or Context page: Rust fills its
@@ -597,11 +618,16 @@ export component SettingsApp inherits Window {
         y: 0px;
         width: root.width;
         height: root.height;
-        Nav {
-            page: root.page;
+        nav := Nav {
+            page: root.shown;
             user-name: root.user-name;
             user-initial: root.user-initial;
             picked(i) => { root.page = i; root.page-opened(i); }
+            first => {
+                if Search.groups.length > 0 && Search.groups[0].hits.length > 0 {
+                    root.open-result(Search.groups[0].hits[0].page, Search.groups[0].hits[0].lit);
+                }
+            }
         }
         ScrollArea {
             HorizontalLayout {
@@ -611,7 +637,8 @@ export component SettingsApp inherits Window {
                     padding-top: 28px;
                     padding-bottom: 40px;
                     alignment: start;
-                    if root.page == 0: WifiPage {
+                    if Search.query != "": SearchResults { open(p, l) => { root.open-result(p, l); } }
+                    if root.shown == 0: WifiPage {
                         wifi-on: root.wifi-on;
                         state: root.wifi-state;
                         problem: root.wifi-problem;
@@ -627,7 +654,7 @@ export component SettingsApp inherits Window {
                         join-other(n, p) => { root.wifi-join-other(n, p); }
                         forget(i) => { root.wifi-forget(i); }
                     }
-                    if root.page == 1: BluetoothPage {
+                    if root.shown == 1: BluetoothPage {
                         ready: root.bt-ready;
                         present: root.bt-present;
                         on: root.bt-on;
@@ -639,7 +666,7 @@ export component SettingsApp inherits Window {
                         more(i, x, y) => { root.bt-menu-device = i; root.menu-for = 2; menu.show-at(x, y); }
                         pair(i) => { root.bt-pair(i); }
                     }
-                    if root.page == 2: DisplayPage {
+                    if root.shown == 2: DisplayPage {
                         found: root.monitor-found;
                         monitor: root.monitor;
                         detail: root.monitor-detail;
@@ -657,27 +684,27 @@ export component SettingsApp inherits Window {
                         keep => { root.keep-display(); }
                         revert => { root.revert-display(); }
                     }
-                    if root.page == 3: SoundPage { pick(w, x, y) => { root.sound-pick-at(w, x, y); } }
-                    if root.page == 4: AppearancePage {
+                    if root.shown == 3: SoundPage { pick(w, x, y) => { root.sound-pick-at(w, x, y); } }
+                    if root.shown == 4: AppearancePage {
                         wallpaper: root.wallpaper;
                         theme-chosen(d) => { root.theme-chosen(d); }
                         wallpaper-chosen(i) => { root.wallpaper-chosen(i); }
                     }
-                    if root.page == 5: VoicePage { pick(w, x, y) => { root.sound-pick-at(w, x, y); } }
-                    if root.page == 6: AgentsPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
-                    if root.page == 7: ModelsPage { }
-                    if root.page == 8: PermissionsPage { }
-                    if root.page == 9: ActivityPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
-                    if root.page == 10: ContextPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
-                    if root.page == 11: DefaultsPage {
+                    if root.shown == 5: VoicePage { pick(w, x, y) => { root.sound-pick-at(w, x, y); } }
+                    if root.shown == 6: AgentsPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
+                    if root.shown == 7: ModelsPage { }
+                    if root.shown == 8: PermissionsPage { }
+                    if root.shown == 9: ActivityPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
+                    if root.shown == 10: ContextPage { pick(w, x, y) => { root.pick-at(w, x, y); } }
+                    if root.shown == 11: DefaultsPage {
                         pick(i, x, y) => {
                             root.menu-for = 5;
                             SystemData.pick-open(i);
                             menu.show-at(x, y + Control.sm + 4px);
                         }
                     }
-                    if root.page == 12: UpdatesPage { version: root.version; }
-                    if root.page == 13: AboutPage {
+                    if root.shown == 12: UpdatesPage { version: root.version; }
+                    if root.shown == 13: AboutPage {
                         version: root.version;
                         device: root.device;
                         processor: root.processor;

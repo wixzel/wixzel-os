@@ -43,6 +43,8 @@ enum Pick {
     Path(PathBuf),
     Ask(String),
     Make(String),
+    /// A setting: its page, and the row to light there.
+    Setting(&'static str, &'static str),
 }
 
 /// Where the shell keeps its small run-time files.
@@ -585,6 +587,8 @@ fn open(pick: &Pick) {
         // anything changes.
         Pick::Ask(q) => crate::spawn_args(&me, &["ask", "--run", q]),
         Pick::Make(text) => crate::spawn_args(&me, &["ask", "--text", text]),
+        Pick::Setting(page, lit) if lit.is_empty() => crate::spawn_args("wx-settings", &[page]),
+        Pick::Setting(page, lit) => crate::spawn_args("wx-settings", &[page, lit]),
     }
     crate::layer::quit();
 }
@@ -631,6 +635,22 @@ fn results(ui: &HomeWindow, apps: &[App], desk: &Path, q: &str) -> (Vec<HomeResu
         });
         picks.push(Pick::Path(path));
     }
+    // Settings (the index Settings' search uses): the best few.
+    for e in crate::settings_search::search(q).into_iter().take(3) {
+        rows.push(HomeResult {
+            icon: setting_icon(&icons, e.page),
+            own: true,
+            title: e.title.into(),
+            detail: if e.lit.is_empty() {
+                format!("Settings › {}", e.title)
+            } else {
+                format!("Settings › {}", e.place())
+            }
+            .into(),
+            kind: "setting".into(),
+        });
+        picks.push(Pick::Setting(e.page, e.lit));
+    }
     rows.push(HomeResult {
         icon: icons.get_chat_circle(),
         own: false,
@@ -648,6 +668,26 @@ fn results(ui: &HomeWindow, apps: &[App], desk: &Path, q: &str) -> (Vec<HomeResu
     });
     picks.push(Pick::Make(format!("Make a {q} widget")));
     (rows, picks)
+}
+
+/// A settings page's drawn icon, as in Settings' sidebar.
+fn setting_icon(icons: &Icons, page: &str) -> slint::Image {
+    match page {
+        "wifi" => icons.get_mini_wifi(),
+        "bluetooth" => icons.get_mini_bt(),
+        "display" => icons.get_mini_display(),
+        "sound" => icons.get_mini_sound(),
+        "appearance" => icons.get_mini_palette(),
+        "voice" => icons.get_mini_mic(),
+        "agents" => icons.get_mini_agent(),
+        "models" => icons.get_mini_models(),
+        "permissions" => icons.get_mini_shield(),
+        "activity" => icons.get_mini_activity(),
+        "context" => icons.get_mini_context(),
+        "apps" => icons.get_mini_apps(),
+        "updates" => icons.get_mini_updates(),
+        _ => icons.get_mini_info(),
+    }
 }
 
 fn file_name(p: &Path) -> String {

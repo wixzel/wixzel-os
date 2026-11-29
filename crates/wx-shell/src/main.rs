@@ -45,6 +45,10 @@ mod desktop;
 mod desktop_menu;
 mod dock_dnd;
 mod home;
+// The settings index Settings' own search uses (std only).
+#[path = "../../wx-settings/src/search.rs"]
+#[allow(dead_code)] // Settings uses all of it; Home only finds and opens
+mod settings_search;
 // The Slint platform, shared with Settings and Files (crates/wx-platform).
 use wx_platform as layer;
 mod lock;

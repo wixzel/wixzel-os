@@ -1,0 +1,238 @@
+// 10 · Settings › Search (proposal, 2026-11-29).
+// Typing in the sidebar's search field swaps the page for the settings that
+// match, grouped by page; pages with nothing that matches fade in the
+// sidebar. Clicking a result opens its page with that row lit for a moment.
+// Close spellings still match (“blutooth” finds Bluetooth).
+// Esc or the × clears the search and goes back to the page you were on.
+// Fake data. Rendered by render.sh.
+import {
+    Theme, Type, Radius, Control, Motion, Desktop, Icons, Label, Icon, Switch, Slider, ProgressBar, Frost,
+} from "../../../ui/components/wx.slint";
+import { Group, Row, Select, Heading, NavItem, ThemeCard } from "../../../ui/settings/parts.slint";
+
+// The sidebar, with the search field in use.
+component SearchNav inherits Rectangle {
+    in property <int> page: -1;
+    in property <string> query;
+    in property <[bool]> matches;       // per page: does it have a result
+    property <[NavItem]> items: [
+        { icon: Icons.mini-wifi, label: "Wi-Fi & network", gap: false },
+        { icon: Icons.mini-bt, label: "Bluetooth", gap: false },
+        { icon: Icons.mini-display, label: "Display", gap: false },
+        { icon: Icons.mini-sound, label: "Sound", gap: false },
+        { icon: Icons.mini-palette, label: "Appearance", gap: true },
+        { icon: Icons.mini-mic, label: "Voice", gap: false },
+        { icon: Icons.mini-agent, label: "Agents", gap: true },
+        { icon: @image-url("../../../ui/icons/mini/models.svg"), label: "AI Models", gap: false },
+        { icon: Icons.mini-shield, label: "Permissions", gap: false },
+        { icon: Icons.mini-activity, label: "Activity", gap: false },
+        { icon: Icons.mini-context, label: "Context", gap: false },
+        { icon: Icons.mini-apps, label: "Default apps", gap: true },
+        { icon: Icons.mini-updates, label: "Updates", gap: false },
+        { icon: Icons.mini-info, label: "About", gap: false },
+    ];
+    width: 248px;
+    background: Frost.on ? Theme.frost-veil : Theme.frame;
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
+    VerticalLayout {
+        padding: 12px;
+        padding-top: Desktop.titlebar-height + 4px;
+        spacing: 2px;
+        alignment: start;
+        // Search, focused: a solid accent edge, the words typed, and ×.
+        Rectangle {
+            height: Control.sm;
+            border-radius: Radius.sm;
+            background: Theme.dark ? #ffffff1f : #ffffffe6;
+            border-width: root.query != "" ? 2px : 0;
+            border-color: Theme.accent;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 8px;
+                Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: root.query != "" ? Theme.fg : Theme.fg-subtle; } }
+                Label {
+                    text: root.query != "" ? root.query : "Search settings";
+                    spec: Type.body-sm;
+                    color: root.query != "" ? Theme.fg : Theme.fg-subtle;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if root.query != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 20px;
+                        height: 20px;
+                        border-radius: 10px;
+                        background: Theme.bg-muted;
+                        Icon { source: Icons.x; size: 11px; tint: Theme.fg-muted; }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 10px; }
+        Rectangle {
+            height: 54px;
+            border-radius: Radius.md;
+            opacity: root.query != "" ? 0.35 : 1;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: Theme.bg-inverse;
+                        Label { text: "A"; spec: Type.body-sm; font-weight: 700; color: Theme.fg-inverse; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Label { text: "Aqeel"; spec: Type.body-sm; font-weight: 700; }
+                    Label { text: "Account and password"; spec: Type.caption; color: Theme.fg-subtle; }
+                }
+            }
+        }
+        Rectangle { height: 6px; }
+        for it[i] in root.items: VerticalLayout {
+            if it.gap: Rectangle { height: 10px; }
+            Rectangle {
+                height: 34px;
+                border-radius: Radius.md;
+                // While searching, pages without a result fade.
+                opacity: root.query == "" || root.matches[i] ? 1 : 0.35;
+                background: i == root.page ? (Theme.dark ? #ffffff17 : #ffffffcc) : transparent;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    spacing: 10px;
+                    Rectangle { width: 20px; Image { source: it.icon; width: 20px; height: 20px; image-fit: contain; } }
+                    Label { text: it.label; spec: Type.body-sm; font-weight: i == root.page ? 700 : 500; color: Theme.fg; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+component Frame inherits Rectangle {
+    in property <int> page: -1;
+    in property <string> query;
+    in property <[bool]> matches;
+    background: Theme.bg;
+    HorizontalLayout {
+        SearchNav { page: root.page; query: root.query; matches: root.matches; }
+        Rectangle {
+            clip: true;
+            VerticalLayout {
+                x: (parent.width - self.width) / 2;
+                y: 0;
+                width: min(680px, root.width - 248px - 64px);
+                height: self.preferred-height;
+                padding-top: 28px;
+                padding-bottom: 40px;
+                alignment: start;
+                @children
+            }
+        }
+    }
+}
+
+// A result: what the setting is called, where it lives, and a caret.
+component Result inherits Row {
+    in property <string> where;
+    clickable: true;
+    subtitle: where;
+    Rectangle { width: 18px; Icon { source: Icons.caret-right; tint: Theme.fg-subtle; size: 16px; } }
+}
+
+export component Results inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Results for “mic”"; subtitle: "4 settings"; }
+    Group {
+        title: "Sound";
+        Result { art: Icons.mini-mic; title: "Microphone"; where: "Sound › Input"; }
+        Result { title: "Input volume"; where: "Sound › Input"; }
+        Result { title: "Input level"; where: "Sound › Input · Speak to test"; last: true; }
+    }
+    Group {
+        title: "Voice";
+        Result { art: Icons.mini-mic; title: "Microphone"; where: "Voice · uses the one chosen in Sound"; last: true; }
+    }
+}
+
+// The Sound page, opened from a result: the row lights up for a moment.
+export component SoundLit inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Sound"; }
+    Group {
+        title: "Output";
+        Row { title: "Play sound through"; Select { value: "Speakers"; w: 220px; } }
+        Row { art: Icons.mini-sound; title: "Volume"; last: true; Slider { width: 260px; value: 0.62; } }
+    }
+    Group {
+        title: "Input";
+        Row {
+            title: "Microphone";
+            // Lit: the accent's quiet tint, fading out after 1.5 s.
+            background: Theme.accent-subtle;
+            border-radius: Radius.md;
+            Select { value: "USB microphone"; w: 220px; }
+        }
+        Row { art: Icons.mini-mic; title: "Input level"; subtitle: "Speak to test"; VerticalLayout { alignment: center; ProgressBar { width: 260px; value: 0.3; tint: Theme.success; } } }
+        Row { title: "Input volume"; last: true; Slider { width: 260px; value: 0.8; } }
+    }
+}
+
+export component NoResults inherits VerticalLayout {
+    alignment: start;
+    padding-top: 140px;
+    spacing: 10px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: 28px;
+            background: Theme.bg-muted;
+            Icon { source: Icons.magnifying-glass; size: 24px; tint: Theme.fg-muted; }
+        }
+    }
+    Label { text: "No settings match “printer”"; spec: Type.heading-sm; horizontal-alignment: center; }
+    Label { text: "Check the spelling, or try another word."; spec: Type.body-sm; color: Theme.fg-subtle; horizontal-alignment: center; }
+}
+
+export component SettingsSearch inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    Frame {
+        query: "mic";
+        matches: [false, false, false, true, false, true, false, false, false, false, false, false, false, false];
+        Results { }
+    }
+}
+
+export component SettingsSearchOpened inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    Frame { page: 3; SoundLit { } }
+}
+
+export component SettingsSearchEmpty inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    preferred-width: 1200px;
+    preferred-height: 860px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    Frame {
+        query: "printer";
+        matches: [false, false, false, false, false, false, false, false, false, false, false, false, false, false];
+        NoResults { }
+    }
+}

@@ -7,6 +7,7 @@ use serde_json::Value;
 
 pub mod agents;
 pub mod bt;
+pub mod search;
 pub mod sound;
 pub mod system;
 pub mod voice;

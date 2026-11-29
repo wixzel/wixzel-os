@@ -85,7 +85,7 @@ QuickMenu { open: bool; settings(); lock(); sleep(); restart(); shut-down(); }
 The structs are in `ui/home/parts.slint`. `HomeResult.kind` is `app`, `file`, `setting`, `ask` or `make`. `HomeAgent.state` is 0 working, 1 waiting for you, or 2 done; a `progress` of -1 means the length is unknown.
 
 The host (`wx-shell`) owns all the data:
-- results from its app index, file search and settings index, plus the Ask and Make rows;
+- results from its app index, file search and settings index (`crates/wx-settings/src/search.rs`, the one Settings' search uses), plus the Ask and Make rows;
 - agents from `wx ps` and the event stream;
 - suggestions from the timeline and recent files.
 
