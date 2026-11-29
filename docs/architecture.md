@@ -128,6 +128,8 @@ Runs by default and is how every agent on the machine reaches the OS. It transla
 
 **Sandbox** (mechanism in [ADR-0009](decisions/0009-agent-sandbox.md), proposed): each agent runs in its own systemd scope (CPU and memory caps) with its own `capd` socket (identity, ADR-0011), a bubblewrap filesystem view, its own process namespace, a seccomp filter, `no-new-privileges`, an SELinux label, and network traffic through an egress filter. The `os-mcp` socket is its only way to reach OS capabilities. When the task ends, the scope is stopped and its grants expire.
 
+**Signing in to an account** (agents plan M4, 2026-11-29) is the one exception, and only for a sign-in run (`wx agent account ID sign-in NAME`, with no `os-mcp`): the run gets a socket to `wx run` and an `xdg-open` that uses it. `wx run` opens a page only if it's https on a host in the agent's own profile, at most four per run, in a private Chromium window with a throwaway profile, and joins the page's redirect back (`localhost:PORT`, port 1024 or higher, only while that port is free on the machine) to the agent's own listener inside. Ordinary runs have no way to open a browser (attack test `an_ordinary_run_has_no_way_to_open_a_browser`).
+
 **Permission levels,** chosen per agent and per project:
 
 | Level | For | What it means |
