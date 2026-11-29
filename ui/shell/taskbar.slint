@@ -466,6 +466,9 @@ component FrostApp inherits Rectangle {
     callback picked-up();
     callback drag(length, length);
     callback let-go(length, length);
+    // Right-click (R2.34): its menu, with the app's left edge in the
+    // window's coordinates.
+    callback menu(length);
     width: Desktop.bar-icon;
     height: Desktop.bar-icon;
     property <length> lift;
@@ -520,6 +523,9 @@ component FrostApp inherits Rectangle {
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.dragging {
                 root.let-go(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !self.dragging {
+                root.menu(self.absolute-position.x);
             }
         }
         moved => {
@@ -741,6 +747,8 @@ export component Taskbar inherits Rectangle {
     out property <length> apps-x: (root.width - dock-width) / 2 + 10px + Desktop.bar-icon + 8px;
     out property <length> apps-pitch: Desktop.bar-icon + 8px;
     callback app-clicked(int);
+    // Right-click on an app (Frost style): its menu, at the app's left edge.
+    callback app-menu(int, length);
     callback ask-clicked();
     // The Wixzel mark (style 2): click opens Home, press and hold opens it
     // listening, right-click opens the quick menu.
@@ -1006,6 +1014,7 @@ export component Taskbar inherits Rectangle {
                             picked-up => { root.pin-lifted(i); }
                             drag(x, y) => { root.pin-dragged(i, x, y); }
                             let-go(x, y) => { root.pin-let-go(i, x, y); }
+                            menu(x) => { root.app-menu(i, x); }
                         }
                     }
                 }

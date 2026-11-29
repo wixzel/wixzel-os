@@ -448,6 +448,10 @@ struct Surface {
     /// A drag that started here, while it lasts, and what the target chose.
     drag_src: Option<DragSource>,
     drag_action: data::Action,
+    /// The drag out of here lets the pointer through ([`data::start_drag_through`]).
+    drag_through: bool,
+    /// For input regions; None when the compositor didn't answer the bind.
+    compositor: Option<CompositorState>,
     /// A drag over this surface, while it's here: its offer and the type
     /// it will be read as.
     drag_in: Option<(DragOffer, &'static str)>,
@@ -671,6 +675,8 @@ fn serve(
         selection_src: None,
         drag_src: None,
         drag_action: data::Action::None,
+        drag_through: false,
+        compositor: CompositorState::bind(&globals, &qh).ok(),
         drag_in: None,
     };
     // Draw at the output's exact scale where the compositor offers it (both

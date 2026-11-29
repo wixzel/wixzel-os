@@ -83,6 +83,16 @@ impl Watcher {
             let _ = s.conn.flush();
         }
     }
+
+    /// Ask every window `pick` accepts to close (the app may ask first, to
+    /// save its work).
+    pub(crate) fn close(&self, pick: impl Fn(&Win) -> bool) {
+        let Ok(s) = self.shared.lock() else { return };
+        for (h, _) in s.wins.iter().filter(|(_, w)| pick(w)) {
+            h.close();
+        }
+        let _ = s.conn.flush();
+    }
 }
 
 struct State {

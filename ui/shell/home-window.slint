@@ -1,7 +1,7 @@
 // What `wx-shell home` shows: Wixzel Home (direction C, approved 2026-11-28),
 // or the quick menu, rising out of the dock's Wixzel mark. The surface covers
 // the screen above the dock; a click outside the panel closes it.
-import { Theme } from "../components/wx.slint";
+import { Theme, ContextMenu, MenuItem } from "../components/wx.slint";
 import { WixzelHome, HomeMode, QuickMenu, HomeApp, HomeSuggestion, HomeAgent, HomeResult, HomeOffer } from "../home/home.slint";
 export { HomeMode, HomeApp, HomeSuggestion, HomeAgent, HomeResult, HomeOffer }
 
@@ -42,6 +42,12 @@ export component HomeWindow inherits Window {
     in property <int> pinned-fixed;
     callback drag-app(int);
     callback move-pin(int, int);
+    // Right-click on an app in All apps (R2.34): wx-shell fills the rows and
+    // shows them at the pointer.
+    callback app-menu(int, length, length);
+    in property <[MenuItem]> menu-items;
+    callback menu-activated(string);
+    public function show-menu(x: length, y: length) { cm.show-at(x, y); }
     callback get-offer(int);
     callback open-offer(int);
     callback stop-offer(int);
@@ -102,6 +108,7 @@ export component HomeWindow inherits Window {
         pinned-fixed: root.pinned-fixed;
         drag-app(i) => { root.drag-app(i); }
         move-pin(from, to) => { root.move-pin(from, to); }
+        app-menu(i, x, y) => { root.app-menu(i, x, y); }
         get-offer(i) => { root.get-offer(i); }
         open-offer(i) => { root.open-offer(i); }
         stop-offer(i) => { root.stop-offer(i); }
@@ -129,5 +136,14 @@ export component HomeWindow inherits Window {
         restart => { root.restart(); }
         log-out => { root.log-out(); }
         shut-down => { root.shut-down(); }
+    }
+
+    // Over everything: a press outside it closes only the menu, not Home.
+    cm := ContextMenu {
+        width: root.width;
+        height: root.height;
+        items: root.menu-items;
+        activated(id) => { root.menu-activated(id); }
+        closed => { home.focus-field(); }
     }
 }

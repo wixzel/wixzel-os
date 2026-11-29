@@ -27,6 +27,8 @@ export component Dock inherits Window {
     callback right-moved(length);
     changed right-x => { root.right-moved(self.right-x); }
     callback app-clicked(int);
+    // Right-click on an app: its menu (wx-shell app-menu), at its left edge.
+    callback app-menu(int, length);
     // Drag and drop (ADR-0018): pins dragged along or off the dock, files or
     // an app from Home held over it.
     in property <int> pins;
@@ -62,6 +64,7 @@ export component Dock inherits Window {
         state: root.state;
         apps: root.apps;
         app-clicked(i) => { root.app-clicked(i); }
+        app-menu(i, x) => { root.app-menu(i, x); }
         pins: root.pins;
         lifted: root.lifted;
         drop-gap: root.drop-gap;

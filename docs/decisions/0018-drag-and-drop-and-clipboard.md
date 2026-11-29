@@ -53,7 +53,7 @@ Foot and Chromium already speak `wl_data_device`, and Hyprland passes drags betw
 - **Desktop:** dropped files move into `~/Desktop` and appear at the cell where they were dropped. Dragging a file tile off the desktop is a normal file drag. Arranging tiles within the grid works as before.
 - **Dock and Home:**
   - Dragging a pin reorders the pins. Pins live in `~/.config/wixzel/pins.json`, seeded with today's defaults.
-  - Dragging an app from Home onto the dock pins it.
+  - Dragging an app from Home onto the dock pins it. Home covers the dock, so it lets the pointer through while the drag lasts (`data::start_drag_through`, an empty input region), or the drag never reaches the dock (m4-pi-issues.md R2.33).
   - Dragging a pin off the dock unpins it.
   - Dropping a file on a dock app opens the file in that app.
 - **Ask:** dropped files or text are attached to the request as chips. A path dropped there reaches an agent only through the existing grant flow, so a drop never widens what an agent can touch.

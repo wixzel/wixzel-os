@@ -22,15 +22,18 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use wx_platform::data::{self, Action, DragEvent, Kind, Payload};
 
 use crate::{
-    Dock,
+    Dock, app_menu,
     apps::{self, App, DockEntry},
     pins,
-    windows::Win,
+    windows::{Watcher, Win},
 };
 
 /// What the dock shows, shared by its timers and handlers.
 pub(crate) struct Shared {
-    pub installed: Rc<Vec<App>>,
+    /// The installed apps, read at login and again when pins.json changes
+    /// or an app nobody knew of is dropped (one installed since, from the
+    /// Store: Home reads them fresh each time it opens).
+    installed: RefCell<Rc<Vec<App>>>,
     pub pinned: RefCell<Vec<App>>,
     pub entries: RefCell<Vec<DockEntry>>,
     /// The last window list, so a change to the pins can be shown at once.
@@ -55,7 +58,7 @@ impl Shared {
         let pinned = apps::pinned(&installed);
         let entries = apps::dock_entries(&pinned, &installed, &[]);
         Rc::new(Shared {
-            installed,
+            installed: RefCell::new(installed),
             pinned: RefCell::new(pinned),
             entries: RefCell::new(entries),
             wins: RefCell::default(),
@@ -74,7 +77,11 @@ impl Shared {
 
     /// Show the entries again, from the pins and the last window list.
     pub(crate) fn rebuild(&self, d: &Dock) {
-        let next = apps::dock_entries(&self.pinned.borrow(), &self.installed, &self.wins.borrow());
+        let next = apps::dock_entries(
+            &self.pinned.borrow(),
+            &self.installed.borrow(),
+            &self.wins.borrow(),
+        );
         crate::show_apps(d, &next, &self.counts.borrow());
         d.set_pins(self.pinned.borrow().len() as i32);
         *self.entries.borrow_mut() = next;
@@ -82,7 +89,7 @@ impl Shared {
 
     /// A new window list: show it if it changed what the dock shows.
     pub(crate) fn windows(&self, d: &Dock, wins: Vec<Win>) {
-        let next = apps::dock_entries(&self.pinned.borrow(), &self.installed, &wins);
+        let next = apps::dock_entries(&self.pinned.borrow(), &self.installed.borrow(), &wins);
         *self.wins.borrow_mut() = wins;
         // Not while a pin is held (letting go shows it): new rows would
         // take the press away from it.
@@ -102,11 +109,28 @@ impl Shared {
             return;
         }
         self.stamp.set(now);
-        *self.pinned.borrow_mut() = apps::pinned(&self.installed);
+        // A pin may name an app installed since login.
+        *self.installed.borrow_mut() = Rc::new(apps::installed());
+        *self.pinned.borrow_mut() = apps::pinned(&self.installed.borrow());
         // Not while a pin is held: the rows are under the pointer.
         if d.get_lifted() < 0 {
             self.rebuild(d);
         }
+    }
+
+    /// The installed app `id` names (its desktop file ID or pin ID),
+    /// reading the apps again if it's one installed since they were read.
+    pub(crate) fn find(&self, id: &str) -> Option<App> {
+        let is = |a: &&App| a.id == id || apps::pin_id(a) == id;
+        if let Some(a) = self.installed.borrow().iter().find(is) {
+            return Some(a.clone());
+        }
+        let now = Rc::new(apps::installed());
+        let found = now.iter().find(is).cloned();
+        if found.is_some() {
+            *self.installed.borrow_mut() = now;
+        }
+        found
     }
 
     /// Save a change to the shown pins, keeping the file's other pins.
@@ -116,7 +140,7 @@ impl Shared {
             eprintln!("wx-shell: couldn't save the pins: {e}");
         }
         self.stamp.set(stamp());
-        *self.pinned.borrow_mut() = apps::pinned(&self.installed);
+        *self.pinned.borrow_mut() = apps::pinned(&self.installed.borrow());
         self.rebuild(d);
     }
 }
@@ -224,6 +248,88 @@ pub(crate) fn wire(dock: &Dock, sh: &Rc<Shared>) -> Timer {
     t
 }
 
+/// Right-click on an app: its menu (`wx-shell app-menu`), and what the row
+/// picked does. Returns the timer that waits for the pick.
+pub(crate) fn wire_menu(dock: &Dock, sh: &Rc<Shared>, watcher: Option<Rc<Watcher>>) -> Timer {
+    // The menu open now, and the app it's for: one at a time.
+    let open: Rc<RefCell<Option<(std::sync::mpsc::Receiver<String>, DockEntry)>>> = Rc::default();
+    dock.on_app_menu({
+        let (w, sh, open) = (dock.as_weak(), sh.clone(), open.clone());
+        move |i, x| {
+            let Some(d) = w.upgrade() else { return };
+            if open.borrow().is_some() || d.get_lifted() >= 0 {
+                return;
+            }
+            let Some(entry) = sh.entries.borrow().get(i as usize).cloned() else {
+                return;
+            };
+            let windows = sh.wins.borrow().iter().filter(|w| shows(&entry, w)).count();
+            let installed = entry.window_id.is_none() && !entry.app.argv.is_empty();
+            let facts = app_menu::Facts {
+                can_open: installed,
+                can_pin: installed,
+                pinned: sh.shown().contains(&apps::pin_id(&entry.app)),
+                windows,
+            };
+            // Its lower edge just above the bar.
+            let above = d.get_reserve() + 6.0;
+            if let Some(rx) = app_menu::open(facts, x, above) {
+                *open.borrow_mut() = Some((rx, entry));
+            }
+        }
+    });
+    let t = Timer::default();
+    let (w, sh) = (dock.as_weak(), sh.clone());
+    t.start(TimerMode::Repeated, Duration::from_millis(60), move || {
+        let picked = match open.borrow().as_ref().map(|(rx, _)| rx.try_recv()) {
+            Some(Ok(id)) => id,
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) | None => return,
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => String::new(),
+        };
+        let Some((_, entry)) = open.borrow_mut().take() else {
+            return;
+        };
+        let Some(d) = w.upgrade() else { return };
+        let id = apps::pin_id(&entry.app);
+        match picked.as_str() {
+            "open" => entry.app.launch(),
+            "pin" => {
+                let shown = sh.shown();
+                sh.save(&d, pins::insert(&shown, &id, shown.len()));
+            }
+            "unpin" => {
+                let (after, at) = pins::remove(&sh.shown(), &id);
+                sh.save(&d, after);
+                let at = at.unwrap_or(0).to_string();
+                crate::me(&[
+                    "unpinned",
+                    "--id",
+                    &id,
+                    "--at",
+                    &at,
+                    "--name",
+                    &entry.app.name,
+                ]);
+            }
+            "close" => {
+                if let Some(wt) = &watcher {
+                    wt.close(|w| shows(&entry, w));
+                }
+            }
+            _ => {}
+        }
+    });
+    t
+}
+
+/// Whether the dock shows window `w` under `entry`'s icon.
+fn shows(entry: &DockEntry, w: &Win) -> bool {
+    match &entry.window_id {
+        Some(id) => *id == apps::group_id(&w.app_id),
+        None => entry.app.owns(&w.app_id),
+    }
+}
+
 /// Above the bar, by more than a nudge: letting go there unpins.
 fn off_dock(d: &Dock, y: f32) -> bool {
     y < d.get_headroom() - 16.0
@@ -275,16 +381,13 @@ fn dropped(d: &Dock, sh: &Shared, payload: Payload, x: f32) {
                 return;
             };
             // Only an app that's here: the item came from another process.
-            let Some(app) = sh
-                .installed
-                .iter()
-                .find(|a| a.id == id || apps::pin_id(a) == id)
-            else {
+            let Some(app) = sh.find(id) else {
+                eprintln!("wx-shell: {id} was dropped on the dock, but it isn't installed");
                 return;
             };
             let shown = sh.shown();
             let slot = pins::slot_at(x, sh.first.get(), sh.pitch.get(), shown.len());
-            sh.save(d, pins::insert(&shown, &apps::pin_id(app), slot));
+            sh.save(d, pins::insert(&shown, &apps::pin_id(&app), slot));
         }
         Payload::Files { paths, .. } => {
             let Some(k) = app_under(d, sh, x) else {

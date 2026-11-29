@@ -1,0 +1,37 @@
+// What `wx-shell app-menu` shows: the right-click menu of an app in the dock
+// (R2.34), in the shell's context menu (direction A), opening upwards from
+// just above the app. The surface covers the screen so that a press anywhere
+// else closes the menu; it closes itself when the menu goes.
+import { Theme, ContextMenu, MenuItem } from "../components/wx.slint";
+
+export component AppMenuWindow inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <[MenuItem]> items;
+    // The app's left edge, from the screen's left edge, and how far above
+    // the screen's bottom the menu's lower edge sits (the dock's height).
+    in property <length> at-x;
+    in property <length> above;
+    callback activated(string);
+    callback closed();
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    background: transparent;
+    cm := ContextMenu {
+        width: root.width;
+        height: root.height;
+        // Kept this far from the bottom edge, so it always opens upwards
+        // from above the dock and never over it.
+        edge: max(8px, root.above);
+        items: root.items;
+        activated(id) => { root.activated(id); }
+        closed => { root.closed(); }
+    }
+    // Shown once the surface has its size, so it flips upwards from the
+    // dock rather than from the top of a 0 px window.
+    public function show() {
+        cm.show-at(root.at-x, root.height - root.above);
+    }
+    changed height => {
+        if cm.open { cm.anchor-y = root.height - root.above; }
+    }
+}

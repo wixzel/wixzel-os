@@ -14,6 +14,7 @@ use slint::{
     platform::{PointerEventButton, WindowEvent},
 };
 use smithay_client_toolkit::{
+    compositor::Region,
     data_device_manager::{
         WritePipe, data_device::DataDeviceHandler, data_offer::DataOfferHandler,
         data_offer::DragOffer, data_source::DataSourceHandler,
@@ -72,7 +73,11 @@ impl Surface {
                     data::hold(Some(payload));
                     self.selection_src = Some(source);
                 }
-                Ask::Drag { payload, copy_only } => {
+                Ask::Drag {
+                    payload,
+                    copy_only,
+                    through,
+                } => {
                     let (Some(serial), Some(origin)) = (self.last_press, self.role.wl_surface())
                     else {
                         continue;
@@ -85,6 +90,14 @@ impl Surface {
                     let source =
                         manager.create_drag_and_drop_source(&self.qh, payload.mimes(), actions);
                     source.start_drag(device, origin, None, serial);
+                    if through && let Some(c) = &self.compositor {
+                        // An empty region: no pointer input here at all.
+                        if let Ok(region) = Region::new(c) {
+                            origin.set_input_region(Some(region.wl_region()));
+                            origin.commit();
+                            self.drag_through = true;
+                        }
+                    }
                     data::set_dragging(Some(payload));
                     self.drag_src = Some(source);
                     self.drag_action = Action::None;
@@ -97,6 +110,17 @@ impl Surface {
                     });
                 }
             }
+        }
+    }
+
+    /// After a drag from [`data::start_drag_through`]: the whole surface
+    /// takes pointer input again.
+    fn end_drag_through(&mut self) {
+        if std::mem::take(&mut self.drag_through)
+            && let Some(s) = self.role.wl_surface()
+        {
+            s.set_input_region(None);
+            s.commit();
         }
     }
 
@@ -171,6 +195,7 @@ impl DataSourceHandler for Surface {
         // The drag was let go where nothing took it.
         if self.is_drag(source) {
             self.drag_src = None;
+            self.end_drag_through();
             data::set_dragging(None);
             data::emit(DragEvent::Done {
                 action: Action::None,
@@ -183,6 +208,7 @@ impl DataSourceHandler for Surface {
     fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
         if self.is_drag(source) {
             self.drag_src = None;
+            self.end_drag_through();
             data::set_dragging(None);
             data::emit(DragEvent::Done {
                 action: self.drag_action,

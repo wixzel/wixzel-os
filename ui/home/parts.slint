@@ -49,6 +49,9 @@ export component AppTileLabeled inherits Rectangle {
     in property <bool> movable;
     callback clicked();
     callback drag-out();
+    // Right-click (R2.34): its menu, at the pointer in the window's
+    // coordinates.
+    callback menu(length, length);
     callback picked-up(length);
     callback dragged(length);
     callback let-go();
@@ -95,6 +98,9 @@ export component AppTileLabeled inherits Rectangle {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.holding {
                 self.holding = false;
                 root.let-go();
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !self.holding {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
         moved => {

@@ -39,6 +39,7 @@
 mod exact_icons;
 mod agents;
 mod app_icons;
+mod app_menu;
 mod apps;
 mod desk_drop;
 mod desktop;
@@ -107,6 +108,7 @@ fn run() -> Result<()> {
         Some("login") => login::run(&args[1..]),
         Some("theme") => theme::cli(&args[1..]),
         Some("unpinned") => dock_dnd::unpinned(&args[1..]),
+        Some("app-menu") => app_menu::run(&args[1..]),
         Some(other) => Err(format!(
             "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, login, pick-agent, status, switch, voice or theme"
         )
@@ -158,6 +160,8 @@ fn dock() -> Result<()> {
             }
         });
     }
+    // Right-click on an app: its menu (R2.34).
+    let _menu_timer = dock_dnd::wire_menu(&dock, &shared, watcher.clone());
     let sh = shared.clone();
     dock.on_app_clicked(move |i| {
         let Some(entry) = sh.entries.borrow().get(i as usize).cloned() else {

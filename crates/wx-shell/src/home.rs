@@ -442,11 +442,14 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
         }
     });
     // An app dragged out of Home (ADR-0018): onto the dock, it's pinned
-    // there. Home keeps it; the dock only reads which app it is.
+    // there. Home keeps it and stays open; the dock only reads which app
+    // it is.
     let drag = |a: Option<&App>| {
         if let Some(a) = a {
             let item = crate::pins::item(&crate::apps::pin_id(a));
-            crate::layer::data::start_drag(crate::layer::data::Payload::Items(item), true);
+            // Home covers the dock: it lets the pointer through while the
+            // drag lasts, or the dock never hears it (R2.33).
+            crate::layer::data::start_drag_through(crate::layer::data::Payload::Items(item));
         }
     };
     // A pin moved along the row: saved to pins.json (the dock follows it),
@@ -467,6 +470,55 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
         };
         let before: Vec<String> = ps.borrow().iter().map(crate::apps::pin_id).collect();
         let after = crate::pins::reorder(&before, from, to);
+        if let Err(e) = crate::pins::save_shown(&crate::pins::path(), &before, after) {
+            eprintln!("wx-shell: couldn't save the pins: {e}");
+        }
+        *ps.borrow_mut() = crate::apps::pinned(&inst);
+        t();
+    });
+    // Right-click on an app in All apps (R2.34): Open, and Pin to dock or
+    // Unpin from dock. Pins go to pins.json, which the dock follows.
+    let menu_for: std::rc::Rc<std::cell::Cell<Option<usize>>> = std::rc::Rc::default();
+    let (w, all, ps, m) = (
+        ui.as_weak(),
+        installed.clone(),
+        pinned.clone(),
+        menu_for.clone(),
+    );
+    ui.on_app_menu(move |i, x, y| {
+        let (Some(ui), Some(a)) = (w.upgrade(), all.get(i as usize)) else {
+            return;
+        };
+        let shown: Vec<String> = ps.borrow().iter().map(crate::apps::pin_id).collect();
+        let rows = crate::app_menu::rows(crate::app_menu::Facts {
+            can_open: true,
+            can_pin: true,
+            pinned: shown.contains(&crate::apps::pin_id(a)),
+            windows: 0,
+        });
+        let items = crate::app_menu::items(&ui.global::<Icons>(), &rows);
+        ui.set_menu_items(ModelRc::new(VecModel::from(items)));
+        m.set(Some(i as usize));
+        ui.invoke_show_menu(x, y);
+    });
+    let (all, ps, inst, t) = (
+        installed.clone(),
+        pinned.clone(),
+        installed.clone(),
+        tiles.clone(),
+    );
+    ui.on_menu_activated(move |id| {
+        let Some(a) = menu_for.take().and_then(|i| all.get(i)) else {
+            return;
+        };
+        let before: Vec<String> = ps.borrow().iter().map(crate::apps::pin_id).collect();
+        let pin = crate::apps::pin_id(a);
+        let after = match id.as_str() {
+            "open" => return launch(Some(a)),
+            "pin" => crate::pins::insert(&before, &pin, before.len()),
+            "unpin" => crate::pins::remove(&before, &pin).0,
+            _ => return,
+        };
         if let Err(e) = crate::pins::save_shown(&crate::pins::path(), &before, after) {
             eprintln!("wx-shell: couldn't save the pins: {e}");
         }

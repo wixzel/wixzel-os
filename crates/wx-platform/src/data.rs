@@ -228,6 +228,8 @@ pub(crate) enum Ask {
     Drag {
         payload: Payload,
         copy_only: bool,
+        /// The surface lets the pointer through until the drag ends.
+        through: bool,
     },
 }
 
@@ -264,7 +266,27 @@ pub fn copy(payload: Payload) {
 /// Drag `payload` out of this surface. Call while the pointer is held (from
 /// a press-and-move in Slint); the compositor takes the pointer from here.
 pub fn start_drag(payload: Payload, copy_only: bool) {
-    ASKS.with(|a| a.borrow_mut().push(Ask::Drag { payload, copy_only }));
+    ASKS.with(|a| {
+        a.borrow_mut().push(Ask::Drag {
+            payload,
+            copy_only,
+            through: false,
+        })
+    });
+}
+
+/// Like [`start_drag`] (copying), from a surface that covers the place it
+/// is dropped: Home, a full-screen overlay, over the dock. Until the drag
+/// ends the surface takes no pointer input, so the compositor offers the
+/// drag to what is under it; then the whole surface takes input again.
+pub fn start_drag_through(payload: Payload) {
+    ASKS.with(|a| {
+        a.borrow_mut().push(Ask::Drag {
+            payload,
+            copy_only: true,
+            through: true,
+        })
+    });
 }
 
 /// Hear drags over this surface, and the end of drags that started here.

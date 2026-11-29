@@ -344,6 +344,8 @@ export component WixzelHome inherits Rectangle {
     in property <int> pinned-fixed;
     callback drag-app(int);
     callback move-pin(int, int);
+    // Right-click on an app in All apps (R2.34): its menu, at the pointer.
+    callback app-menu(int, length, length);
     callback get-offer(int);          // Get, in "Get more"
     callback open-offer(int);         // Open, on one that's here
     callback stop-offer(int);         // Stop, while a model downloads
@@ -496,6 +498,7 @@ export component WixzelHome inherits Rectangle {
                             draggable: true;
                             clicked => { root.launch-app(row * 8 + c); }
                             drag-out => { root.drag-app(row * 8 + c); }
+                            menu(x, y) => { root.app-menu(row * 8 + c, x, y); }
                         }
                     }
                 }
