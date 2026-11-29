@@ -2,7 +2,7 @@
 // of rows, selects, segmented choices, the sidebar. Used by the app
 // (app.slint) and the design previews (settings.slint).
 import {
-    Theme, Type, Radius, Control, Motion, Desktop, Icons, Label, Icon, Button, ButtonKind, Badge, Tone, Frost,
+    Theme, Type, Radius, Control, Motion, Desktop, Icons, Label, Icon, Button, ButtonKind, Badge, Tone, Frost, ScrollArea,
 } from "../components/wx.slint";
 
 // ---------- Search ----------
@@ -258,10 +258,14 @@ export component Nav inherits Rectangle {
     background: Frost.on ? Theme.frost-veil : Theme.frame;
     // The pane's left edge: a hairline, as in the mockup.
     Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
+    // The top 40 px is the frame's row: dragging it moves the window.
+    // Below it the sidebar scrolls when the window is too short (R2.24).
+    ScrollArea {
+        y: Desktop.titlebar-height;
+        height: root.height - Desktop.titlebar-height;
     VerticalLayout {
         padding: 12px;
-        // The top 40 px is the frame's row: dragging it moves the window.
-        padding-top: Desktop.titlebar-height + 4px;
+        padding-top: 4px;
         spacing: 2px;
         alignment: start;
         // Search: typing swaps the page for what matches; Esc or × clears.
@@ -362,6 +366,7 @@ export component Nav inherits Rectangle {
                 }
             }
         }
+    }
     }
 }
 

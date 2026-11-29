@@ -15,7 +15,7 @@
 //
 // The host (crates/wx-files) fills the models and does everything; this
 // file only draws and reports clicks and keys.
-import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, MoveArea, Desktop, Frost, ScrollBar } from "../components/wx.slint";
+import { Theme, Type, Radius, Control, Motion, Elevation, Icons, IconsLarge, Label, Icon, Button, ButtonKind, SearchField, ContextMenu, MenuItem, MenuLeaf, MenuKind, Toast, WindowButtons, MoveArea, Desktop, Frost, ScrollBar, ScrollArea } from "../components/wx.slint";
 
 export { Icons, IconsLarge, MenuItem, MenuLeaf, MenuKind, Frost }
 
@@ -543,9 +543,14 @@ export component FilesWindow inherits Window {
             drag => { root.window-drag(); }
             maximise => { root.window-maximise(); }
         }
-        VerticalLayout {
+        // Below the title-bar strip, the rows scroll when the window is too
+        // short for them all (R2.24).
+        ScrollArea {
+            y: Desktop.titlebar-height;
+            height: parent.height - Desktop.titlebar-height;
+            VerticalLayout {
             padding: 10px;
-            padding-top: Desktop.titlebar-height;
+            padding-top: 0px;
             spacing: 2px;
             alignment: start;
             SectionTitle { text: "Places"; }
@@ -563,6 +568,7 @@ export component FilesWindow inherits Window {
                 target: root.drop-place == root.places.length + i;
                 clicked => { root.device-clicked(i); keys.focus(); }
                 eject => { root.eject-clicked(i); }
+            }
             }
         }
     }
