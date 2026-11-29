@@ -262,7 +262,7 @@ What the screens read, all from `wx`, so the screens never reach a network or an
   - **AI Models and Agents (Aqeel, 2026-11-29; previews in `docs/previews/agents/09-ai-models.slint`).** "Where models run" confused, so models get their own page:
     - **AI Models** (after Agents in the sidebar, `wx-settings models`) holds every model Wixzel can use:
       - **Cloud:** a row per account (Claude, OpenAI, Gemini, OpenRouter) with the cloud icon. With a key: Connected and how many chat models it offers, or Key refused, or Couldn't check (offline), read from the account's own list; Replace key and Remove. Without: Add key, a password field in the row. Keys go to `wx model key ACCOUNT` on standard input (folder 0700, file 0600, never through a symlink); `wx model key ACCOUNT --remove` deletes one, and a job using that account goes back to the model on this device.
-      - **On this device:** each installed model with its size and the jobs that use it, and Remove (`wx model remove NAME`: the file in `~/.local/share/wixzel/models` and its entry; a job using it goes back to the default, and the default moves to another installed model or none). A download shows its progress; there's no Cancel yet.
+      - **On this device:** each installed model with its size and the jobs that use it, and Remove (`wx model remove NAME`: the file in `~/.local/share/wixzel/models` and its entry; a job using it goes back to the default, and the default moves to another installed model or none). A download shows its progress, and Cancel (`wx model cancel NAME`, 2026-11-29) stops it: the download sees `NAME.cancel` beside its lock within a fifth of a second, stops curl and deletes the `.part` file; a failed one's row is cleared the same way.
       - **Get a model for this device:** the catalogue's models, the newest from Hugging Face, and your own.
     - **Agents** keeps the default agent, the folder, Limits, Installed and When an app crashes, and gets **Models for each job**: a drop-down per job listing every model from AI Models, grouped (On this device, then each account with a key, its small model first; Claude's by their display names), with "Manage in AI Models" at the end.
       - **Ask bar** (`orchestrator`) and **Voice** (`voice`). **Terminal help** is shown as Not available yet: there is no such feature to give a model to.
@@ -275,15 +275,20 @@ What the screens read, all from `wx`, so the screens never reach a network or an
     - Prices aren't filled in, so cloud spend shows as nothing; there's no cap (Aqeel).
     - **Built 2026-11-29 (CI builds it); not tried with a real key or on the Pi.** Replaces the Where models run row of earlier the same day (its On this device / Cloud / Both switch and the Cloud model picker).
   - Activity: each agent's day, with Undo.
+    - **Built 2026-11-29 (CI builds it; not tried on the Pi):**
+      - **Sites reached:** one row per agent, "Reached crates.io and github.com" with the globe, and "reached N sites" in its note. The egress filter tells `capd` each host a task first reached (`net.reached`, host names only, once each, at most 64 a task; m3-timeline.md §10), so it's in the audit log and `wx timeline`.
+      - **Open** on a row waiting on you: `wx session show NAME` brings that agent's session window forward, or opens one on it (`wx session open NAME` in the Terminal). The session is the agent's running one, in the same project first; with none running there's no Open. The row reads "PROJECT · waiting since HH:MM".
+      - **Undo toast:** Undo acts at once and the toast says what it did ("Put back main.rs"); its Undo runs `wx undo KEPT`, the copy `capd` kept of what the undo replaced (`wx undo ID --json` gives it). Putting back a deleted file keeps nothing, so that toast has no Undo.
+      - **Today and Yesterday are your days:** `wx timeline --day D --offset SECONDS` (the window's UTC offset when it opened).
   - Context: facts by project and about you, with guesses and web facts marked; Correct, Add, and walls.
+    - **Delete** acts at once and shows the toast, `Deleted "…"` with Undo, which runs `wx context restore ID` (`capd` keeps a deleted fact in memory for 10 minutes, never on disk; m3-context.md). Built 2026-11-29 (CI builds it; not tried on the Pi).
 
 **Gaps:**
 - **Not drawn yet:**
   - Setup has no cloud sign-in (only a key) and no "already here" model line, since none ships.
-  - Activity has no reached-sites rows (the timeline doesn't have them) and no Open on waiting rows.
   - Get more shows "Getting it…" with no percent.
-  - The Undo toast.
-- The day filter in Activity uses UTC days, like `wx timeline`.
+- Activity's waiting rows come from requests through `capd`; a session the dock calls waiting because it went quiet has no row of its own.
+- Sites reached counts only hosts reached through the egress filter after this change; the filter's refusals and repeats still aren't in the timeline.
 
 ## Our own, not someone else's
 
