@@ -24,17 +24,24 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, 
 use wx_settings::agents as ag;
 
 use crate::{
-    ActGroup, ActRow, AgAccount, AgBlock, AgInstalled, AgLimit, AgModel, AgentsData, FactGroup,
-    FactRow, MenuItem, MenuKind, SeeChip, SeesRow, SettingsApp,
+    ActGroup, ActRow, AgAccount, AgBlock, AgCloud, AgInstalled, AgLimit, AgModel, AgentsData,
+    FactGroup, FactRow, MenuItem, MenuKind, SeeChip, SeesRow, SettingsApp,
 };
 
 pub const AGENTS_PAGE: i32 = 6;
-pub const ACTIVITY_PAGE: i32 = 8;
-pub const CONTEXT_PAGE: i32 = 9;
+pub const MODELS_PAGE: i32 = 7;
+pub const ACTIVITY_PAGE: i32 = 9;
+pub const CONTEXT_PAGE: i32 = 10;
 
-/// An action's `busy` for the models on this device: its error shows under
-/// their group.
+/// An action's `busy` for the models on this device (AI Models): its error
+/// shows under their groups.
 const MODELS: &str = "models";
+/// An action's `busy` for a cloud account's key (AI Models): its error
+/// shows under the Cloud group.
+const CLOUD: &str = "cloud";
+/// An action's `busy` for a job's model (Agents): its error shows under
+/// Models for each job.
+const JOBS: &str = "jobs";
 
 /// Answers from work done off the UI thread.
 enum Msg {
@@ -48,6 +55,8 @@ enum Msg {
     Models(Value),
     /// `wx model latest --json`, or why it couldn't be read.
     Latest(Result<Value, String>),
+    /// A cloud account's models (`wx model cloud ID --json`), or why not.
+    Cloud(String, Result<Vec<(String, String)>, String>),
     Activity {
         agents: Vec<ag::Agent>,
         timeline: Value,
@@ -83,7 +92,11 @@ struct State {
     walls: Vec<(String, String)>,
     /// The models on this device, and Hugging Face's newest once asked for.
     models: Vec<ag::LocalModel>,
+    /// `wx model list --json` as read last: jobs, keys, sizes.
+    list: Value,
     latest: Option<Vec<ag::LocalModel>>,
+    /// Each keyed cloud account's models, once read (None while reading).
+    clouds: HashMap<String, ag::CloudList>,
 }
 
 /// What the callbacks share.
@@ -168,6 +181,30 @@ fn wx<S: AsRef<str>>(args: &[S]) -> Result<String, String> {
     }
 }
 
+/// Runs `wx` with `input` on its standard input (a key, never an argument).
+fn wx_input(args: &[&str], input: &str) -> Result<String, String> {
+    use std::io::Write;
+    let mut child = Command::new(wx_path())
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Couldn't run wx ({e})."))?;
+    if let Some(mut i) = child.stdin.take() {
+        i.write_all(input.as_bytes())
+            .map_err(|e| format!("Couldn't run wx ({e})."))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("Couldn't run wx ({e})."))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(ag::wx_error(&String::from_utf8_lossy(&out.stderr)))
+    }
+}
+
 fn home_dir() -> String {
     std::env::var("HOME").unwrap_or_default()
 }
@@ -213,6 +250,72 @@ fn radio(id: String, label: &str, checked: bool) -> MenuItem {
         checked,
         ..Default::default()
     }
+}
+
+fn header(label: &str) -> MenuItem {
+    MenuItem {
+        kind: MenuKind::Header,
+        label: label.into(),
+        ..Default::default()
+    }
+}
+
+fn note(label: &str) -> MenuItem {
+    MenuItem {
+        kind: MenuKind::Action,
+        id: "none".into(),
+        label: label.into(),
+        disabled: true,
+        ..Default::default()
+    }
+}
+
+/// A job's drop-down: the models on this device, then each account with a
+/// key (its small model first), then the way to AI Models. Ids are
+/// "job:JOB:local:NAME" and "job:JOB:cloud:ACCOUNT/MODEL".
+fn job_items(s: &State, job: &str) -> Vec<MenuItem> {
+    let chosen = ag::job(&s.list, job, &s.models, &s.clouds).choice;
+    let mut items = vec![header("On this device")];
+    let here: Vec<&ag::LocalModel> = s.models.iter().filter(|m| m.state == "installed").collect();
+    if here.is_empty() {
+        items.push(note("None yet"));
+    }
+    for m in here {
+        let choice = format!("local:{}", m.name);
+        items.push(radio(
+            format!("job:{job}:{choice}"),
+            &m.title,
+            choice == chosen,
+        ));
+    }
+    for a in ag::cloud_rows(&s.list, &s.clouds, 0)
+        .iter()
+        .filter(|a| a.keyed)
+    {
+        items.push(header(&a.name));
+        match s.clouds.get(&a.id) {
+            Some(Some(Ok(ms))) => {
+                // The small one first, then a few more.
+                for (id, name) in ms.iter().take(12) {
+                    let choice = format!("cloud:{}/{id}", a.id);
+                    items.push(radio(format!("job:{job}:{choice}"), name, choice == chosen));
+                }
+            }
+            Some(Some(Err(e))) => items.push(note(e)),
+            _ => items.push(note(&format!("Reading {}'s models…", a.name))),
+        }
+    }
+    items.push(MenuItem {
+        kind: MenuKind::Separator,
+        ..Default::default()
+    });
+    items.push(MenuItem {
+        kind: MenuKind::Action,
+        id: "page:models".into(),
+        label: "Manage in AI Models".into(),
+        ..Default::default()
+    });
+    items
 }
 
 // ---------------------------------------------------------------- reading
@@ -269,6 +372,11 @@ impl Ctx {
                         Err(_) => Value::Null,
                     };
                     let _ = tx.send(Msg::Activity { agents, timeline });
+                });
+            }
+            MODELS_PAGE => {
+                std::thread::spawn(move || {
+                    let _ = tx.send(Msg::Models(model_list()));
                 });
             }
             CONTEXT_PAGE => {
@@ -358,7 +466,16 @@ impl Ctx {
                 if ag::any_downloading(&models) {
                     self.watch_models();
                 }
-                self.state.borrow_mut().models = models;
+                {
+                    let mut st = self.state.borrow_mut();
+                    st.models = models;
+                    st.list = v;
+                }
+                self.read_clouds();
+                self.render_models(&ui);
+            }
+            Msg::Cloud(id, r) => {
+                self.state.borrow_mut().clouds.insert(id, Some(r));
                 self.render_models(&ui);
             }
             Msg::Latest(r) => {
@@ -440,13 +557,22 @@ impl Ctx {
                 close,
                 error,
             } => {
-                let models = busy.as_deref() == Some(MODELS);
+                let cloud = busy.as_deref() == Some(CLOUD);
+                let jobs = busy.as_deref() == Some(JOBS);
                 if let Some(b) = busy {
                     self.state.borrow_mut().busy.remove(&b);
                 }
                 let error: SharedString = error.unwrap_or_default().into();
                 match page {
-                    AGENTS_PAGE if models => d.set_models_error(error),
+                    MODELS_PAGE if cloud => {
+                        if close && error.is_empty() {
+                            d.set_editing("".into());
+                            d.set_draft("".into());
+                        }
+                        d.set_cloud_error(error);
+                    }
+                    MODELS_PAGE => d.set_models_error(error),
+                    AGENTS_PAGE if jobs => d.set_jobs_error(error),
                     AGENTS_PAGE => {
                         if close && error.is_empty() {
                             d.set_editing("".into());
@@ -470,29 +596,87 @@ impl Ctx {
         }
     }
 
+    /// Reads the models of each cloud account with a key, once, off the UI
+    /// thread: AI Models shows what the account said, and the job
+    /// drop-downs list them.
+    fn read_clouds(&self) {
+        let ids: Vec<String> = {
+            let mut st = self.state.borrow_mut();
+            let keyed: Vec<String> = st.list["keys"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|k| k.as_str().map(str::to_owned))
+                .collect();
+            let new: Vec<String> = keyed
+                .into_iter()
+                .filter(|id| !st.clouds.contains_key(id))
+                .collect();
+            for id in &new {
+                st.clouds.insert(id.clone(), None);
+            }
+            new
+        };
+        for id in ids {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let r =
+                    wx(&["model", "cloud", id.as_str(), "--json"]).map(|t| ag::cloud_models(&t));
+                let _ = tx.send(Msg::Cloud(id, r));
+            });
+        }
+    }
+
     fn render_models(&self, ui: &SettingsApp) {
         let d = ui.global::<AgentsData>();
         let s = self.state.borrow();
-        let installed: Vec<&ag::LocalModel> =
-            s.models.iter().filter(|m| m.state == "installed").collect();
         d.set_models_ready(true);
-        d.set_local_count(installed.len() as i32);
-        d.set_local_model(
-            installed
+        d.set_clouds(model(
+            ag::cloud_rows(&s.list, &s.clouds, self.offset)
+                .into_iter()
+                .map(|a| AgCloud {
+                    id: a.id.into(),
+                    name: a.name.into(),
+                    line: a.line.into(),
+                    keyed: a.keyed,
+                    state: a.state.into(),
+                })
+                .collect(),
+        ));
+        // On this device: installed, then under way. To get: the rest.
+        let mut here: Vec<AgModel> = Vec::new();
+        for m in s.models.iter().filter(|m| m.state == "installed") {
+            let mut row = ag_model(m);
+            row.detail = ag::installed_line(&s.list, &m.name).into();
+            here.push(row);
+        }
+        here.extend(
+            s.models
                 .iter()
-                .find(|m| m.default)
-                .map_or("", |m| m.title.as_str())
-                .into(),
+                .filter(|m| m.state == "downloading")
+                .map(ag_model),
         );
+        d.set_device_models(model(here));
         d.set_models(model(
             s.models
                 .iter()
-                .filter(|m| m.state != "installed")
+                .filter(|m| m.state == "failed" || m.state == "available")
                 .map(ag_model)
                 .collect(),
         ));
         d.set_latest_ready(s.latest.is_some());
         d.set_latest(model(s.latest.iter().flatten().map(ag_model).collect()));
+        // Agents: the model each job uses.
+        let ask = ag::job(&s.list, "ask", &s.models, &s.clouds);
+        let voice = ag::job(&s.list, "voice", &s.models, &s.clouds);
+        d.set_ask_source(ask.source.into());
+        d.set_ask_model(ask.model.into());
+        d.set_voice_source(voice.source.into());
+        d.set_voice_model(voice.model.into());
+        let (shown, on, line) = ag::offline_row(&s.list, &s.models);
+        d.set_offline_shown(shown);
+        d.set_offline_on(on);
+        d.set_offline_line(line.into());
     }
 
     fn render_agents(&self, ui: &SettingsApp) {
@@ -835,7 +1019,7 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
         });
     });
 
-    // Agents: on this device.
+    // AI Models: on this device.
     {
         let c = ctx.clone();
         d.on_get_model(move |what| {
@@ -844,7 +1028,7 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
             }
             // The download runs on in `wx` if Settings closes.
             c.act(
-                AGENTS_PAGE,
+                MODELS_PAGE,
                 Some(MODELS.into()),
                 false,
                 args(&["model", "get", what.as_str()]),
@@ -880,7 +1064,7 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                     d.set_models_error("".into());
                     d.set_editing("".into());
                     c.act(
-                        AGENTS_PAGE,
+                        MODELS_PAGE,
                         Some(MODELS.into()),
                         false,
                         args(&["model", "add", &src]),
@@ -889,6 +1073,82 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                 }
                 Err(e) => d.set_models_error(e.into()),
             }
+        });
+    }
+
+    {
+        let c = ctx.clone();
+        d.on_remove_model(move |name| {
+            if let Some(ui) = c.ui.upgrade() {
+                ui.global::<AgentsData>().set_models_error("".into());
+            }
+            c.act(
+                MODELS_PAGE,
+                Some(MODELS.into()),
+                false,
+                args(&["model", "remove", name.as_str()]),
+            );
+        });
+    }
+
+    // AI Models: cloud accounts.
+    {
+        let c = ctx.clone();
+        d.on_remove_key(move |id| {
+            if let Some(ui) = c.ui.upgrade() {
+                ui.global::<AgentsData>().set_cloud_error("".into());
+            }
+            c.state.borrow_mut().clouds.remove(id.as_str());
+            c.act(
+                MODELS_PAGE,
+                Some(CLOUD.into()),
+                false,
+                args(&["model", "key", id.as_str(), "--remove"]),
+            );
+        });
+    }
+    {
+        let c = ctx.clone();
+        d.on_save_key(move |id, key| {
+            let Some(ui) = c.ui.upgrade() else { return };
+            let d = ui.global::<AgentsData>();
+            let key = key.trim().to_owned();
+            if key.len() < 8 || key.len() > 512 || !key.bytes().all(|b| b.is_ascii_graphic()) {
+                d.set_cloud_error(
+                    "That doesn't look like a key. Copy it again and paste it here.".into(),
+                );
+                return;
+            }
+            d.set_cloud_error("".into());
+            // Its models are read again with the new key.
+            c.state.borrow_mut().clouds.remove(id.as_str());
+            let tx = c.tx.clone();
+            let id = id.to_string();
+            std::thread::spawn(move || {
+                let error = wx_input(&["model", "key", id.as_str()], &key).err();
+                let _ = tx.send(Msg::Done {
+                    page: MODELS_PAGE,
+                    busy: Some(CLOUD.into()),
+                    close: true,
+                    error,
+                });
+            });
+        });
+    }
+
+    // Agents: models for each job.
+    {
+        let c = ctx.clone();
+        d.on_offline_toggled(move |on| {
+            if let Some(ui) = c.ui.upgrade() {
+                ui.global::<AgentsData>().set_jobs_error("".into());
+            }
+            c.act(
+                AGENTS_PAGE,
+                Some(JOBS.into()),
+                false,
+                args(&["model", "offline", if on { "on" } else { "off" }]),
+            );
         });
     }
 
@@ -1006,12 +1266,10 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                     .iter()
                     .map(|a| radio(format!("default:{}", a.id), &a.title, a.default))
                     .collect(),
-                "model" => s
-                    .models
-                    .iter()
-                    .filter(|m| m.state == "installed")
-                    .map(|m| radio(format!("model:{}", m.name), &m.title, m.default))
-                    .collect(),
+                w if w.starts_with("job:") => {
+                    let job = &w["job:".len()..];
+                    job_items(&s, job)
+                }
                 "folder" => {
                     let home = home_dir();
                     ag::folder_choices(std::path::Path::new(&home), &s.folder)
@@ -1093,19 +1351,24 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
                         args(&["agent", "folder", path.as_str()]),
                     );
                 }
-                "model" => {
-                    for m in c.state.borrow_mut().models.iter_mut() {
-                        m.default = m.name == rest;
+                "job" => {
+                    if let Some((job, choice)) = rest.split_once(':') {
+                        if let Some(ui) = c.ui.upgrade() {
+                            ui.global::<AgentsData>().set_jobs_error("".into());
+                        }
+                        c.act(
+                            AGENTS_PAGE,
+                            Some(JOBS.into()),
+                            false,
+                            args(&["model", "job", job, choice]),
+                        );
                     }
+                }
+                "page" if rest == "models" => {
                     if let Some(ui) = c.ui.upgrade() {
-                        c.render_models(&ui);
+                        ui.set_page(MODELS_PAGE);
+                        ui.invoke_page_opened(MODELS_PAGE);
                     }
-                    c.act(
-                        AGENTS_PAGE,
-                        Some(MODELS.into()),
-                        false,
-                        args(&["model", "use", rest]),
-                    );
                 }
                 "act-agent" => {
                     c.state.borrow_mut().act_agent = (!rest.is_empty()).then(|| rest.to_owned());

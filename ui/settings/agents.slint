@@ -1,13 +1,13 @@
-// Settings › Agents, Activity and Context (docs/milestones/m4-agents.md),
-// built as the approved previews draw them (docs/previews/agents/02, 05 and
-// 08, agents-page.slint). The data and the actions go through the
+// Settings › Agents, AI Models, Activity and Context
+// (docs/milestones/m4-agents.md), built as the approved previews draw them
+// (docs/previews/agents/02, 05, 08 and 09, agents-page.slint). The data and the actions go through the
 // AgentsData global; crates/wx-settings/src/pages.rs fills it from `wx`.
 // No confirm steps: Remove, Delete and Undo act at once.
 import {
     Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Button, ButtonKind, Switch, Badge, Tone,
     Spinner, TextField, MenuItem, ProgressBar,
 } from "../components/wx.slint";
-import { Group, Row, Select, Segmented, Heading } from "parts.slint";
+import { Group, Row, Select, Heading } from "parts.slint";
 
 // tone: 0 ink, 1 amber (80%), 2 red (95%). bar: false for a balance with
 // nothing to measure it against.
@@ -31,6 +31,9 @@ export struct AgInstalled { id: string, name: string, detail: string, updatable:
 // A model for this device. state: "installed", "downloading", "failed",
 // "available"; progress 0..1 while downloading; get: what Get fetches.
 export struct AgModel { name: string, title: string, detail: string, state: string, progress: float, get: string }
+// A cloud account on Where models run: a key added here or in setup.
+// state: "" no key, "reading", "connected", "refused", "unchecked".
+export struct AgCloud { id: string, name: string, line: string, keyed: bool, state: string }
 // kind: 0 done, 1 stopped by Wixzel, 2 waiting on you, 3 anything else.
 export struct ActRow { kind: int, title: string, subtitle: string, undo: string }
 export struct ActGroup { title: string, note: string, rows: [ActRow] }
@@ -70,16 +73,32 @@ export global AgentsData {
     callback more-agents();
     callback crash-toggled(bool);
     callback unmute(string);
-    // On this device: the default model's title, the rows to get or being
-    // got, and Hugging Face's newest once asked for.
+    // AI Models: the cloud accounts, the models on this device (installed,
+    // then being got), the ones to get, and Hugging Face's newest once
+    // asked for.
     in property <bool> models-ready;
-    in property <string> local-model;
-    in property <int> local-count;
+    in property <[AgCloud]> clouds;
+    in-out property <string> cloud-error;
+    callback save-key(string, string);
+    callback remove-key(string);
+    in property <[AgModel]> device-models;
     in property <[AgModel]> models;
     in property <bool> latest-shown;
     in property <bool> latest-ready;
     in property <[AgModel]> latest;
     in-out property <string> models-error;
+    callback remove-model(string);
+    // Agents' Models for each job: where each one's model is from and its
+    // name, and the offline switch (shown while a job is in the cloud).
+    in property <string> ask-source;
+    in property <string> ask-model: "Choose";
+    in property <string> voice-source;
+    in property <string> voice-model: "Choose";
+    in property <bool> offline-shown;
+    in property <bool> offline-on;
+    in property <string> offline-line;
+    in-out property <string> jobs-error;
+    callback offline-toggled(bool);
     callback get-model(string);
     callback show-latest();
     callback add-model(string);
@@ -324,7 +343,7 @@ component UsageBlock inherits VerticalLayout {
     if !root.last: Rectangle { height: 1px; background: Theme.border; }
 }
 
-// A model to get, being got, or that didn't arrive.
+// A model to get, or that didn't arrive.
 component ModelRow inherits Row {
     in property <AgModel> model;
     icon: Icons.hard-drive;
@@ -336,6 +355,24 @@ component ModelRow inherits Row {
     }
     if root.model.state == "failed" && root.model.get != "": Button { text: "Try again"; kind: ButtonKind.secondary; size: Control.sm; clicked => { AgentsData.get-model(root.model.get); } }
     if root.model.state == "available": Button { text: "Get"; kind: ButtonKind.secondary; size: Control.sm; icon: Icons.download-simple; clicked => { AgentsData.get-model(root.model.get); } }
+}
+
+// One job and the model it uses: where it's from, and a drop-down.
+component JobRow inherits Row {
+    in property <string> model;
+    in property <string> source;    // "On this device", "Claude"
+    callback open(length, length);
+    HorizontalLayout {
+        spacing: 10px;
+        if root.source != "": Label { text: root.source; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
+        if !AgentsData.models-ready && !root.soon: VerticalLayout { alignment: center; Spinner { size: 16px; } }
+        // A job not built yet shows the row's own "Not available yet".
+        if AgentsData.models-ready && !root.soon: Select {
+            value: root.model;
+            w: 210px;
+            clicked => { root.open(self.absolute-position.x, self.absolute-position.y); }
+        }
+    }
 }
 
 // ---------- Agents ----------
@@ -410,28 +447,161 @@ export component AgentsPage inherits VerticalLayout {
         }
     }
 
-    // Kept from the approved layout; choosing where models run isn't built.
+    // The model each job uses, from AI Models (models.json's agents).
     Group {
-        title: "Where models run";
-        soon: true;
-        Row { title: "For your requests"; subtitle: "Ask bar, voice and the terminal's help"; last: true; Segmented { options: ["On this device", "Cloud", "Both"]; selected: -1; enabled: false; } }
+        title: "Models for each job";
+        note: "From AI Models";
+        JobRow {
+            icon: Icons.magnifying-glass;
+            title: "Ask bar";
+            subtitle: "Plans and runs what you ask";
+            source: AgentsData.ask-source;
+            model: AgentsData.ask-model;
+            open(x, y) => { root.pick("job:ask", x, y); }
+        }
+        JobRow {
+            icon: Icons.microphone;
+            title: "Voice";
+            subtitle: "Tidies what you say: punctuation, fillers";
+            source: AgentsData.voice-source;
+            model: AgentsData.voice-model;
+            open(x, y) => { root.pick("job:voice", x, y); }
+        }
+        JobRow {
+            icon: Icons.terminal-window;
+            title: "Terminal help";
+            subtitle: "Explains a failed command";
+            soon: true;
+            last: !AgentsData.offline-shown;
+        }
+        if AgentsData.offline-shown: Row {
+            icon: Icons.cloud;
+            title: "When the cloud can't be reached";
+            subtitle: AgentsData.offline-line;
+            last: true;
+            Switch { checked: AgentsData.offline-on; toggled(on) => { AgentsData.offline-toggled(on); } }
+        }
     }
+    if AgentsData.jobs-error != "": Label { text: AgentsData.jobs-error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
+
+    Group {
+        title: "When an app crashes";
+        Row {
+            icon: Icons.warning;
+            title: AgentsData.crash-agent != "" ? "Offer help from " + AgentsData.crash-agent : "Offer help from your agent";
+            subtitle: "The crash notification gets Ask " + (AgentsData.crash-agent != "" ? AgentsData.crash-agent : "your agent") + ". It reads the report and changes nothing.";
+            last: AgentsData.muted.length == 0;
+            if AgentsData.crash-ready: Switch { checked: AgentsData.crash-on; toggled(on) => { AgentsData.crash-toggled(on); } }
+        }
+        if AgentsData.muted.length > 0: Row {
+            title: "Muted apps";
+            subtitle: "No crash notifications from these";
+            last: true;
+            HorizontalLayout {
+                spacing: 6px;
+                for m in AgentsData.muted: XChip { text: m; removed => { AgentsData.unmute(m); } }
+            }
+        }
+    }
+}
+
+// ---------- AI Models ----------
+
+// A cloud account's row, with its key.
+component AccountRow inherits Row {
+    in property <AgCloud> account;
+    in property <bool> last-row;
+    icon: Icons.cloud;
+    title: account.name;
+    subtitle: account.line;
+    last: last-row;
+    if root.account.state == "connected": VerticalLayout { alignment: center; Badge { text: "Connected"; tone: Tone.success; } }
+    if root.account.state == "refused": VerticalLayout { alignment: center; Badge { text: "Key refused"; tone: Tone.danger; } }
+    if root.account.state == "unchecked": VerticalLayout { alignment: center; Badge { text: "Couldn't check"; tone: Tone.neutral; } }
+    if root.account.state == "reading": VerticalLayout { alignment: center; Spinner { size: 16px; } }
+    if root.account.keyed: Ghost {
+        text: "Replace key";
+        clicked => {
+            AgentsData.cloud-error = "";
+            AgentsData.draft = "";
+            AgentsData.editing = "key/" + root.account.id;
+        }
+    }
+    if root.account.keyed: Ghost { text: "Remove"; clicked => { AgentsData.remove-key(root.account.id); } }
+    if !root.account.keyed: Button {
+        text: "Add key";
+        kind: ButtonKind.secondary;
+        size: Control.sm;
+        clicked => {
+            AgentsData.cloud-error = "";
+            AgentsData.draft = "";
+            AgentsData.editing = "key/" + root.account.id;
+        }
+    }
+}
+
+// An installed model, or one on its way.
+component DeviceRow inherits Row {
+    in property <AgModel> model;
+    icon: Icons.cpu;
+    title: model.title;
+    subtitle: model.detail;
+    if root.model.state == "downloading": VerticalLayout {
+        alignment: center;
+        ProgressBar { value: root.model.progress; width: 120px; tint: Theme.fg; }
+    }
+    if root.model.state == "installed": Ghost { text: "Remove"; clicked => { AgentsData.remove-model(root.model.name); } }
+}
+
+export component ModelsPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading {
+        title: "AI Models";
+        subtitle: "The models Wixzel can use: your cloud accounts, and models that run on this device. Choose which one does what in Agents.";
+    }
+
+    Group {
+        title: "Cloud";
+        note: "Keys stay on this device, hidden from every agent";
+        if !AgentsData.models-ready: Row { title: "Reading…"; last: true; muted: true; Spinner { size: 16px; } }
+        for c[i] in AgentsData.clouds: VerticalLayout {
+            if AgentsData.editing != "key/" + c.id: AccountRow { account: c; last-row: i == AgentsData.clouds.length - 1; }
+            if AgentsData.editing == "key/" + c.id: Row {
+                icon: Icons.cloud;
+                title: c.name;
+                last: i == AgentsData.clouds.length - 1;
+                TextField {
+                    size: Control.sm;
+                    width: 280px;
+                    password: true;
+                    placeholder: "Paste your " + c.name + " key";
+                    text <=> AgentsData.draft;
+                    init => { self.focus-input(); }
+                    accepted => { AgentsData.save-key(c.id, AgentsData.draft); }
+                }
+                Button { text: "Save"; size: Control.sm; clicked => { AgentsData.save-key(c.id, AgentsData.draft); } }
+                Ghost { text: "Cancel"; clicked => { AgentsData.editing = ""; AgentsData.draft = ""; } }
+            }
+        }
+    }
+    if AgentsData.cloud-error != "": Label { text: AgentsData.cloud-error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
 
     Group {
         title: "On this device";
         note: "Each file is checked against its SHA-256";
-        Row {
+        if !AgentsData.models-ready: Row { title: "Reading…"; last: true; muted: true; Spinner { size: 16px; } }
+        if AgentsData.models-ready && AgentsData.device-models.length == 0: Row {
             icon: Icons.cpu;
-            title: "Model";
-            subtitle: AgentsData.local-count > 0 ? "The ask bar plans with it here" : "Get one below to plan requests here";
-            if !AgentsData.models-ready: Spinner { size: 16px; }
-            if AgentsData.models-ready: Select {
-                value: AgentsData.local-model != "" ? AgentsData.local-model : "None yet";
-                enabled: AgentsData.local-count > 0;
-                w: 200px;
-                clicked => { root.pick("model", self.absolute-position.x, self.absolute-position.y); }
-            }
+            title: "None yet";
+            subtitle: "Get one below to run models without the internet";
+            last: true;
+            muted: true;
         }
+        for m[i] in AgentsData.device-models: DeviceRow { model: m; last: i == AgentsData.device-models.length - 1; }
+    }
+
+    Group {
+        title: "Get a model for this device";
         for m in AgentsData.models: ModelRow { model: m; }
         Row {
             icon: Icons.globe;
@@ -477,26 +647,6 @@ export component AgentsPage inherits VerticalLayout {
         }
     }
     if AgentsData.models-error != "": Label { text: AgentsData.models-error; spec: Type.body-sm; color: Theme.danger-ink; wrap: word-wrap; }
-
-    Group {
-        title: "When an app crashes";
-        Row {
-            icon: Icons.warning;
-            title: AgentsData.crash-agent != "" ? "Offer help from " + AgentsData.crash-agent : "Offer help from your agent";
-            subtitle: "The crash notification gets Ask " + (AgentsData.crash-agent != "" ? AgentsData.crash-agent : "your agent") + ". It reads the report and changes nothing.";
-            last: AgentsData.muted.length == 0;
-            if AgentsData.crash-ready: Switch { checked: AgentsData.crash-on; toggled(on) => { AgentsData.crash-toggled(on); } }
-        }
-        if AgentsData.muted.length > 0: Row {
-            title: "Muted apps";
-            subtitle: "No crash notifications from these";
-            last: true;
-            HorizontalLayout {
-                spacing: 6px;
-                for m in AgentsData.muted: XChip { text: m; removed => { AgentsData.unmute(m); } }
-            }
-        }
-    }
 }
 
 // ---------- Activity ----------

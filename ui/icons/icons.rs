@@ -817,6 +817,12 @@ macro_rules! wx_exact_icons {
         }
         if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/mini/models.svg"
+        ))) {
+            g.set_mini_models(i);
+        }
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
             "/../../ui/icons/mini/moon.svg"
         ))) {
             g.set_mini_moon(i);

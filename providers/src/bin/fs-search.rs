@@ -1,12 +1,13 @@
 //! Provider for `fs.search`: files and folders whose name contains some text,
 //! anywhere inside a location. It never follows symlinks, and stops at fixed
-//! limits so a huge folder can't make it run away.
+//! limits so a huge folder can't make it run away. `summary` has the matches
+//! as plain lines, for a plan's later step.
 
 use std::os::fd::OwnedFd;
 
 use rustix::fs::{AtFlags, Dir};
 use serde_json::{Value, json};
-use wx_provider::{OUTPUT_BUDGET, kind, open_folder, serve};
+use wx_provider::{OUTPUT_BUDGET, SUMMARY_MAX, kind, open_folder, serve, summary};
 
 const MAX_DEPTH: usize = 5;
 const MAX_MATCHES: usize = 200;
@@ -45,7 +46,7 @@ impl Search {
             if name.to_lowercase().contains(&self.query) {
                 let item = json!({ "path": path, "kind": kind });
                 self.used += item.to_string().len() + 1;
-                if self.matches.len() == MAX_MATCHES || self.used > OUTPUT_BUDGET {
+                if self.matches.len() == MAX_MATCHES || self.used > OUTPUT_BUDGET - SUMMARY_MAX {
                     self.truncated = true;
                     return;
                 }
@@ -76,6 +77,19 @@ fn main() -> std::process::ExitCode {
             truncated: false,
         };
         search.walk(&root, "", 1);
-        Ok(json!({ "matches": search.matches, "truncated": search.truncated }))
+        let lines: Vec<String> = search
+            .matches
+            .iter()
+            .map(|m| {
+                let path = m["path"].as_str().unwrap_or("");
+                if m["kind"] == "directory" {
+                    format!("{path}/")
+                } else {
+                    path.to_owned()
+                }
+            })
+            .collect();
+        let text = summary(&lines, search.truncated, "Nothing matched.");
+        Ok(json!({ "matches": search.matches, "truncated": search.truncated, "summary": text }))
     })
 }

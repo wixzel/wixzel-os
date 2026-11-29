@@ -144,9 +144,27 @@ fn state(home: &Path, o: &Offer, flatpak: bool) -> (bool, bool, &'static str) {
     }
 }
 
-/// The system's own jobs that may use a local model once one is installed:
-/// the ask bar's planner (`wx do`).
-const LOCAL_USERS: &[&str] = &["orchestrator"];
+/// The system's own jobs that may use a local model once one is installed,
+/// with the entry each gets: the ask bar's planner (`wx do`), and voice's
+/// cleanup, which stays on this device (m3-voice.md).
+const LOCAL_USERS: &[(&str, &str)] = &[
+    ("orchestrator", r#"{"local": true}"#),
+    ("voice", r#"{"local": true, "route": "local"}"#),
+];
+
+/// Gives the system's own jobs ([`LOCAL_USERS`]) that aren't listed in
+/// `models.json`'s agents their entry; one already there is left alone.
+pub(crate) fn grant_local_users(top: &mut serde_json::Map<String, Value>) -> Result<()> {
+    let agents = top.entry("agents").or_insert_with(|| json!({}));
+    let Value::Object(a) = agents else {
+        return Err("models.json: agents isn't an object".into());
+    };
+    for (who, entry) in LOCAL_USERS {
+        a.entry(*who)
+            .or_insert_with(|| serde_json::from_str(entry).unwrap_or(Value::Null));
+    }
+    Ok(())
+}
 
 /// `models.json` with `name` added (everything else kept). With no default
 /// yet, `name` becomes it, and the system's own jobs ([`LOCAL_USERS`]) that
@@ -177,13 +195,7 @@ pub fn with_model(
     if top.get("default").is_none_or(Value::is_null) {
         top.insert("default".into(), name.into());
     }
-    let agents = top.entry("agents").or_insert_with(|| json!({}));
-    let Value::Object(a) = agents else {
-        return Err("models.json: agents isn't an object".into());
-    };
-    for who in LOCAL_USERS {
-        a.entry(*who).or_insert_with(|| json!({ "local": true }));
-    }
+    grant_local_users(top)?;
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
 }
 
@@ -360,6 +372,11 @@ mod tests {
         );
         // The planner isn't listed there: it may now use local models.
         assert_eq!(v["agents"]["orchestrator"], json!({ "local": true }));
+        // Voice's cleanup may too, and only on this device.
+        assert_eq!(
+            v["agents"]["voice"],
+            json!({ "local": true, "route": "local" })
+        );
         let fresh: Value =
             serde_json::from_str(&with_model("", "g", Path::new("/g"), "ab", 1).unwrap()).unwrap();
         assert_eq!(fresh["default"], "g");

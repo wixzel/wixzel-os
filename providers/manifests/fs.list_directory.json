@@ -2,7 +2,7 @@
   "id": "fs.list_directory",
   "version": "0.1.0",
   "name": "List a folder",
-  "description": "Lists what's in one of the user's folders (Desktop, Documents, Downloads), or in one folder inside it: each entry's name, kind and size. Up to 500 entries.",
+  "description": "Lists what's in one of the user's folders (Desktop, Documents, Downloads), or in one folder inside it: each entry's name, kind and size. Up to 500 entries. Also all of it as plain text in summary.",
   "provider": {
     "exec": "fs-list-directory",
     "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -65,11 +65,16 @@
       },
       "truncated": {
         "type": "boolean"
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 16000
       }
     },
     "required": [
       "entries",
-      "truncated"
+      "truncated",
+      "summary"
     ]
   },
   "resources": [

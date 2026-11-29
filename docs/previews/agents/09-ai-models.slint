@@ -1,0 +1,352 @@
+// 9 · Settings › AI Models and the new Agents page (proposal, 2026-11-29).
+// AI Models holds every model Wixzel can use: cloud accounts (keys) and the
+// models on this device. Agents keeps the agents and, in place of "Where
+// models run", picks a model from AI Models for each job.
+// Fake data. Rendered by render.sh.
+import {
+    Theme, Type, Radius, Control, Motion, Desktop, Icons, Label, Icon, Button, ButtonKind, Badge, Tone, Frost,
+    Switch, Spinner, TextField, ProgressBar, ContextMenu, MenuItem, MenuKind,
+} from "../../../ui/components/wx.slint";
+import { Group, Row, Select, Heading, NavItem } from "../../../ui/settings/parts.slint";
+import { Meter } from "common.slint";
+
+// The sidebar with AI Models under Agents.
+component ModelsNav inherits Rectangle {
+    in property <int> page;
+    in property <string> user-name: "Aqeel";
+    in property <string> user-initial: "A";
+    callback picked(int);
+    property <[NavItem]> items: [
+        { icon: Icons.mini-wifi, label: "Wi-Fi & network", gap: false },
+        { icon: Icons.mini-bt, label: "Bluetooth", gap: false },
+        { icon: Icons.mini-display, label: "Display", gap: false },
+        { icon: Icons.mini-sound, label: "Sound", gap: false },
+        { icon: Icons.mini-palette, label: "Appearance", gap: true },
+        { icon: Icons.mini-mic, label: "Voice", gap: false },
+        { icon: Icons.mini-agent, label: "Agents", gap: true },
+        { icon: @image-url("../../../ui/icons/mini/models.svg"), label: "AI Models", gap: false },
+        { icon: Icons.mini-shield, label: "Permissions", gap: false },
+        { icon: Icons.mini-activity, label: "Activity", gap: false },
+        { icon: Icons.mini-context, label: "Context", gap: false },
+        { icon: Icons.mini-apps, label: "Default apps", gap: true },
+        { icon: Icons.mini-updates, label: "Updates", gap: false },
+        { icon: Icons.mini-info, label: "About", gap: false },
+    ];
+    width: 248px;
+    // Frost (ADR-0016): the sidebar is part of the window's frosted frame,
+    // a veil over the compositor's frost texture (or the flat tint without it).
+    background: Frost.on ? Theme.frost-veil : Theme.frame;
+    // The pane's left edge: a hairline, as in the mockup.
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.dark ? #ffffff0d : #1428500f; }
+    VerticalLayout {
+        padding: 12px;
+        // The top 40 px is the frame's row: dragging it moves the window.
+        padding-top: Desktop.titlebar-height + 4px;
+        spacing: 2px;
+        alignment: start;
+        // Search
+        Rectangle {
+            height: Control.sm;
+            border-radius: Radius.sm;
+            background: Theme.dark ? #ffffff12 : #ffffff8c;
+            HorizontalLayout {
+                padding-left: 10px;
+                spacing: 8px;
+                Rectangle { width: 15px; Icon { source: Icons.magnifying-glass; size: 15px; tint: Theme.fg-subtle; } }
+                Label { text: "Search settings"; spec: Type.body-sm; color: Theme.fg-subtle; vertical-alignment: center; }
+            }
+        }
+        Rectangle { height: 10px; }
+        // Account
+        Rectangle {
+            height: 54px;
+            border-radius: Radius.md;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: Theme.bg-inverse;
+                        Label { text: root.user-initial; spec: Type.body-sm; font-weight: 700; color: Theme.fg-inverse; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Label { text: root.user-name; spec: Type.body-sm; font-weight: 700; overflow: elide; }
+                    Label { text: "Account and password"; spec: Type.caption; color: Theme.fg-subtle; }
+                }
+            }
+        }
+        Rectangle { height: 6px; }
+        for it[i] in root.items: VerticalLayout {
+            if it.gap: Rectangle { height: 10px; }
+            Rectangle {
+                height: 34px;
+                border-radius: Radius.md;
+                // Selected: a tint only, no rail (ADR-0016).
+                background: i == root.page ? (Theme.dark ? #ffffff17 : #ffffffcc) : nav-touch.has-hover ? (Theme.dark ? #ffffff0d : #ffffff73) : transparent;
+                animate background { duration: Motion.fast; }
+                nav-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); } }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    spacing: 10px;
+                    Rectangle { width: 20px; Image { source: it.icon; width: 20px; height: 20px; image-fit: contain; } }
+                    Label { text: it.label; spec: Type.body-sm; font-weight: i == root.page ? 700 : 500; color: Theme.fg; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+
+component Frame inherits Rectangle {
+    in property <int> page;
+    in property <length> scroll;
+    background: Theme.bg;
+    HorizontalLayout {
+        ModelsNav { page: root.page; }
+        Rectangle {
+            clip: true;
+            VerticalLayout {
+                x: (parent.width - self.width) / 2;
+                y: -root.scroll;
+                width: min(680px, root.width - 248px - 64px);
+                height: self.preferred-height;
+                padding-top: 28px;
+                padding-bottom: 40px;
+                alignment: start;
+                @children
+            }
+        }
+    }
+}
+
+component Ghost inherits Button { kind: ButtonKind.ghost; size: Control.sm; }
+
+// A cloud account: a Row with the cloud icon, its buttons on the right.
+component AccountRow inherits Row {
+    icon: Icons.cloud;
+}
+
+export component ModelsPage inherits VerticalLayout {
+    in property <bool> adding;      // the Gemini key field is open
+    spacing: 22px;
+    Heading {
+        title: "AI Models";
+        subtitle: "The models Wixzel can use: your cloud accounts, and models that run on this device. Choose which one does what in Agents.";
+    }
+
+    Group {
+        title: "Cloud";
+        note: "Keys stay on this device, hidden from every agent";
+        AccountRow {
+            title: "Claude";
+            subtitle: "Anthropic · 6 models · key added 29 Nov";
+            VerticalLayout { alignment: center; Badge { text: "Connected"; tone: Tone.success; } }
+            Ghost { text: "Replace key"; }
+            Ghost { text: "Remove"; }
+        }
+        AccountRow {
+            title: "OpenAI";
+            subtitle: "Didn't accept the key. Replace it to use OpenAI";
+            VerticalLayout { alignment: center; Badge { text: "Key refused"; tone: Tone.danger; } }
+            Ghost { text: "Replace key"; }
+            Ghost { text: "Remove"; }
+        }
+        if !root.adding: AccountRow {
+            title: "Gemini";
+            subtitle: "A Gemini API key, from Google AI Studio";
+            Button { text: "Add key"; kind: ButtonKind.secondary; size: Control.sm; }
+        }
+        if root.adding: AccountRow {
+            title: "Gemini";
+            TextField { size: Control.sm; width: 280px; password: true; placeholder: "Paste your Gemini key"; }
+            Button { text: "Save"; size: Control.sm; }
+            Ghost { text: "Cancel"; }
+        }
+        AccountRow {
+            title: "OpenRouter";
+            subtitle: "One key for many models";
+            last: true;
+            Button { text: "Add key"; kind: ButtonKind.secondary; size: Control.sm; }
+        }
+    }
+
+    Group {
+        title: "On this device";
+        note: "Each file is checked against its SHA-256";
+        Row {
+            icon: Icons.cpu;
+            title: "Gemma 4 E2B";
+            subtitle: "3.2 GB · used by Voice, and the Ask bar when offline";
+            Ghost { text: "Remove"; }
+        }
+        Row {
+            icon: Icons.cpu;
+            title: "Qwen3 4B";
+            subtitle: "Downloading, 1.2 of 2.3 GB";
+            last: true;
+            VerticalLayout { alignment: center; ProgressBar { width: 120px; value: 0.52; } }
+            Ghost { text: "Cancel"; }
+        }
+    }
+
+    Group {
+        title: "Get a model for this device";
+        Row {
+            icon: Icons.download-simple;
+            title: "Qwen3 1.7B";
+            subtitle: "Small and quick · 1.2 GB";
+            Button { text: "Get"; kind: ButtonKind.secondary; size: Control.sm; icon: Icons.download-simple; }
+        }
+        Row {
+            icon: Icons.globe;
+            title: "Newest from Hugging Face";
+            subtitle: "From ggml-org, made by llama.cpp's own team";
+            Button { text: "Show"; kind: ButtonKind.secondary; size: Control.sm; }
+        }
+        Row {
+            icon: Icons.plus;
+            title: "Your own model";
+            subtitle: "A .gguf file here, or an https link";
+            last: true;
+            Button { text: "Add"; kind: ButtonKind.secondary; size: Control.sm; }
+        }
+    }
+}
+
+// One job and the model it uses.
+component JobRow inherits Row {
+    in property <string> model;
+    in property <string> where;     // "On this device", "Claude"
+    HorizontalLayout {
+        spacing: 10px;
+        Label { text: root.where; spec: Type.caption; color: Theme.fg-subtle; vertical-alignment: center; }
+        Select { value: root.model; w: 210px; enabled: !root.soon; }
+    }
+}
+
+export component AgentsPageNew inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Agents"; }
+
+    Group {
+        Row {
+            icon: Icons.robot; icon-bg: Theme.bg-inverse; icon-tint: Theme.fg-inverse;
+            title: "Default agent";
+            subtitle: "Super+A, Files and Home open this one";
+            Select { value: "Claude Code"; w: 200px; }
+        }
+        Row {
+            icon: Icons.folder-simple;
+            title: "Agents start in";
+            subtitle: "Super+A and Home open here until you open a project";
+            last: true;
+            Select { value: "~/Projects"; w: 200px; }
+        }
+    }
+
+    Group {
+        title: "Limits";
+        note: "From each agent's own account";
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Label { text: "Claude Code"; spec: Type.body-sm; font-weight: 600; }
+                Label { text: "Max plan · Personal"; spec: Type.caption; color: Theme.fg-muted; vertical-alignment: center; }
+            }
+            Meter { name: "This session"; used: 0.42; resets: "resets in 2 h 10 min"; }
+            Meter { name: "This week"; used: 0.83; resets: "resets Mon 09:00"; }
+        }
+    }
+
+    Group {
+        title: "Installed";
+        note: "Updates once a day";
+        Row { icon: Icons.robot; title: "Claude Code"; subtitle: "Anthropic · signed in · 2.1.331"; Ghost { text: "Remove"; } }
+        Row { icon: Icons.robot; title: "Codex"; subtitle: "OpenAI · not signed in"; Ghost { text: "Remove"; } }
+        Row { icon: Icons.plus; title: "More agents"; subtitle: "Gemini CLI and OpenCode"; last: true; Icon { source: Icons.caret-right; size: 14px; tint: Theme.fg-subtle; } }
+    }
+
+    Group {
+        title: "Models for each job";
+        note: "From AI Models";
+        JobRow {
+            icon: Icons.magnifying-glass;
+            title: "Ask bar";
+            subtitle: "Plans and runs what you ask";
+            where: "Claude";
+            model: "Claude Haiku 5.5";
+        }
+        JobRow {
+            icon: Icons.microphone;
+            title: "Voice";
+            subtitle: "Tidies what you say: punctuation, fillers";
+            where: "On this device";
+            model: "Gemma 4 E2B";
+        }
+        JobRow {
+            icon: Icons.terminal-window;
+            title: "Terminal help";
+            subtitle: "Explains a failed command";
+            soon: true;
+            where: "";
+            model: "Gemma 4 E2B";
+        }
+        Row {
+            icon: Icons.cloud;
+            title: "When the cloud can't be reached";
+            subtitle: "Use Gemma 4 E2B on this device instead";
+            last: true;
+            Switch { checked: true; }
+        }
+    }
+}
+
+export component SettingsModels inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <bool> adding;
+    preferred-width: 1200px;
+    preferred-height: 900px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    Frame { page: 7; ModelsPage { adding: root.adding; } }
+}
+
+export component SettingsAgentsNew inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <bool> menu;        // the Ask bar's model list open
+    in property <length> scroll;
+    preferred-width: 1200px;
+    preferred-height: 900px;
+    default-font-family: Type.sans;
+    background: Theme.bg;
+    Frame { page: 6; scroll: root.scroll; AgentsPageNew { } }
+    if root.menu: ContextMenu {
+        width: root.width;
+        height: root.height;
+        open: true;
+        anchor-x: 840px;
+        anchor-y: 742px;
+        items: [
+            { kind: MenuKind.header, label: "On this device" },
+            { kind: MenuKind.radio, id: "l", label: "Gemma 4 E2B" },
+            { kind: MenuKind.header, label: "Claude" },
+            { kind: MenuKind.radio, id: "a", label: "Claude Haiku 5.5", checked: true },
+            { kind: MenuKind.radio, id: "b", label: "Claude Sonnet 5.5" },
+            { kind: MenuKind.radio, id: "c", label: "Claude Opus 5.5" },
+            { kind: MenuKind.header, label: "OpenRouter" },
+            { kind: MenuKind.radio, id: "d", label: "anthropic/claude-haiku-5-5" },
+            { kind: MenuKind.radio, id: "e", label: "google/gemini-3-flash" },
+            { kind: MenuKind.separator },
+            { kind: MenuKind.action, id: "m", label: "Manage in AI Models", icon: Icons.caret-right },
+        ];
+    }
+}
