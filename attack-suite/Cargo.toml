@@ -19,6 +19,7 @@ serde_json.workspace = true
 wx = { path = "../crates/wx" }
 wx-providers = { path = "../providers" }
 wx-sandbox = { path = "../crates/sandbox" }
+wx-settings-core = { path = "../crates/wx-settings-core" }
 wx-sys = { path = "../crates/wx-sys" }
 wx-model = { path = "../crates/wx-model" }
 

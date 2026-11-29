@@ -61,6 +61,9 @@ pub struct Config {
     /// The model service's control socket, for providers with a `model`
     /// resource (the quarantined reader).
     pub models: Option<PathBuf>,
+    /// The session's `$XDG_RUNTIME_DIR`, for providers with a `session`
+    /// resource (the everyday settings, ADR-0020).
+    pub runtime: Option<PathBuf>,
 }
 
 /// Model tasks opened so far, for unique task names.
@@ -78,6 +81,7 @@ pub struct Broker {
     tasks_dir: PathBuf,
     ssh_agent: Option<PathBuf>,
     models: Option<PathBuf>,
+    runtime: Option<PathBuf>,
     confirm_wait: Duration,
     tasks: Mutex<BTreeMap<String, Task>>,
     net: Net,
@@ -184,6 +188,7 @@ impl Server {
             tasks_dir: config.tasks.clone(),
             ssh_agent: config.ssh_agent.clone(),
             models: config.models.clone(),
+            runtime: config.runtime.clone(),
             confirm_wait: config.confirm_wait,
             tasks: Mutex::new(BTreeMap::new()),
             net,
@@ -1555,7 +1560,10 @@ impl Broker {
             record.outcome = "invalid";
             if matches!(
                 r.kind,
-                ResourceKind::System | ResourceKind::SshAgent | ResourceKind::Model
+                ResourceKind::System
+                    | ResourceKind::SshAgent
+                    | ResourceKind::Model
+                    | ResourceKind::Session
             ) {
                 continue; // no handle: the sandbox gets them bound in instead
             }
@@ -1563,7 +1571,10 @@ impl Broker {
                 .pointer(&r.from_input)
                 .expect("required by the schema");
             let fd = match r.kind {
-                ResourceKind::System | ResourceKind::SshAgent | ResourceKind::Model => {
+                ResourceKind::System
+                | ResourceKind::SshAgent
+                | ResourceKind::Model
+                | ResourceKind::Session => {
                     unreachable!("skipped above")
                 }
                 ResourceKind::File => {
@@ -1645,10 +1656,27 @@ impl Broker {
                 (Some(c), Some(socket))
             }
         };
+        let session = match m.needs_session() {
+            None => None,
+            Some(access) => {
+                let home = self.home(who.uid).map_err(|e| {
+                    record.outcome = "failed";
+                    rpc::Error::new(rpc::PROVIDER_FAILED, e)
+                })?;
+                let s = sandbox::Session {
+                    home,
+                    runtime: self.runtime.clone(),
+                    write: access == crate::manifest::Access::Write,
+                };
+                sandbox::prepare_session(&s);
+                Some(s)
+            }
+        };
         let extras = sandbox::Extras {
             system: m.needs_system(),
             ssh,
             model,
+            session,
         };
         let output = match m.protocol {
             Protocol::Mcp => {

@@ -63,6 +63,8 @@ fn main() -> ExitCode {
         context_key,
         // The model service's control socket, where `wx-model` puts it.
         models: models.or_else(default_models),
+        // The session's sockets, for the everyday settings (ADR-0020).
+        runtime: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
     };
     let server = match Server::bind(&config) {
         Ok(s) => s,

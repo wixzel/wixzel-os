@@ -26,7 +26,7 @@ const KEYWORDS: &[&str] = &[
 ];
 
 /// Formats `x-format` can name, each checked by code rather than a pattern.
-const FORMATS: &[&str] = &["ssh-url", "git-branch"];
+const FORMATS: &[&str] = &["ssh-url", "git-branch", "desktop-id"];
 
 const TYPES: &[&str] = &["object", "array", "string", "integer", "number", "boolean"];
 
@@ -255,6 +255,11 @@ fn validate_at(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
                 Some("git-branch") if !is_git_branch(text) => {
                     return Err(format!("{here}: not a usable branch name"));
                 }
+                Some("desktop-id") if !is_desktop_id(text) => {
+                    return Err(format!(
+                        "{here}: must be an app's desktop id, such as firefox.desktop"
+                    ));
+                }
                 _ => {}
             }
         }
@@ -355,6 +360,20 @@ pub fn is_ssh_url(url: &str) -> bool {
     word(user) && host(h) && path(p)
 }
 
+/// An app's desktop id, as its `.desktop` file is named: `firefox.desktop`,
+/// `org.wixzel.Files.desktop`. Letters, digits, `.`, `_` and `-` only, so
+/// nothing a program could read as a path, an option or a shell word
+/// (ADR-0020).
+pub fn is_desktop_id(id: &str) -> bool {
+    id.len() > ".desktop".len()
+        && id.len() <= 255
+        && id.ends_with(".desktop")
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// A branch name git accepts and nothing reads as an option or a range.
 pub fn is_git_branch(name: &str) -> bool {
     (1..=200).contains(&name.len())
@@ -406,6 +425,35 @@ mod tests {
         ] {
             assert!(!is_git_branch(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn desktop_ids_are_checked_by_code() {
+        for good in [
+            "firefox.desktop",
+            "org.wixzel.Files.desktop",
+            "_x-y.desktop",
+        ] {
+            assert!(is_desktop_id(good), "{good}");
+        }
+        for bad in [
+            "",
+            ".desktop",
+            "firefox",
+            "-x.desktop",
+            ".x.desktop",
+            "../x.desktop",
+            "a/b.desktop",
+            "x;rm -rf ~.desktop",
+            "$(id).desktop",
+            "a b.desktop",
+        ] {
+            assert!(!is_desktop_id(bad), "{bad}");
+        }
+        let s = json!({"type": "string", "x-format": "desktop-id", "maxLength": 255});
+        check(&s).unwrap();
+        validate(&s, &json!("firefox.desktop")).unwrap();
+        assert!(validate(&s, &json!("$(id).desktop")).is_err());
     }
     use serde_json::json;
 

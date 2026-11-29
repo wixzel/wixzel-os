@@ -13,7 +13,7 @@
 
 use std::{
     cell::RefCell,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
     rc::Rc,
     sync::mpsc,
@@ -320,7 +320,11 @@ impl Ctx {
             let s = self.state.borrow();
             let kind = &APP_KINDS[s.picking];
             match s.offered[s.picking].iter().find(|a| a.id == id) {
-                Some(app) => set_default(&sys::types_to_set(kind, &app.mime_types), &app.id),
+                Some(app) => wx_settings_core::default_apps::set_default(
+                    &Dirs::from_env(),
+                    &sys::types_to_set(kind, &app.mime_types),
+                    &app.id,
+                ),
                 None => return,
             }
         };
@@ -348,59 +352,6 @@ impl Ctx {
         let built = sys::built_line(&text, time, self.offset).unwrap_or_default();
         ui.global::<SystemData>().set_built(built.into());
     }
-}
-
-/// The user's mimeapps.list files that come before the shared ones:
-/// `~/.config/mimeapps.list`, and each `~/.config/DESKTOP-mimeapps.list`
-/// that exists (it would win otherwise).
-fn user_lists() -> Vec<PathBuf> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(&home_dir()).join(".config"));
-    let main = config.join("mimeapps.list");
-    let mut out: Vec<PathBuf> = Dirs::from_env()
-        .lists
-        .into_iter()
-        .filter(|p| p.parent() == Some(config.as_path()) && *p != main && p.is_file())
-        .collect();
-    out.push(main);
-    out
-}
-
-/// Makes `id` the default for `types` in the user's lists: each rewritten
-/// whole, next to itself, then renamed over (a link is followed, so a
-/// dotfiles link stays a link).
-fn set_default(types: &[&str], id: &str) -> Result<(), String> {
-    if types.is_empty() {
-        return Err("it opens none of these".into());
-    }
-    for list in user_lists() {
-        let real = if list.is_symlink() {
-            list.canonicalize().map_err(|e| e.to_string())?
-        } else {
-            list
-        };
-        let text = match std::fs::read_to_string(&real) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e.to_string()),
-        };
-        let new = sys::with_defaults(&text, types, id);
-        if new == text {
-            continue;
-        }
-        if let Some(dir) = real.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = real.with_extension("list.wx-settings");
-        std::fs::write(&tmp, new).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &real).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            e.to_string()
-        })?;
-    }
-    Ok(())
 }
 
 fn wire(ui: &SettingsApp, ctx: &Ctx) {

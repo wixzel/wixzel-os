@@ -1,0 +1,119 @@
+{
+  "id": "settings.sound.set",
+  "version": "0.1.0",
+  "name": "Change the sound",
+  "description": "Changes the output volume, mute and device, and the microphone's. Give only what changes. Answers with what changed and the values it replaced (before), which put it back.",
+  "provider": {
+    "exec": "settings",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "output_volume": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100,
+        "description": "Output volume, in percent. Setting it also unmutes, unless output_muted says otherwise."
+      },
+      "output_muted": {
+        "type": "boolean",
+        "description": "Mute (true) or unmute (false) the output."
+      },
+      "input_volume": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100,
+        "description": "Microphone volume, in percent."
+      },
+      "input_muted": {
+        "type": "boolean",
+        "description": "Mute (true) or unmute (false) the microphone."
+      },
+      "output_device": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "The output to use: a name or label that settings.read listed."
+      },
+      "input_device": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "The microphone to use: a name or label that settings.read listed."
+      }
+    },
+    "required": []
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "changed": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "output_volume",
+            "output_muted",
+            "input_volume",
+            "input_muted",
+            "output_device",
+            "input_device"
+          ]
+        },
+        "maxItems": 6
+      },
+      "before": {
+        "type": "object",
+        "properties": {
+          "output_volume": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 150
+          },
+          "output_muted": {
+            "type": "boolean"
+          },
+          "input_volume": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 150
+          },
+          "input_muted": {
+            "type": "boolean"
+          },
+          "output_device": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "input_device": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": []
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 600
+      }
+    },
+    "required": [
+      "changed",
+      "before",
+      "summary"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "session",
+      "access": "write"
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 8000,
+    "memory_mb": 64
+  }
+}

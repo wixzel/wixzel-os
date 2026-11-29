@@ -1,0 +1,81 @@
+{
+  "id": "settings.voice.set",
+  "version": "0.1.0",
+  "name": "Change the voice settings",
+  "description": "Sets what speaking does when a text box is focused (type the words, or do it as a request) and whether what's said is cleaned up. Answers with what changed and the values it replaced (before).",
+  "provider": {
+    "exec": "settings",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "focused_text_box": {
+        "type": "string",
+        "enum": [
+          "type",
+          "do"
+        ],
+        "description": "What speaking does when a text box is focused: type the words, or do it as a request."
+      },
+      "clean_up": {
+        "type": "boolean",
+        "description": "Clean up what I say (fillers out, names right) with the local model."
+      }
+    },
+    "required": []
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "changed": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "focused_text_box",
+            "clean_up"
+          ]
+        },
+        "maxItems": 2
+      },
+      "before": {
+        "type": "object",
+        "properties": {
+          "focused_text_box": {
+            "type": "string",
+            "enum": [
+              "type",
+              "do"
+            ]
+          },
+          "clean_up": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 600
+      }
+    },
+    "required": [
+      "changed",
+      "before",
+      "summary"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "session",
+      "access": "write"
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 5000,
+    "memory_mb": 64
+  }
+}

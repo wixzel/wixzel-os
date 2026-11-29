@@ -1,0 +1,101 @@
+{
+  "id": "settings.default_apps.set",
+  "version": "0.1.0",
+  "name": "Change the default apps",
+  "description": "Sets which installed app opens web pages, text and code, music and video, or folders, by its desktop id (settings.read lists the choices). Answers with what changed and the apps it replaced (before).",
+  "provider": {
+    "exec": "settings",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "browser": {
+        "type": "string",
+        "x-format": "desktop-id",
+        "maxLength": 255,
+        "description": "The web browser: an installed app's desktop id, such as firefox.desktop (settings.read lists the choices)."
+      },
+      "code_editor": {
+        "type": "string",
+        "x-format": "desktop-id",
+        "maxLength": 255,
+        "description": "The app that opens text and code files: an installed app's desktop id."
+      },
+      "music_video": {
+        "type": "string",
+        "x-format": "desktop-id",
+        "maxLength": 255,
+        "description": "The app that opens music and video: an installed app's desktop id."
+      },
+      "files": {
+        "type": "string",
+        "x-format": "desktop-id",
+        "maxLength": 255,
+        "description": "The app that opens folders: an installed app's desktop id."
+      }
+    },
+    "required": []
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "changed": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "browser",
+            "code_editor",
+            "music_video",
+            "files"
+          ]
+        },
+        "maxItems": 4
+      },
+      "before": {
+        "type": "object",
+        "properties": {
+          "browser": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "code_editor": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "music_video": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "files": {
+            "type": "string",
+            "maxLength": 255
+          }
+        },
+        "required": []
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 600
+      }
+    },
+    "required": [
+      "changed",
+      "before",
+      "summary"
+    ]
+  },
+  "resources": [
+    {
+      "kind": "session",
+      "access": "write"
+    }
+  ],
+  "effect_class": "local_write",
+  "confirmation": "never",
+  "limits": {
+    "timeout_ms": 5000,
+    "memory_mb": 64
+  }
+}

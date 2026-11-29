@@ -138,25 +138,11 @@ impl Drop for SoundPage {
     }
 }
 
-/// `prog args` held to 3 seconds: its output, or why not.
+/// `prog args` held to 3 seconds: its output, or why not (shared with the
+/// `settings` provider, ADR-0020).
 fn run(prog: &str, args: &[&str]) -> Result<String, String> {
-    let o = Command::new("timeout")
-        .arg("3")
-        .arg(prog)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("{prog}: {e}"))?;
-    if o.status.success() {
-        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
-    } else {
-        let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-        Err(if err.is_empty() {
-            format!("{prog} failed")
-        } else {
-            err
-        })
-    }
+    use wx_settings_core::Run;
+    wx_settings_core::System { secs: 3 }.run(prog, args)
 }
 
 fn read() -> Result<Reading, String> {

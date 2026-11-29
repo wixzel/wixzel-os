@@ -21,6 +21,7 @@ fn exe(name: &str) -> &'static str {
         "fs-delete" => env!("CARGO_BIN_EXE_fs-delete"),
         "fs-replace-text-file" => env!("CARGO_BIN_EXE_fs-replace-text-file"),
         "reader-extract" => env!("CARGO_BIN_EXE_reader-extract"),
+        "settings" => env!("CARGO_BIN_EXE_settings"),
         other => panic!("no provider binary {other}"),
     }
 }

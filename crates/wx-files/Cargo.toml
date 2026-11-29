@@ -28,6 +28,9 @@ i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg
 wx-platform.workspace = true
 serde_json.workspace = true
 rustix.workspace = true
+# Finding apps and the defaults (apps.rs), shared with Settings and the
+# settings provider (ADR-0020).
+wx-settings-core = { path = "../wx-settings-core" }
 
 [build-dependencies]
 slint-build = "1.19"

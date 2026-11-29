@@ -16,6 +16,8 @@ name = "wx_provider"
 rustix.workspace = true
 serde_json.workspace = true
 wx-ipc.workspace = true
+# The everyday settings' logic, shared with Settings (ADR-0020).
+wx-settings-core = { path = "../crates/wx-settings-core" }
 
 [dev-dependencies]
 capd.workspace = true

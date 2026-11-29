@@ -36,6 +36,135 @@ pub struct Extras {
     pub ssh: Option<Ssh>,
     /// A model task's socket, bound at [`MODEL_SOCKET`]. No network.
     pub model: Option<PathBuf>,
+    /// The user's desktop session, for the everyday settings (ADR-0020).
+    pub session: Option<Session>,
+}
+
+/// What a provider with a `session` resource gets (ADR-0020): the session's
+/// sockets, a read-only `/sys`, and the settings files below, at their real
+/// paths. No network, and nothing else of the home: not the rest of
+/// `~/.config/wixzel` (policy, keys, models, agents, accounts), nor anything
+/// any other app keeps there.
+#[derive(Debug)]
+pub struct Session {
+    pub home: PathBuf,
+    /// `$XDG_RUNTIME_DIR`, when the session has one.
+    pub runtime: Option<PathBuf>,
+    /// Whether the settings files are writable.
+    pub write: bool,
+}
+
+/// Files in the home a session provider reads, and writes with `write`.
+/// `capd` makes the first two, empty, when they're missing, so they can be
+/// bound in; writing them never replaces the file, so it stays a file.
+pub const SESSION_FILES: &[&str] = &[
+    ".config/mimeapps.list",
+    ".config/wixzel/display",
+    ".config/hyprland-mimeapps.list",
+];
+/// How many of [`SESSION_FILES`] `capd` makes when they're missing.
+pub const SESSION_FILES_MADE: usize = 2;
+/// Folders in the home a session provider reads, and writes with `write`.
+pub const SESSION_DIRS: &[&str] = &[".config/wixzel/voice"];
+/// What a session provider only ever reads in the home.
+pub const SESSION_READ: &[&str] = &[
+    ".config/wixzel/theme",
+    ".config/wixzel/wallpaper",
+    ".local/share/applications",
+];
+/// In the session's runtime folder: PipeWire's sockets and Hyprland's.
+const SESSION_SOCKETS: &[&str] = &["pipewire-0", "pipewire-0-manager", "hypr"];
+/// The system D-Bus (NetworkManager, BlueZ, logind).
+const SYSTEM_BUS: &str = "/run/dbus/system_bus_socket";
+/// What programs need from `/etc`: who the user is, PipeWire's and the
+/// desktop's defaults, the OS's name.
+const SESSION_ETC: &[&str] = &[
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/nsswitch.conf",
+    "/etc/machine-id",
+    "/etc/os-release",
+    "/etc/localtime",
+    "/etc/pipewire",
+    "/etc/xdg",
+];
+
+/// The arguments that give a provider the session.
+fn session_args(s: &Session) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    let mut add = |a: &str, from: &Path, to: &Path| {
+        args.extend([
+            a.to_owned(),
+            from.display().to_string(),
+            to.display().to_string(),
+        ]);
+    };
+    add("--ro-bind", Path::new("/sys"), Path::new("/sys"));
+    for f in SESSION_ETC {
+        add("--ro-bind-try", Path::new(f), Path::new(f));
+    }
+    add(
+        "--ro-bind-try",
+        Path::new(SYSTEM_BUS),
+        Path::new(SYSTEM_BUS),
+    );
+    if let Some(rt) = &s.runtime {
+        for name in SESSION_SOCKETS {
+            let p = rt.join(name);
+            add("--ro-bind-try", &p, &p);
+        }
+    }
+    let rw = if s.write {
+        "--bind-try"
+    } else {
+        "--ro-bind-try"
+    };
+    for f in SESSION_FILES.iter().chain(SESSION_DIRS) {
+        let p = s.home.join(f);
+        add(rw, &p, &p);
+    }
+    for f in SESSION_READ {
+        let p = s.home.join(f);
+        add("--ro-bind-try", &p, &p);
+    }
+    let home = s.home.display().to_string();
+    let mut env = vec![
+        ("HOME", home.clone()),
+        ("XDG_CONFIG_HOME", format!("{home}/.config")),
+        ("XDG_DATA_HOME", format!("{home}/.local/share")),
+        ("XDG_CURRENT_DESKTOP", "Hyprland".to_owned()),
+        ("PATH", "/usr/bin".to_owned()),
+        ("LC_ALL", "C".to_owned()),
+        ("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={SYSTEM_BUS}")),
+    ];
+    if let Some(rt) = &s.runtime {
+        env.push(("XDG_RUNTIME_DIR", rt.display().to_string()));
+    }
+    for (k, v) in env {
+        args.extend(["--setenv".to_owned(), k.to_owned(), v]);
+    }
+    args
+}
+
+/// Makes what a writing session provider needs bound in: the settings
+/// files, empty, and the voice folder. Nothing that's there is touched.
+pub fn prepare_session(s: &Session) {
+    if !s.write {
+        return;
+    }
+    for f in &SESSION_FILES[..SESSION_FILES_MADE] {
+        let p = s.home.join(f);
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&p);
+    }
+    for d in SESSION_DIRS {
+        let _ = std::fs::create_dir_all(s.home.join(d));
+    }
 }
 
 /// The user's SSH agent and known hosts, and the network, for pushing.
@@ -99,6 +228,9 @@ pub fn bwrap_args(exec: &Path, extras: &Extras) -> Vec<String> {
     args.push("/run/provider".to_owned());
     if extras.system {
         args.extend(["--ro-bind", "/sys", "/sys"].map(str::to_owned));
+    }
+    if let Some(session) = &extras.session {
+        args.extend(session_args(session));
     }
     if let Some(model) = &extras.model {
         args.extend([
@@ -365,6 +497,66 @@ fn finish(child: &mut Child, kill_now: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_gets_its_sockets_and_settings_files_only() {
+        let extras = Extras {
+            session: Some(Session {
+                home: PathBuf::from("/home/u"),
+                runtime: Some(PathBuf::from("/run/user/1000")),
+                write: true,
+            }),
+            ..Extras::default()
+        };
+        let args = bwrap_args(Path::new("/store/settings"), &extras);
+        let joined = args.join(" ");
+        assert!(args.iter().any(|a| a == "--unshare-all"));
+        assert!(!args.iter().any(|a| a == "--share-net"), "{joined}");
+        for want in [
+            "--ro-bind /sys /sys",
+            "--ro-bind-try /run/user/1000/pipewire-0 /run/user/1000/pipewire-0",
+            "--ro-bind-try /run/user/1000/hypr /run/user/1000/hypr",
+            "--ro-bind-try /run/dbus/system_bus_socket /run/dbus/system_bus_socket",
+            "--bind-try /home/u/.config/mimeapps.list /home/u/.config/mimeapps.list",
+            "--bind-try /home/u/.config/wixzel/voice /home/u/.config/wixzel/voice",
+            "--ro-bind-try /home/u/.config/wixzel/theme /home/u/.config/wixzel/theme",
+            "--setenv HOME /home/u",
+            "--setenv XDG_RUNTIME_DIR /run/user/1000",
+        ] {
+            assert!(joined.contains(want), "{want} missing from {joined}");
+        }
+        // Never the folders that hold the guardrails and the secrets.
+        let bound: Vec<&str> = args
+            .windows(2)
+            .filter(|w| w[0].contains("bind"))
+            .map(|w| w[1].as_str())
+            .collect();
+        for never in [
+            "/home/u",
+            "/home/u/.config",
+            "/home/u/.config/wixzel",
+            "/home/u/.ssh",
+        ] {
+            assert!(!bound.contains(&never), "{never} is bound: {joined}");
+        }
+        assert!(
+            bound
+                .iter()
+                .all(|p| !p.contains("policy") && !p.contains("keys")),
+            "{joined}"
+        );
+        // Reading only: nothing in the home is writable.
+        let read = Extras {
+            session: Some(Session {
+                home: PathBuf::from("/home/u"),
+                runtime: None,
+                write: false,
+            }),
+            ..Extras::default()
+        };
+        let joined = bwrap_args(Path::new("/store/settings"), &read).join(" ");
+        assert!(!joined.contains("--bind-try"), "{joined}");
+    }
 
     #[test]
     fn a_model_task_comes_without_the_network() {
