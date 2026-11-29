@@ -1,0 +1,51 @@
+# M4 release: v0.1, the first public preview
+
+> **Status:** proposed, 2026-11-29 (Aqeel: "we need to make it ready to sell soon", then "I mean to release it first for public use"). Nothing below is done unless it says so. This is the gate between M4's build work and a public v0.1 ([roadmap.md](../roadmap.md) Phase 4: "v0.1 developer preview. The repo goes public around here, if Aqeel decides so").
+
+The first release is free and public: people download an image, flash it to a Raspberry Pi 5 and use it. Selling (a ready-made Pi box, or paid extras) comes after people are using it. The Pi 5 goes first because it's the target we test on every round; the Surface and VM images follow when they're booted on their hardware.
+
+## How we get there
+
+1. **Feature freeze.** No new features until every check below passes on the Pi. Fixes only. Wanted features (the small scroll bounce, R2.29) wait for v0.2.
+2. **Rounds.** CI builds a Pi image; Aqeel flashes it and goes through the checks; each failure becomes a row in [m4-pi-issues.md](m4-pi-issues.md); Claude fixes; repeat.
+3. **Release** when one image passes every check on a freshly erased card, with no fix in between.
+
+## A. The checks
+
+Each is done on a freshly flashed card, by someone following only what's on screen. Pass means it works the first time, nothing Linux-looking shows (§4.10), and nothing needs a terminal.
+
+| # | Check | Pass when | Status |
+|---|---|---|---|
+| 1 | First boot and setup | Boots to the welcome screen with no error lines; setup finishes (language, keyboard, Wi-Fi, account, look); lands on the desktop | Not passed: R2.27's Flathub line fixed in code, not checked |
+| 2 | Wi-Fi | Joins a WPA2 network in setup and in Settings; reconnects after a restart | Not checked on hardware ([m4-rpi5.md](m4-rpi5.md)) |
+| 3 | Windows | Open, move, resize, maximise, restore, minimise and close: our apps, Chromium, a Flathub app (Obsidian) | Not passed: R2.28 |
+| 4 | Apps from the Store | Find, install, open, update and remove a Flathub app | Not checked end to end |
+| 5 | AI model | Get a local model in Settings > AI Models, choose it, and the ask bar answers, with no restart (R2.25, R2.26) | Fixed in code, not checked |
+| 6 | Voice | Dictate into a text field and give a spoken command | Not checked on this round's image |
+| 7 | Web | Chromium opens, plays a video with sound, downloads a file to Downloads | Not checked |
+| 8 | Files | Browse, open, copy, move, rename, delete to trash and restore; a USB stick shows up | Not checked |
+| 9 | Settings | Display, sound, Bluetooth, Wi-Fi, appearance, keyboard, users; each change sticks after a restart | Partly checked in earlier rounds |
+| 10 | Updates | An update published after the card was flashed reaches it, without reflashing and without losing the user's files | **Not built:** see B |
+
+**Budgets** (§4.14), measured on the Pi with the desktop running: idle memory ≤ 400 MB, boot ≤ 20 s from SD, 60 fps at 1080p. Last measured with Hyprland and one terminal only (350 MB); not with the Wixzel shell.
+
+## B. Updates: the blocker
+
+The Pi image is a plain disk image with no update path ([m4-rpi5.md](m4-rpi5.md): "no image updates or rollback yet"). Once strangers install it, every fix has to reach them, or each release strands everyone on the last one. This needs a decision before v0.1. Options, not yet weighed in an ADR:
+
+- **A signed package repository** for our RPMs, with `dnf` updates behind Settings > Updates. Closest to what the Pi image is today; no rollback.
+- **`bootc` on the Pi**, as the other images already use (architecture §4.13): atomic updates and rollback, if the Pi's firmware boot can be made to work with it.
+
+Whichever is chosen, a check: flash release N, publish N+1, and the card updates with the user's files and settings intact.
+
+## C. What the release needs besides the image
+
+- **Release page:** the image, its SHA-256, the date, and the steps (flash with Raspberry Pi Imager, insert, power on).
+- **What works and what doesn't:** a plain list of known issues, kept current. Security claims say what the attack suite proves and what's only designed (vision's "honest claims"): for example, Hyprland can't make the approval panel unfakeable (m4.md, §4.6); that's M5's.
+- **Licences:** the image ships GPL software (Linux, Hyprland, Slint under GPLv3 for the shell binaries, [m4-toolkit.md](m4-toolkit.md)). The source for every shipped binary is offered (the public repo, plus the pinned upstream sources), licence notices are in About > Legal, and Slint's attribution is shown there. Making the repo public is Aqeel's call (roadmap Phase 4); the GPLv3 route needs it public when the image ships.
+- **Bug reports:** GitHub Issues on the public repo, linked from About.
+- **Trademarks:** nothing in the image or on the page uses Fedora's or Raspberry Pi's marks beyond saying what it runs on.
+
+## D. Not in v0.1
+
+Our own compositor, login and boot animation (M5). Paid features and preinstalled devices (later; a device sold with Wixzel preinstalled owes Slint's per-device fee, m4-toolkit.md). The Surface and generic arm64 images, until they're booted on their hardware.

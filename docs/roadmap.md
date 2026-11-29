@@ -125,7 +125,7 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 
 **Done when:** v0.1 boots on all three targets; the Pi 5 budgets hold (idle ≤ 400 MB, 60 fps at 1080p, boot ≤ 20 s from SD); Aqeel uses it for a full working day on the Surface.
 **Decisions due:** accept ADR-0005 (base) after the bootc and Pi boot validation. (ADR-0006 accepted early: Slint.)
-**Release:** v0.1 developer preview. The repo goes public around here, if Aqeel decides so.
+**Release:** v0.1 developer preview. The repo goes public around here, if Aqeel decides so. The checks an image must pass first, and what the release needs besides it, are in [m4-release.md](milestones/m4-release.md) (proposed 2026-11-29).
 **Content:** the first-boot walkthrough video; "Wixzel OS on a Raspberry Pi 5".
 
 ## Phase 5: M5 Its own face → v0.2
