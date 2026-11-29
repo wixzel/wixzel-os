@@ -31,10 +31,7 @@ Each is done on a freshly flashed card, by someone following only what's on scre
 
 ## B. Updates: the blocker
 
-The Pi image is a plain disk image with no update path ([m4-rpi5.md](m4-rpi5.md): "no image updates or rollback yet"). Once strangers install it, every fix has to reach them, or each release strands everyone on the last one. This needs a decision before v0.1. Options, not yet weighed in an ADR:
-
-- **A signed package repository** for our RPMs, with `dnf` updates behind Settings > Updates. Closest to what the Pi image is today; no rollback.
-- **`bootc` on the Pi**, as the other images already use (architecture §4.13): atomic updates and rollback, if the Pi's firmware boot can be made to work with it.
+The Pi image is a plain disk image with no update path ([m4-rpi5.md](m4-rpi5.md): "no image updates or rollback yet"). Once strangers install it, every fix has to reach them, or each release strands everyone on the last one. **Decided (Aqeel, 2026-11-29): `bootc` on the Pi**, as the other images already use and architecture §4.13 describes: atomic updates and rollback. The other option was a signed package repository with `dnf` updates, which is closer to today's image but has no rollback. How the Pi's firmware boot works with `bootc` is still open (it loads the kernel straight from the FAT partition, with no GRUB); [ADR-0021](../decisions/0021-bootc-on-the-pi.md) (proposed) keeps the Pi's firmware and kernel and uses its tryboot for rollback; an SD-card test comes before any image work.
 
 Whichever is chosen, a check: flash release N, publish N+1, and the card updates with the user's files and settings intact.
 
