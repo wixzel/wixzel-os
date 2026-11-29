@@ -213,6 +213,42 @@ pub fn toggle_maximise() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Maximise));
 }
 
+/// How far a scroll moves, in logical pixels. A wheel notch is 60, as Slint
+/// gives on other platforms (Hyprland's own figure is 15, which made lists
+/// crawl); Slint's Flickable animates it. A touchpad's continuous scroll
+/// stays one to one with the fingers.
+fn scroll_pixels(axis: &smithay_client_toolkit::seat::pointer::AxisScroll) -> f32 {
+    const NOTCH: f32 = 60.0;
+    if axis.value120 != 0 {
+        axis.value120 as f32 / 120.0 * NOTCH
+    } else {
+        axis.absolute as f32
+    }
+}
+
+/// Toggle the active window's maximise as the title bar's button does
+/// (crates/design's `tile_maximise_cmd`), without waiting for it. False if
+/// hyprctl couldn't be started.
+fn hyprland_maximise() -> bool {
+    let child = std::process::Command::new("hyprctl")
+        .args([
+            "dispatch",
+            "hl.dsp.window.fullscreen({ mode = \"maximized\" })",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    match child {
+        Ok(mut child) => {
+            // Reap it off the UI thread.
+            std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// Minimise the window (Hyprland moves it to special:minimized).
 pub fn minimise() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Minimise));
@@ -1150,8 +1186,8 @@ impl PointerHandler for Surface {
                     ..
                 } => WindowEvent::PointerScrolled {
                     position,
-                    delta_x: -horizontal.absolute as f32,
-                    delta_y: -vertical.absolute as f32,
+                    delta_x: -scroll_pixels(&horizontal),
+                    delta_y: -scroll_pixels(&vertical),
                 },
             };
             self.window.dispatch_event(e);
@@ -1184,6 +1220,14 @@ impl Surface {
                 }
             }
             FrameAsk::Maximise => {
+                // Under Hyprland, ask for the title bar's own maximise (R2.28):
+                // the window was just clicked, so it's the active one. The
+                // xdg request below never took effect there (Hyprland tells
+                // every app it's maximised, and the requests went nowhere).
+                if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() && hyprland_maximise()
+                {
+                    return;
+                }
                 if self.frame_state.0 {
                     w.unset_maximized();
                 } else {
