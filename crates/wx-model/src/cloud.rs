@@ -54,11 +54,24 @@ pub fn complete(
                 .set("anthropic-version", "2023-06-01"),
         };
     }
-    let reply = match req.send_string(&payload.to_string()) {
+    let reply = match req.clone().send_string(&payload.to_string()) {
         Ok(r) => r,
         Err(ureq::Error::Status(code, r)) => {
             let text = r.into_string().unwrap_or_default();
-            return Err(Failure::Refused(code, text.chars().take(500).collect()));
+            // Some models take only their own sampling settings (OpenAI's
+            // reasoning models refuse temperature 0): once more without.
+            let retry = without_sampling(&payload, code, &text);
+            match retry.map(|p| req.send_string(&p.to_string())) {
+                Some(Ok(r)) => r,
+                Some(Err(ureq::Error::Status(code, r))) => {
+                    let text = r.into_string().unwrap_or_default();
+                    return Err(Failure::Refused(code, text.chars().take(500).collect()));
+                }
+                Some(Err(ureq::Error::Transport(t))) => {
+                    return Err(Failure::Unreachable(t.to_string()));
+                }
+                None => return Err(Failure::Refused(code, text.chars().take(500).collect())),
+            }
         }
         Err(ureq::Error::Transport(t)) => return Err(Failure::Unreachable(t.to_string())),
     };
@@ -71,6 +84,26 @@ pub fn complete(
         Kind::Openai => v,
         Kind::Anthropic => from_anthropic(chat, &v),
     })
+}
+
+/// The request again without `temperature` and `top_p`, when a 400 names
+/// one of them and the request had it.
+pub fn without_sampling(payload: &Value, code: u16, text: &str) -> Option<Value> {
+    let keys = ["temperature", "top_p"];
+    if code != 400
+        || !keys
+            .iter()
+            .any(|k| payload.get(k).is_some() && text.contains(k))
+    {
+        return None;
+    }
+    let mut p = payload.clone();
+    if let Value::Object(m) = &mut p {
+        for k in keys {
+            m.remove(k);
+        }
+    }
+    Some(p)
 }
 
 /// OpenAI chat or text completion → Anthropic Messages.
@@ -91,18 +124,22 @@ pub fn to_anthropic(chat: bool, body: &Value) -> Value {
     } else {
         messages.push(json!({ "role": "user", "content": text_of(&body["prompt"]) }));
     }
+    // Thinking counts against max_tokens on current models, so a request
+    // that gives none gets room. temperature and top_p aren't sent: current
+    // Claude models refuse values other than their defaults.
     let max = body["max_tokens"]
         .as_u64()
         .or(body["max_completion_tokens"].as_u64())
-        .unwrap_or(1024);
+        .unwrap_or(16_000);
     let mut out = json!({ "model": body["model"], "max_tokens": max, "messages": messages });
     if !system.is_empty() {
         out["system"] = system.join("\n\n").into();
     }
-    for k in ["temperature", "top_p"] {
-        if let Some(v) = body.get(k) {
-            out[k] = v.clone();
-        }
+    if body["response_format"]["type"] == "json_schema"
+        && let Some(schema) = body["response_format"]["json_schema"].get("schema")
+    {
+        out["output_config"] =
+            json!({ "format": { "type": "json_schema", "schema": anthropic_schema(schema) } });
     }
     match &body["stop"] {
         Value::String(s) => out["stop_sequences"] = json!([s]),
@@ -110,6 +147,60 @@ pub fn to_anthropic(chat: bool, body: &Value) -> Value {
         _ => {}
     }
     out
+}
+
+/// Keywords the Messages API's structured outputs refuse. The answer is
+/// checked against the full schema by whoever asked (capd, the voice engine).
+const UNSUPPORTED: &[&str] = &[
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+    "minLength",
+    "maxLength",
+    "pattern",
+    "minItems",
+    "maxItems",
+    "uniqueItems",
+    "minProperties",
+    "maxProperties",
+];
+
+/// A JSON schema with [`UNSUPPORTED`] keywords taken out, everywhere in it,
+/// and every object closed (`additionalProperties: false`), as the Messages
+/// API requires. Property names are kept even when one is called `pattern`.
+pub fn anthropic_schema(schema: &Value) -> Value {
+    match schema {
+        Value::Object(m) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in m {
+                if UNSUPPORTED.contains(&k.as_str()) {
+                    continue;
+                }
+                let v = if k == "properties" {
+                    match v {
+                        Value::Object(props) => Value::Object(
+                            props
+                                .iter()
+                                .map(|(name, s)| (name.clone(), anthropic_schema(s)))
+                                .collect(),
+                        ),
+                        _ => v.clone(),
+                    }
+                } else {
+                    anthropic_schema(v)
+                };
+                out.insert(k.clone(), v);
+            }
+            if out.get("type") == Some(&json!("object")) {
+                out.insert("additionalProperties".into(), false.into());
+            }
+            Value::Object(out)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(anthropic_schema).collect()),
+        _ => schema.clone(),
+    }
 }
 
 /// A message's text: a string, or the text parts of a list.
@@ -172,10 +263,41 @@ mod tests {
         assert_eq!(a["messages"], json!([{ "role": "user", "content": "hi" }]));
         assert_eq!(a["max_tokens"], 50);
         assert_eq!(a["stop_sequences"], json!(["END"]));
+        assert!(a.get("output_config").is_none());
+
+        // A held answer becomes output_config, without what the API refuses.
+        let held = json!({ "model": "claude-x", "temperature": 0,
+            "messages": [{ "role": "user", "content": "plan" }],
+            "response_format": { "type": "json_schema", "json_schema": { "name": "plan", "schema": {
+                "type": "object", "required": ["steps"],
+                "properties": {
+                    "pattern": { "type": "string", "pattern": "^/", "maxLength": 9 },
+                    "steps": { "type": "array", "minItems": 1, "maxItems": 16,
+                        "items": { "anyOf": [{ "type": "integer", "minimum": 0 },
+                                             { "type": "object", "properties": {} }] } } } } } } });
+        let a = to_anthropic(true, &held);
+        assert!(a.get("temperature").is_none());
+        assert_eq!(a["max_tokens"], 16_000);
+        assert_eq!(a["output_config"]["format"]["type"], "json_schema");
+        assert_eq!(
+            a["output_config"]["format"]["schema"],
+            json!({ "type": "object", "required": ["steps"], "additionalProperties": false,
+                "properties": {
+                    "pattern": { "type": "string" },
+                    "steps": { "type": "array",
+                        "items": { "anyOf": [{ "type": "integer" },
+                            { "type": "object", "properties": {}, "additionalProperties": false }] } } } })
+        );
 
         let reply = json!({ "id": "m", "model": "claude-x", "stop_reason": "end_turn",
             "content": [{ "type": "text", "text": "hello" }],
             "usage": { "input_tokens": 9, "output_tokens": 1 } });
+        let sampled = json!({ "model": "m", "temperature": 0, "top_p": 1 });
+        let again = without_sampling(&sampled, 400, "Unsupported value: 'temperature'").unwrap();
+        assert_eq!(again, json!({ "model": "m" }));
+        assert!(without_sampling(&sampled, 401, "temperature").is_none());
+        assert!(without_sampling(&sampled, 400, "bad model").is_none());
+        assert!(without_sampling(&json!({ "model": "m" }), 400, "temperature").is_none());
         let o = from_anthropic(true, &reply);
         assert_eq!(o["choices"][0]["message"]["content"], "hello");
         assert_eq!(crate::api::usage(&o), (9, 1));

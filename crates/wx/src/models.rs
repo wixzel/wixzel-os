@@ -257,7 +257,7 @@ fn installed_models(home: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn write_models(home: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_models(home: &Path, text: &str) -> Result<()> {
     let cfg = get::models_json(home);
     if let Some(d) = cfg.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -380,7 +380,12 @@ pub fn requests(installed: &Value) -> Value {
         .as_object()
         .map(|b| b.keys().collect())
         .unwrap_or_default();
-    json!({ "requests": { "ask": local("orchestrator"), "voice": local("voice") }, "cloud": cloud })
+    let mut out = json!({ "requests": { "ask": local("orchestrator"), "voice": local("voice") },
+        "cloud": cloud });
+    let place = crate::cloud::place(installed);
+    out["where"] = place["where"].clone();
+    out["cloud_model"] = place["cloud_model"].clone();
+    out
 }
 
 /// Everything `list` shows: installed models, the catalogue's, and any
@@ -489,11 +494,14 @@ fn list(home: &Path, offers: &[get::Offer]) -> Value {
         }
     }
     let dir = get::models_dir(home);
-    view(&installed_models(home), offers, &coming, |n| {
+    let mut v = view(&installed_models(home), offers, &coming, |n| {
         std::fs::metadata(dir.join(format!("{n}.gguf.part")))
             .ok()
             .map(|m| m.len())
-    })
+    });
+    // The cloud accounts with a key here, for Settings' Cloud rows.
+    v["keys"] = json!(crate::cloud::keyed(home));
+    v
 }
 
 const USAGE: &str = "\
@@ -509,11 +517,19 @@ usage: wx model COMMAND
                        your own .gguf, pinned to its SHA-256 when added
   use NAME             the model the ask bar and others use by default";
 
+/// The whole usage, with the cloud commands.
+fn usage() -> String {
+    format!("{USAGE}\n{}", crate::cloud::USAGE)
+}
+
 /// `wx model …`.
 pub fn cli(args: &[String]) -> Result<i32> {
     let home = crate::home()?;
     let offers = get::offers();
     let json_out = args.iter().any(|a| a == "--json");
+    if let Some(r) = crate::cloud::cli(&home, args, json_out) {
+        return r;
+    }
     match args.first().map(String::as_str) {
         Some("list") => {
             let v = list(&home, &offers);
@@ -576,7 +592,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
                 match a.as_str() {
                     "--sha256" => sha = Some(it.next().ok_or("--sha256 needs a hash")?.clone()),
                     "--name" => name = Some(it.next().ok_or("--name needs a name")?.clone()),
-                    _ => return Err(USAGE.into()),
+                    _ => return Err(usage()),
                 }
             }
             let name = name.unwrap_or_else(|| name_from(src));
@@ -601,7 +617,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
             println!("{} is the model on this device", args[1]);
             Ok(0)
         }
-        _ => Err(USAGE.into()),
+        _ => Err(usage()),
     }
 }
 
@@ -712,6 +728,7 @@ mod tests {
         // No agent has access in this models.json, and there's no cloud.
         assert_eq!(v["requests"], json!({ "ask": false, "voice": false }));
         assert_eq!(v["cloud"], json!([]));
+        assert_eq!(v["where"], Value::Null);
     }
 
     #[test]
@@ -722,7 +739,8 @@ mod tests {
                         "voice": { "local": true, "route": "local" } } });
         assert_eq!(
             requests(&both),
-            json!({ "requests": { "ask": true, "voice": true }, "cloud": ["anthropic", "openai"] })
+            json!({ "requests": { "ask": true, "voice": true }, "cloud": ["anthropic", "openai"],
+                    "where": "device", "cloud_model": null })
         );
         // Access to a model that isn't there is no access.
         let gone = json!({ "default": "x", "agents": { "orchestrator": { "local": true } } });

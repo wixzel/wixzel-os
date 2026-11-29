@@ -58,6 +58,8 @@ Everything is translated to one internal call, an OpenAI chat or text completion
 ## Cloud backends
 
 - **Kinds:** `openai` (OpenAI's chat completions; also Gemini through Google's OpenAI-compatible endpoint) and `anthropic` (the Messages API, translated to and from the OpenAI shape).
+  - **Held answers on `anthropic` (2026-11-29):** a request's `response_format` `json_schema` becomes the Messages API's `output_config.format`, with the keywords that API refuses taken out (`minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `minItems`, `maxItems` and the like); `capd` and the voice engine check the answer against the full schema anyway. `temperature` and `top_p` aren't sent (current Claude models refuse values other than their defaults), and `max_tokens` defaults to 16,000 when a request gives none, since thinking counts against it. Not tried against the real API yet.
+  - **Sampling refused (2026-11-29):** when a backend answers 400 naming `temperature` or `top_p` (OpenAI's reasoning models take only their defaults), the request is sent once more without them.
 - **Keys stay outside every sandbox:** each backend names a key file under `~/.config/wixzel/keys/` (mode 0600; `~/.config/wixzel` is a protected location, hidden from every agent). The system keyring replaces the files once there's a session keyring to use (M4). Agents never see a key: the service adds it to the outgoing request.
 - HTTPS through `ureq` with `rustls`. A plain `http://` URL is accepted only for `127.0.0.1` and `localhost`, which is how the tests' stand-in server works.
 
@@ -75,6 +77,7 @@ Per agent, in the config:
 
 - An agent with no entry has **no model access**: every request is refused with how to grant it.
 - **Which backend:** a model name in `models` is local; a name in a backend's `models` list is that backend's; `default` (or no name) is the config's default local model.
+- **An agent's own default (2026-11-29):** an entry may name `"model"`, a model in one of its `cloud` backends. Then `default` (and `auto`) means that model for this agent, so the ask bar and voice, which only ask for `default`, use the cloud without changing. With `"route": "local"` the entry's `model` is ignored and `default` stays local. Offline, such a request falls back to the local default when the agent may use local models (`"local": true`): that is Settings' Both; Cloud alone has `"local": false`.
 - **User override:** `"route": "local"` refuses every cloud model for that agent ("Always local", which Settings shows later).
 - **Offline → local:** when a cloud backend can't be reached and the agent may use local models, the request is answered by the default local model, and the reply says so (`"model"` names the local model, and a `x-wixzel-routed: local` header).
 - **Sensitive → local only:** for v0, "sensitive" means "contains a secret", caught by the scan below; anything flagged is refused for the cloud. Context marked sensitive (finance, health, identity) comes with the context store and provenance in M3, as does the quarantined reader for untrusted content.

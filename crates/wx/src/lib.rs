@@ -9,6 +9,7 @@
 
 mod accounts;
 mod agent;
+mod cloud;
 mod crash;
 mod get;
 mod guide;

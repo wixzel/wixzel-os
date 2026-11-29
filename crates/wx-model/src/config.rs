@@ -96,6 +96,10 @@ pub struct AgentPolicy {
     pub cloud: Vec<String>,
     #[serde(default)]
     pub route: Route,
+    /// What `default` means for this agent: a model in one of its `cloud`
+    /// backends. Unset, or with `route: local`, `default` is the local one.
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub tokens_per_task: Option<u64>,
     #[serde(default)]
@@ -164,6 +168,14 @@ impl Config {
                     return Err(format!("agent {agent}: no backend {b}"));
                 }
             }
+            if let Some(m) = &p.model
+                && !p
+                    .cloud
+                    .iter()
+                    .any(|b| self.backends[b].models.iter().any(|x| x == m))
+            {
+                return Err(format!("agent {agent}: {m} isn't in its cloud backends"));
+            }
         }
         Ok(())
     }
@@ -220,6 +232,8 @@ mod tests {
             r#"{ "backends": { "b": { "kind": "openai", "url": "http://evil.example", "models": [] } } }"#,
             r#"{ "backends": { "b": { "kind": "openai", "url": "https://x", "key_file": "../../.ssh/id", "models": [] } } }"#,
             r#"{ "agents": { "a": { "cloud": ["nowhere"] } } }"#,
+            r#"{ "backends": { "b": { "kind": "openai", "url": "https://x", "models": ["m"] } },
+                 "agents": { "a": { "cloud": ["b"], "model": "other" } } }"#,
             r#"{ "surprise": 1 }"#,
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");

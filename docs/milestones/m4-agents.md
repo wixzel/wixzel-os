@@ -233,11 +233,18 @@ What the screens read, all from `wx`, so the screens never reach a network or an
 - **Settings:**
   - Agents: default agent, Limits with accounts and the auto switch, Installed, Where models run, On this device (the local model, downloads, newest and your own; added 2026-11-28), and When an app crashes.
     - **Where models run (2026-11-29):** was a disabled On this device / Cloud / Both choice. It now shows what `models.json` says: "For your requests" reads On this device when there's a default model and the ask bar (`orchestrator`) and voice (`voice`) may use it, names the model, and says which of the two has no access; otherwise Nowhere yet. A Cloud row names the cloud accounts added and stays "Not available yet": the ask bar and voice only ask for the local `default` model, so choosing Cloud or Both waits for cloud models to be wired up. `wx model list --json` gives `requests` and `cloud` for it. Adding a model now also gives voice local access (`{"local": true, "route": "local"}`, m3-voice.md); before, nothing wrote that entry, so voice cleanup was always skipped. Not built or tried on the Pi yet; models.json files from before keep no voice entry until a model is added or used again.
+    - **Cloud models (Aqeel, 2026-11-29):** you pick the model from your account's own list, starting on its small, fast one; the ask bar **and voice** may use it (voice's words then leave the device); Both is cloud first and this device when offline; no spend cap. Built:
+      - The Cloud row has a **Model** picker for each account with a key: `wx model cloud ACCOUNT --json` reads the account's list (`GET /v1/models`, the key passed to curl on stdin, never on the command line), chat models only, the small one first (Claude's Haiku, OpenAI's and OpenRouter's mini or Haiku, Gemini's Flash). `wx model cloud use ACCOUNT MODEL` writes the backend (`url`, `key_file`, the model) and gives the ask bar and voice that account and `model`.
+      - **For your requests** is a real On this device / Cloud / Both switch once a cloud model is chosen (`wx model where device|cloud|both`): device sets `route: local`; cloud sets `local: false`; both sets `local: true`. Before one is chosen, Cloud and Both can't be picked.
+      - **Keys in Settings:** each account has a row, Add key or Replace key, a password field whose key goes to `wx model key ACCOUNT` on standard input and is saved like setup's (folder 0700, file 0600, never through a symlink).
+      - Choosing a cloud model doesn't move your requests: they stay where they were (this device the first time) until Cloud or Both is picked.
+      - Prices aren't filled in, so spend shows as nothing for cloud requests; with no cap that changes nothing enforced.
+      - **Not done:** setup's Cloud or Both choice saves the key but doesn't choose a model, so after setup the Cloud row asks for one. Not built, not tried with a real key or on the Pi.
   - Activity: each agent's day, with Undo.
   - Context: facts by project and about you, with guesses and web facts marked; Correct, Add, and walls.
 
 **Gaps:**
-- **Keys aren't used yet.** The model service only uses a key named by a cloud backend in `models.json`, and nothing writes one from setup's choice. Writing one means choosing which cloud models each account offers and which agents may use them, which is a decision for Aqeel.
+- **Setup's keys need a model chosen in Settings** before they're used (above, Cloud models).
 - **Not drawn yet:**
   - Setup has no cloud sign-in (only a key) and no "already here" model line, since none ships.
   - Activity has no reached-sites rows (the timeline doesn't have them) and no Open on waiting rows.

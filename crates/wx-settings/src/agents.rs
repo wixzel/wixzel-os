@@ -970,28 +970,48 @@ pub fn local_models(v: &Value) -> Vec<LocalModel> {
         .collect()
 }
 
-/// Where models run: the "For your requests" row's value and line, and the
-/// Cloud row's line.
+/// Where models run: the switch, its line, the Cloud model row, and the
+/// cloud accounts.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Requests {
-    pub value: String,
+    /// -1 nowhere yet, 0 this device, 1 cloud, 2 both.
+    pub place: i32,
     pub detail: String,
+    /// A cloud model is chosen, so Cloud and Both can be picked.
+    pub cloud_ready: bool,
+    pub cloud_model: String,
     pub cloud: String,
+    pub accounts: Vec<Cloud>,
 }
+
+/// A cloud account and whether its key is on this device.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Cloud {
+    pub id: String,
+    pub name: String,
+    pub line: String,
+    pub keyed: bool,
+}
+
+/// The accounts setup offers (`wx_welcome::CLOUDS`), in its order: id,
+/// name, and the line shown before a key is added.
+pub const CLOUDS: &[(&str, &str, &str)] = &[
+    ("anthropic", "Claude", "An Anthropic API key"),
+    ("openai", "OpenAI", "An OpenAI API key"),
+    ("gemini", "Gemini", "A Gemini API key"),
+    ("openrouter", "OpenRouter", "One key for many models"),
+];
 
 /// A cloud account's name as people know it.
-fn account_name(id: &str) -> String {
-    match id {
-        "anthropic" => "Anthropic".into(),
-        "openai" => "OpenAI".into(),
-        "gemini" => "Gemini".into(),
-        "openrouter" => "OpenRouter".into(),
-        _ => id.to_owned(),
-    }
+pub fn account_name(id: &str) -> String {
+    CLOUDS
+        .iter()
+        .find(|(i, _, _)| *i == id)
+        .map_or_else(|| id.to_owned(), |(_, n, _)| (*n).to_owned())
 }
 
-/// `wx model list --json`'s `requests` and `cloud`, in words. The ask bar and
-/// voice only use the local model, so a cloud account is named but not used.
+/// `wx model list --json`'s `requests`, `where`, `cloud_model` and `keys`,
+/// in words.
 pub fn requests(v: &Value) -> Requests {
     let title = local_models(v)
         .into_iter()
@@ -999,46 +1019,65 @@ pub fn requests(v: &Value) -> Requests {
         .map(|m| m.title);
     let ask = v["requests"]["ask"] == true;
     let voice = v["requests"]["voice"] == true;
-    let here = "On this device".to_owned();
-    let (value, detail) = match (&title, ask, voice) {
-        (Some(t), true, true) => (here, format!("The ask bar and voice, with {t}")),
-        (Some(t), true, false) => (
-            here,
-            format!("The ask bar, with {t}. Voice has no model access"),
-        ),
-        (Some(t), false, true) => (
-            here,
-            format!("Voice, with {t}. The ask bar has no model access"),
-        ),
-        (Some(_), false, false) => (
-            "Nowhere yet".into(),
-            "Choose the model below to let the ask bar and voice use it".into(),
-        ),
-        (None, _, _) => (
-            "Nowhere yet".into(),
-            "Get a model below for the ask bar and voice".into(),
-        ),
+    let account = v["cloud_model"]["account"].as_str().map(account_name);
+    let cloud_model = v["cloud_model"]["model"].as_str().unwrap_or("").to_owned();
+    let place = match v["where"].as_str() {
+        Some("device") => 0,
+        Some("cloud") => 1,
+        Some("both") => 2,
+        _ => -1,
     };
-    let names: Vec<String> = v["cloud"]
+    let from = match &account {
+        Some(a) => format!("{cloud_model} from {a}"),
+        None => cloud_model.clone(),
+    };
+    let detail = match (place, &title) {
+        (1, _) => format!("With {from}. Offline, nothing answers"),
+        (2, Some(t)) => format!("With {from}; {t} when offline"),
+        (2, None) => format!("With {from}. Offline, nothing answers"),
+        (_, Some(t)) => match (ask, voice) {
+            (true, true) => format!("The ask bar and voice, with {t} here"),
+            (true, false) => format!("The ask bar, with {t} here. Voice has no model access"),
+            (false, true) => format!("Voice, with {t} here. The ask bar has no model access"),
+            (false, false) => "Choose the model below to let the ask bar and voice use it".into(),
+        },
+        (_, None) => "Get a model below, or choose a cloud one".into(),
+    };
+    let keys: Vec<&str> = v["keys"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(account_name)
         .collect();
-    let cloud = if names.is_empty() {
-        "No cloud account added".into()
-    } else {
-        format!(
-            "{} added. Your requests don't use cloud models yet",
-            names.join(", ")
-        )
+    let accounts: Vec<Cloud> = CLOUDS
+        .iter()
+        .map(|(id, name, line)| Cloud {
+            id: (*id).into(),
+            name: (*name).into(),
+            line: (*line).into(),
+            keyed: keys.contains(id),
+        })
+        .collect();
+    let cloud = match (&account, keys.is_empty()) {
+        (Some(a), _) => {
+            format!("From {a}, with your key")
+        }
+        (None, true) => "Add a key below to choose one".into(),
+        (None, false) => "Choose one to run your requests in the cloud".into(),
     };
     Requests {
-        value,
+        place,
         detail,
+        cloud_ready: !cloud_model.is_empty(),
+        cloud_model,
         cloud,
+        accounts,
     }
+}
+
+/// The models a cloud account offers, from `wx model cloud ID --json`.
+pub fn cloud_models(text: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(text).unwrap_or_default()
 }
 
 /// Whether a download is under way (the page reads the list again).
@@ -1542,33 +1581,59 @@ mod tests {
 
     #[test]
     fn where_models_run_says_what_models_json_allows() {
-        let list = |ask: bool, voice: bool, cloud: Value| {
-            serde_json::json!({ "requests": { "ask": ask, "voice": voice }, "cloud": cloud,
+        let list = |place: Value, cloud: Value, keys: Value| {
+            serde_json::json!({ "requests": { "ask": true, "voice": false }, "where": place,
+                "cloud_model": cloud, "keys": keys,
                 "models": [{ "name": "g", "title": "Gemma 4 E2B", "state": "installed", "default": true }] })
         };
-        let r = requests(&list(true, true, serde_json::json!([])));
-        assert_eq!(r.value, "On this device");
-        assert_eq!(r.detail, "The ask bar and voice, with Gemma 4 E2B");
-        assert_eq!(r.cloud, "No cloud account added");
-        let r = requests(&list(true, false, serde_json::json!(["anthropic", "mine"])));
+        let none = serde_json::json!([]);
+        let r = requests(&list("device".into(), Value::Null, none.clone()));
+        assert_eq!(r.place, 0);
+        assert!(!r.cloud_ready);
         assert_eq!(
             r.detail,
-            "The ask bar, with Gemma 4 E2B. Voice has no model access"
+            "The ask bar, with Gemma 4 E2B here. Voice has no model access"
         );
+        assert_eq!(r.cloud, "Add a key below to choose one");
+        assert_eq!(r.accounts.len(), 4);
+        assert!(!r.accounts[0].keyed);
+        let r = requests(&list(
+            "device".into(),
+            Value::Null,
+            serde_json::json!(["openai"]),
+        ));
+        assert_eq!(r.cloud, "Choose one to run your requests in the cloud");
+        assert!(r.accounts[1].keyed && !r.accounts[0].keyed);
+        let chosen = serde_json::json!({ "account": "anthropic", "model": "claude-haiku-5-5" });
+        let r = requests(&list(
+            "both".into(),
+            chosen.clone(),
+            serde_json::json!(["anthropic"]),
+        ));
+        assert_eq!(r.place, 2);
+        assert!(r.cloud_ready);
+        assert_eq!(r.cloud_model, "claude-haiku-5-5");
         assert_eq!(
-            r.cloud,
-            "Anthropic, mine added. Your requests don't use cloud models yet"
+            r.detail,
+            "With claude-haiku-5-5 from Claude; Gemma 4 E2B when offline"
         );
+        let r = requests(&list(
+            "cloud".into(),
+            chosen,
+            serde_json::json!(["anthropic"]),
+        ));
         assert_eq!(
-            requests(&list(false, false, Value::Null)).value,
-            "Nowhere yet"
+            r.detail,
+            "With claude-haiku-5-5 from Claude. Offline, nothing answers"
         );
-        // No model at all, whatever the access says.
-        let none = serde_json::json!({ "requests": { "ask": true, "voice": true }, "models": [] });
+        let empty = serde_json::json!({ "models": [] });
+        assert_eq!(requests(&empty).place, -1);
         assert_eq!(
-            requests(&none).detail,
-            "Get a model below for the ask bar and voice"
+            requests(&empty).detail,
+            "Get a model below, or choose a cloud one"
         );
+        assert_eq!(cloud_models(r#"["a","b"]"#), ["a", "b"]);
+        assert!(cloud_models("nope").is_empty());
     }
 
     #[test]
