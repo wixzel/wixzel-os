@@ -360,7 +360,27 @@ pub fn with_default(text: &str, name: &str) -> Result<String> {
         return Err(format!("{name} isn't installed"));
     }
     v["default"] = name.into();
+    if let Value::Object(top) = &mut v {
+        get::grant_local_users(top)?;
+    }
     serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
+}
+
+/// Who may use the local model for the user's requests (the ask bar's
+/// planner and voice's cleanup), and the cloud accounts `models.json` names.
+/// The ask bar and voice only ask for the `default` model, so a cloud
+/// account isn't used by them yet.
+pub fn requests(installed: &Value) -> Value {
+    let has_default = installed["default"]
+        .as_str()
+        .is_some_and(|d| installed["models"][d].is_object());
+    let local =
+        |who: &str| has_default && installed["agents"][who]["local"].as_bool() == Some(true);
+    let cloud: Vec<&String> = installed["backends"]
+        .as_object()
+        .map(|b| b.keys().collect())
+        .unwrap_or_default();
+    json!({ "requests": { "ask": local("orchestrator"), "voice": local("voice") }, "cloud": cloud })
 }
 
 /// Everything `list` shows: installed models, the catalogue's, and any
@@ -439,7 +459,10 @@ pub fn view(
     } else {
         default.into()
     };
-    json!({ "default": default, "models": rows })
+    let mut out = requests(installed);
+    out["default"] = default;
+    out["models"] = rows.into();
+    out
 }
 
 fn list(home: &Path, offers: &[get::Offer]) -> Value {
@@ -686,6 +709,32 @@ mod tests {
         assert_eq!(v["models"][2]["received"], 40);
         assert_eq!(v["models"][2]["id"], "qwen");
         assert_eq!(v["models"][3]["error"], "offline");
+        // No agent has access in this models.json, and there's no cloud.
+        assert_eq!(v["requests"], json!({ "ask": false, "voice": false }));
+        assert_eq!(v["cloud"], json!([]));
+    }
+
+    #[test]
+    fn says_who_may_use_the_local_model_and_which_cloud_accounts_exist() {
+        let both = json!({ "default": "g", "models": { "g": { "file": "/g", "sha256": "x" } },
+            "backends": { "anthropic": {}, "openai": {} },
+            "agents": { "orchestrator": { "local": true },
+                        "voice": { "local": true, "route": "local" } } });
+        assert_eq!(
+            requests(&both),
+            json!({ "requests": { "ask": true, "voice": true }, "cloud": ["anthropic", "openai"] })
+        );
+        // Access to a model that isn't there is no access.
+        let gone = json!({ "default": "x", "agents": { "orchestrator": { "local": true } } });
+        assert_eq!(requests(&gone)["requests"]["ask"], false);
+        // A cloud-only planner, and no file at all.
+        let cloud = json!({ "default": "g", "models": { "g": {} },
+            "agents": { "orchestrator": { "cloud": ["anthropic"] } } });
+        assert_eq!(
+            requests(&cloud)["requests"],
+            json!({ "ask": false, "voice": false })
+        );
+        assert_eq!(requests(&Value::Null)["requests"]["ask"], false);
     }
 
     #[test]
@@ -694,6 +743,9 @@ mod tests {
         let v: Value = serde_json::from_str(&with_default(t, "b").unwrap()).unwrap();
         assert_eq!(v["default"], "b");
         assert_eq!(v["models"]["a"]["file"], "/a");
+        // Choosing one gives the ask bar and voice access if they had none.
+        assert_eq!(v["agents"]["voice"]["route"], "local");
+        assert_eq!(v["agents"]["orchestrator"]["local"], true);
         assert!(with_default(t, "c").is_err());
     }
 

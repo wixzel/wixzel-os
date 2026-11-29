@@ -7,7 +7,7 @@ import {
     Theme, Type, Radius, Control, Motion, Icons, Label, Icon, Button, ButtonKind, Switch, Badge, Tone,
     Spinner, TextField, MenuItem, ProgressBar,
 } from "../components/wx.slint";
-import { Group, Row, Select, Segmented, Heading } from "parts.slint";
+import { Group, Row, Select, Heading } from "parts.slint";
 
 // tone: 0 ink, 1 amber (80%), 2 red (95%). bar: false for a balance with
 // nothing to measure it against.
@@ -73,6 +73,10 @@ export global AgentsData {
     // On this device: the default model's title, the rows to get or being
     // got, and Hugging Face's newest once asked for.
     in property <bool> models-ready;
+    // Where models run: what models.json lets the ask bar and voice use.
+    in property <string> requests-value;
+    in property <string> requests-detail;
+    in property <string> cloud-line;
     in property <string> local-model;
     in property <int> local-count;
     in property <[AgModel]> models;
@@ -410,11 +414,17 @@ export component AgentsPage inherits VerticalLayout {
         }
     }
 
-    // Kept from the approved layout; choosing where models run isn't built.
+    // What models.json allows. Choosing Cloud or Both waits for cloud models
+    // to be wired up: the ask bar and voice only ask for the local model.
     Group {
         title: "Where models run";
-        soon: true;
-        Row { title: "For your requests"; subtitle: "Ask bar, voice and the terminal's help"; last: true; Segmented { options: ["On this device", "Cloud", "Both"]; selected: -1; enabled: false; } }
+        Row {
+            title: "For your requests";
+            subtitle: AgentsData.models-ready ? AgentsData.requests-detail : "The ask bar and voice";
+            if !AgentsData.models-ready: Spinner { size: 16px; }
+            if AgentsData.models-ready: Label { text: AgentsData.requests-value; spec: Type.body-sm; color: Theme.fg-muted; vertical-alignment: center; }
+        }
+        Row { icon: Icons.cloud; title: "Cloud"; subtitle: AgentsData.cloud-line; soon: true; last: true; }
     }
 
     Group {

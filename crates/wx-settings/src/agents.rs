@@ -970,6 +970,77 @@ pub fn local_models(v: &Value) -> Vec<LocalModel> {
         .collect()
 }
 
+/// Where models run: the "For your requests" row's value and line, and the
+/// Cloud row's line.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Requests {
+    pub value: String,
+    pub detail: String,
+    pub cloud: String,
+}
+
+/// A cloud account's name as people know it.
+fn account_name(id: &str) -> String {
+    match id {
+        "anthropic" => "Anthropic".into(),
+        "openai" => "OpenAI".into(),
+        "gemini" => "Gemini".into(),
+        "openrouter" => "OpenRouter".into(),
+        _ => id.to_owned(),
+    }
+}
+
+/// `wx model list --json`'s `requests` and `cloud`, in words. The ask bar and
+/// voice only use the local model, so a cloud account is named but not used.
+pub fn requests(v: &Value) -> Requests {
+    let title = local_models(v)
+        .into_iter()
+        .find(|m| m.default && m.state == "installed")
+        .map(|m| m.title);
+    let ask = v["requests"]["ask"] == true;
+    let voice = v["requests"]["voice"] == true;
+    let here = "On this device".to_owned();
+    let (value, detail) = match (&title, ask, voice) {
+        (Some(t), true, true) => (here, format!("The ask bar and voice, with {t}")),
+        (Some(t), true, false) => (
+            here,
+            format!("The ask bar, with {t}. Voice has no model access"),
+        ),
+        (Some(t), false, true) => (
+            here,
+            format!("Voice, with {t}. The ask bar has no model access"),
+        ),
+        (Some(_), false, false) => (
+            "Nowhere yet".into(),
+            "Choose the model below to let the ask bar and voice use it".into(),
+        ),
+        (None, _, _) => (
+            "Nowhere yet".into(),
+            "Get a model below for the ask bar and voice".into(),
+        ),
+    };
+    let names: Vec<String> = v["cloud"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(account_name)
+        .collect();
+    let cloud = if names.is_empty() {
+        "No cloud account added".into()
+    } else {
+        format!(
+            "{} added. Your requests don't use cloud models yet",
+            names.join(", ")
+        )
+    };
+    Requests {
+        value,
+        detail,
+        cloud,
+    }
+}
+
 /// Whether a download is under way (the page reads the list again).
 pub fn any_downloading(models: &[LocalModel]) -> bool {
     models.iter().any(|m| m.state == "downloading")
@@ -1467,6 +1538,37 @@ mod tests {
         assert_eq!(m[3].detail, "Small and quick · 1.2 GB");
         assert_eq!(size_text(5 << 20), "5 MB");
         assert!(!any_downloading(&m[..1]));
+    }
+
+    #[test]
+    fn where_models_run_says_what_models_json_allows() {
+        let list = |ask: bool, voice: bool, cloud: Value| {
+            serde_json::json!({ "requests": { "ask": ask, "voice": voice }, "cloud": cloud,
+                "models": [{ "name": "g", "title": "Gemma 4 E2B", "state": "installed", "default": true }] })
+        };
+        let r = requests(&list(true, true, serde_json::json!([])));
+        assert_eq!(r.value, "On this device");
+        assert_eq!(r.detail, "The ask bar and voice, with Gemma 4 E2B");
+        assert_eq!(r.cloud, "No cloud account added");
+        let r = requests(&list(true, false, serde_json::json!(["anthropic", "mine"])));
+        assert_eq!(
+            r.detail,
+            "The ask bar, with Gemma 4 E2B. Voice has no model access"
+        );
+        assert_eq!(
+            r.cloud,
+            "Anthropic, mine added. Your requests don't use cloud models yet"
+        );
+        assert_eq!(
+            requests(&list(false, false, Value::Null)).value,
+            "Nowhere yet"
+        );
+        // No model at all, whatever the access says.
+        let none = serde_json::json!({ "requests": { "ask": true, "voice": true }, "models": [] });
+        assert_eq!(
+            requests(&none).detail,
+            "Get a model below for the ask bar and voice"
+        );
     }
 
     #[test]

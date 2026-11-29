@@ -83,6 +83,7 @@ struct State {
     walls: Vec<(String, String)>,
     /// The models on this device, and Hugging Face's newest once asked for.
     models: Vec<ag::LocalModel>,
+    requests: ag::Requests,
     latest: Option<Vec<ag::LocalModel>>,
 }
 
@@ -358,7 +359,11 @@ impl Ctx {
                 if ag::any_downloading(&models) {
                     self.watch_models();
                 }
-                self.state.borrow_mut().models = models;
+                {
+                    let mut st = self.state.borrow_mut();
+                    st.models = models;
+                    st.requests = ag::requests(&v);
+                }
                 self.render_models(&ui);
             }
             Msg::Latest(r) => {
@@ -476,6 +481,9 @@ impl Ctx {
         let installed: Vec<&ag::LocalModel> =
             s.models.iter().filter(|m| m.state == "installed").collect();
         d.set_models_ready(true);
+        d.set_requests_value(s.requests.value.as_str().into());
+        d.set_requests_detail(s.requests.detail.as_str().into());
+        d.set_cloud_line(s.requests.cloud.as_str().into());
         d.set_local_count(installed.len() as i32);
         d.set_local_model(
             installed
