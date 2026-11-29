@@ -215,6 +215,81 @@ fn table() -> Vec<(String, &'static str, Value)> {
     t
 }
 
+/// Settings set to a number said at the end ("volume 40", "set the
+/// brightness to 60 percent"): the phrases before it, the capability, the
+/// field and the range it takes (the manifests' own).
+const NUMBERED: &[(&[&str], &str, &str, u64, u64)] = &[
+    (
+        &[
+            "volume",
+            "volume to",
+            "set volume",
+            "set volume to",
+            "set the volume to",
+            "change volume to",
+            "change the volume to",
+            "turn volume to",
+            "turn the volume to",
+            "sound to",
+            "set sound to",
+            "set the sound to",
+        ],
+        "settings.sound.set",
+        "output_volume",
+        0,
+        100,
+    ),
+    (
+        &[
+            "mic volume",
+            "microphone volume",
+            "set mic volume to",
+            "set the mic volume to",
+            "set microphone volume to",
+            "set the microphone volume to",
+        ],
+        "settings.sound.set",
+        "input_volume",
+        0,
+        100,
+    ),
+    (
+        &[
+            "brightness",
+            "brightness to",
+            "screen brightness",
+            "set brightness",
+            "set brightness to",
+            "set the brightness to",
+            "set screen brightness to",
+            "set the screen brightness to",
+            "change brightness to",
+            "change the brightness to",
+        ],
+        "settings.appearance.set",
+        "brightness",
+        1,
+        100,
+    ),
+];
+
+/// A numbered setting, when the request is one of those phrases and a
+/// number in range. Out of range, it's left for the plan (and capd refuses).
+fn numbered(asked: &str) -> Option<(&'static str, Value)> {
+    let asked = asked.strip_suffix(" percent").unwrap_or(asked);
+    let (before, n) = asked.rsplit_once(' ')?;
+    let n: u64 = n.parse().ok()?;
+    NUMBERED
+        .iter()
+        .find(|(phrases, ..)| phrases.contains(&before))
+        .filter(|(.., min, max)| (*min..=*max).contains(&n))
+        .map(|(_, cap, field, ..)| {
+            let mut input = serde_json::Map::new();
+            input.insert((*field).to_owned(), n.into());
+            (*cap, Value::Object(input))
+        })
+}
+
 /// The one step a request asks for, when it's a whole command in the table.
 pub fn find(request: &str) -> Option<(&'static str, Value)> {
     let asked = normalize(request);
@@ -222,6 +297,7 @@ pub fn find(request: &str) -> Option<(&'static str, Value)> {
         .into_iter()
         .find(|(p, _, _)| *p == asked)
         .map(|(_, cap, input)| (cap, input))
+        .or_else(|| numbered(&asked))
 }
 
 #[cfg(test)]
@@ -278,6 +354,40 @@ mod tests {
             } else {
                 assert!(got.is_none(), "{request} shouldn't be direct: {got:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_number_at_the_end_sets_it_when_in_range() {
+        assert_eq!(
+            find("Set the volume to 40%"),
+            Some(("settings.sound.set", json!({ "output_volume": 40 })))
+        );
+        assert_eq!(
+            find("brightness 60 percent"),
+            Some(("settings.appearance.set", json!({ "brightness": 60 })))
+        );
+        assert_eq!(
+            find("mic volume 0"),
+            Some(("settings.sound.set", json!({ "input_volume": 0 })))
+        );
+        assert!(find("brightness 0").is_none(), "below its range");
+        assert!(find("volume 400").is_none());
+        assert!(find("volume up").is_none());
+        assert!(find("volume 40 and brightness 60").is_none());
+    }
+
+    /// Each numbered setting's field and range are the manifest's own.
+    #[test]
+    fn numbered_settings_match_the_manifests() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../providers/manifests");
+        for (_, cap, field, min, max) in NUMBERED {
+            let text = std::fs::read_to_string(format!("{dir}/{cap}.json")).unwrap();
+            let m: Value = serde_json::from_str(&text).unwrap();
+            let f = &m["input_schema"]["properties"][*field];
+            assert_eq!(f["type"], "integer", "{cap} {field}");
+            assert_eq!(f["minimum"], json!(min), "{cap} {field}");
+            assert_eq!(f["maximum"], json!(max), "{cap} {field}");
         }
     }
 

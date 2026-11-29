@@ -29,6 +29,8 @@ Each record captures one important decision: its context, the choice made and it
 | [0021](0021-bootc-on-the-pi.md) | The Pi 5 image is a bootc image, booted by the Pi's own firmware | Proposed |
 | [0022](0022-agents-run-with-the-users-rights.md) | Coding agents run with the user's rights by default; the sandbox is a per-agent choice | Accepted |
 | [0023](0023-the-ask-bar-decides-before-it-plans.md) | The ask bar decides before it plans: direct commands, a decision model, then the LLM | Accepted |
+| [0024](0024-deletes-go-to-the-trash.md) | Agents' and the ask bar's deletes go to the Trash (`fs.trash`) | Accepted |
+| [0025](0025-the-ask-bar-offers-a-shown-command.md) | When no tool fits, the ask bar offers a command it shows first | Proposed |
 
 ## Template
 
