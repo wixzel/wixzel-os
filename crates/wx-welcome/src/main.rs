@@ -20,8 +20,8 @@
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
-#[path = "../../wx-shell/src/layer.rs"]
-mod layer;
+// The Slint platform, shared with the shell (crates/wx-platform).
+use wx_platform as layer;
 
 use std::{
     cell::RefCell,

@@ -15,12 +15,12 @@ name = "wx-settings"
 path = "src/main.rs"
 
 [dependencies]
-# Same renderer and backend as wx-shell (its layer.rs is shared, not copied).
+# Same renderer as wx-shell, and the same backend (wx-platform).
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
 # Slint's svg feature (not offered by the slint crate itself), so icons are
 # drawn from their SVG at the exact size shown (ui/icons/size.sh).
 i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg"] }
-smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+wx-platform.workspace = true
 serde_json.workspace = true
 # pty and termios: Bluetooth's pairing agent runs bluetoothctl in a
 # terminal of its own (src/bluetooth.rs).

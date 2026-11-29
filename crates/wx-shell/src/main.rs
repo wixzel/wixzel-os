@@ -40,7 +40,8 @@ mod apps;
 mod desktop;
 mod desktop_menu;
 mod home;
-mod layer;
+// The Slint platform, shared with Settings and Files (crates/wx-platform).
+use wx_platform as layer;
 mod lock;
 mod logind;
 mod notify;

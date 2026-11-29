@@ -14,16 +14,13 @@
 //!   WX_MONITORS_JSON=file       monitors as `hyprctl monitors -j` prints them,
 //!                               instead of asking Hyprland
 
-// Shared with the shell; Settings opens a window, not a layer surface, so
-// the layer half goes unused here.
 // Icons drawn from their SVG at the exact size shown (generated).
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
 mod bluetooth;
-#[path = "../../wx-shell/src/layer.rs"]
-#[allow(dead_code)]
-mod layer;
+// The Slint platform, shared with the shell (crates/wx-platform).
+use wx_platform as layer;
 mod pages;
 #[path = "../../wx-shell/src/theme.rs"]
 #[allow(dead_code)]

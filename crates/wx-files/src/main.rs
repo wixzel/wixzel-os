@@ -9,7 +9,9 @@
 #[macro_use]
 #[path = "../../../ui/icons/icons.rs"]
 mod exact_icons;
-mod window;
+
+// The Slint platform, shared with the shell and Settings (crates/wx-platform).
+use wx_platform as window;
 
 use std::{
     cell::RefCell,
@@ -82,7 +84,7 @@ fn main() -> Result<()> {
         wx_files::drives::automount();
     }
     let start = std::env::args().nth(1).map(|a| arg_path(&a));
-    let platform = window::install()?;
+    let platform = window::install_reused()?;
     let ui = FilesWindow::new()?;
     wx_exact_icons!(ui.global::<Icons>());
     let dark = dark_now();
@@ -152,7 +154,7 @@ fn main() -> Result<()> {
     }
 
     ui.show()?;
-    window::run(
+    window::run_window(
         platform,
         window::WindowSpec {
             title: "Files",

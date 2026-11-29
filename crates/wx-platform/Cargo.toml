@@ -1,0 +1,17 @@
+[package]
+name = "wx-platform"
+description = "Wixzel OS's Slint platform on Wayland: layer surfaces, windows and the lock screen, drawn in software"
+version.workspace = true
+edition.workspace = true
+# Slint is used under GPLv3 for the shell binaries (ADR-0006, m4-toolkit.md).
+license = "GPL-3.0-only"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The same Slint as the apps (software renderer only), so the window this
+# crate hands out is the one their components draw into.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }

@@ -1,18 +1,30 @@
-//! Slint on a Wayland layer surface, drawn in software.
+//! wx-platform: Slint on Wayland, drawn in software, for every Wixzel app.
 //!
 //! Slint has no layer-shell support, so this is our own small backend
 //! (m4-toolkit.md, decided 2026-11-28): smithay-client-toolkit opens a
 //! wlr-layer-shell surface and a shared-memory buffer, Slint's
 //! `MinimalSoftwareWindow` renders into it, and pointer events are passed
 //! through to Slint. One surface per process. The same backend opens a
-//! normal window (an xdg toplevel) for apps such as Settings, which
-//! Hyprland frames with the Wixzel title bar, and the lock screen
-//! (ext-session-lock-v1, [`run_lock`]).
+//! normal window (an xdg toplevel, [`run_window`]) for apps such as Settings
+//! and Files, which Hyprland frames with the Wixzel title bar, and the lock
+//! screen (ext-session-lock-v1, [`run_lock`]).
+//!
+//! wx-shell, wx-settings and wx-files all use this crate; it used to be
+//! wx-shell's `layer.rs`, included by path, plus a copy of it in Files.
 //!
 //! At a fractional output scale (1.25 on the Pi's monitor) the surface draws
 //! at exactly that scale (wp_fractional_scale_v1 and wp_viewporter), so the
 //! compositor shows our pixels as they are instead of shrinking a scale-2
 //! buffer, which roughened every edge (m4-pi-issues R2.10).
+//!
+//! Drag and drop and the clipboard (m4-dnd, step 2) come here too: the
+//! places marked "Step 2" are where smithay-client-toolkit's
+//! `DataDeviceManagerState` (wl_data_device: the clipboard and drag and
+//! drop) and `PrimarySelectionManagerState` (the middle-click selection)
+//! join the surface. [`uri`] already has the percent-encoding that
+//! `text/uri-list` needs.
+
+pub mod uri;
 
 use std::{
     cell::Cell,
@@ -110,7 +122,19 @@ impl Platform for LayerPlatform {
 pub fn install() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
     // NewBuffer: we hand Slint a fresh buffer each frame and it paints all of
     // it. Fine for a 72 px strip; damage tracking can come with the overlays.
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    install_with(RepaintBufferType::NewBuffer)
+}
+
+/// Install the platform, keeping the window's pixels between frames: Slint
+/// repaints only what changed and only that is sent to the compositor as
+/// damage. For a big window that changes a little at a time (Files).
+pub fn install_reused() -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
+    install_with(RepaintBufferType::ReusedBuffer)
+}
+
+fn install_with(repaint: RepaintBufferType) -> Result<Rc<MinimalSoftwareWindow>, PlatformError> {
+    REUSE.with(|r| r.set(matches!(repaint, RepaintBufferType::ReusedBuffer)));
+    let window = MinimalSoftwareWindow::new(repaint);
     slint::platform::set_platform(Box::new(LayerPlatform {
         window: window.clone(),
     }))
@@ -137,6 +161,8 @@ thread_local! {
     static ON_SCALE: std::cell::RefCell<Listener<f32>> = const { std::cell::RefCell::new(None) };
     /// The surface's scale: device pixels per logical pixel (1.25, 2…).
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
+    /// The window keeps its pixels between frames ([`install_reused`]).
+    static REUSE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// What a window that draws its own frame (Frost, ADR-0016) asked of the
@@ -158,25 +184,21 @@ thread_local! {
 
 /// Start moving the window with the pointer (call from a press on the
 /// app's header; a window with its own frame only).
-#[allow(dead_code)]
 pub fn begin_move() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Move));
 }
 
 /// Maximise the window, or restore it if it is maximised.
-#[allow(dead_code)]
 pub fn toggle_maximise() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Maximise));
 }
 
 /// Minimise the window (Hyprland moves it to special:minimized).
-#[allow(dead_code)]
 pub fn minimise() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Minimise));
 }
 
 /// Hear the window's (maximised, focused) state as it changes.
-#[allow(dead_code)]
 pub fn on_frame(f: impl Fn((bool, bool)) + 'static) {
     ON_FRAME.with(|l| *l.borrow_mut() = Some(Box::new(f)));
 }
@@ -191,39 +213,33 @@ thread_local! {
 }
 
 /// Hear when the session is locked (see `ON_LOCKED`).
-#[allow(dead_code)]
 pub fn on_locked(f: impl Fn() + 'static) {
     ON_LOCKED.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
 /// Unlock the session and return from [`run_lock`] (the right password).
-#[allow(dead_code)]
 pub fn unlock() {
     UNLOCK.store(true, Ordering::Relaxed);
 }
 
 /// Hear whether Alt is held (see `ON_ALT`). One listener per process (only
-/// the shell's switcher; Settings and Welcome share this file).
-#[allow(dead_code)]
+/// the shell's switcher listens).
 pub fn on_alt(f: impl Fn(bool) + 'static) {
     ON_ALT.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
 /// Hear the pointer enter (true) and leave (false) the surface.
-#[allow(dead_code)]
 pub fn on_pointer(f: impl Fn(bool) + 'static) {
     ON_POINTER.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
 /// Hear the surface's scale change, to redo anything sized to it (the apps'
 /// own icons are scaled to the pixels they're drawn at).
-#[allow(dead_code)]
 pub fn on_scale(f: impl Fn(f32) + 'static) {
     ON_SCALE.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
 /// The surface's scale now: 1 until the compositor has said.
-#[allow(dead_code)]
 pub fn scale() -> f32 {
     SCALE.with(Cell::get)
 }
@@ -236,7 +252,6 @@ pub fn quit() {
 /// Whether the compositor draws the Frost texture behind see-through windows
 /// (ADR-0017): only our Hyprland does. `WX_FROST=0` turns it off, and the
 /// frame keeps its flat tint.
-#[allow(dead_code)]
 pub fn frost_drawn() -> bool {
     std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
         && std::env::var("WX_FROST").as_deref() != Ok("0")
@@ -271,6 +286,13 @@ struct Surface {
     shape_device: Option<WpCursorShapeDeviceV1>,
     window: Rc<MinimalSoftwareWindow>,
     pixels: Vec<PremultipliedRgbaColor>,
+    /// `pixels` are kept between frames and Slint paints only what changed
+    /// ([`install_reused`]); otherwise each frame is painted whole.
+    reuse: bool,
+    /// The buffer size (device pixels) of the last frame drawn. When it
+    /// changes, a kept window is painted again whole: its pixels are laid
+    /// out for the old size, and Slint would only paint what changed.
+    drawn_size: (u32, u32),
     /// The surface's size in logical pixels (what the compositor configures).
     width: u32,
     height: u32,
@@ -295,11 +317,13 @@ struct Surface {
     /// frame yet, so drawing now would be wasted.
     waiting_for_frame: bool,
     closed: bool,
+    // Step 2 (m4-dnd): the clipboard and drag and drop join here, as
+    // sctk's `DataDeviceManagerState` and `PrimarySelectionManagerState`
+    // (bound in `serve`), the seat's data device and primary-selection
+    // device (made in `new_capability`, next to the pointer), and the
+    // offer or source in flight. Not built yet.
 }
 
-// Windows are for wx-settings, wx-files and wx-welcome, which include this
-// file with #[path]; wx-shell itself opens only layer surfaces.
-#[allow(dead_code)]
 /// A normal app window: its title, app id and starting size in logical
 /// pixels. The compositor may give it another size (Hyprland tiles it).
 pub struct WindowSpec {
@@ -320,10 +344,8 @@ pub struct WindowSpec {
 enum Role {
     Layer(LayerSurface),
     /// The window, and the size to use when the compositor leaves it to us.
-    #[allow(dead_code)]
     Window(XdgWindow, (u32, u32)),
     /// The lock screen (only wx-shell's `lock` makes one).
-    #[allow(dead_code)]
     Lock(LockRole),
 }
 
@@ -331,7 +353,6 @@ enum Role {
 /// first (`main`); the others are plain dark, as is any output plugged in
 /// while locked. The compositor shows nothing of the session on any of
 /// them until [`unlock`].
-#[allow(dead_code)]
 struct LockRole {
     lock: SessionLock,
     compositor: CompositorState,
@@ -404,7 +425,6 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
 
 /// Open a normal window and run until it's closed (its close button, or
 /// [`quit`]).
-#[allow(dead_code)]
 pub fn run_window(
     window: Rc<MinimalSoftwareWindow>,
     spec: WindowSpec,
@@ -443,7 +463,6 @@ pub fn run_window(
 /// Hyprland then lets a new `wx-shell lock` take over
 /// (`misc:allow_session_lock_restore`). An error if the compositor refused
 /// the lock (another lock screen holds it) or has no session lock.
-#[allow(dead_code)]
 pub fn run_lock(window: Rc<MinimalSoftwareWindow>) -> Result<(), Box<dyn Error>> {
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init(&conn)?;
@@ -501,6 +520,8 @@ fn serve(
         shape_device: None,
         window: window.clone(),
         pixels: Vec::new(),
+        reuse: REUSE.with(Cell::get),
+        drawn_size: (0, 0),
         width: 0,
         height: 0,
         scale: 1,
@@ -520,6 +541,9 @@ fn serve(
         .ok();
     let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, Scaling).ok();
     surface.scalers = fractions.zip(viewporter);
+    // Step 2 (m4-dnd): bind `DataDeviceManagerState` and
+    // `PrimarySelectionManagerState` here, next to the scalers, and keep
+    // them in the surface.
     // A lock has no surface yet: `cover` attaches them to its first one.
     if let Some(s) = surface.role.wl_surface().cloned() {
         surface.scale_exactly(&s, &qh);
@@ -568,15 +592,39 @@ impl Surface {
         }
         let (bw, bh) = self.buffer_size();
         let (w, h) = (bw as usize, bh as usize);
+        let reuse = self.reuse;
+        let new_size = self.drawn_size != (bw, bh);
+        if reuse && new_size {
+            self.pixels.clear();
+        }
         self.pixels.resize(w * h, PremultipliedRgbaColor::default());
         let pixels = &mut self.pixels;
+        // What changed, for a kept window: (x, y, width, height).
+        let mut dirty = None;
         let drawn = self.window.draw_if_needed(|renderer| {
-            pixels.fill(PremultipliedRgbaColor::default());
-            renderer.render(pixels, w);
+            if !reuse {
+                pixels.fill(PremultipliedRgbaColor::default());
+                renderer.render(pixels, w);
+                return;
+            }
+            // Kept between frames: Slint paints only what changed, and all
+            // of it after a resize (or the output's scale changing after the
+            // window opened). Changing the repaint type drops what the
+            // renderer kept from earlier frames.
+            if new_size {
+                renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            }
+            let region = renderer.render(pixels, w);
+            if new_size {
+                renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+            }
+            let (o, s) = (region.bounding_box_origin(), region.bounding_box_size());
+            dirty = Some((o.x, o.y, s.width as i32, s.height as i32));
         });
         if !drawn {
             return Ok(());
         }
+        self.drawn_size = (bw, bh);
 
         let stride = bw as i32 * 4;
         let (buffer, canvas) =
@@ -601,7 +649,13 @@ impl Surface {
         } else {
             s.set_buffer_scale(self.scale as i32);
         }
-        s.damage_buffer(0, 0, bw as i32, bh as i32);
+        // The whole buffer is new to the compositor, but for a kept window
+        // only the changed part differs from the last frame.
+        let (x, y, dw, dh) = match dirty {
+            Some(d) if !new_size => d,
+            _ => (0, 0, bw as i32, bh as i32),
+        };
+        s.damage_buffer(x, y, dw.max(1), dh.max(1));
         s.frame(qh, FrameCallbackData(s.clone()));
         buffer.attach_to(s)?;
         self.role.commit();
@@ -925,6 +979,8 @@ impl SeatHandler for Surface {
                 .get_keyboard_with_repeat(qh, &seat, None, self.loop_handle.clone(), repeat)
                 .ok();
         }
+        // Step 2 (m4-dnd): the seat's data device and primary-selection
+        // device are made here, once per seat.
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
             self.seat = Some(seat.clone());
@@ -1076,6 +1132,10 @@ impl ShmHandler for Surface {
 }
 
 delegate_registry!(Surface);
+// Step 2 (m4-dnd): `delegate_data_device!` and `delegate_primary_selection!`
+// go here, with their handlers (`DataDeviceHandler`, `DataOfferHandler`,
+// `DataSourceHandler`, `PrimarySelectionDeviceHandler`,
+// `PrimarySelectionSourceHandler`).
 
 impl ProvidesRegistryState for Surface {
     fn registry(&mut self) -> &mut RegistryState {
@@ -1169,6 +1229,8 @@ fn special(sym: Keysym) -> Option<Key> {
         Keysym::Control_L | Keysym::Control_R => Key::Control,
         Keysym::Alt_L | Keysym::Alt_R => Key::Alt,
         Keysym::Super_L | Keysym::Super_R => Key::Meta,
+        // Rename, in Files.
+        Keysym::F2 => Key::F2,
         _ => return None,
     })
 }
