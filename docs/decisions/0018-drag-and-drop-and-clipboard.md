@@ -1,6 +1,6 @@
 # 0018. Drag and drop and the clipboard work across the whole system
 
-- **Status:** Proposed
+- **Status:** Accepted (Aqeel approved the previews, 2026-11-29)
 - **Date:** 2026-11-29
 
 ## Context
@@ -72,7 +72,7 @@ Foot and Chromium already speak `wl_data_device`, and Hyprland passes drags betw
 - **Files and copy-paste work like a modern desktop.** Files drag between our windows, Chromium and foot. Copy and paste works between any two apps. Pins can be arranged.
 - **One shared crate.** Every app's input code now lives in one place, so a bug there hits every app. The refactor lands first and on its own, with no behaviour change.
 - **Text can't be dragged out of a field yet.** Slint 1.19's `TextInput` has no gesture for it. Dropping text into a field and copying it both work. Dragging text out is listed as Later until Slint or our own field supports it.
-- **Previews first.** The new screens are previewed in Frost before they're built: the rubber band, the drag image, drop highlights, the gap when reordering pins, and Ask with a dropped file. Approval is recorded in this ADR.
+- **Previews first.** The new screens are previewed in Frost before they're built: the rubber band, the drag image, drop highlights, the gap when reordering pins, and Ask with a dropped file. Aqeel approved them on 2026-11-29 (`ui/previews/dnd/`, rendered by `dev/render-dnd-previews.sh`).
 - **To check on the Pi:**
   - drags between Files and Chromium, and between Files and foot
   - dropping on the desktop

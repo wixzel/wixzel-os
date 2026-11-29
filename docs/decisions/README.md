@@ -23,7 +23,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0015](0015-shared-project-facts.md) | Facts an agent learns about a project are readable by the other agents working in it | Proposed |
 | [0016](0016-frost-design-system.md) | Frost: the Wixzel OS design system (frosted frames, one glass bar, drawn icons) | Accepted |
 | [0017](0017-frost-texture.md) | The Frost texture comes from Hyprland's cached wallpaper blur | Proposed |
-| [0018](0018-drag-and-drop-and-clipboard.md) | Drag and drop and the clipboard work across the whole system | Proposed |
+| [0018](0018-drag-and-drop-and-clipboard.md) | Drag and drop and the clipboard work across the whole system | Accepted |
 
 ## Template
 
