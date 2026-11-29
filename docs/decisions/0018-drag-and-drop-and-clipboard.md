@@ -20,7 +20,7 @@ Foot and Chromium already speak `wl_data_device`, and Hyprland passes drags betw
 
 ### One platform, one data device
 - **A shared platform crate.** The Wayland platform in `crates/wx-shell/src/layer.rs` moves to `crates/wx-platform`, and the shell, Files and Settings all use it. The copy in `crates/wx-files/src/window.rs` goes.
-- **Data devices in the platform.** The platform binds smithay-client-toolkit's `DataDeviceManagerState` (drag and drop, and the Ctrl C/V clipboard) and `PrimarySelectionManagerState` (select, then middle-click to paste).
+- **Data devices in the platform.** The platform binds smithay-client-toolkit's `DataDeviceManagerState` (drag and drop, and the Ctrl C/V clipboard) `PrimarySelectionManagerState` (select, then middle-click to paste) comes later: until then Slint keeps that selection inside each app.
 - **Text clipboard.** The platform implements Slint's `set_clipboard_text` and `clipboard_text`. Every Slint text field then copies and pastes with any app.
 - **Our own gestures, not Slint's elements.** A drag starts with `dnd::start(items, icon)`, which calls `start_drag` with the press serial.
   - The drag image is a small Slint component, drawn on its own surface.
@@ -33,9 +33,11 @@ Foot and Chromium already speak `wl_data_device`, and Hyprland passes drags betw
   |---|---|
   | Files | `text/uri-list`, with paths percent-encoded the way Files already does (`ops::encode` moves into the platform) |
   | Text | `text/plain;charset=utf-8`, `UTF8_STRING`, `TEXT`, `text/plain` |
-  | Pins, desktop tiles, and cut-versus-copy | `application/x-wixzel-items`, a small JSON payload only our apps read |
+  | Cut or copy, for files | `x-special/gnome-copied-files` ("cut" or "copy", then the URIs), which other file managers read too |
+  | Pins and desktop tiles | `application/x-wixzel-items`, a small payload only our apps read |
 
-  A cut stays a cut only between our apps. Another app sees a plain copy.
+  Files are also offered as plain text (their paths), so a terminal gets the paths. A cut stays a cut for apps that read `x-special/gnome-copied-files`; any other app sees a plain copy.
+- **Built so far (2026-11-29):** `crates/wx-platform/src/data.rs` (what apps call: `copy`, `paste`, `start_drag`, `on_drag`, `set_drop_action`) and `data_surface.rs` (the Wayland side). Not built yet: the drag image's own surface (until then the compositor shows only the pointer), and the middle-click selection.
 
 ### What a drop does
 - **Files, between folders:**

@@ -17,13 +17,13 @@
 //! compositor shows our pixels as they are instead of shrinking a scale-2
 //! buffer, which roughened every edge (m4-pi-issues R2.10).
 //!
-//! Drag and drop and the clipboard (m4-dnd, step 2) come here too: the
-//! places marked "Step 2" are where smithay-client-toolkit's
-//! `DataDeviceManagerState` (wl_data_device: the clipboard and drag and
-//! drop) and `PrimarySelectionManagerState` (the middle-click selection)
-//! join the surface. [`uri`] already has the percent-encoding that
-//! `text/uri-list` needs.
+//! The clipboard and drag and drop (ADR-0018) go through wl_data_device:
+//! [`data`] is what apps call, and the surface below carries it out. Slint's
+//! text fields copy and paste through it too, so they work with every app.
+//! The middle-click selection (primary selection) isn't served yet.
 
+pub mod data;
+mod data_surface;
 pub mod uri;
 
 use std::{
@@ -37,12 +37,18 @@ use std::{
 use slint::{
     LogicalPosition, PhysicalSize, PlatformError, SharedString,
     platform::{
-        Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
+        Clipboard, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
         software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType},
     },
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
+    data_device_manager::{
+        DataDeviceManagerState,
+        data_device::DataDevice,
+        data_offer::DragOffer,
+        data_source::{CopyPasteSource, DragSource},
+    },
     delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
@@ -115,6 +121,20 @@ struct LayerPlatform {
 impl Platform for LayerPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
         Ok(self.window.clone())
+    }
+    // Text fields' Ctrl C, X and V (ADR-0018). The middle-click selection
+    // isn't served yet, so Slint keeps that one to itself.
+    fn set_clipboard_text(&self, text: &str, clipboard: Clipboard) {
+        if matches!(clipboard, Clipboard::DefaultClipboard) {
+            data::copy(data::Payload::Text(text.to_owned()));
+        }
+    }
+    fn clipboard_text(&self, clipboard: Clipboard) -> Option<String> {
+        if matches!(clipboard, Clipboard::DefaultClipboard) {
+            data::paste_text()
+        } else {
+            None
+        }
     }
 }
 
@@ -317,11 +337,26 @@ struct Surface {
     /// frame yet, so drawing now would be wasted.
     waiting_for_frame: bool,
     closed: bool,
-    // Step 2 (m4-dnd): the clipboard and drag and drop join here, as
-    // sctk's `DataDeviceManagerState` and `PrimarySelectionManagerState`
-    // (bound in `serve`), the seat's data device and primary-selection
-    // device (made in `new_capability`, next to the pointer), and the
-    // offer or source in flight. Not built yet.
+    // The clipboard and drag and drop (ADR-0018, `data`).
+    qh: QueueHandle<Surface>,
+    conn: Connection,
+    /// None when the compositor has no wl_data_device_manager.
+    data_manager: Option<DataDeviceManagerState>,
+    /// The seat's data device, made with the seat's first pointer or keyboard.
+    data_device: Option<DataDevice>,
+    /// The serial of the last key press or button press: the clipboard is
+    /// set with it.
+    input_serial: Option<u32>,
+    /// Where the pointer last was on the surface, logical pixels.
+    pointer_at: LogicalPosition,
+    /// What we offer as the clipboard, while we hold it.
+    selection_src: Option<CopyPasteSource>,
+    /// A drag that started here, while it lasts, and what the target chose.
+    drag_src: Option<DragSource>,
+    drag_action: data::Action,
+    /// A drag over this surface, while it's here: its offer and the type
+    /// it will be read as.
+    drag_in: Option<(DragOffer, &'static str)>,
 }
 
 /// A normal app window: its title, app id and starting size in logical
@@ -532,6 +567,16 @@ fn serve(
         configured: false,
         waiting_for_frame: false,
         closed: false,
+        qh: qh.clone(),
+        conn: conn.clone(),
+        data_manager: DataDeviceManagerState::bind(&globals, &qh).ok(),
+        data_device: None,
+        input_serial: None,
+        pointer_at: LogicalPosition::new(0.0, 0.0),
+        selection_src: None,
+        drag_src: None,
+        drag_action: data::Action::None,
+        drag_in: None,
     };
     // Draw at the output's exact scale where the compositor offers it (both
     // protocols, or neither: a fractional scale needs the viewport to show
@@ -541,9 +586,6 @@ fn serve(
         .ok();
     let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, Scaling).ok();
     surface.scalers = fractions.zip(viewporter);
-    // Step 2 (m4-dnd): bind `DataDeviceManagerState` and
-    // `PrimarySelectionManagerState` here, next to the scalers, and keep
-    // them in the surface.
     // A lock has no surface yet: `cover` attaches them to its first one.
     if let Some(s) = surface.role.wl_surface().cloned() {
         surface.scale_exactly(&s, &qh);
@@ -972,15 +1014,20 @@ impl SeatHandler for Surface {
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             // Client-side repeat for compositors that don't repeat keys themselves.
             let repeat = Box::new(
-                |s: &mut Surface, _: &wl_keyboard::WlKeyboard, e: KeyEvent| s.key(e, true),
+                |s: &mut Surface, _: &wl_keyboard::WlKeyboard, e: KeyEvent| s.key(e, true, None),
             );
             self.keyboard = self
                 .seat_state
                 .get_keyboard_with_repeat(qh, &seat, None, self.loop_handle.clone(), repeat)
                 .ok();
         }
-        // Step 2 (m4-dnd): the seat's data device and primary-selection
-        // device are made here, once per seat.
+        // The clipboard and drag and drop: one data device for the seat.
+        if (capability == Capability::Pointer || capability == Capability::Keyboard)
+            && self.data_device.is_none()
+            && let Some(m) = &self.data_manager
+        {
+            self.data_device = Some(m.get_data_device(qh, &seat));
+        }
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
             self.seat = Some(seat.clone());
@@ -1045,6 +1092,7 @@ impl PointerHandler for Surface {
                 continue;
             }
             let position = LogicalPosition::new(event.position.0 as f32, event.position.1 as f32);
+            self.pointer_at = position;
             let e = match event.kind {
                 PointerEventKind::Enter { serial } => {
                     // Without this the compositor keeps whatever pointer was last shown.
@@ -1063,6 +1111,7 @@ impl PointerHandler for Surface {
                     button: b, serial, ..
                 } => {
                     self.last_press = Some(serial);
+                    self.input_serial = Some(serial);
                     WindowEvent::PointerPressed {
                         position,
                         button: button(b),
@@ -1087,6 +1136,7 @@ impl PointerHandler for Surface {
             };
             self.window.dispatch_event(e);
             self.frame_ask(position);
+            self.data_asks();
         }
     }
 }
@@ -1132,10 +1182,8 @@ impl ShmHandler for Surface {
 }
 
 delegate_registry!(Surface);
-// Step 2 (m4-dnd): `delegate_data_device!` and `delegate_primary_selection!`
-// go here, with their handlers (`DataDeviceHandler`, `DataOfferHandler`,
-// `DataSourceHandler`, `PrimarySelectionDeviceHandler`,
-// `PrimarySelectionSourceHandler`).
+// The data device's objects dispatch through `delegate_dispatch2!` below,
+// to the handlers in `data_surface.rs`.
 
 impl ProvidesRegistryState for Surface {
     fn registry(&mut self) -> &mut RegistryState {
@@ -1238,7 +1286,10 @@ fn special(sym: Keysym) -> Option<Key> {
 impl Surface {
     /// Pass a key to Slint: a press (or a repeat, which is another press),
     /// or a release.
-    fn key(&mut self, event: KeyEvent, pressed: bool) {
+    fn key(&mut self, event: KeyEvent, pressed: bool, serial: Option<u32>) {
+        if serial.is_some() {
+            self.input_serial = serial;
+        }
         let text: SharedString = match special(event.keysym) {
             Some(k) => k.into(),
             None => match event.utf8.as_deref() {
@@ -1256,6 +1307,8 @@ impl Surface {
             WindowEvent::KeyReleased { text }
         };
         self.window.dispatch_event(e);
+        // Ctrl C in a text field, or an app's copy: set it with this key.
+        self.data_asks();
     }
 }
 
@@ -1289,10 +1342,10 @@ impl KeyboardHandler for Surface {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        serial: u32,
         event: KeyEvent,
     ) {
-        self.key(event, true);
+        self.key(event, true, Some(serial));
     }
     fn repeat_key(
         &mut self,
@@ -1302,7 +1355,7 @@ impl KeyboardHandler for Surface {
         _: u32,
         event: KeyEvent,
     ) {
-        self.key(event, true);
+        self.key(event, true, None);
     }
     fn release_key(
         &mut self,
@@ -1312,7 +1365,7 @@ impl KeyboardHandler for Surface {
         _: u32,
         event: KeyEvent,
     ) {
-        self.key(event, false);
+        self.key(event, false, None);
     }
     fn update_modifiers(
         &mut self,
