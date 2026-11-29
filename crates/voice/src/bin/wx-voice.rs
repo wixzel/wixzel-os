@@ -24,7 +24,8 @@ usage: wx voice [--mode dictation|command|intent] (--file WAV | --text TEXT) [OP
   --vocab FILE         names to recognise, one per line
                        (default ~/.config/wixzel/voice/vocabulary.txt if it exists)
   --bias               also bias Parakeet's decoder toward the names (hotwords)
-  --no-cleanup         don't clean up with the local model
+  --no-cleanup         don't clean up with the local model (also off when
+                       ~/.config/wixzel/voice/settings says cleanup=off)
   --models SOCKET      the model service (default $XDG_RUNTIME_DIR/wixzel/models.sock)
   --model-socket SOCKET  an open model task socket instead of the service
   --cleanup-model NAME the model the cleanup asks for (default: the service's default)
@@ -174,8 +175,10 @@ fn run() -> Result<ExitCode, String> {
     }
 }
 
+/// No cleanup with `--no-cleanup`, or when "Clean up what I say" is off in
+/// Settings (`cleanup=off` in ~/.config/wixzel/voice/settings).
 fn cleanup_options(a: &Args) -> Option<cleanup::Options> {
-    (!a.no_cleanup).then(|| cleanup::Options {
+    (!a.no_cleanup && wx_voice::settings::cleanup_on_here()).then(|| cleanup::Options {
         models: match &a.model_socket {
             Some(s) => Models::Task(s.clone()),
             None => Models::Service(a.models.clone().unwrap_or_else(cleanup::default_service)),
