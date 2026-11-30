@@ -57,6 +57,17 @@ Checks that caught real bugs while building this: rpm's post-install step rewrot
 - `capd` runs in a user session (a test user with lingering), and `wxctl list` answers.
 - **341 MiB** memory used after boot (2 GB VM, before the desktop was added); `systemd-analyze`: 1.2 s kernel + 3.4 s initrd + 9.5 s userspace = 14.1 s.
 
+### A USB image for the Surface Laptop 2
+
+**Planned 2026-11-30 (Aqeel: "Surface USB first"), not built or booted yet.** Until now CI made the `x86-64` image only as a container image, which a PC can't boot. For the Surface's first test, CI also makes a disk image to write to a USB stick, so the Surface boots Wixzel from the stick and Windows stays as it is.
+
+- **How:** `image/usb-disk.sh` runs `bootc install to-disk --via-loopback --generic-image` onto a 14 GiB raw file, as `dev/image-disk.sh` does for the VM. `--generic-image` puts the bootloader at the removable-media path (`EFI/BOOT/BOOTX64.EFI`), which any UEFI PC boots from a stick. The installed system follows `ghcr.io/wixzel/wixzel-os:dev-x86-64` for updates. The file is compressed with `xz` and kept as the run's `wixzel-os-x86-64-usb` artifact for 14 days.
+- **When:** only when asked for (`surface_usb` on a manual run), like the Pi bootc experiment: it adds about 20 minutes and isn't needed on every run.
+- **The kernel is Fedora's, not `linux-surface`** (§4.13 plans `linux-surface` for this target; not done). Fedora's kernel may not drive the Surface Laptop 2's built-in keyboard, touchpad or touch screen, so the first boot needs a USB keyboard and mouse at hand. Which parts work is the first result to record.
+- **Secure Boot:** the image boots through Fedora's `shim`, signed with Microsoft's third-party key. The Surface's UEFI (Volume-up + power) must allow "Microsoft and 3rd party CA", or have Secure Boot off.
+- **Power cuts:** the open bug below (first-boot writes lost on XFS) applies, so the first boots end with a proper shut down, not a held power button.
+- **Not proven by this:** the root filesystem stays 14 GiB on a bigger stick; installing onto the Surface's own disk is a later step.
+
 ### Open: a failed boot after a power cut
 
 **Reproduced, not fixed.** If the power goes (QEMU killed, no shutdown) shortly after the first boot, the next boot has `systemd-resolved`, `systemd-oomd` and `avahi-daemon` failing and no SSH, though the login prompt appears. Seen twice in four tries; the other two times everything passed. Fine every time:
@@ -81,6 +92,7 @@ Checks that caught real bugs while building this: rpm's post-install step rewrot
 | `image/rootfs/` | nftables, zram, journald, kernel arguments |
 | `image/os-release`, `image/policy.json`, `image/wixzel-capd.service` | Our name, the default-deny policy, `capd`'s user unit |
 | `image/check.sh` | Checks a built image without booting it |
+| `image/usb-disk.sh` | The `x86-64` image as a disk to boot a PC from a USB stick |
 | `image/dev/` | The dev variant (SSH, persistent journal) |
 | `dev/image-build.sh`, `dev/image-disk.sh`, `dev/image-boot.sh` | Build in the VM, install to a disk, boot and smoke-test |
 | `crates/voice/tests/data/names/` | The stored names test set and its `SHA256SUMS` |

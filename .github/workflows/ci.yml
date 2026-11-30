@@ -21,6 +21,10 @@ on:
         description: "Also the Pi 5 bootc experiment image (ADR-0021 step 5, ADR-0026 B)"
         type: boolean
         default: false
+      surface_usb:
+        description: "Also an x86-64 disk image to boot the Surface Laptop 2 from a USB stick (m4-images.md)"
+        type: boolean
+        default: false
 
 # Read-only unless a job asks for more (the image jobs publish packages and
 # releases). Pull requests, forks' too, get no secrets either way.
@@ -134,6 +138,51 @@ jobs:
           digest=$(cat /tmp/digest)
           cosign sign --yes --tlog-upload=false --key env://COSIGN_PRIVATE_KEY "$repo@$digest"
           echo "published $repo:dev-${{ matrix.arch }} at $digest, signed"
+
+  # A USB image for the Surface Laptop 2 (m4-images.md, "A USB image for the
+  # Surface Laptop 2"): the x86-64 image installed with bootc onto a raw
+  # disk a UEFI PC boots from a stick, compressed. Only when asked for
+  # (surface_usb); works with pi_only too.
+  surface-usb:
+    if: github.event_name == 'workflow_dispatch' && inputs.surface_usb
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: wx-hyprland-x86_64
+          path: image/extra-rpms
+          run-id: 46405749900
+          github-token: ${{ github.token }}
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h / /mnt
+      # Root's podman throughout: bootc install reads the image from root's
+      # storage.
+      - name: Build the image
+        run: sudo podman build -f image/Containerfile -t localhost/wixzel-os:ci .
+      - name: Check the image
+        run: sudo podman run --rm -v "$PWD/image/check.sh:/check.sh:ro" localhost/wixzel-os:ci /check.sh
+      - name: USB image
+        run: |
+          sudo mkdir -p /mnt/wxout
+          sudo image/usb-disk.sh localhost/wixzel-os:ci /mnt/wxout/wixzel-os-x86-64-usb.img
+          cd /mnt/wxout
+          sudo xz -T0 -6 wixzel-os-x86-64-usb.img
+          sudo sh -c 'sha256sum wixzel-os-x86-64-usb.img.xz > wixzel-os-x86-64-usb.img.xz.sha256'
+          ls -l /mnt/wxout
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wixzel-os-x86-64-usb
+          path: |
+            /mnt/wxout/wixzel-os-x86-64-usb.img.xz
+            /mnt/wxout/wixzel-os-x86-64-usb.img.xz.sha256
+          retention-days: 14
+          compression-level: 0
 
   # The Pi 5 bootc experiment (ADR-0021 step 5, ADR-0026 B; m4-rpi5.md,
   # "bootc experiment"): the generic arm64 image with Raspberry Pi's kernel,
