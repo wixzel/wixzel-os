@@ -41,7 +41,7 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 **Goal:** a clear design and a working dev environment.
 
 - [x] Vision, architecture, threat model, 10 ADRs, `CLAUDE.md`
-- [x] Private repo `wixzel/wixzel-os`, Apache-2.0
+- [x] Repo `wixzel/wixzel-os`, Apache-2.0 (private at first; public since 2026-11-30)
 - [x] Core thesis confirmed
 - [x] 50 GB free on the Mac
 - [x] Headless Fedora ARM64 VM in Lima (Rust, bubblewrap, SELinux enforcing)

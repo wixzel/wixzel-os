@@ -47,21 +47,21 @@ Whichever is chosen, a check: flash release N, publish N+1, and the card updates
 
 ### Before the repository goes public
 
-Checked 2026-11-30 on `main` and `m4-agents`, all 433 commits. Flipping the switch is Aqeel's call.
+Checked 2026-11-30 on `main` and `m4-agents`, all 433 commits. **Done: the repository went public on 2026-11-30** (Aqeel), with the history as it was.
 
 - **Secrets: none found.** A pattern scan of every diff (private keys, GitHub, AWS, Slack, Google, Anthropic and OpenAI tokens) found only test strings, each labelled as fake (for example "TEST KEY FOR THE WIXZEL ATTACK DEMO, NOT A REAL KEY"). No key files were ever committed; `cosign.pub` is a public key. The signing keys are GitHub secrets, which stay private. This was a grep, not a dedicated scanner such as gitleaks.
-- **Personal details:** every commit's author and committer email is Aqeel's personal address, and it becomes public with the history. Changing it means rewriting every commit and force-pushing, which breaks every open worktree and session. Keeping the history and committing from GitHub's noreply address from now on avoids that. Aqeel's call. The design previews' sample account is now `you@example.com`.
+- **Personal details:** every commit's author and committer email is Aqeel's personal address, and it becomes public with the history. Changing it means rewriting every commit and force-pushing, which breaks every open worktree and session. Aqeel chose to keep the history as it is (2026-11-30); commits can use GitHub's noreply address from now on. The design previews' sample account is now `you@example.com`.
 - **Done:** [SECURITY.md](../../SECURITY.md) (private reports through GitHub's Security tab), and the README's status.
 - **CI on a public repo:** pull requests run `ci.yml` and `hyprland.yml` from forks with `pull_request`, which gets no secrets and a read-only token, and nothing uses `pull_request_target`. The jobs that use the signing secrets run only on pushes and manual runs. `ci.yml` now gives jobs read-only access unless they ask for more (a top-level `permissions: contents: read`). To do:
-  - Repository settings (Aqeel): set the default workflow permissions to read; turn off "Allow GitHub Actions to create and approve pull requests"; require approval for workflows from outside contributors' pull requests; turn on private vulnerability reporting, secret scanning and push protection.
-  - Keep forking off until outside pull requests are wanted.
+  - **Done, 2026-11-30:** repository settings: the default workflow permissions are read; "Allow GitHub Actions to create and approve pull requests" is off; workflows from outside contributors' pull requests need approval; private vulnerability reporting, secret scanning and push protection are on.
+  - Forking is on: GitHub doesn't let a public repository turn it off. Fork pull requests still need approval to run workflows.
 - **What assumes a private repository** (the system-updates work changes these):
   - The Pi's update token: `wx-update-fetch`, `wixzel-update-fetch.service` and `wx update`'s message.
   - ADR-0026's notes on tokens and GHCR.
   - `ci.yml`'s comment on cosign's transparency log.
   - The GHCR package `wixzel-os`: its visibility is set separately from the repository's.
 - **Size:** the history packs to about 131 MB, most of it UI preview screenshots (`ui/previews`, 96 MB in the tree). That's fine for GitHub.
-- **After it goes public:** update the roadmap's M0 line ("Private repo").
+- **Done:** the roadmap's M0 line says the repository is public.
 
 ## D. Not in v0.1
 
