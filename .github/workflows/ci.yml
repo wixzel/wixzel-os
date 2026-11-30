@@ -240,10 +240,10 @@ jobs:
 
   # The installer ISOs (ADR-0027, step 1): the image as a live USB with the
   # image inside it to install, built by osbuild's image-builder
-  # (bootc-generic-iso, as AlmaLinux builds theirs). Only when asked for
-  # (installer_iso): the first runs are to find out whether it boots.
+  # (bootc-generic-iso, as AlmaLinux builds theirs). When asked for
+  # (installer_iso), and on a version tag, for release-iso to upload.
   installer-iso:
-    if: github.event_name == 'workflow_dispatch' && inputs.installer_iso
+    if: (github.event_name == 'workflow_dispatch' && inputs.installer_iso) || startsWith(github.ref, 'refs/tags/v')
     strategy:
       fail-fast: false
       matrix:
@@ -532,3 +532,59 @@ jobs:
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag $kind \
             --title "Wixzel OS $TAG" --notes-file "$notes" \
             "$img" "$img.sha256" bundle/*
+
+  # The installer ISOs for a version (m4-release.md, "Releases and tags"):
+  # the x86-64 one is over GitHub's 2 GiB file limit, so both go to the R2
+  # bucket wixzel-os-downloads, served at https://os.wixzel.com/dl/FILE by
+  # the site's Pages Function. Per architecture, so one failed ISO doesn't
+  # stop the other, and apart from `release`, so it doesn't stop the Pi's.
+  # The token in these secrets can only read and write that bucket.
+  release-iso:
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.rust.result == 'success'
+    needs: [rust, installer-iso]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86-64, arm64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wixzel-os-${{ matrix.arch }}-iso
+          path: /tmp/iso
+      - name: Upload to R2
+        env:
+          TAG: ${{ github.ref_name }}
+          ARCH: ${{ matrix.arch }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          # R2 doesn't take every checksum the newer AWS CLI sends by default.
+          AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+          AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+        run: |
+          set -eu
+          case $TAG in
+            v[0-9]*.[0-9]*.[0-9]*|v[0-9]*.[0-9]*.[0-9]*-preview.[0-9]*) ;;
+            *) echo "Not a version tag: $TAG (vX.Y.Z or vX.Y.Z-preview.N)"; exit 1 ;;
+          esac
+          [ -n "$R2_ACCOUNT_ID" ] || { echo "R2 secrets aren't set"; exit 1; }
+          cd /tmp/iso
+          sha256sum -c "wixzel-os-$ARCH.iso.sha256"
+          iso="wixzel-os-$ARCH-$TAG.iso"
+          mv "wixzel-os-$ARCH.iso" "$iso"
+          sha256sum "$iso" > "$iso.sha256"
+          r2="--endpoint-url https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          aws s3 cp $r2 --only-show-errors --content-type application/x-iso9660-image \
+            "$iso" "s3://wixzel-os-downloads/$iso"
+          aws s3 cp $r2 --only-show-errors --content-type "text/plain; charset=utf-8" \
+            "$iso.sha256" "s3://wixzel-os-downloads/$iso.sha256"
+          # Check what people will download: the size and the checksum file.
+          size=$(stat -c %s "$iso")
+          got=$(curl -sfI "https://os.wixzel.com/dl/$iso" | tr -d '\r' | awk 'tolower($1)=="content-length:"{print $2}')
+          [ "$got" = "$size" ] || { echo "os.wixzel.com/dl/$iso: size $got, expected $size"; exit 1; }
+          curl -sf "https://os.wixzel.com/dl/$iso.sha256" | cmp - "$iso.sha256"
+          echo "https://os.wixzel.com/dl/$iso ($size bytes)"
