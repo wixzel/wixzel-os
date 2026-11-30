@@ -25,13 +25,15 @@ Each is done on a freshly flashed card, by someone following only what's on scre
 | 7 | Web | Chromium opens, plays a video with sound, downloads a file to Downloads | Not checked |
 | 8 | Files | Browse, open, copy, move, rename, delete to trash and restore; a USB stick shows up | Not checked |
 | 9 | Settings | Display, sound, Bluetooth, Wi-Fi, appearance, keyboard, users; each change sticks after a restart | Partly checked in earlier rounds |
-| 10 | Updates | An update published after the card was flashed reaches it, without reflashing and without losing the user's files | **Not built:** see B |
+| 10 | Updates | An update published after the card was flashed reaches it, without reflashing and without losing the user's files | **In progress:** the interim package updates (ADR-0026, option A) are written, not yet built in CI or tried on the Pi; bootc (B) not started. See B |
 
 **Budgets** (§4.14), measured on the Pi with the desktop running: idle memory ≤ 400 MB, boot ≤ 20 s from SD, 60 fps at 1080p. Last measured with Hyprland and one terminal only (350 MB); not with the Wixzel shell.
 
 ## B. Updates: the blocker
 
 The Pi image is a plain disk image with no update path ([m4-rpi5.md](m4-rpi5.md): "no image updates or rollback yet"). Once strangers install it, every fix has to reach them, or each release strands everyone on the last one. **Decided (Aqeel, 2026-11-29): `bootc` on the Pi**, as the other images already use and architecture §4.13 describes: atomic updates and rollback. The other option was a signed package repository with `dnf` updates, which is closer to today's image but has no rollback. How the Pi's firmware boot works with `bootc` is still open (it loads the kernel straight from the FAT partition, with no GRUB); [ADR-0021](../decisions/0021-bootc-on-the-pi.md) (proposed) keeps the Pi's firmware and kernel and uses its tryboot for rollback; an SD-card test comes before any image work.
+
+**Interim, until bootc (Aqeel, 2026-11-30: option C in [ADR-0026](../decisions/0026-signed-updates-for-the-pi.md)):** signed package updates for the test rounds. CI publishes our RPMs with a signed manifest; the Pi checks it and installs it on the next restart (`wx update`). This doesn't replace bootc for v0.1: it can't update the kernel or firmware, a power cut in the middle can leave it half done, and there's no automatic rollback. The x86-64 and arm64 bootc images get stock `bootc upgrade` with cosign signing, together with the Pi's bootc work.
 
 Whichever is chosen, a check: flash release N, publish N+1, and the card updates with the user's files and settings intact.
 

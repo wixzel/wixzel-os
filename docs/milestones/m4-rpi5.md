@@ -131,6 +131,36 @@ Also installed: the Wixzel pointer and icon themes (`/usr/share/icons/Wixzel`, `
 
 Not done yet: the dark theme at login, switching theme live, the boot screen, and memory on the Pi with the shell running (budget ≤ 400 MB; on the VM's debug build the dock is 20 MB, the desktop 38 MB and Home 38 MB while open).
 
+## System updates (ADR-0026, option A; written 2026-11-30, not yet built in CI or tried on the Pi)
+
+A new CI build reaches a card that's already set up, keeping the account, files and settings, without reflashing. It's the interim path until the Pi image is bootc ([ADR-0021](../decisions/0021-bootc-on-the-pi.md)).
+
+- **What an update carries:**
+  - every package the image is made of: `wixzel-os` (now with the image's own files, `image/rootfs`), `wixzel-os-rpi5` (`image/rpi5/rootfs` without `fstab`, and the update target), `wixzel-desktop` (`desktop-packages.txt` as one package), and `wx-hyprland`;
+  - the desktop setup, which runs again after an update.
+
+  Not carried: the kernel, firmware, `config.txt`, `cmdline.txt`, `fstab` and partitions. Changing those still needs a reflash.
+- **How it's checked:** CI signs the bundle's `manifest.json` with an Ed25519 key (the `WX_UPDATE_KEY` secret). The image trusts the public keys in `image/update-keys`. `sudo wx-sys update stage` refuses all of these: a bad signature, another target or channel, a build that isn't newer, a file that isn't a plain `.rpm` name, a size or hash that doesn't match. It copies each file into `/var/lib/wixzel/update/staged` as it hashes it, and `dnf5` installs that copy. `attack-suite/tests/updates.rs` tries each way in.
+- **When it installs:** on the next restart, through `dnf5`'s offline transaction (`system-update.target`), then one more restart. `wixzel-update-settle.service` then keeps the installed bundle, and the previous one for `wx update back`.
+- **Where it comes from:** a pre-release tagged `arm64-rpi5-dev-RUN_NUMBER` on the repository, made by the `rpi5` job. The same bundle is in the job's artifact, in `bundle/`. The Pi looks every 6 hours, or on `wx update check`, but only once `/etc/wixzel/update-token` holds a read-only token, since the repository is private.
+- **Commands:**
+  - `wx update check`
+  - `wx update install [--from DIR]`
+  - `wx update back`
+  - `wx update restart`
+  - `wx update status`
+
+  Settings' Updates page isn't wired yet.
+
+**Setting it up once:**
+1. **The key.** Run `dev/update-key.sh NAME ~/wixzel-update-key.pem` on the Mac, commit `image/update-keys/NAME.pub`, and put the private key in the secret with `gh secret set WX_UPDATE_KEY --repo wixzel/wixzel-os < ~/wixzel-update-key.pem`. Keep an offline copy.
+2. **The first update reaches the card by hand**, with no reflash and no setup redone, because the card's image has no updater yet. Download the `wixzel-os-rpi5` artifact on the Mac (`gh run download RUN -n wixzel-os-rpi5`), copy its `bundle` folder to a USB stick, and on the Pi run `sudo dnf install /run/media/$USER/STICK/bundle/*.rpm`, then restart. From then on, `wx update` does it.
+3. **Optional: the token**, so the Pi finds updates by itself. Create a fine-grained token for `wixzel/wixzel-os` only, with Contents: read. Then on the Pi: `sudo install -d -m700 /etc/wixzel && sudo sh -c 'cat > /etc/wixzel/update-token' && sudo chmod 600 /etc/wixzel/update-token` (paste the token, then Ctrl+D).
+
+**Not known until it runs:** whether `dnf5 install --offline` and `dnf5 downgrade --offline` with local files work on Fedora 44 as expected (`image/check.sh` checks the options exist), and whether GitHub's asset redirect works as `wx-update-fetch` expects. **Not proven by this design:** an update interrupted by a power cut (an RPM transaction isn't atomic; the console's `wx update back` is the way out).
+
+**Known gap:** an existing account's `~/.config/hypr/hyprland.lua` is a copy of `desktop.lua`, `display.lua` and `theme.lua` made when the account was created, so desktop-config fixes don't reach it through an update. ADR-0026 item 6 proposes loading the system files instead; it waits on Aqeel's OK.
+
 ## Security note: the Pi's kernel has no SELinux or Landlock
 
 Raspberry Pi's kernel is built without SELinux and without Landlock (`# CONFIG_SECURITY_SELINUX is not set`, `# CONFIG_SECURITY_LANDLOCK is not set`; AppArmor is built in, with no LSMs enabled by default). So on this image the agent sandbox (ADR-0009) has its namespaces, seccomp and the egress filter, but **not** the `wixzel_agent` SELinux domain. That is weaker than on the VM and the Surface, and it has to be fixed before the Pi counts as a v0.1 target: either our own build of Raspberry Pi's kernel with SELinux turned on, or Fedora's kernel once it supports the Pi 5's RP1 chip (ADR-0005's open question). Until then, don't treat agent isolation on the Pi as equal to the other targets.
@@ -179,6 +209,7 @@ Then either:
 | `image/rpi5/rootfs/` | fstab, the first-boot grow, the first-user prompt, the desktop's Hyprland part (`usr/share/wixzel/hypr/desktop.lua`) |
 | `image/rpi5/build.sh` | RPM, firmware, mkosi |
 | `image/rpi5/check.sh`, `boot-check.sh` | The checks above |
+| `image/rpi5/bundle.sh`, `sign-bundle.sh` | The update bundle and its signature (ADR-0026) |
 
 Fourth boot (2026-11-28). The image from CI run 46107568611 still had no
 title bars: ci.yml pinned wx-hyprland run 46028777150, from before hyprbars,

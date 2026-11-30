@@ -392,7 +392,7 @@ The model is the same as on macOS or a phone: **the system can't break, apps are
 - Agents, MCP servers and providers are pinned by hash. A new version that asks for more permissions is asked about again.
 - Local models are downloaded, verified and updated by the AI model service.
 
-**Pi 5 and SD cards:** two images (current and previous) fit easily in 128 GB, and updates are written once in the background to limit SD wear.
+**Pi 5 and SD cards:** two images (current and previous) fit easily in 128 GB, and updates are written once in the background to limit SD wear. Until the Pi image is bootc ([ADR-0021](decisions/0021-bootc-on-the-pi.md)), the Pi gets signed package updates instead ([ADR-0026](decisions/0026-signed-updates-for-the-pi.md), interim): our packages, verified against a key in the image, installed on the next restart, with the previous set kept to go back to.
 
 **Builds:** development builds run in the ARM64 VM; images for every target are built on cloud CI.
 
