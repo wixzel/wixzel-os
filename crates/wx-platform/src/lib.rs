@@ -297,6 +297,20 @@ pub fn minimise() {
     FRAME_ASK.with(|a| a.set(FrameAsk::Minimise));
 }
 
+/// Show the window's menu (Minimise, Maximise, Full screen, Close) at the
+/// pointer: a right-click on the header of a window that draws its own
+/// frame, where hyprbars draws no bar to right-click (R2.64). `wx-shell
+/// window-menu --pid` finds this window and the pointer itself.
+pub fn window_menu() {
+    if let Ok(mut menu) = std::process::Command::new("wx-shell")
+        .args(["window-menu", "--pid", &std::process::id().to_string()])
+        .spawn()
+    {
+        // Reaped when it closes, so no zombie is left per right-click.
+        std::thread::spawn(move || menu.wait());
+    }
+}
+
 /// Hear the window's (maximised, focused) state as it changes.
 pub fn on_frame(f: impl Fn((bool, bool)) + 'static) {
     ON_FRAME.with(|l| *l.borrow_mut() = Some(Box::new(f)));
@@ -347,6 +361,16 @@ thread_local! {
     /// A layer surface's new layer and keyboard mode, applied on the next
     /// turn of [`run`]'s loop.
     static LAYER_ASK: Cell<Option<(Layer, KeyboardInteractivity)>> = const { Cell::new(None) };
+    /// A layer surface's new input region: the top this many pixels, or
+    /// the whole surface for 0.
+    static INPUT_ASK: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+/// Take clicks only on the top `px` pixels of a layer surface (0: all of
+/// it), from the next turn of [`run`]'s loop: the full-screen bar waits
+/// as a thin strip at the top edge and takes the whole bar once shown.
+pub fn set_input_top(px: u32) {
+    INPUT_ASK.with(|a| a.set(Some(px)));
 }
 
 /// Move a layer surface to another layer and keyboard mode while it runs:
@@ -714,6 +738,25 @@ fn serve(
         {
             l.set_layer(layer);
             l.set_keyboard_interactivity(keyboard);
+            l.commit();
+        }
+        if let Some(px) = INPUT_ASK.with(Cell::take)
+            && let Role::Layer(l) = &surface.role
+        {
+            let region = (px > 0)
+                .then(|| {
+                    surface
+                        .compositor
+                        .as_ref()
+                        .and_then(|c| Region::new(c).ok())
+                })
+                .flatten();
+            if let Some(r) = &region {
+                // Wider than any screen: the surface stretches along the top.
+                r.add(0, 0, 1 << 16, px as i32);
+            }
+            l.wl_surface()
+                .set_input_region(region.as_ref().map(Region::wl_region));
             l.commit();
         }
         surface.draw(&qh)?;

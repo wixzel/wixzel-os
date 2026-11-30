@@ -70,16 +70,22 @@ export component WindowButtons inherits HorizontalLayout {
 }
 
 // Empty header space that moves the window: press and drag to move it,
-// double-click to maximise or restore. Put it under the header's controls,
-// so they still get their own clicks.
+// double-click to maximise or restore, right-click for the window's menu
+// (as on a title bar, R2.64). Put it under the header's controls, so they
+// still get their own clicks.
 export component MoveArea inherits TouchArea {
     callback drag();
     callback maximise();
+    callback menu();
     // Moving starts once the pointer has gone 4 px with the button held, so
     // a click or a double-click is still a click.
     property <bool> asked;
     pointer-event(e) => {
-        if e.kind == PointerEventKind.down { self.asked = false; }
+        if e.kind == PointerEventKind.down {
+            // A right press never starts a move.
+            self.asked = e.button == PointerEventButton.right;
+            if e.button == PointerEventButton.right { root.menu(); }
+        }
     }
     moved => {
         if self.pressed && !self.asked

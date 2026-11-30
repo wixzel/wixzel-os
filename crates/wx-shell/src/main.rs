@@ -45,6 +45,7 @@ mod desk_drop;
 mod desktop;
 mod desktop_menu;
 mod dock_dnd;
+mod full_screen_bar;
 mod home;
 mod snap;
 mod window_menu;
@@ -113,8 +114,9 @@ fn run() -> Result<()> {
         Some("app-menu") => app_menu::run(&args[1..]),
         Some("snap") => snap::run(&args[1..]),
         Some("window-menu") => window_menu::run(&args[1..]),
+        Some("full-screen-bar") => full_screen_bar::run(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, login, pick-agent, snap, status, switch, voice, window-menu or theme"
+            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, full-screen-bar, home, lock, login, pick-agent, snap, status, switch, voice, window-menu or theme"
         )
         .into()),
     }

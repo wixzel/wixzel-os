@@ -567,6 +567,7 @@ export component SettingsApp inherits Window {
     in property <bool> maximized;
     in property <bool> focused: true;
     callback window-drag();
+    callback window-menu();
     callback window-minimise();
     callback window-maximise();
     callback window-close();
@@ -728,6 +729,7 @@ export component SettingsApp inherits Window {
         height: Desktop.titlebar-height;
         drag => { root.window-drag(); }
         maximise => { root.window-maximise(); }
+        menu => { root.window-menu(); }
     }
     WindowButtons {
         x: root.width - self.width;

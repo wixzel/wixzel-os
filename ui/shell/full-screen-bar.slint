@@ -1,0 +1,76 @@
+// What `wx-shell full-screen-bar` shows while a window is in full screen
+// (Pi build 134): its title bar, which full screen takes away, slides down
+// when the pointer reaches the top edge, with Leave full screen and Close.
+// It goes back up when the pointer leaves it. The surface is a strip across
+// the top of the screen that takes the pointer only on its top pixels until
+// the bar is shown.
+import { Theme, Type, Radius, Motion, Desktop, Icons, Label, Icon } from "../components/wx.slint";
+
+export component FullScreenBar inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <string> window-title;
+    in property <bool> shown;
+    callback leave();
+    callback close-window();
+    callback menu();
+    preferred-width: 1600px;
+    preferred-height: Desktop.titlebar-height;
+    background: transparent;
+
+    bar := Rectangle {
+        y: root.shown ? 0 : -self.height - 2px;
+        height: Desktop.titlebar-height;
+        background: Theme.frame;
+        animate y { duration: root.shown ? Motion.slow : Motion.base; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+
+        // As on a title bar: right-click for the window's menu, double-click
+        // to leave full screen.
+        TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu(); }
+            }
+            double-clicked => { root.leave(); }
+        }
+        HorizontalLayout {
+            padding-left: 14px;
+            spacing: 8px;
+            Label {
+                text: root.window-title;
+                spec: Type.caption;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 28px;
+                    width: leave-text.preferred-width + 24px;
+                    border-radius: Radius.full;
+                    background: leave-touch.has-hover ? Theme.frame-hover : Theme.fg.with-alpha(0.06);
+                    animate background { duration: Motion.fast; }
+                    accessible-role: button;
+                    accessible-label: "Leave full screen";
+                    accessible-action-default => { root.leave(); }
+                    leave-text := Label { text: "Leave full screen"; spec: Type.caption; font-weight: 600; }
+                    leave-touch := TouchArea { clicked => { root.leave(); } }
+                }
+            }
+            Rectangle {
+                width: Desktop.titlebar-button;
+                background: close-touch.has-hover ? Theme.danger : transparent;
+                animate background { duration: Motion.fast; }
+                accessible-role: button;
+                accessible-label: "Close";
+                accessible-action-default => { root.close-window(); }
+                Icon {
+                    source: Icons.x-bold;
+                    size: Desktop.titlebar-icon;
+                    tint: close-touch.has-hover ? Theme.danger-fg : Theme.fg-muted;
+                }
+                close-touch := TouchArea { clicked => { root.close-window(); } }
+            }
+        }
+    }
+}

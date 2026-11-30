@@ -153,6 +153,7 @@ fn main() -> Result<()> {
     ui.global::<Frost>().set_on(window::frost_drawn());
     ui.on_window_drag(window::begin_move);
     ui.on_window_maximise(window::toggle_maximise);
+    ui.on_window_menu(window::window_menu);
     ui.on_window_minimise(window::minimise);
     ui.on_window_close(window::quit);
     {

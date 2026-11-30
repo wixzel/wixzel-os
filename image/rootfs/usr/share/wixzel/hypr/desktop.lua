@@ -174,9 +174,10 @@ hl.bind(mainMod .. " + left", hl.dsp.exec_cmd("wx-shell snap left"))
 hl.bind(mainMod .. " + right", hl.dsp.exec_cmd("wx-shell snap right"))
 hl.bind(mainMod .. " + up", hl.dsp.exec_cmd("wx-shell snap up"))
 hl.bind(mainMod .. " + down", hl.dsp.exec_cmd("wx-shell snap down"))
--- Super+W closes the window, Super+F makes it full screen (or not).
+-- Super+W closes the window, Super+F makes it full screen (or not); in
+-- full screen the title bar comes back at the top edge (R2.68).
 hl.bind(mainMod .. " + W", hl.dsp.window.close())
-hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }))
+hl.bind(mainMod .. " + F", hl.dsp.exec_cmd("wx-shell full-screen-bar --toggle"))
 -- Super+Shift+Left/Right: the window to the screen on that side.
 hl.bind(mainMod .. " + SHIFT + left", hl.dsp.window.move({ monitor = "l" }))
 hl.bind(mainMod .. " + SHIFT + right", hl.dsp.window.move({ monitor = "r" }))

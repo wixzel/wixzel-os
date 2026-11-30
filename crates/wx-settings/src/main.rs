@@ -336,6 +336,7 @@ fn run() -> Result<()> {
     ui.global::<Frost>().set_on(layer::frost_drawn());
     ui.on_window_drag(layer::begin_move);
     ui.on_window_maximise(layer::toggle_maximise);
+    ui.on_window_menu(layer::window_menu);
     ui.on_window_minimise(layer::minimise);
     ui.on_window_close(layer::quit);
     {
