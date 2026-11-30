@@ -789,17 +789,20 @@ fn a_json_settings_path_outside_the_home_is_refused() {
 
 #[test]
 fn wrappers_run_the_real_program_through_wx() {
+    // A catalogued agent's wrapper runs `wx agent launch` (R2.44, R2.45),
+    // which finds the real program past the wrappers and, with the sandbox
+    // off (ADR-0022's default), runs it as the user with its profile's env.
     use std::os::unix::fs::PermissionsExt;
     let s = Setup::new();
     std::fs::write(
         s.profiles.join("tool.json"),
-        r#"{"name":"tool","command":["fake-tool"],"limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
+        r#"{"name":"tool","command":["fake-tool"],"env":{"FAKE_TOOL":"profile"},"limits":{"memory_mb":512,"cpu_percent":100,"tasks":64}}"#,
     )
     .unwrap();
     let real = s.home.join("realbin");
     std::fs::create_dir_all(&real).unwrap();
     let tool = real.join("fake-tool");
-    std::fs::write(&tool, "#!/bin/sh\necho \"agent=$WX_AGENT args=$*\"\n").unwrap();
+    std::fs::write(&tool, "#!/bin/sh\necho \"env=$FAKE_TOOL args=$*\"\n").unwrap();
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
     let wrappers = s.home.join("wrappers");
     let out = Command::new(WX)
@@ -810,33 +813,27 @@ fn wrappers_run_the_real_program_through_wx() {
         .output()
         .unwrap();
     assert!(
-        text(&out).contains("fake-tool -> wx run tool"),
+        text(&out).contains("fake-tool -> wx agent launch tool"),
         "{}",
         text(&out)
     );
-    // Point the wrapper's wx at the test broker instead of the user's.
-    let script = std::fs::read_to_string(wrappers.join("fake-tool")).unwrap();
-    let script = script.replace(
-        " run tool --",
-        &format!(
-            " run --capd {} --trust --no-caps --os-mcp {OS_MCP} tool --",
-            s.broker.socket.display()
-        ),
-    );
-    std::fs::write(wrappers.join("fake-tool"), script).unwrap();
+    // The wrapper comes first on PATH: if launch found it instead of the
+    // real program, it would call itself and never print this.
     let out = Command::new("/bin/sh")
         .args(["-c", "cd \"$1\" && fake-tool hello", "sh"])
         .arg(&s.project)
         .env_clear()
         .env("HOME", &s.home)
+        .env("WX_PROFILES", &s.profiles)
         .env(
             "PATH",
             format!("{}:{}:/usr/bin:/bin", wrappers.display(), real.display()),
         )
+        .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
     let said = text(&out);
-    assert!(said.contains("agent=tool args=hello"), "{said}");
+    assert!(said.contains("env=profile args=hello"), "{said}");
 }
 
 /// Whether SELinux is enforcing with the wixzel_agent module loaded; panics
