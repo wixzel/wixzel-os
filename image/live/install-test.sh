@@ -15,6 +15,8 @@
 #                 change, and GRUB gets a Windows entry
 #        probe    only look at the live session (container storage, bootc,
 #                 the disks) and stop
+# WX_KARGS: more kernel arguments for the stick's boot, to try one out
+# (for example enforcing=0) without rebuilding the ISO.
 # Writes OUTDIR/MODE-*.log and screenshots (MODE-*.png). Exits non-zero
 # when a check fails. Linux, x86-64, with qemu-system-x86_64, OVMF,
 # xorriso, qemu-img, and /dev/kvm.
@@ -129,7 +131,7 @@ boot live \
   -drive "if=none,id=stick,format=raw,readonly=on,file=$iso" \
   -device usb-storage,drive=stick,removable=on \
   -kernel "$w/vmlinuz" -initrd "$w/initrd.img" \
-  -append "root=live:CDLABEL=WIXZEL-OS rd.live.image console=ttyS0 systemd.debug_shell=ttyS1"
+  -append "root=live:CDLABEL=WIXZEL-OS rd.live.image ${WX_KARGS:-} console=ttyS0 systemd.debug_shell=ttyS1"
 sleep 20
 shot live-welcome
 sh_run "cat /proc/cmdline; findmnt / /run/initramfs/live; bootc --version; rpm -q bootc podman; lsblk -o NAME,TYPE,SIZE,RM,TRAN,ID-LINK,LABEL,MOUNTPOINTS" 60 || true
@@ -137,6 +139,7 @@ sh_run "podman images; ls /var/lib/containers/storage; podman info --format '{{.
 check "the live session is marked" "test -f /usr/lib/wixzel/live-session"
 check "the image to install is on the stick" "podman image exists localhost/wixzel-os:ci" 120
 if [ "$mode" = probe ]; then
+  sh_run "getenforce; id -Z; ps -eZ | head -5; getfattr -n security.selinux /usr/lib/systemd/systemd /usr/bin/bash /etc/passwd; ls -Z /usr/lib/systemd/systemd" 60 || true
   sh_run "skopeo inspect containers-storage:localhost/wixzel-os:ci | head -20" 120 || true
   halt
   exit "$failed"

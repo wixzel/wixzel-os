@@ -41,6 +41,10 @@ on:
         description: "For installer_test: the run whose ISO to test, instead of building one (installer_iso off)"
         type: string
         default: ""
+      installer_kargs:
+        description: "For installer_test: more kernel arguments for the stick's boot, to try one (e.g. enforcing=0)"
+        type: string
+        default: ""
 
 # Read-only unless a job asks for more (the image jobs publish packages and
 # releases). Pull requests, forks' too, get no secrets either way.
@@ -351,6 +355,7 @@ jobs:
       - name: Install in a VM
         env:
           MODES: ${{ inputs.installer_test }}
+          WX_KARGS: ${{ inputs.installer_kargs }}
         run: |
           export TMPDIR=/mnt/wxtest
           rc=0
