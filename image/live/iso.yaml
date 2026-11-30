@@ -1,9 +1,12 @@
 # The installer ISO's label and boot menu (ADR-0027; read by image-builder's
 # bootc-generic-iso). The label is how the initramfs finds the stick.
+# enforcing=0: image-builder leaves the squashfs unlabelled, and systemd
+# can't start with SELinux enforcing on it (ADR-0027). The live session
+# only; the installed system boots enforcing.
 label: WIXZEL-OS
 grub2:
   timeout: 3
   entries:
     - name: "Wixzel OS"
-      linux: "/images/pxeboot/vmlinuz root=live:CDLABEL=WIXZEL-OS rd.live.image quiet rhgb"
+      linux: "/images/pxeboot/vmlinuz root=live:CDLABEL=WIXZEL-OS rd.live.image enforcing=0 quiet rhgb"
       initrd: "/images/pxeboot/initrd.img"

@@ -131,7 +131,7 @@ boot live \
   -drive "if=none,id=stick,format=raw,readonly=on,file=$iso" \
   -device usb-storage,drive=stick,removable=on \
   -kernel "$w/vmlinuz" -initrd "$w/initrd.img" \
-  -append "root=live:CDLABEL=WIXZEL-OS rd.live.image ${WX_KARGS:-} console=ttyS0 systemd.debug_shell=ttyS1"
+  -append "root=live:CDLABEL=WIXZEL-OS rd.live.image enforcing=0 ${WX_KARGS:-} console=ttyS0 systemd.debug_shell=ttyS1"
 sleep 20
 shot live-welcome
 sh_run "cat /proc/cmdline; findmnt / /run/initramfs/live; bootc --version; rpm -q bootc podman; lsblk -o NAME,TYPE,SIZE,RM,TRAN,ID-LINK,LABEL,MOUNTPOINTS" 60 || true
@@ -184,6 +184,7 @@ shot installed-welcome
 sh_run "bootc status; cat /proc/cmdline; lsblk" 120 || true
 check "bootc follows GHCR" "bootc status --format=json | grep -q '\"image\": *\"ghcr.io/wixzel/wixzel-os:dev-x86-64\"'" 120
 check "the welcome setup runs" "systemctl show -p ActiveState --value wixzel-welcome.service | grep -Eq '^(active|activating)\$'" 60
+check "the installed system enforces SELinux" "test \"\$(getenforce)\" = Enforcing"
 check "it isn't the live session" "test ! -e /usr/lib/wixzel/live-session && test ! -e /etc/sudoers.d/wixzel-installer"
 check "the installed system refuses to install" "! echo '{}' | $helper disks" 60
 if [ "$mode" = beside ]; then

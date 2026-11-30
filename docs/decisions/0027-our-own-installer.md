@@ -60,7 +60,7 @@
   4. Free space beside Windows, on the Surface.
   5. Encryption.
   6. The Pi Imager file and the download page.
-- **Open:** whether bootc can install from the live root without a second copy; how `image-builder` handles our SELinux labels (see the welcome fix in m4-images.md); and arm64 PCs with UEFI beyond VMs (none to test on).
+- **Open:** whether bootc can install from the live root without a second copy (it can read the stick's container storage: proven in CI, 2026-12-01); how `image-builder` handles our SELinux labels (it doesn't label the squashfs: see the next section); and arm64 PCs with UEFI beyond VMs (none to test on).
 
 ## Step 1, the test ISO (2026-11-30)
 
@@ -73,7 +73,7 @@ CI's `installer-iso` job (only when asked for, with `installer_iso` on a manual 
 
   `bootloader-update.service` is masked, so the stick doesn't touch the PC's boot list. The menu and label come from `image/live/iso.yaml`. This layer is only the live session; what gets installed is the plain image.
 - **The ISO:** `image-builder build --bootc-ref localhost/wixzel-os:live --bootc-installer-payload-ref localhost/wixzel-os:ci bootc-generic-iso`, run from `ghcr.io/osbuild/image-builder-cli` with root's container storage. The payload is the plain image, kept on the ISO for an offline install.
-- **SELinux stays enforcing** in the live session, with the label fix from m4-images.md. AlmaLinux boots theirs with `enforcing=0`; if ours fails there, that's the first thing to look at.
+- **SELinux is permissive in the live session** (`enforcing=0` on the stick's boot line, as AlmaLinux does). Proven in CI's VM test (2026-12-01): image-builder's `bootc-generic-iso` leaves every file on the squashfs `unlabeled_t`, so with SELinux enforcing, systemd stays in `kernel_t` and stops at start ("Failed to allocate manager object"). With `enforcing=0` it boots to the welcome setup. Aqeel chose this over labelling the squashfs ourselves (2026-12-01). What it costs: while Wixzel runs from the stick, including "Try Wixzel OS", SELinux only logs and doesn't stop anything, so the `wixzel_agent` confinement isn't enforced there; capd and the sandbox's own checks still are. The installed system isn't affected: `bootc install` labels it from the image's policy, and it boots enforcing. Labelling the squashfs, so the stick can enforce too, stays a later improvement.
 - **Not built in step 1:** the Try or Install pages, the helper, a live-session marker (all three in "Steps 2–4", below), and forgetting what the live session wrote. In step 1 the live session is the plain image, and it runs the welcome setup as a first boot does.
 
 ## Try it first (planned 2026-11-30)
