@@ -219,6 +219,8 @@ grep -q 'hl.dsp.exit()' "$r/usr/share/wixzel/welcome/hyprland.lua" 2>/dev/null \
 any() { for p in "$@"; do [ -e "$p" ] || [ -L "$p" ] && return 0; done; return 1; }
 # Apps until the Wixzel Store: Flatpak, Flathub added on the first boot.
 [ -x "$r/usr/bin/flatpak" ] && ok "apps: flatpak is installed" || no "apps: flatpak isn't installed"
+grep -q 'xdg-config/gtk-3.0:ro' "$r/var/lib/flatpak/overrides/global" 2>/dev/null \
+  && ok "apps: Flatpak apps see the account's GTK settings (window buttons)" || no "apps: no global Flatpak override for GTK settings (R2.59)"
 ls "$r"/etc/systemd/system/*.wants/wixzel-flathub.timer >/dev/null 2>&1 \
   && ok "apps: Flathub is added on the first boot" || no "apps: wixzel-flathub.timer isn't enabled"
 # The login screen: greetd on tty1 runs wx-shell login (etc/greetd).

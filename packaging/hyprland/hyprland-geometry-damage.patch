@@ -1,0 +1,51 @@
+Wixzel's patch to Hyprland 0.57.2: redraw where an app's window is drawn
+(m4-pi-issues.md R2.60). Applied after hyprland-xdg-states.patch.
+
+hyprland-xdg-states.patch draws a window's main surface from its xdg
+geometry, and its subsurfaces moved by the same offset, so an app that
+draws its own shadow (Firefox, Chromium) shows on screen that far up and
+left of its buffer's origin. The damage an app sends was still placed at
+the unshifted spot, so the strip it redrew wasn't repainted where it shows:
+small parts of the window stayed stale until something else redrew them.
+The main surface's damage and its subsurfaces' place (CSubsurface::
+coordsGlobal, which their damage uses) now take the same offset. Apps
+with no shadow (foot) have a zero offset and are unchanged.
+
+--- a/src/desktop/view/window/Window.cpp
++++ b/src/desktop/view/window/Window.cpp
+@@ -1820,7 +1820,15 @@
+     // damageSurface consumes damage, so snapshot it for the tearing check below
+     const bool HADDAMAGE = !wlSurface()->resource()->m_current.damage.empty() || !wlSurface()->resource()->m_current.bufferDamage.empty();
+ 
+-    g_pHyprRenderer->damageSurface(wlSurface()->resource(), m_realPosition->goal().x, m_realPosition->goal().y, 1.0 / m_backend->surfaceScale());
++    // Wixzel: the main surface is drawn from its xdg geometry
++    // (hyprland-xdg-states.patch, IElementRenderer::calculateUVForSurface),
++    // so what an app redraws is on screen that far up and left. Damaged at
++    // the unshifted place, the part it redrew stayed stale in apps that draw
++    // a shadow, such as Firefox and Chromium (m4-pi-issues.md R2.60).
++    Vector2D wixzelDamageAt = m_realPosition->goal();
++    if (!m_backend->isX11() && !wlSurface()->resource()->m_current.viewport.hasSource)
++        wixzelDamageAt = wixzelDamageAt - m_backend->geometry().box.pos();
++    g_pHyprRenderer->damageSurface(wlSurface()->resource(), wixzelDamageAt.x, wixzelDamageAt.y, 1.0 / m_backend->surfaceScale());
+ 
+     if (!m_backend->isX11()) {
+         subsurfaceHead()->recheckDamageForSubsurfaces();
+--- a/src/desktop/view/Subsurface.cpp
++++ b/src/desktop/view/Subsurface.cpp
+@@ -324,9 +324,14 @@
+ Vector2D CSubsurface::coordsGlobal() const {
+     Vector2D coords = coordsRelativeToParent();
+ 
+-    if (!m_windowParent.expired())
++    if (!m_windowParent.expired()) {
+         coords += m_windowParent->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+-    else if (m_popupParent)
++        // Wixzel: a window's subsurfaces are drawn moved by its xdg geometry,
++        // like its main surface (hyprland-xdg-states.patch, Renderer.cpp);
++        // their damage goes there too (m4-pi-issues.md R2.60).
++        if (!m_windowParent->backend().isX11())
++            coords = coords - m_windowParent->backend().geometry().box.pos();
++    } else if (m_popupParent)
+         coords += m_popupParent->coordsGlobal();
+     else if (!m_layerSurfaceParent.expired())
+         coords += m_layerSurfaceParent->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);

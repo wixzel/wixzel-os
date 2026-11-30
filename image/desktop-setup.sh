@@ -104,6 +104,15 @@ for v in 3.0 4.0; do
   # the settings portal instead: 90-wixzel.gschema.override, below.
   printf '[Settings]\ngtk-icon-theme-name=Wixzel\ngtk-cursor-theme-name=Wixzel\ngtk-decoration-layout=:minimize,maximize,close\n' > /etc/gtk-$v/settings.ini
 done
+# Flatpak apps (Firefox from the Store) can't see /etc/gtk-*, so they drew
+# only Close (m4-pi-issues R2.59). Every Flatpak may read the account's own
+# GTK settings and button style, which `wx-shell theme` writes to
+# ~/.config/gtk-*/ (read-only): for every installation, and for the
+# account's own (a user override, from /etc/skel).
+for o in /var/lib/flatpak/overrides/global /etc/skel/.local/share/flatpak/overrides/global; do
+  mkdir -p "$(dirname "$o")"
+  printf '[Context]\nfilesystems=xdg-config/gtk-3.0:ro;xdg-config/gtk-4.0:ro;\n' > "$o"
+done
 # GSettings defaults (usr/share/glib-2.0/schemas/90-wixzel.gschema.override):
 # the window buttons Chromium draws (m4-pi-issues.md R2.8). The override is
 # copied in after the packages' own compile, so compile again.

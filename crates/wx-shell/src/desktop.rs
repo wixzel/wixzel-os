@@ -1450,7 +1450,39 @@ fn read_agents() -> Agents {
         return Agents::default();
     };
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-    agents_from(&v)
+    let a = agents_from(&v);
+    // And the agents started from the dock or a Terminal (Claude Code and
+    // the like), which never reach the timeline (m4-pi-issues R2.58).
+    with_sessions(a, &crate::agents::sessions().unwrap_or_default())
+}
+
+/// The card's agents with the running sessions added: one working or
+/// waiting is shown when no request is, and finished ones join the list.
+fn with_sessions(mut a: Agents, sessions: &[crate::agents::Session]) -> Agents {
+    use crate::agents::State;
+    if a.working.is_empty() {
+        let live = sessions
+            .iter()
+            .filter(|s| matches!(s.state, State::Waiting | State::Working))
+            .max_by_key(|s| (s.state == State::Waiting, s.started));
+        if let Some(s) = live {
+            a.working = s.shown_name().to_string();
+            a.detail = match (s.state, s.task.is_empty()) {
+                (State::Waiting, _) => "Waiting for you".to_string(),
+                (_, false) => s.task.clone(),
+                _ => "Working".to_string(),
+            };
+        }
+    }
+    for s in sessions.iter().filter(|s| s.state == State::Done) {
+        let end = if s.ended > 0 { s.ended } else { s.last_output };
+        if end > 0 {
+            a.done
+                .push((format!("{} finished", s.shown_name()), end / 1000));
+        }
+    }
+    a.done.sort_by_key(|d| std::cmp::Reverse(d.1));
+    a
 }
 
 fn agents_from(v: &Value) -> Agents {
@@ -1582,6 +1614,27 @@ mod tests {
         assert_eq!(a.done[0], ("Moved 3 files".to_string(), 210));
         let bad = agents_from(&json!({ "tampered": true, "tasks": v["tasks"] }));
         assert!(bad.working.is_empty() && bad.done.is_empty());
+    }
+
+    #[test]
+    fn agents_started_outside_wx_do_show_too() {
+        use crate::agents::{State, parse_sessions};
+        let s = parse_sessions(&json!([
+            { "name": "c1", "agent": "claude", "title": "Claude Code", "state": "working",
+              "task": "fix the tests", "started": 5000 },
+            { "name": "c2", "agent": "codex", "state": "done", "started": 1000, "ended": 300000 },
+        ]));
+        assert_eq!(s[0].state, State::Working);
+        let a = with_sessions(Agents::default(), &s);
+        assert_eq!(a.working, "Claude Code");
+        assert_eq!(a.detail, "fix the tests");
+        assert_eq!(a.done[0], ("codex finished".to_string(), 300));
+        // A request through wx do stays the one shown.
+        let busy = Agents {
+            working: "tidy my downloads".into(),
+            ..Agents::default()
+        };
+        assert_eq!(with_sessions(busy, &s).working, "tidy my downloads");
     }
 
     #[test]
