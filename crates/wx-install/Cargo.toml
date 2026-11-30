@@ -1,0 +1,14 @@
+[package]
+name = "wx-install"
+description = "Wixzel OS install from the live USB stick: the disks it can go on, and bootc install onto one (ADR-0027)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustix.workspace = true
+serde_json.workspace = true

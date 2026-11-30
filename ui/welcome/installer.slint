@@ -1,0 +1,467 @@
+// The installer (ADR-0027): the first pages of the welcome setup when
+// Wixzel OS runs from its USB stick. Try or install → where → lock the
+// disk → ready → installing → installed. "Try Wixzel OS" goes on to the
+// welcome setup as on any first boot. From the approved drafts
+// (ui/previews/installer-preview.slint); wx-welcome feeds it the disks
+// and does the install through wx-welcome-helper.
+import {
+    Theme, Type, Radius, Motion, Control, Icons, Label, Icon, Lockup, Button, ButtonKind,
+    Switch, ProgressBar, Badge, Tone, TextField, ScrollArea,
+} from "../components/wx.slint";
+
+// A disk Wixzel can go on, as wx-welcome describes it. `name`: "Samsung
+// SSD · 256 GB"; `line`: where it is and what's on it; `free`: "120 GB";
+// `size`: "256 GB".
+export struct InstallDisk { name: string, short: string, line: string, size: string, free: string, windows: bool, beside: bool, room-short: bool }
+
+component Dots inherits HorizontalLayout {
+    in property <int> count;
+    in property <int> current;
+    spacing: 6px;
+    alignment: center;
+    for i in count: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: i == current ? 20px : 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: i == current ? Theme.fg : i < current ? Theme.fg-subtle : Theme.border-strong;
+            animate width, background { duration: Motion.base; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+        }
+    }
+}
+
+component Title inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 8px;
+    padding-bottom: 12px;
+    Label { text: title; spec: Type.heading-xl; wrap: word-wrap; }
+    if subtitle != "": Label { text: subtitle; spec: Type.body-lg; color: Theme.fg-muted; wrap: word-wrap; }
+}
+
+// The welcome setup's choice card (welcome.slint, Choice).
+component Choice inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> line;
+    in property <string> badge;
+    in property <bool> picked;
+    callback clicked();
+    horizontal-stretch: 1;
+    preferred-width: 100px;
+    min-height: col.preferred-height;
+    border-radius: Radius.lg;
+    background: picked ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : Theme.card;
+    border-width: picked ? 2px : 0px;
+    border-color: Theme.accent-edge;
+    animate background { duration: Motion.fast; }
+    accessible-role: checkbox;
+    accessible-label: title;
+    accessible-checked: picked;
+    accessible-checkable: true;
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    col := VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        HorizontalLayout {
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: Radius.md;
+                background: root.picked ? Theme.accent : Theme.bg-muted;
+                Icon { source: root.icon; size: 22px; tint: root.picked ? Theme.accent-fg : Theme.fg; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.picked ? Theme.accent : transparent;
+                border-width: root.picked ? 0px : 2px;
+                border-color: Theme.border-strong;
+                if root.picked: Icon { source: Icons.check-bold; size: 13px; tint: Theme.accent-fg; }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: root.title; spec: Type.body-md; font-weight: 700; horizontal-stretch: 0; }
+                if root.badge != "": Badge { text: root.badge; tone: Tone.success; }
+                Rectangle { }
+            }
+            Label { text: root.line; spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap; }
+        }
+    }
+}
+
+// A disk: its name, size and what's on it.
+component DiskRow inherits Rectangle {
+    in property <string> name;
+    in property <string> line;
+    in property <bool> picked;
+    callback clicked();
+    height: 64px;
+    border-radius: Radius.lg;
+    background: picked ? Theme.accent-subtle : touch.has-hover ? Theme.bg-muted : Theme.card;
+    border-width: picked ? 2px : 0px;
+    border-color: Theme.accent-edge;
+    accessible-role: checkbox;
+    accessible-label: name;
+    accessible-checked: picked;
+    accessible-checkable: true;
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+        VerticalLayout { alignment: center; Icon { source: Icons.hard-drive; size: 24px; tint: Theme.fg; } }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.name; spec: Type.body-md; font-weight: 700; }
+            Label { text: root.line; spec: Type.caption; color: Theme.fg-muted; }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.picked: Icon { source: Icons.check-bold; size: 16px; tint: Theme.fg; }
+        }
+    }
+}
+
+// What the disk will hold: Windows, then Wixzel OS (or Wixzel OS alone).
+component DiskBar inherits HorizontalLayout {
+    in property <float> windows;   // share of the disk
+    in property <string> windows-text;
+    in property <string> wixzel-text;
+    height: 44px;
+    spacing: 3px;
+    if root.windows > 0: Rectangle {
+        horizontal-stretch: root.windows * 100;
+        border-radius: Radius.md;
+        background: Theme.bg-muted;
+        Label { text: root.windows-text; spec: Type.caption; color: Theme.fg-muted; }
+    }
+    Rectangle {
+        horizontal-stretch: (1 - root.windows) * 100;
+        border-radius: Radius.md;
+        background: Theme.accent;
+        Label { text: root.wixzel-text; spec: Type.caption; font-weight: 700; color: Theme.accent-fg; }
+    }
+}
+
+component Line inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> text;
+    spacing: 10px;
+    VerticalLayout { alignment: start; Icon { source: root.icon; size: 18px; tint: Theme.fg; } }
+    Label { text: root.text; spec: Type.body-sm; wrap: word-wrap; horizontal-stretch: 1; }
+}
+
+export component Installer inherits Rectangle {
+    // 0 try or install, 1 where, 2 lock, 3 ready, 4 installing, 5 done
+    in-out property <int> step: 0;
+    in-out property <bool> install: true;
+    // The disks (empty while looking), and why there are none.
+    in property <[InstallDisk]> disks: [
+        { name: "Samsung SSD · 256 GB", short: "Samsung SSD", line: "Inside this computer · Windows is on it", size: "256 GB", free: "120 GB", windows: true, beside: true, room-short: false },
+    ];
+    in property <bool> looking;
+    in property <string> no-disks;
+    in-out property <int> disk: 0;
+    in-out property <bool> beside: true;
+    in property <bool> tpm: true;
+    in-out property <bool> lock: true;
+    in-out property <string> passphrase;
+    in-out property <string> passphrase-again;
+    in-out property <string> passphrase-error;
+    // Installing: how far, what it's doing, and why it stopped.
+    in property <float> progress;
+    in property <string> doing: "Copying Wixzel OS to the disk";
+    in property <string> failed;
+    in property <float> windows-share: 0.53;
+
+    // "Try Wixzel OS": on to the welcome setup.
+    callback try-it();
+    // Checks the passphrase pair: "" when it's fine, else why.
+    callback check-passphrase(string, string) -> string;
+    // Ready → Install.
+    callback go();
+    callback restart();
+    // After a failed install: look at the disks again.
+    callback start-over();
+    // A page changed: keys go back to the window (a field that had them
+    // may be gone).
+    callback moved();
+
+    property <InstallDisk> picked: disk >= 0 && disk < disks.length ? disks[disk] : { name: "", line: "" };
+    property <bool> use-beside: picked.beside && beside;
+    property <bool> needs-passphrase: lock && !tpm;
+    out property <bool> can-next: step == 0 || (step == 1 && !looking && disks.length > 0)
+        || (step == 2 && (!needs-passphrase || (passphrase != "" && passphrase-again != "")))
+        || step == 3;
+
+    public function next() {
+        if (step == 0) {
+            if (!install) { try-it(); return; }
+            step = 1;
+        } else if (step == 1) {
+            if (!picked.beside) { beside = false; }
+            step = 2;
+        } else if (step == 2) {
+            if (needs-passphrase) {
+                passphrase-error = check-passphrase(passphrase, passphrase-again);
+                if (passphrase-error != "") { return; }
+            }
+            step = 3;
+        } else if (step == 3) {
+            step = 4;
+            go();
+        } else if (step == 5) {
+            restart();
+        }
+        moved();
+    }
+    public function back() {
+        if (step > 0 && step < 4) { step -= 1; }
+        moved();
+    }
+
+    Image { width: root.width; height: root.height; source: @image-url("../../design/wallpapers/pastel-sea.jpg"); image-fit: cover; }
+    if Theme.dark: Rectangle { background: #00000066; }
+    property <bool> compact: self.width < 900px || self.height < 640px;
+    property <length> side: compact ? 16px : 40px;
+    property <length> panel-w: compact ? self.width : min(1040px, self.width - 96px);
+    property <length> panel-h: compact ? self.height : min(680px, self.height - 64px);
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: root.panel-w;
+        height: root.panel-h;
+        border-radius: root.compact ? 0 : Radius.xl;
+        background: Theme.panel;
+        border-width: root.compact ? 0 : 1px;
+        border-color: Theme.rim;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+    }
+    VerticalLayout {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: root.panel-w;
+        height: root.panel-h;
+        HorizontalLayout {
+            height: 72px;
+            padding-left: root.side;
+            padding-right: root.side;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                VerticalLayout { alignment: center; Lockup { cap: 14px; light-ink: Theme.dark; } }
+            }
+            Dots { count: 6; current: root.step; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            VerticalLayout {
+                width: min(760px, root.panel-w - 2 * root.side);
+                alignment: center;
+                spacing: 14px;
+
+                if root.step == 0: VerticalLayout {
+                    spacing: 14px;
+                    Title { title: "Try Wixzel OS, or install it"; subtitle: "Wixzel OS is running from your USB stick. Nothing on this computer has changed."; }
+                    HorizontalLayout {
+                        spacing: 14px;
+                        Choice {
+                            icon: Icons.usb; title: "Try Wixzel OS";
+                            line: "Keep using it from the stick. What you do here is forgotten when you shut down.";
+                            picked: !root.install;
+                            clicked => { root.install = false; }
+                        }
+                        Choice {
+                            icon: Icons.hard-drive; title: "Install on this computer";
+                            line: "Put Wixzel OS on this computer's disk. It takes about 10 minutes.";
+                            picked: root.install;
+                            clicked => { root.install = true; }
+                        }
+                    }
+                }
+
+                if root.step == 1: VerticalLayout {
+                    spacing: 14px;
+                    Title { title: "Where should Wixzel OS go?"; subtitle: root.disks.length > 0 ? "Pick a disk, then how to use it." : ""; }
+                    if root.looking: Label { text: "Looking at this computer's disks…"; spec: Type.body-md; color: Theme.fg-muted; }
+                    if !root.looking && root.disks.length == 0: Label { text: root.no-disks; spec: Type.body-md; color: Theme.fg-muted; wrap: word-wrap; }
+                    if root.disks.length > 0: ScrollArea {
+                        gap: 10px;
+                        height: min(root.disks.length, 3) * 64px + (min(root.disks.length, 3) - 1) * 10px;
+                        for d[i] in root.disks: DiskRow {
+                            name: d.name;
+                            line: d.line;
+                            picked: i == root.disk;
+                            clicked => { root.disk = i; root.beside = d.beside; }
+                        }
+                    }
+                    if root.disks.length > 0: HorizontalLayout {
+                        spacing: 14px;
+                        padding-top: 6px;
+                        if root.picked.beside: Choice {
+                            icon: Icons.squares-four; title: "Beside Windows"; badge: "Keeps your files";
+                            line: "Uses the " + root.picked.free + " that's free. You choose Windows or Wixzel OS each time it starts.";
+                            picked: root.beside;
+                            clicked => { root.beside = true; }
+                        }
+                        Choice {
+                            icon: Icons.trash; title: "Erase this disk";
+                            line: (root.picked.windows ? "Windows and everything on the disk are deleted." : "Everything on the disk is deleted.")
+                                + " Wixzel OS uses all " + root.picked.size + ".";
+                            picked: !root.use-beside;
+                            clicked => { root.beside = false; }
+                        }
+                    }
+                    // Windows with too little room beside it (ADR-0027, 5).
+                    if root.disks.length > 0 && root.picked.room-short: Line {
+                        icon: Icons.info;
+                        text: "To keep Windows, make room first: in Windows, open Disk Management, right-click the Windows drive and choose Shrink Volume, so at least 32 GB is free. Have your BitLocker recovery key at hand.";
+                    }
+                }
+
+                if root.step == 2: VerticalLayout {
+                    spacing: 14px;
+                    Title { title: "Lock the disk?"; subtitle: "If this computer is lost or stolen, no one can read what's on it."; }
+                    Rectangle {
+                        height: 84px;
+                        border-radius: Radius.lg;
+                        background: Theme.card;
+                        HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            spacing: 14px;
+                            VerticalLayout { alignment: center; Icon { source: Icons.lock-key; size: 24px; tint: Theme.fg; } }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Label { text: "Lock the disk"; spec: Type.body-md; font-weight: 700; }
+                                Label {
+                                    text: root.tpm ? "It unlocks by itself when this computer starts, with its security chip. You won't notice it."
+                                        : "You type a passphrase each time this computer starts.";
+                                    spec: Type.caption; color: Theme.fg-muted; wrap: word-wrap;
+                                }
+                            }
+                            VerticalLayout { alignment: center; Switch { checked <=> root.lock; } }
+                        }
+                    }
+                    // No security chip: a passphrase (not in the drafts; to approve).
+                    if root.needs-passphrase: VerticalLayout {
+                        spacing: 10px;
+                        TextField { placeholder: "Passphrase"; password: true; text <=> root.passphrase; invalid: root.passphrase-error != ""; edited => { root.passphrase-error = ""; } }
+                        TextField { placeholder: "Type it again"; password: true; text <=> root.passphrase-again; invalid: root.passphrase-error != ""; edited => { root.passphrase-error = ""; } accepted => { root.next(); } }
+                        Label {
+                            text: root.passphrase-error != "" ? root.passphrase-error
+                                : "At least 8 characters. Without it, no one can start Wixzel OS on this computer, you included: keep it somewhere safe.";
+                            spec: Type.caption;
+                            color: root.passphrase-error != "" ? Theme.danger-ink : Theme.fg-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.step == 3: VerticalLayout {
+                    spacing: 14px;
+                    Title { title: "Ready to install"; subtitle: "Check this, then install. You can't use the computer for anything else while it installs."; }
+                    DiskBar {
+                        windows: root.use-beside ? root.windows-share : 0;
+                        windows-text: "Windows";
+                        wixzel-text: "Wixzel OS · " + (root.use-beside ? root.picked.free : root.picked.size);
+                    }
+                    Rectangle {
+                        border-radius: Radius.lg;
+                        background: Theme.card;
+                        height: rows.preferred-height;
+                        rows := VerticalLayout {
+                            padding: 18px;
+                            spacing: 10px;
+                            if root.use-beside: Line { icon: Icons.check-circle; text: "Windows and its files stay as they are."; }
+                            if root.use-beside: Line { icon: Icons.hard-drive; text: "Wixzel OS goes in the " + root.picked.free + " that's free on the " + root.picked.short + "."; }
+                            if !root.use-beside: Line {
+                                icon: Icons.warning;
+                                text: "Everything on the " + root.picked.short + " is erased" + (root.picked.windows ? ", Windows and its files too." : ".");
+                            }
+                            if !root.use-beside: Line { icon: Icons.hard-drive; text: "Wixzel OS uses all " + root.picked.size + " of it."; }
+                            Line {
+                                icon: Icons.lock-key;
+                                text: !root.lock ? "The disk isn't locked."
+                                    : root.use-beside ? "The Wixzel OS part of the disk is locked."
+                                    : "The disk is locked.";
+                            }
+                        }
+                    }
+                }
+
+                if root.step == 4 && root.failed == "": VerticalLayout {
+                    spacing: 18px;
+                    Title { title: "Installing Wixzel OS"; subtitle: "Leave the USB stick in until it's done."; }
+                    ProgressBar { value: root.progress; }
+                    Label { text: root.doing; spec: Type.body-sm; color: Theme.fg-muted; }
+                }
+                // It stopped (not in the drafts; to approve).
+                if root.step == 4 && root.failed != "": VerticalLayout {
+                    spacing: 14px;
+                    Title { title: "Wixzel OS couldn't be installed"; subtitle: root.use-beside ? "Windows wasn't touched. You can try again, or keep trying Wixzel OS from the stick." : "You can try again, or keep trying Wixzel OS from the stick."; }
+                    Line { icon: Icons.warning; text: root.failed; }
+                }
+
+                if root.step == 5: VerticalLayout {
+                    spacing: 18px;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 72px;
+                            height: 72px;
+                            border-radius: 36px;
+                            background: Theme.accent;
+                            Icon { source: Icons.check-bold; size: 34px; tint: Theme.accent-fg; }
+                        }
+                    }
+                    Label { text: "Wixzel OS is installed"; spec: Type.heading-xl; horizontal-alignment: center; }
+                    Label { text: "Remove the USB stick, then restart. Setup goes on from there: your language, Wi-Fi and account."; spec: Type.body-lg; color: Theme.fg-muted; horizontal-alignment: center; wrap: word-wrap; }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            height: 88px;
+            padding-left: root.side;
+            padding-right: root.side;
+            padding-bottom: 12px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                if root.step > 0 && root.step < 4: Button { text: "Back"; kind: ButtonKind.ghost; icon: Icons.arrow-left; clicked => { root.back(); } }
+                if root.step == 4 && root.failed != "": Button { text: "Try Wixzel OS"; kind: ButtonKind.ghost; clicked => { root.try-it(); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                if root.step < 4: Button {
+                    text: root.step == 3 ? (root.use-beside ? "Install" : "Erase and install") : "Continue";
+                    size: Control.lg;
+                    kind: ButtonKind.primary;
+                    end-icon: root.step == 3 ? Icons.download-simple : Icons.arrow-right;
+                    enabled: root.can-next;
+                    clicked => { root.next(); }
+                }
+                if root.step == 4 && root.failed != "": Button { text: "Try again"; size: Control.lg; kind: ButtonKind.primary; icon: Icons.arrow-clockwise; clicked => { root.start-over(); } }
+                if root.step == 5: Button { text: "Restart"; size: Control.lg; kind: ButtonKind.primary; icon: Icons.arrow-clockwise; clicked => { root.restart(); } }
+            }
+        }
+    }
+}

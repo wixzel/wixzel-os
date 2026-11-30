@@ -8,6 +8,14 @@
 //!                                        "think": "device"|"cloud"|"both",
 //!                                        "keys": {cloud id: key}}
 //!
+//! On the USB stick only (ADR-0027; the live layer's sudo rule, and the
+//! live-session marker, which wx-install checks):
+//!
+//!   sudo -n wx-welcome-helper disks   < {}
+//!   sudo -n wx-welcome-helper install < {"disk", "mode", "encrypt", "passphrase"}
+//!
+//! `install` prints a JSON line per step as it goes, then its result.
+//!
 //! Keys come on stdin only, are written to `~/.config/wixzel/keys/<id>`
 //! (0600), and are never printed: the result names the accounts, not keys.
 //!
@@ -36,7 +44,9 @@ fn main() -> ExitCode {
         args.drain(..2);
     }
     let [action] = args.as_slice() else {
-        eprintln!("wx-welcome-helper: usage: wx-welcome-helper locale|account|finish < JSON");
+        eprintln!(
+            "wx-welcome-helper: usage: wx-welcome-helper locale|account|finish|disks|install < JSON"
+        );
         return ExitCode::FAILURE;
     };
     let mut text = String::new();
@@ -45,7 +55,16 @@ fn main() -> ExitCode {
         .read_to_string(&mut text)
         .map_err(|e| e.to_string())
         .and_then(|_| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()));
-    match input.and_then(|v| helper(&Sys { root }, action, &v)) {
+    let result = input.and_then(|v| match action.as_str() {
+        "disks" | "install" => wx_install::helper(
+            &wx_install::Env { root },
+            action,
+            &v,
+            &mut std::io::stdout(),
+        ),
+        _ => helper(&Sys { root }, action, &v),
+    });
+    match result {
         Ok(v) => {
             println!("{v}");
             ExitCode::SUCCESS

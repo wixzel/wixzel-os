@@ -74,7 +74,7 @@ CI's `installer-iso` job (only when asked for, with `installer_iso` on a manual 
   `bootloader-update.service` is masked, so the stick doesn't touch the PC's boot list. The menu and label come from `image/live/iso.yaml`. This layer is only the live session; what gets installed is the plain image.
 - **The ISO:** `image-builder build --bootc-ref localhost/wixzel-os:live --bootc-installer-payload-ref localhost/wixzel-os:ci bootc-generic-iso`, run from `ghcr.io/osbuild/image-builder-cli` with root's container storage. The payload is the plain image, kept on the ISO for an offline install.
 - **SELinux stays enforcing** in the live session, with the label fix from m4-images.md. AlmaLinux boots theirs with `enforcing=0`; if ours fails there, that's the first thing to look at.
-- **Not built yet:** the Try or Install pages, the helper, a live-session marker, and forgetting what the live session wrote. Today the live session is the plain image, and it runs the welcome setup as a first boot does.
+- **Not built in step 1:** the Try or Install pages, the helper, a live-session marker (all three in "Steps 2–4", below), and forgetting what the live session wrote. In step 1 the live session is the plain image, and it runs the welcome setup as a first boot does.
 
 ## Try it first (planned 2026-11-30)
 
@@ -88,3 +88,20 @@ Aqeel: "omarchy has a try option too", then "yes" to planning one, Mac first. Om
 3. **Web, later or never.** Every visitor would get a cloud VM, paid for per visitor, running AI agents for anonymous strangers. That's a cost, a security and an abuse question first. Not planned until those have answers.
 
 os.wixzel.com shows a "Try it first" row above the installer downloads, with only the options that work. Until the Mac app works, it shows none.
+
+## Steps 2–4, the install (2026-12-01)
+
+How the install is built. Proposed here first; what's proven is marked.
+
+- **The image to install is already on the stick.** image-builder's `--bootc-installer-payload-ref` copies the plain image into the live root's container storage (`/var/lib/containers/storage`, as `localhost/wixzel-os:ci`; read from osbuild's `images` source, `OSFromContainer`). So the stick needs no second archive, and the install is `bootc install --source-imgref containers-storage:localhost/wixzel-os:ci`, run on the live system (bootc's documented way to install from outside a container, as Anaconda does). Not proven yet: whether container storage on the live root, which is an overlay in RAM, can be read there. If it can't, the helper points `CONTAINERS_STORAGE_CONF` at storage in `/run` with the stick's store as a read-only additional store.
+- **The live session is marked** by `/usr/lib/wixzel/live-session`, which only the live layer has, and only the live layer has the sudoers rule for the install (`/etc/sudoers.d/wixzel-installer`). An installed system has neither, so its helper refuses the install twice over.
+- **The install lives in its own crate,** `crates/wx-install` (no UI toolkit, so the attack suite can use it). `wx-welcome-helper disks` and `wx-welcome-helper install` hand their JSON to it.
+  - `disks` lists the disks Wixzel can go on, from one `lsblk` call: whole disks, not removable, not read-only, nothing on them mounted, not the stick (the `WIXZEL-OS` label, or `/run/initramfs/live`), at least 32 GB. Each comes with its `/dev/disk/by-id` name, its model and size, whether Windows is on it, and whether "Beside Windows" can be offered: a GPT disk with Windows, an EFI system partition, and at least 32 GB in one free stretch. It also says whether there's a TPM 2.0.
+  - `install` takes `{"disk", "mode", "encrypt", "passphrase"}` and nothing else: an unknown key (an image, a target, a command) is refused. The disk must be one `disks` lists, named by its by-id path, which must also lead to that disk. The passphrase is asked for only when there's no TPM, goes to `cryptsetup` on stdin, and is never logged.
+  - The image installed is a constant, and so is the one it follows: `ghcr.io/wixzel/wixzel-os:dev-x86-64` or `dev-arm64-generic` (`--target-imgref`, as `image/usb-disk.sh`).
+- **What runs:**
+  - Whole disk, unlocked or with the TPM: `bootc install to-disk --wipe --filesystem xfs [--block-setup tpm2-luks]`.
+  - Whole disk with a passphrase: a new GPT table (EFI 512 MiB, `/boot` 1 GiB, the rest for the system), the system part locked with LUKS2, then `bootc install to-filesystem --karg luks.uuid=…`.
+  - Beside Windows: two partitions in the largest free stretch (`/boot` 1 GiB, then the system), Windows' own EFI partition shared, nothing moved or resized, then `bootc install to-filesystem`. Locked like the above, or with the TPM through `systemd-cryptenroll` (as bootc's `tpm2-luks` does). GRUB gets a "Windows" entry and a 5-second menu, from `/boot/grub2/custom.cfg`, which bootupd's static config reads.
+- **The pages** follow the approved drafts: Try or install, Where (disk, then Beside Windows or Erase), Lock the disk, Ready, Installing, Installed. Beyond the drafts, and to be approved: a passphrase field on Lock when there's no TPM, the line on Where when there's too little free space (how to make room in Windows), and what Installing shows when it fails. The progress page names the step, without a time estimate, since there's nothing to base one on.
+- **Tests:** unit tests in `wx-install` for the disk list and each plan; `attack-suite/tests/installer.rs` for the ADR's attacks; and CI's `installer-test` job, which boots the ISO in QEMU, installs in both modes through the helper, starts the installed disk and checks `bootc status` and the welcome setup there.

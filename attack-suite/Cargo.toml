@@ -21,6 +21,7 @@ wx-providers = { path = "../providers" }
 wx-sandbox = { path = "../crates/sandbox" }
 wx-settings-core = { path = "../crates/wx-settings-core" }
 wx-sys = { path = "../crates/wx-sys" }
+wx-install = { path = "../crates/wx-install" }
 wx-model = { path = "../crates/wx-model" }
 wx-cmd-risk = { path = "../crates/cmd-risk" }
 

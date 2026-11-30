@@ -28,6 +28,8 @@ wx-platform.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 serde_json.workspace = true
 rustix.workspace = true
+# The install from the USB stick (ADR-0027), behind the helper.
+wx-install = { path = "../wx-install" }
 # The OpenRouter sign-in's PKCE challenge (sign_in.rs).
 sha2.workspace = true
 

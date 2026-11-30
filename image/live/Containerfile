@@ -7,6 +7,13 @@
 ARG BASE=localhost/wixzel-os:ci
 FROM ${BASE}
 COPY image/live/iso.yaml /usr/lib/image-builder/bootc/iso.yaml
+# The install (ADR-0027, "Steps 2–4"): the marker that this is the live
+# session, which the welcome setup reads to offer "Install on this
+# computer" and wx-welcome-helper requires to install, and the sudo rule
+# for its disks and install steps. Neither is in the image installed.
+COPY --chmod=0440 image/live/sudoers-installer /etc/sudoers.d/wixzel-installer
+RUN mkdir -p /usr/lib/wixzel && touch /usr/lib/wixzel/live-session \
+ && visudo -cf /etc/sudoers.d/wixzel-installer
 RUN set -eux; \
     case "$(uname -m)" in \
       x86_64) cd=grub2-efi-x64-cdboot; pc=grub2-pc-modules ;; \

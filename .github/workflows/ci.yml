@@ -33,6 +33,14 @@ on:
         description: "Also the installer ISOs, x86-64 and arm64, to try the live USB (ADR-0027 step 1)"
         type: boolean
         default: false
+      installer_test:
+        description: "Install from the x86-64 ISO in a VM (ADR-0027): 'whole beside', or 'probe' to only look at the live session"
+        type: string
+        default: ""
+      iso_run:
+        description: "For installer_test: the run whose ISO to test, instead of building one (installer_iso off)"
+        type: string
+        default: ""
 
 # Read-only unless a job asks for more (the image jobs publish packages and
 # releases). Pull requests, forks' too, get no secrets either way.
@@ -308,6 +316,55 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
           compression-level: 0
+
+  # The install from the x86-64 ISO, in a VM (ADR-0027, "Steps 2–4"): QEMU
+  # with KVM boots the ISO as a USB stick, installs through the welcome
+  # setup's helper, starts the installed disk and checks bootc status and
+  # the welcome setup there (image/live/install-test.sh). Only when asked
+  # for (installer_test), on the ISO this run built or an earlier run's
+  # (iso_run). No arm64: GitHub's arm64 runners have no KVM.
+  installer-test:
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.installer_test != '' && (needs.installer-iso.result == 'success' || inputs.iso_run != '') }}
+    needs: [installer-iso]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: wixzel-os-x86-64-iso
+          path: /mnt/iso
+          run-id: ${{ inputs.iso_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: KVM and QEMU
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86 qemu-utils ovmf xorriso imagemagick
+          ls -l /dev/kvm
+      - name: Install in a VM
+        env:
+          MODES: ${{ inputs.installer_test }}
+        run: |
+          sudo mkdir -p /mnt/wxtest && sudo chown "$(id -u)" /mnt/wxtest
+          export TMPDIR=/mnt/wxtest
+          rc=0
+          for m in $MODES; do
+            echo "::group::install-test $m"
+            image/live/install-test.sh /mnt/iso/wixzel-os-x86-64.iso /mnt/wxtest/out "$m" || rc=1
+            echo "::endgroup::"
+          done
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wixzel-os-install-test
+          path: /mnt/wxtest/out
+          if-no-files-found: warn
+          retention-days: 14
 
   # The Pi 5 bootc experiment (ADR-0021 step 5, ADR-0026 B; m4-rpi5.md,
   # "bootc experiment"): the generic arm64 image with Raspberry Pi's kernel,

@@ -71,6 +71,11 @@ enum Done {
     /// A sign-in ended, for this cloud account: its key, None when the
     /// window was closed (nothing changes), or why it failed.
     SignedIn(usize, std::result::Result<Option<String>, String>),
+    /// On the USB stick: the disks Wixzel can go on (the helper's answer).
+    Disks(std::result::Result<Value, String>),
+    /// The install's progress: how far, and what it's doing.
+    Progress(f32, String),
+    Installed(std::result::Result<(), String>),
 }
 
 fn run() -> Result<()> {
@@ -85,6 +90,9 @@ fn run() -> Result<()> {
     let ui = Welcome::new()?;
     wx_exact_icons!(ui.global::<Icons>());
     ui.set_dark(std::env::var("WX_THEME").is_ok_and(|t| t == "dark"));
+    // On the USB stick, the installer's pages come first (ADR-0027).
+    let live = root.join(wx_install::LIVE_MARKER).is_file();
+    ui.set_live(live);
 
     ui.set_languages(ModelRc::new(VecModel::from(
         LANGUAGES
@@ -177,6 +185,79 @@ fn run() -> Result<()> {
     let networks: Rc<RefCell<Vec<Wifi>>> = Rc::default();
     let (tx, rx) = mpsc::channel::<Done>();
     scan(tx.clone());
+
+    // The installer: the disks' by-id names, in the order shown.
+    let disk_ids: Rc<RefCell<Vec<String>>> = Rc::default();
+    if live {
+        look_for_disks(&ui, &root, tx.clone());
+    }
+    ui.on_install_check_passphrase(|a, b| {
+        let msg = match wx_install::check_passphrase(&a) {
+            Err(e) => e,
+            Ok(()) if a != b => "The two don't match.".into(),
+            Ok(()) => String::new(),
+        };
+        msg.into()
+    });
+    {
+        let w = ui.as_weak();
+        let root = root.clone();
+        let tx = tx.clone();
+        let disk_ids = disk_ids.clone();
+        ui.on_install_start(move || {
+            let Some(ui) = w.upgrade() else { return };
+            let Some(id) = disk_ids
+                .borrow()
+                .get(ui.get_install_disk().max(0) as usize)
+                .cloned()
+            else {
+                return;
+            };
+            let disks = ui.get_install_disks();
+            let beside = ui.get_install_beside()
+                && disks
+                    .row_data(ui.get_install_disk().max(0) as usize)
+                    .is_some_and(|d| d.beside);
+            let lock = ui.get_install_lock();
+            let mut input = json!({
+                "disk": id,
+                "mode": if beside { "beside" } else { "whole" },
+                "encrypt": lock,
+            });
+            if lock && !ui.get_install_tpm() {
+                input["passphrase"] = Value::String(ui.get_install_passphrase().to_string());
+            }
+            ui.set_install_failed("".into());
+            ui.set_install_progress(0.0);
+            ui.set_install_doing("Getting ready".into());
+            let root = root.clone();
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let r = install(&root, &input, &tx);
+                let _ = tx.send(Done::Installed(r));
+            });
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let root = root.clone();
+        let tx = tx.clone();
+        ui.on_install_start_over(move || {
+            let Some(ui) = w.upgrade() else { return };
+            ui.set_install_failed("".into());
+            ui.set_install_step(1);
+            look_for_disks(&ui, &root, tx.clone());
+        });
+    }
+    ui.on_install_restart(|| {
+        if let Err(e) = Command::new("systemctl")
+            .arg("reboot")
+            .stdin(Stdio::null())
+            .status()
+        {
+            eprintln!("wx-welcome: restart: {e}");
+        }
+    });
 
     // Sign in (OpenRouter): the private browser window opens over setup,
     // which steps aside (below windows, no keyboard) until it's closed.
@@ -375,6 +456,21 @@ fn run() -> Result<()> {
             let Some(ui) = w.upgrade() else { return };
             while let Ok(done) = rx.try_recv() {
                 match done {
+                    Done::Disks(r) => show_disks(&ui, &disk_ids, r),
+                    Done::Progress(p, says) => {
+                        ui.set_install_progress(p);
+                        ui.set_install_doing(says.into());
+                    }
+                    Done::Installed(Ok(())) => {
+                        ui.set_install_progress(1.0);
+                        ui.set_install_step(5);
+                        // The passphrase isn't needed any more.
+                        ui.set_install_passphrase("".into());
+                    }
+                    Done::Installed(Err(why)) => {
+                        eprintln!("wx-welcome: install: {why}");
+                        ui.set_install_failed(why.into());
+                    }
                     Done::SignedIn(slot, r) => {
                         signing_in.set(false);
                         layer::set_layer(Layer::Overlay, KeyboardInteractivity::Exclusive);
@@ -603,9 +699,9 @@ fn live_keymap(kb: &wx_welcome::LayoutInfo) {
     }
 }
 
-/// One helper action. Ok(its JSON) or Err(the message to show).
-fn helper(root: &Path, action: &str, input: &Value) -> std::result::Result<Value, String> {
-    let mut cmd = if root == Path::new("/") {
+/// The helper, for one action: through sudo, or on a test folder.
+fn helper_command(root: &Path, action: &str) -> std::result::Result<Command, String> {
+    Ok(if root == Path::new("/") {
         let mut c = Command::new("sudo");
         c.args(["-n", "/usr/libexec/wixzel/wx-welcome-helper", action]);
         c
@@ -614,8 +710,146 @@ fn helper(root: &Path, action: &str, input: &Value) -> std::result::Result<Value
         let mut c = Command::new(exe.with_file_name("wx-welcome-helper"));
         c.arg("--root").arg(root).arg(action);
         c
+    })
+}
+
+/// The last thing the helper said on stderr: the message to show.
+fn last_line(stderr: &[u8]) -> String {
+    let err = String::from_utf8_lossy(stderr);
+    err.lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("Something went wrong. Try again.")
+        .trim()
+        .to_owned()
+}
+
+/// Asks the helper for the disks, in the background.
+fn look_for_disks(ui: &Welcome, root: &Path, tx: mpsc::Sender<Done>) {
+    ui.set_install_looking(true);
+    // Not the preview's sample disk while the helper looks.
+    ui.set_install_disks(ModelRc::new(VecModel::from(Vec::<InstallDisk>::new())));
+    let root = root.to_owned();
+    std::thread::spawn(move || {
+        let _ = tx.send(Done::Disks(helper(&root, "disks", &json!({}))));
+    });
+}
+
+fn show_disks(ui: &Welcome, ids: &Rc<RefCell<Vec<String>>>, r: std::result::Result<Value, String>) {
+    ui.set_install_looking(false);
+    let list = match r {
+        Ok(v) => {
+            ui.set_install_tpm(v["tpm"].as_bool().unwrap_or(false));
+            v["disks"].as_array().cloned().unwrap_or_default()
+        }
+        Err(e) => {
+            eprintln!("wx-welcome: disks: {e}");
+            Vec::new()
+        }
     };
-    let mut child = cmd
+    let rows: Vec<InstallDisk> = list.iter().map(install_disk).collect();
+    *ids.borrow_mut() = list
+        .iter()
+        .map(|d| d["id"].as_str().unwrap_or("").to_owned())
+        .collect();
+    ui.set_install_no_disks(
+        "Wixzel OS needs a disk of at least 32 GB inside this computer, and there isn't one it can use. The USB stick itself can't be used."
+            .into(),
+    );
+    let first_beside = rows.first().is_some_and(|d| d.beside);
+    if let Some(d) = list.first() {
+        let size = d["size"].as_f64().unwrap_or(0.0);
+        let free = d["free"].as_f64().unwrap_or(0.0);
+        if size > 0.0 {
+            ui.set_install_windows_share(((size - free) / size).clamp(0.05, 0.95) as f32);
+        }
+    }
+    ui.set_install_disk(0);
+    ui.set_install_beside(first_beside);
+    ui.set_install_disks(ModelRc::new(VecModel::from(rows)));
+}
+
+/// "256 GB", "1.5 TB": sizes as disks are sold.
+fn size_text(bytes: f64) -> String {
+    let gb = bytes / 1e9;
+    if gb >= 1000.0 {
+        let tb = format!("{:.1}", gb / 1000.0);
+        format!("{} TB", tb.trim_end_matches(".0"))
+    } else {
+        format!("{} GB", gb.round())
+    }
+}
+
+fn install_disk(d: &Value) -> InstallDisk {
+    let model = d["model"].as_str().unwrap_or("").trim();
+    let short = if model.is_empty() { "disk" } else { model };
+    let size = size_text(d["size"].as_f64().unwrap_or(0.0));
+    let windows = d["windows"].as_bool().unwrap_or(false);
+    let beside = d["beside"].as_bool().unwrap_or(false);
+    let place = if d["usb"].as_bool().unwrap_or(false) {
+        "Plugged in by USB"
+    } else {
+        "Inside this computer"
+    };
+    InstallDisk {
+        name: format!("{} · {size}", if model.is_empty() { "Disk" } else { model }).into(),
+        short: short.into(),
+        line: if windows {
+            format!("{place} · Windows is on it")
+        } else {
+            place.to_owned()
+        }
+        .into(),
+        size: size.into(),
+        free: size_text(d["free"].as_f64().unwrap_or(0.0)).into(),
+        windows,
+        beside,
+        room_short: windows && !beside,
+    }
+}
+
+/// Runs the install through the helper, passing on each step as it starts.
+fn install(root: &Path, input: &Value, tx: &mpsc::Sender<Done>) -> std::result::Result<(), String> {
+    use std::io::BufRead;
+    let mut child = helper_command(root, "install")?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Setup couldn't start its helper ({e})."))?;
+    if let Some(mut pipe) = child.stdin.take() {
+        pipe.write_all(input.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+    let mut installed = false;
+    if let Some(out) = child.stdout.take() {
+        for line in std::io::BufReader::new(out)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if let Some(says) = v["says"].as_str() {
+                let p = v["progress"].as_f64().unwrap_or(0.0) as f32;
+                let _ = tx.send(Done::Progress(p, says.to_owned()));
+            }
+            if v["installed"] == true {
+                installed = true;
+            }
+        }
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() && installed {
+        Ok(())
+    } else {
+        Err(last_line(&out.stderr))
+    }
+}
+
+/// One helper action. Ok(its JSON) or Err(the message to show).
+fn helper(root: &Path, action: &str, input: &Value) -> std::result::Result<Value, String> {
+    let mut child = helper_command(root, action)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -629,12 +863,6 @@ fn helper(root: &Path, action: &str, input: &Value) -> std::result::Result<Value
     if out.status.success() {
         serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
     } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let last = err
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("Something went wrong. Try again.");
-        Err(last.trim().to_owned())
+        Err(last_line(&out.stderr))
     }
 }

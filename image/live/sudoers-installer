@@ -1,0 +1,5 @@
+# /etc/sudoers.d/wixzel-installer (0440), on the USB stick only (ADR-0027):
+# the welcome setup's user may also list the disks and install. The
+# installed image has neither this rule nor the live-session marker, and
+# the helper refuses both actions without the marker.
+wx-welcome ALL=(root) NOPASSWD: /usr/libexec/wixzel/wx-welcome-helper disks, /usr/libexec/wixzel/wx-welcome-helper install

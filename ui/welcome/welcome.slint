@@ -11,8 +11,9 @@ import {
     Button, ButtonKind, TextField, ListRow, Card, Badge, Tone, ScrollArea, SectionHeader,
 } from "../components/wx.slint";
 import { ThemeCard } from "../settings/parts.slint";
+import { Installer, InstallDisk } from "installer.slint";
 // The host loads each icon from its SVG at the size shown (ui/icons/icons.rs).
-export { Icons }
+export { Icons, InstallDisk }
 
 // `font`: the family the native name is drawn in, "" for Manrope (see
 // wx-welcome's LANGUAGES).
@@ -417,6 +418,29 @@ export component Welcome inherits Window {
     callback derive-username(string) -> string;
     callback finish();
 
+    // On the USB stick (ADR-0027): the installer's pages come first, and
+    // "Try Wixzel OS" goes on to this setup.
+    in property <bool> live;
+    in-out property <bool> trying;
+    property <bool> installing: live && !trying;
+    in-out property <int> install-step <=> installer.step;
+    in property <[InstallDisk]> install-disks <=> installer.disks;
+    in property <bool> install-looking <=> installer.looking;
+    in property <string> install-no-disks <=> installer.no-disks;
+    in-out property <int> install-disk <=> installer.disk;
+    in-out property <bool> install-beside <=> installer.beside;
+    in property <bool> install-tpm <=> installer.tpm;
+    in-out property <bool> install-lock <=> installer.lock;
+    in-out property <string> install-passphrase <=> installer.passphrase;
+    in property <float> install-progress <=> installer.progress;
+    in property <string> install-doing <=> installer.doing;
+    in property <string> install-failed <=> installer.failed;
+    in property <float> install-windows-share <=> installer.windows-share;
+    callback install-check-passphrase <=> installer.check-passphrase;
+    callback install-start <=> installer.go;
+    callback install-restart <=> installer.restart;
+    callback install-start-over <=> installer.start-over;
+
     derive-username(name) => { name.to-lowercase() }
     create-account(n, u, p) => { "" }
 
@@ -448,6 +472,11 @@ export component Welcome inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            if (installing) {
+                if (e.text == Key.Return && installer.can-next) { installer.next(); return accept; }
+                if (e.text == Key.Escape) { installer.back(); return accept; }
+                return reject;
+            }
             if (e.text == Key.Return && can-next) { next(); return accept; }
             if (e.text == Key.Escape) { back(); return accept; }
             if (e.text == Key.Tab && page == 0) { next(); return accept; }
@@ -931,6 +960,14 @@ export component Welcome inherits Window {
                     }
                 }
             }
+        }
+        // Over everything while it's showing; it draws its own wallpaper and panel.
+        installer := Installer {
+            width: root.width;
+            height: root.height;
+            visible: root.installing;
+            try-it => { root.trying = true; keys.focus(); }
+            moved => { keys.focus(); }
         }
     }
 }

@@ -283,6 +283,7 @@ dependencies = [
  "serde_json",
  "wx",
  "wx-cmd-risk",
+ "wx-install",
  "wx-ipc",
  "wx-model",
  "wx-providers",
@@ -5542,6 +5543,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wx-install"
+version = "0.0.1"
+dependencies = [
+ "rustix 1.1.6",
+ "serde_json",
+]
+
+[[package]]
 name = "wx-ipc"
 version = "0.0.1"
 dependencies = [
@@ -5680,6 +5689,7 @@ dependencies = [
  "slint",
  "slint-build",
  "smithay-client-toolkit",
+ "wx-install",
  "wx-platform",
 ]
 
