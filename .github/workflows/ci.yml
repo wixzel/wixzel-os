@@ -333,6 +333,9 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v5
+      # /mnt has the room for the ISO and the VM's disks, but is root's.
+      - name: Folders on /mnt
+        run: sudo mkdir -p /mnt/iso /mnt/wxtest && sudo chown "$(id -u):$(id -g)" /mnt/iso /mnt/wxtest
       - uses: actions/download-artifact@v4
         with:
           name: wixzel-os-x86-64-iso
@@ -349,7 +352,6 @@ jobs:
         env:
           MODES: ${{ inputs.installer_test }}
         run: |
-          sudo mkdir -p /mnt/wxtest && sudo chown "$(id -u)" /mnt/wxtest
           export TMPDIR=/mnt/wxtest
           rc=0
           for m in $MODES; do
