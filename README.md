@@ -146,6 +146,10 @@ CI builds an image for every target ([ci.yml](.github/workflows/ci.yml)). [CLAUD
 
 </details>
 
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the repository map, how to build and test, and the rules every change follows.
+
 ## Security
 
 Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) says, not in a public issue.
