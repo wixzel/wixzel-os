@@ -15,7 +15,7 @@
 ## Decision
 
 1. **One ISO per architecture,** `wixzel-os-x86-64.iso` and `wixzel-os-arm64.iso`, each with a `.sha256` file and a signature, built in CI with `image-builder --type bootc-generic-iso` from the same image the updates use. It's a hybrid ISO, so Etcher, Rufus, Ventoy, `dd` and VMs all take it. The Pi keeps its SD-card image (see 7).
-2. **The stick boots into Wixzel itself,** not a separate installer system: our boot screen, then the welcome setup. Its first page offers **Try Wixzel**, which keeps going as today in a session that is forgotten at shutdown, or **Install on this computer**.
+2. **The stick boots into Wixzel itself,** not a separate installer system: our boot screen, then the welcome setup. Its first page offers **Try Wixzel OS**, which keeps going as today in a session that is forgotten at shutdown, or **Install on this computer**.
 3. **Install asks four things, on our own pages:**
    - **Where:** the computer's disks, by name and size. The USB stick itself isn't offered.
    - **How:** use the whole disk (everything on it is erased), or the free space beside Windows. The free-space option appears only when there's enough (at least 32 GB).

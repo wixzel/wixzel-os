@@ -127,7 +127,7 @@ component DiskBar inherits HorizontalLayout {
         horizontal-stretch: root.wixzel * 100;
         border-radius: Radius.md;
         background: Theme.accent;
-        Label { text: "Wixzel · 120 GB"; spec: Type.caption; font-weight: 700; color: Theme.accent-fg; }
+        Label { text: "Wixzel OS · 120 GB"; spec: Type.caption; font-weight: 700; color: Theme.accent-fg; }
     }
 }
 
@@ -185,23 +185,23 @@ export component InstallerPreview inherits Window {
 
                 if root.step == 0: VerticalLayout {
                     spacing: 14px;
-                    Title { title: "Try Wixzel, or install it"; subtitle: "Wixzel is running from your USB stick. Nothing on this computer has changed."; }
+                    Title { title: "Try Wixzel OS, or install it"; subtitle: "Wixzel OS is running from your USB stick. Nothing on this computer has changed."; }
                     HorizontalLayout {
                         spacing: 14px;
-                        Choice { icon: Icons.usb; title: "Try Wixzel"; line: "Keep using it from the stick. What you do here is forgotten when you shut down."; }
-                        Choice { icon: Icons.hard-drive; title: "Install on this computer"; line: "Put Wixzel on this computer's disk. It takes about 10 minutes."; picked: true; }
+                        Choice { icon: Icons.usb; title: "Try Wixzel OS"; line: "Keep using it from the stick. What you do here is forgotten when you shut down."; }
+                        Choice { icon: Icons.hard-drive; title: "Install on this computer"; line: "Put Wixzel OS on this computer's disk. It takes about 10 minutes."; picked: true; }
                     }
                 }
 
                 if root.step == 1: VerticalLayout {
                     spacing: 14px;
-                    Title { title: "Where should Wixzel go?"; subtitle: "Pick a disk, then how to use it."; }
+                    Title { title: "Where should Wixzel OS go?"; subtitle: "Pick a disk, then how to use it."; }
                     DiskRow { name: "Samsung SSD · 256 GB"; line: "Inside this computer · Windows is on it"; picked: true; }
                     HorizontalLayout {
                         spacing: 14px;
                         padding-top: 6px;
-                        Choice { icon: Icons.squares-four; title: "Beside Windows"; badge: "Keeps your files"; line: "Uses the 120 GB that's free. You choose Windows or Wixzel each time it starts."; picked: true; }
-                        Choice { icon: Icons.trash; title: "Erase this disk"; line: "Windows and everything on the disk are deleted. Wixzel uses all 256 GB."; }
+                        Choice { icon: Icons.squares-four; title: "Beside Windows"; badge: "Keeps your files"; line: "Uses the 120 GB that's free. You choose Windows or Wixzel OS each time it starts."; picked: true; }
+                        Choice { icon: Icons.trash; title: "Erase this disk"; line: "Windows and everything on the disk are deleted. Wixzel OS uses all 256 GB."; }
                     }
                 }
 
@@ -241,18 +241,18 @@ export component InstallerPreview inherits Window {
                             padding: 18px;
                             spacing: 10px;
                             HorizontalLayout { spacing: 10px; Icon { source: Icons.check-circle; size: 18px; tint: Theme.fg; } Label { text: "Windows and its files stay as they are."; spec: Type.body-sm; } }
-                            HorizontalLayout { spacing: 10px; Icon { source: Icons.hard-drive; size: 18px; tint: Theme.fg; } Label { text: "Wixzel goes in the 120 GB that's free on the Samsung SSD."; spec: Type.body-sm; } }
-                            HorizontalLayout { spacing: 10px; Icon { source: Icons.lock-key; size: 18px; tint: Theme.fg; } Label { text: "Wixzel's part of the disk is locked."; spec: Type.body-sm; } }
+                            HorizontalLayout { spacing: 10px; Icon { source: Icons.hard-drive; size: 18px; tint: Theme.fg; } Label { text: "Wixzel OS goes in the 120 GB that's free on the Samsung SSD."; spec: Type.body-sm; } }
+                            HorizontalLayout { spacing: 10px; Icon { source: Icons.lock-key; size: 18px; tint: Theme.fg; } Label { text: "The Wixzel OS part of the disk is locked."; spec: Type.body-sm; } }
                         }
                     }
                 }
 
                 if root.step == 4: VerticalLayout {
                     spacing: 18px;
-                    Title { title: "Installing Wixzel"; subtitle: "Leave the USB stick in until it's done."; }
+                    Title { title: "Installing Wixzel OS"; subtitle: "Leave the USB stick in until it's done."; }
                     ProgressBar { value: 0.62; }
                     HorizontalLayout {
-                        Label { text: "Copying Wixzel to the disk"; spec: Type.body-sm; color: Theme.fg-muted; horizontal-stretch: 1; }
+                        Label { text: "Copying Wixzel OS to the disk"; spec: Type.body-sm; color: Theme.fg-muted; horizontal-stretch: 1; }
                         Label { text: "About 4 minutes left"; spec: Type.body-sm; color: Theme.fg-muted; }
                     }
                 }
@@ -270,7 +270,7 @@ export component InstallerPreview inherits Window {
                             Icon { source: Icons.check-bold; size: 34px; tint: Theme.accent-fg; }
                         }
                     }
-                    Label { text: "Wixzel is installed"; spec: Type.heading-xl; horizontal-alignment: center; }
+                    Label { text: "Wixzel OS is installed"; spec: Type.heading-xl; horizontal-alignment: center; }
                     Label { text: "Remove the USB stick, then restart. Setup goes on from there: your language, Wi-Fi and account."; spec: Type.body-lg; color: Theme.fg-muted; horizontal-alignment: center; wrap: word-wrap; }
                 }
             }
