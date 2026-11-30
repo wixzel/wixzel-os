@@ -1,0 +1,27 @@
+#!/bin/sh
+# browser-entry: Chromium's app entry, copied into the user's own
+# applications folder with every Exec started without CHROME_DESKTOP
+# (m4-pi-issues R2.71). Electron apps, such as the Claude app, set
+# CHROME_DESKTOP to their own entry; a Chromium they start for a sign-in
+# inherits it, takes itself for that app (the dock groups it with the app)
+# and won't hand the app's own links (claude://) back to it. Run at each
+# login (desktop.lua), so the copy follows Chromium's updates. A copy the
+# user made themselves (no X-Wixzel-Browser-Entry line) is left alone.
+set -u
+data=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+for id in chromium-browser.desktop chromium.desktop; do
+  src=/usr/share/applications/$id
+  [ -f "$src" ] || continue
+  dst=$data/$id
+  if [ -e "$dst" ] && ! grep -q '^X-Wixzel-Browser-Entry=' "$dst"; then
+    continue
+  fi
+  mkdir -p "$data" || exit 1
+  tmp=$(mktemp "$data/.$id.XXXXXX") || exit 1
+  # Exec lines get "env -u CHROME_DESKTOP" in front (once), and the main
+  # group a mark saying the copy is ours.
+  sed -e '/^Exec=env -u CHROME_DESKTOP /!s/^Exec=/Exec=env -u CHROME_DESKTOP /' \
+      -e '/^\[Desktop Entry\]$/a\
+X-Wixzel-Browser-Entry=true' "$src" > "$tmp" \
+    && mv -f "$tmp" "$dst" || rm -f "$tmp"
+done

@@ -283,6 +283,8 @@ done
 [ -x "$r/usr/bin/chromium-browser" ] && [ -f "$r/usr/share/applications/chromium-browser.desktop" ] \
   && ok "browser: Chromium" || no "browser: Chromium isn't installed"
 # Signing in to an agent's new account opens its page here (M4).
+[ -x "$r/usr/libexec/wixzel/browser-entry" ] && grep -q 'libexec/wixzel/browser-entry' "$r/usr/share/wixzel/hypr/desktop.lua" \
+  && ok "browser: Chromium's entry without an app's CHROME_DESKTOP, at login" || no "browser: no browser-entry at login (R2.71)"
 [ -x "$r/usr/libexec/wixzel/private-browser" ] \
   && ok "browser: the private window for agents' sign-ins" || no "browser: no /usr/libexec/wixzel/private-browser"
 # The Pi's system updates (ADR-0026): Fedora's dnf5 must be able to record
