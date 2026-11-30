@@ -1,27 +1,65 @@
 #!/bin/sh
-# browser-entry: Chromium's app entry, copied into the user's own
-# applications folder with every Exec started without CHROME_DESKTOP
-# (m4-pi-issues R2.71). Electron apps, such as the Claude app, set
-# CHROME_DESKTOP to their own entry; a Chromium they start for a sign-in
-# inherits it, takes itself for that app (the dock groups it with the app)
-# and won't hand the app's own links (claude://) back to it. Run at each
-# login (desktop.lua), so the copy follows Chromium's updates. A copy the
-# user made themselves (no X-Wixzel-Browser-Entry line) is left alone.
+# browser-entry: every installed browser's app entry, copied into the
+# user's own applications folder with each Exec started without
+# CHROME_DESKTOP (m4-pi-issues R2.71). Electron apps, such as the Claude
+# app, set CHROME_DESKTOP to their own entry. A browser they start for a
+# sign-in inherits it, and Chromium-based ones (Chromium, Chrome, Brave,
+# Edge, Vivaldi) then take themselves for that app (the dock groups them
+# with it) and won't hand the app's own links (claude://) back to it.
+# Others, such as Firefox, ignore the variable, so the copy changes nothing
+# for them. A browser is an entry that opens https links, so whichever the
+# user makes the default (Settings > Default apps) is covered, from Fedora's
+# packages or the Store (Flatpak).
+#
+# Run at each login (desktop.lua), so copies follow the browsers' updates,
+# and a copy whose browser was removed goes. A copy the user made
+# themselves (no X-Wixzel-Browser-Entry line) is never touched.
 set -u
-data=${XDG_DATA_HOME:-$HOME/.local/share}/applications
-for id in chromium-browser.desktop chromium.desktop; do
-  src=/usr/share/applications/$id
-  [ -f "$src" ] || continue
-  dst=$data/$id
-  if [ -e "$dst" ] && ! grep -q '^X-Wixzel-Browser-Entry=' "$dst"; then
-    continue
-  fi
-  mkdir -p "$data" || exit 1
-  tmp=$(mktemp "$data/.$id.XXXXXX") || exit 1
-  # Exec lines get "env -u CHROME_DESKTOP" in front (once), and the main
-  # group a mark saying the copy is ours.
-  sed -e '/^Exec=env -u CHROME_DESKTOP /!s/^Exec=/Exec=env -u CHROME_DESKTOP /' \
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+mine=$data/applications
+dirs="/usr/share/applications /usr/local/share/applications
+/var/lib/flatpak/exports/share/applications $data/flatpak/exports/share/applications"
+
+ours() { grep -q '^X-Wixzel-Browser-Entry=' "$1"; }
+
+# The system's entry for this id, the first in the order above.
+source_of() {
+  for d in $dirs; do
+    [ -f "$d/$1" ] && echo "$d/$1" && return 0
+  done
+  return 1
+}
+
+# Copies for browsers still installed.
+for d in $dirs; do
+  [ -d "$d" ] || continue
+  for src in "$d"/*.desktop; do
+    [ -f "$src" ] || continue
+    grep -q '^MimeType=.*x-scheme-handler/https' "$src" || continue
+    id=$(basename "$src")
+    # Only the entry that wins for this id, once.
+    [ "$(source_of "$id")" = "$src" ] || continue
+    dst=$mine/$id
+    if [ -e "$dst" ] && ! ours "$dst"; then
+      continue
+    fi
+    mkdir -p "$mine" || exit 1
+    tmp=$(mktemp "$mine/.$id.XXXXXX") || exit 1
+    # Exec lines get "env -u CHROME_DESKTOP" in front (once), and the main
+    # group a mark saying the copy is ours.
+    if sed -e '/^Exec=env -u CHROME_DESKTOP /!s/^Exec=/Exec=env -u CHROME_DESKTOP /' \
       -e '/^\[Desktop Entry\]$/a\
-X-Wixzel-Browser-Entry=true' "$src" > "$tmp" \
-    && mv -f "$tmp" "$dst" || rm -f "$tmp"
+X-Wixzel-Browser-Entry=true' "$src" > "$tmp"; then
+      mv -f "$tmp" "$dst"
+    else
+      rm -f "$tmp"
+    fi
+  done
 done
+
+# Copies whose browser is gone.
+for dst in "$mine"/*.desktop; do
+  [ -f "$dst" ] && ours "$dst" || continue
+  source_of "$(basename "$dst")" > /dev/null || rm -f "$dst"
+done
+exit 0

@@ -41,9 +41,9 @@ hl.on("hyprland.start", function()
     -- typed there runs in its sandbox, as a session the dock lists (R2.45).
     -- Again at each login, so new agents and a moved wx are picked up.
     hl.exec_cmd("wx install-wrappers")
-    -- Chromium started without an app's CHROME_DESKTOP, so a sign-in page
+    -- Browsers started without an app's CHROME_DESKTOP, so a sign-in page
     -- an Electron app (the Claude app) opens hands claude:// back (R2.71):
-    -- a copy of Chromium's entry in ~/.local/share/applications.
+    -- copies of the browsers' entries in ~/.local/share/applications.
     hl.exec_cmd("/usr/libexec/wixzel/browser-entry")
     -- URL handlers of apps installed for this user only (an AppImage or a
     -- tarball's .desktop in ~/.local/share/applications), so xdg-open finds
