@@ -25,9 +25,11 @@ RUN set -eux; \
     depmod -a "$kver"; \
     # The initrd ostree needs (prepare-root), for Raspberry Pi's kernel.
     dracut --no-hostonly --force --kver "$kver" --add ostree "/usr/lib/modules/$kver/initramfs.img"; \
-    # Raspberry Pi's kernel can't read compressed firmware (m4-rpi5.md).
+    # Raspberry Pi's kernel can't read compressed firmware (m4-rpi5.md). -f: in the
+    # container's layers many of these files are hard links, which xz skips
+    # (and fails on) without it (CI run 46371821988).
     cd /usr/lib/firmware; \
-    find . -type f -name '*.xz' -exec xz -d {} +; \
+    find . -type f -name '*.xz' -exec xz -df {} +; \
     find . -type l -name '*.xz' | while IFS= read -r l; do t=$(readlink "$l"); ln -sf "${t%.xz}" "${l%.xz}"; rm -f "$l"; done; \
     b=brcm/brcmfmac43455-sdio.raspberrypi; \
     [ -e "$b,5-model-b.txt" ] || ln -s "${b#brcm/},4-model-b.txt" "$b,5-model-b.txt"; \
