@@ -1,8 +1,6 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="design/logo/out/h128/wixzel-os-textlogo_w.png">
-    <img src="design/logo/out/h128/wixzel-os-textlogo_b.png" alt="Wixzel OS" height="64">
-  </picture>
+  <img src="design/logo/out/h128/wixzel-os-textlogo_b.png#gh-light-mode-only" alt="Wixzel OS" height="64">
+  <img src="design/logo/out/h128/wixzel-os-textlogo_w.png#gh-dark-mode-only" alt="Wixzel OS" height="64">
 </p>
 
 <p align="center">
@@ -23,10 +21,8 @@
   <a href="https://github.com/wixzel/wixzel-os/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/wixzel/wixzel-os/ci.yml?branch=main&label=CI" alt="CI"></a>
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/desktop.jpg">
-  <img src="docs/screenshots/light/desktop.jpg" alt="The Wixzel OS desktop with the Store and Files open">
-</picture>
+<img src="docs/screenshots/light/desktop.jpg#gh-light-mode-only" alt="The Wixzel OS desktop with the Store and Files open">
+<img src="docs/screenshots/dark/desktop.jpg#gh-dark-mode-only" alt="The Wixzel OS desktop with the Store and Files open">
 
 ## Features
 
@@ -43,19 +39,15 @@
   <tr>
     <td width="50%">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/home.jpg">
-  <img src="docs/screenshots/light/home.jpg" alt="Home, with every app, agents and Make something">
-</picture>
+<img src="docs/screenshots/light/home.jpg#gh-light-mode-only" alt="Home, with every app, agents and Make something">
+<img src="docs/screenshots/dark/home.jpg#gh-dark-mode-only" alt="Home, with every app, agents and Make something">
 
 <p align="center">Home</p>
     </td>
     <td width="50%">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/ask.jpg">
-  <img src="docs/screenshots/light/ask.jpg" alt="The Ask bar open over the desktop">
-</picture>
+<img src="docs/screenshots/light/ask.jpg#gh-light-mode-only" alt="The Ask bar open over the desktop">
+<img src="docs/screenshots/dark/ask.jpg#gh-dark-mode-only" alt="The Ask bar open over the desktop">
 
 <p align="center">Ask</p>
     </td>
@@ -63,19 +55,15 @@
   <tr>
     <td width="50%">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/store.jpg">
-  <img src="docs/screenshots/light/store.jpg" alt="The Store's Discover page">
-</picture>
+<img src="docs/screenshots/light/store.jpg#gh-light-mode-only" alt="The Store's Discover page">
+<img src="docs/screenshots/dark/store.jpg#gh-dark-mode-only" alt="The Store's Discover page">
 
 <p align="center">Store</p>
     </td>
     <td width="50%">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/files.jpg">
-  <img src="docs/screenshots/light/files.jpg" alt="Files with Settings open on Appearance">
-</picture>
+<img src="docs/screenshots/light/files.jpg#gh-light-mode-only" alt="Files with Settings open on Appearance">
+<img src="docs/screenshots/dark/files.jpg#gh-dark-mode-only" alt="Files with Settings open on Appearance">
 
 <p align="center">Files and Settings</p>
     </td>
