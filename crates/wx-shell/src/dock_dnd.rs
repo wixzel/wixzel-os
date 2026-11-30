@@ -359,8 +359,8 @@ pub(crate) fn wire(dock: &Dock, sh: &Rc<Shared>) -> Timer {
     t
 }
 
-/// An app's menu that's open: where its pick comes, and the app.
-type OpenMenu = (std::sync::mpsc::Receiver<String>, DockEntry);
+/// An app's menu that's open, and the app.
+type OpenMenu = (app_menu::Menu, DockEntry);
 
 /// Right-click on an app: its menu (`wx-shell app-menu`), and what the row
 /// picked does. Returns the timer that waits for the pick.
@@ -371,8 +371,14 @@ pub(crate) fn wire_menu(dock: &Dock, sh: &Rc<Shared>, watcher: Option<Rc<Watcher
         let (w, sh, open) = (dock.as_weak(), sh.clone(), open.clone());
         move |i, x| {
             let Some(d) = w.upgrade() else { return };
-            if open.borrow().is_some() || d.get_lifted() >= 0 {
+            if d.get_lifted() >= 0 {
                 return;
+            }
+            // The menu's surface stops at the dock, so a right-click on
+            // another app reaches the dock while a menu is open: that app's
+            // menu replaces it, with nothing picked in the old one (R2.57).
+            if let Some((old, _)) = open.borrow_mut().take() {
+                old.close();
             }
             let Some(entry) = sh.entries.borrow().get(i as usize).cloned() else {
                 return;
@@ -392,15 +398,15 @@ pub(crate) fn wire_menu(dock: &Dock, sh: &Rc<Shared>, watcher: Option<Rc<Watcher
             // bottom: adding the reserve again put it a dock too high
             // (R2.47), as Home was before R2.41.
             let above = 0.0;
-            if let Some(rx) = app_menu::open(facts, x, above) {
-                *open.borrow_mut() = Some((rx, entry));
+            if let Some(menu) = app_menu::open(facts, x, above) {
+                *open.borrow_mut() = Some((menu, entry));
             }
         }
     });
     let t = Timer::default();
     let (w, sh) = (dock.as_weak(), sh.clone());
     t.start(TimerMode::Repeated, Duration::from_millis(60), move || {
-        let picked = match open.borrow().as_ref().map(|(rx, _)| rx.try_recv()) {
+        let picked = match open.borrow().as_ref().map(|(m, _)| m.try_picked()) {
             Some(Ok(id)) => id,
             Some(Err(std::sync::mpsc::TryRecvError::Empty)) | None => return,
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => String::new(),

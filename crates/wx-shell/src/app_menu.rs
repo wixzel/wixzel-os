@@ -8,8 +8,11 @@
 
 use std::{
     io::{Read, Write},
-    process::{Command, Stdio},
-    sync::mpsc::{Receiver, channel},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, TryRecvError, channel},
+    },
     time::Duration,
 };
 
@@ -191,11 +194,32 @@ pub(crate) fn run(args: &[String]) -> crate::Result<()> {
     Ok(())
 }
 
-/// Open the dock's menu for an app. The row picked (empty when none) comes
-/// back on the receiver once the menu closes.
-pub(crate) fn open(f: Facts, x: f32, above: f32) -> Option<Receiver<String>> {
+/// A dock menu that's open: its `wx-shell app-menu` process, and where the
+/// row picked comes back.
+pub(crate) struct Menu {
+    picked: Receiver<String>,
+    child: Arc<Mutex<Child>>,
+}
+
+impl Menu {
+    /// The row picked (empty when none), once the menu has closed.
+    pub(crate) fn try_picked(&self) -> Result<String, TryRecvError> {
+        self.picked.try_recv()
+    }
+
+    /// Close the menu now, with nothing picked: a right-click on another
+    /// app replaces it (R2.57).
+    pub(crate) fn close(&self) {
+        if let Ok(mut c) = self.child.lock() {
+            let _ = c.kill();
+        }
+    }
+}
+
+/// Open the dock's menu for an app.
+pub(crate) fn open(f: Facts, x: f32, above: f32) -> Option<Menu> {
     let me = std::env::current_exe().ok()?;
-    let mut child = Command::new(me)
+    let child = Command::new(me)
         .arg("app-menu")
         .args(args(f, x, above))
         .stdin(Stdio::null())
@@ -203,16 +227,27 @@ pub(crate) fn open(f: Facts, x: f32, above: f32) -> Option<Receiver<String>> {
         .spawn()
         .map_err(|e| eprintln!("wx-shell: couldn't open the app's menu: {e}"))
         .ok()?;
-    let (tx, rx) = channel();
+    Some(watch(child))
+}
+
+/// Read what a menu process prints until it ends. The lock is only taken
+/// to reap it, once its output has closed, so `close` never waits on it.
+fn watch(mut child: Child) -> Menu {
+    let out = child.stdout.take();
+    let child = Arc::new(Mutex::new(child));
+    let (tx, picked) = channel();
+    let reap = child.clone();
     std::thread::spawn(move || {
-        let mut picked = String::new();
-        if let Some(mut out) = child.stdout.take() {
-            let _ = out.read_to_string(&mut picked);
+        let mut text = String::new();
+        if let Some(mut out) = out {
+            let _ = out.read_to_string(&mut text);
         }
-        let _ = child.wait();
-        let _ = tx.send(picked.trim().to_owned());
+        if let Ok(mut c) = reap.lock() {
+            let _ = c.wait();
+        }
+        let _ = tx.send(text.trim().to_owned());
     });
-    Some(rx)
+    Menu { picked, child }
 }
 
 #[cfg(test)]
@@ -273,5 +308,47 @@ mod tests {
             .map(String::from)
             .to_vec();
         assert_eq!(parse(&bad), (Facts::default(), 0.0, 0.0));
+    }
+
+    /// A stand-in for `wx-shell app-menu`: `sh -c script`, its output piped.
+    fn menu(script: &str) -> Menu {
+        let child = Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("sh starts");
+        watch(child)
+    }
+
+    /// The row picked, waiting up to five seconds for the menu to end.
+    fn picked(m: &Menu) -> Option<String> {
+        for _ in 0..500 {
+            match m.try_picked() {
+                Ok(id) => return Some(id),
+                Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(10)),
+                Err(TryRecvError::Disconnected) => return None,
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_pick_comes_back_once_the_menu_ends() {
+        assert_eq!(picked(&menu("echo pin")).as_deref(), Some("pin"));
+        assert_eq!(picked(&menu("true")).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn closing_a_menu_ends_it_with_nothing_picked() {
+        // R2.57: a right-click on another app replaces the open menu.
+        // `exec`, so the process killed is the one holding the output open,
+        // as `wx-shell app-menu` is.
+        let m = menu("exec sleep 30");
+        assert!(matches!(m.try_picked(), Err(TryRecvError::Empty)));
+        m.close();
+        assert_eq!(picked(&m).as_deref(), Some(""));
+        // Closing one that has already ended does no harm.
+        m.close();
     }
 }
