@@ -76,6 +76,13 @@ boot() {
   cat "$w/mon.out" > /dev/null &
   exec 3>"$w/sh.in" 4>"$w/mon.in"
   shell=$log-shell.log
+  # Type nothing before the debug shell's prompt: GRUB reads the serial
+  # ports too, and an "e" there opens its entry editor.
+  j=0
+  until grep -aq 'sh-[0-9]' "$shell" 2>/dev/null; do
+    j=$((j + 1)); [ $j -lt 150 ] || break
+    sleep 2
+  done
   # The debug shell comes up early; wait for the rest of the boot.
   i=0
   until grep -q '@@up@@' "$shell" 2>/dev/null; do
