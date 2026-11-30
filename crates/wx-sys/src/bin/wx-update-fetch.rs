@@ -83,20 +83,7 @@ impl Http {
     /// GETs `url`. Redirects aren't followed with the token: GitHub sends
     /// asset downloads to a storage host, which gets no credentials.
     fn get(&self, url: &str, accept: &str) -> Result<Box<dyn Read + Send + Sync>> {
-        let mut req = self
-            .agent
-            .get(url)
-            .set("User-Agent", UA)
-            .set("Accept", accept);
-        if let Some(t) = &self.token {
-            req = req.set("Authorization", &format!("Bearer {t}"));
-        }
-        let resp = match req.call() {
-            Ok(r) => r,
-            Err(ureq::Error::Status(code, r)) if (300..400).contains(&code) => r,
-            Err(ureq::Error::Status(code, _)) => return Err(format!("{url}: HTTP {code}")),
-            Err(e) => return Err(format!("{url}: {e}")),
-        };
+        let resp = self.call(url, accept, None)?;
         if (300..400).contains(&resp.status()) {
             let to = resp
                 .header("location")
@@ -114,17 +101,109 @@ impl Http {
         Ok(resp.into_reader())
     }
 
+    /// One request, with the token if there is one and `If-None-Match` for
+    /// an `etag`. A redirect or 304 comes back as it is; other refusals are
+    /// errors, the hourly limit said plainly ([`limited`]).
+    fn call(&self, url: &str, accept: &str, etag: Option<&str>) -> Result<ureq::Response> {
+        let mut req = self
+            .agent
+            .get(url)
+            .set("User-Agent", UA)
+            .set("Accept", accept);
+        if let Some(t) = &self.token {
+            req = req.set("Authorization", &format!("Bearer {t}"));
+        }
+        if let Some(e) = etag {
+            req = req.set("If-None-Match", e);
+        }
+        match req.call() {
+            Ok(r) => Ok(r),
+            Err(ureq::Error::Status(code, r)) if (300..400).contains(&code) => Ok(r),
+            Err(ureq::Error::Status(code, r)) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                Err(limited(code, &r, now).unwrap_or_else(|| format!("{url}: HTTP {code}")))
+            }
+            Err(e) => Err(format!("{url}: {e}")),
+        }
+    }
+
     fn small(&self, url: &str, accept: &str) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        self.get(url, accept)?
-            .take(MAX_LIST + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_LIST {
-            return Err(format!("{url}: too big"));
+        read_small(url, self.get(url, accept)?)
+    }
+
+    /// The release list, kept with its ETag in `dir`, so a check that finds
+    /// nothing new is a 304 and doesn't use up GitHub's hourly allowance
+    /// (60 an hour for each internet connection, without an account).
+    fn releases(&self, url: &str, dir: &Path) -> Result<Vec<u8>> {
+        let accept = "application/vnd.github+json";
+        let (tag, body) = (dir.join("releases.etag"), dir.join("releases.json"));
+        let etag = std::fs::read_to_string(&tag)
+            .ok()
+            .filter(|_| body.exists())
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty() && t.len() < 256 && t.chars().all(|c| c.is_ascii_graphic()));
+        let resp = self.call(url, accept, etag.as_deref())?;
+        if resp.status() == 304 && etag.is_some() {
+            return std::fs::read(&body).map_err(|e| e.to_string());
+        }
+        if resp.status() != 200 {
+            return Err(format!("{url}: HTTP {}", resp.status()));
+        }
+        let new_tag = resp.header("etag").map(str::to_owned);
+        let bytes = read_small(url, resp.into_reader())?;
+        // Kept only once the list is whole, and never one without the other.
+        let _ = std::fs::remove_file(&tag);
+        if let Some(t) = new_tag
+            && std::fs::write(&body, &bytes).is_ok()
+        {
+            let _ = std::fs::write(&tag, t);
         }
         Ok(bytes)
     }
+}
+
+fn read_small(url: &str, from: Box<dyn Read + Send + Sync>) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    from.take(MAX_LIST + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_LIST {
+        return Err(format!("{url}: too big"));
+    }
+    Ok(bytes)
+}
+
+/// Why GitHub refused, when it's the hourly limit for requests without an
+/// account (403 or 429 with no requests left): said plainly, with when it
+/// lifts, instead of a bare status.
+fn limited(code: u16, r: &ureq::Response, now: u64) -> Option<String> {
+    limit_message(
+        code,
+        r.header("x-ratelimit-remaining"),
+        r.header("x-ratelimit-reset"),
+        now,
+    )
+}
+
+fn limit_message(
+    code: u16,
+    remaining: Option<&str>,
+    reset: Option<&str>,
+    now: u64,
+) -> Option<String> {
+    if !matches!(code, 403 | 429) || remaining != Some("0") {
+        return None;
+    }
+    let mins = reset
+        .and_then(|r| r.parse::<u64>().ok())
+        .map(|r| r.saturating_sub(now).div_ceil(60).max(1));
+    Some(match mins {
+        Some(1) => "GitHub's limit on update checks from this internet connection was reached. Try again in a minute.".to_owned(),
+        Some(m) => format!("GitHub's limit on update checks from this internet connection was reached. Try again in {m} minutes."),
+        None => "GitHub's limit on update checks from this internet connection was reached. Try again in an hour.".to_owned(),
+    })
 }
 
 /// The newest release for this target and channel: (build, its assets).
@@ -139,12 +218,22 @@ fn newest(releases: &Value, prefix: &str) -> Option<(u64, Vec<Value>)> {
         .max_by_key(|(b, _)| *b)
 }
 
-fn asset_url<'a>(assets: &'a [Value], name: &str) -> Result<&'a str> {
+/// Where to download a release's file. Without a token, the release's own
+/// download link on github.com: those aren't counted against the API's
+/// hourly limit, which a check and its downloads used to run out of
+/// (Pi build 135). With one (a private fork), the API's asset link, which
+/// takes the token.
+fn asset_url<'a>(assets: &'a [Value], name: &str, api: bool) -> Result<&'a str> {
+    let (key, host) = if api {
+        ("url", "https://api.github.com/")
+    } else {
+        ("browser_download_url", "https://github.com/")
+    };
     assets
         .iter()
         .find(|a| a["name"] == name)
-        .and_then(|a| a["url"].as_str())
-        .filter(|u| u.starts_with("https://api.github.com/"))
+        .and_then(|a| a[key].as_str())
+        .filter(|u| u.starts_with(host))
         .ok_or_else(|| format!("the release has no {name}"))
 }
 
@@ -192,9 +281,9 @@ fn run(root: &Path, out: &Path) -> Result<Value> {
             .build(),
         token: token(),
     };
-    let list = http.small(
+    let list = http.releases(
         &format!("https://api.github.com/repos/{repo}/releases?per_page=30"),
-        "application/vnd.github+json",
+        out,
     )?;
     let releases: Value = serde_json::from_slice(&list).map_err(|e| e.to_string())?;
     let prefix = format!("{}-{}-", dev.target, dev.channel);
@@ -205,8 +294,9 @@ fn run(root: &Path, out: &Path) -> Result<Value> {
         return Ok(json!({ "state": "up-to-date", "build": dev.build }));
     }
     let octet = "application/octet-stream";
-    let manifest = http.small(asset_url(&assets, "manifest.json")?, octet)?;
-    let sig = http.small(asset_url(&assets, "manifest.json.sig")?, octet)?;
+    let api = http.token.is_some();
+    let manifest = http.small(asset_url(&assets, "manifest.json", api)?, octet)?;
+    let sig = http.small(asset_url(&assets, "manifest.json.sig", api)?, octet)?;
     let m = update::check(&manifest, &sig, &dev)?;
     if m.build != build {
         return Err(format!("release {build} carries build {}", m.build));
@@ -222,7 +312,13 @@ fn run(root: &Path, out: &Path) -> Result<Value> {
     let total = m.files.iter().map(|f| f.size).sum();
     progress.bytes(&format!("Downloading build {build}"), total);
     for e in &m.files {
-        download(&http, asset_url(&assets, &e.name)?, &new, e, &mut progress)?;
+        download(
+            &http,
+            asset_url(&assets, &e.name, api)?,
+            &new,
+            e,
+            &mut progress,
+        )?;
     }
     std::fs::write(new.join("manifest.json"), &manifest).map_err(|e| e.to_string())?;
     std::fs::write(new.join("manifest.json.sig"), &sig).map_err(|e| e.to_string())?;
@@ -259,6 +355,43 @@ mod tests {
         assert_eq!((build, assets.len()), (42, 1));
         assert!(newest(&r, "arm64-rpi5-stable-").is_none());
         let a = [json!({ "name": "x.rpm", "url": "https://evil.example/x.rpm" })];
-        assert!(asset_url(&a, "x.rpm").is_err(), "only GitHub's API");
+        assert!(asset_url(&a, "x.rpm", true).is_err(), "only GitHub's API");
+        let a = [json!({ "name": "x.rpm",
+                         "url": "https://api.github.com/repos/o/r/releases/assets/1",
+                         "browser_download_url": "https://github.com/o/r/releases/download/t/x.rpm" })];
+        assert_eq!(
+            asset_url(&a, "x.rpm", false).unwrap(),
+            "https://github.com/o/r/releases/download/t/x.rpm",
+            "without a token, the download link the API's limit doesn't count"
+        );
+        assert!(
+            asset_url(&a, "x.rpm", true)
+                .unwrap()
+                .starts_with("https://api.github.com/")
+        );
+        let a = [json!({ "name": "x.rpm", "browser_download_url": "https://evil.example/x.rpm" })];
+        assert!(asset_url(&a, "x.rpm", false).is_err(), "only github.com");
+    }
+
+    #[test]
+    fn the_hourly_limit_is_said_plainly() {
+        let m = limit_message(403, Some("0"), Some("1000"), 1000 - 600).unwrap();
+        assert!(m.contains("Try again in 10 minutes"), "{m}");
+        assert!(
+            limit_message(429, Some("0"), Some("1030"), 1000)
+                .unwrap()
+                .contains("in a minute")
+        );
+        assert!(
+            limit_message(403, Some("0"), None, 0)
+                .unwrap()
+                .contains("in an hour")
+        );
+        assert_eq!(
+            limit_message(403, Some("12"), Some("1"), 0),
+            None,
+            "a 403 that isn't the limit"
+        );
+        assert_eq!(limit_message(404, Some("0"), Some("1"), 0), None);
     }
 }
