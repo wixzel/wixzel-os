@@ -1,0 +1,109 @@
+// More than one display, proposed (m4-settings.md, "More than one display"):
+// Settings > Display when a second display is plugged in. Not approved yet.
+//   slint-viewer -p ui --load-data '{"scene":1,"dark":false}' ui/previews/displays-preview.slint
+// scene: 1 extended, the laptop's screen chosen; 2 mirrored.
+import { Theme, Type, Radius, Control, Icons, Label, Icon, Button, ButtonKind, Slider, Switch } from "../components/wx.slint";
+import { Group, Row, Select, Segmented, Heading } from "../settings/parts.slint";
+
+// One display, drawn to scale: its name, and a small dock on the main one.
+component Screen inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> main;
+    in property <bool> chosen;
+    border-radius: 8px;
+    border-width: root.chosen ? 3px : 2px;
+    border-color: root.chosen ? Theme.accent : Theme.bg-inverse.with-alpha(0.55);
+    background: Theme.bg-muted;
+    VerticalLayout {
+        alignment: center;
+        padding: 8px;
+        spacing: 2px;
+        Label { text: root.name; spec: Type.caption; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+        Label { text: root.detail; spec: Type.caption; color: Theme.fg-subtle; horizontal-alignment: center; overflow: elide; }
+    }
+    if root.main: Rectangle {
+        y: parent.height - 14px;
+        width: parent.width * 0.42;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.bg-inverse.with-alpha(0.7);
+    }
+}
+
+export component DisplaysPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> scene: 1;
+    property <bool> mirror: root.scene == 2;
+    property <int> how: root.mirror ? 1 : 0;
+    preferred-width: 760px;
+    preferred-height: root.mirror ? 640px : 760px;
+    background: Theme.bg;
+
+    VerticalLayout {
+        padding: 32px;
+        spacing: 22px;
+        alignment: start;
+        Heading { title: "Display"; }
+        // The displays, side by side as they're placed (main on the left);
+        // one picture when mirrored. Clicking one shows its settings below.
+        Rectangle {
+            height: 190px;
+            border-radius: Radius.lg;
+            background: Theme.card;
+            if !root.mirror: HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                padding-top: 26px;
+                padding-bottom: 26px;
+                VerticalLayout {
+                    alignment: end;
+                    Screen { width: 170px; height: 113px; name: "Built-in display"; detail: "13.5\""; main: true; chosen: true; }
+                }
+                VerticalLayout {
+                    alignment: end;
+                    Screen { width: 230px; height: 129px; name: "Dell U2723"; detail: "27\" · HDMI"; }
+                }
+            }
+            if root.mirror: Screen {
+                width: 230px;
+                height: 129px;
+                name: "Built-in display + Dell U2723";
+                detail: "The same picture on both";
+                main: true;
+            }
+        }
+        Group {
+            Row {
+                title: "With more than one display";
+                subtitle: root.mirror ? "Every display shows the same thing" : "One desktop across all the displays";
+                last: root.mirror;
+                Segmented { options: ["Extend", "Mirror"]; selected: root.how; }
+            }
+            if !root.mirror: Row {
+                title: "Main display";
+                subtitle: "The dock, the desktop and new windows are here";
+                last: true;
+                Select { value: "Built-in display"; }
+            }
+        }
+        Group {
+            title: root.mirror ? "Both displays" : "Built-in display";
+            Row {
+                title: "Resolution";
+                subtitle: root.mirror ? "Sizes both displays can show" : "";
+                Select { value: root.mirror ? "1920 × 1080" : "2256 × 1504 (best)"; }
+            }
+            Row {
+                title: "Size of everything";
+                subtitle: "Makes text, windows and the dock bigger";
+                Segmented { options: ["100%", "125%", "150%", "200%"]; selected: root.mirror ? 0 : 2; }
+            }
+            Row {
+                title: "Refresh rate";
+                last: true;
+                Select { value: "60 Hz"; w: 120px; }
+            }
+        }
+    }
+}

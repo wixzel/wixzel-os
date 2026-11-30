@@ -69,6 +69,40 @@ along with "Forget" on the connected network, where the design had
   monitor's best mode at scale 1. Brightness and night light stay off: the
   Pi has no backlight control for an HDMI monitor.
 
+## More than one display
+
+**Proposed 2026-11-30 (Aqeel: "recognize multiple display and option to set
+primary display (so the dock and desktop all appear on that display)", and
+"the options to mirror / extend displays"). The design is a draft
+(ui/previews/displays-preview.slint), not approved; nothing is built.**
+
+Today the Display page shows only the first monitor, and the shell's
+surfaces (dock, desktop, ask bar, Home) take whichever output Hyprland
+gives them, so with two displays they can land on either.
+
+- **Recognised:** every monitor in `hyprctl monitors -j` is drawn at the top
+  of the page, side by side to scale, the main one with a small dock.
+  Clicking one shows its resolution, size and refresh rate below.
+- **Extend or Mirror** (only shown with two or more): Extend is one desktop
+  across the displays, the others placed to the right of the main one.
+  Mirror shows the main display's picture on every display (Hyprland's
+  `mirror` monitor rule); the settings below then apply to the main one.
+- **Main display:** the dock, the desktop's icons and widgets, the ask bar
+  and Home go there. If it's unplugged, they move to a display that's left,
+  and back when it returns.
+- **Saved** in `~/.config/wixzel/display` beside the per-monitor lines:
+  `main eDP-1` and `mirror on|off`. `display.lua` reads them: the main one
+  at 0 × 0, the others `auto-right`, or mirroring the main one.
+- **The shell:** wx-platform binds each layer surface to the main display's
+  `wl_output` (by its name, from `wl_output` version 4) instead of leaving
+  the choice to Hyprland. A change of main display, or the main one going
+  away, makes the shell's parts start again on the new one.
+- **Tests:** reading and saving the new lines (and old files without them),
+  choosing the output (saved name, then the one at 0 × 0, then the first),
+  and the fallback when the saved one is gone.
+- **Later, not in this step:** dragging displays to arrange them, a dock on
+  every display, and per-display wallpapers.
+
 ## Sound and Voice, in detail
 
 Built 2026-11-29. CI builds and tests it; it hasn't been tried on the Pi,
