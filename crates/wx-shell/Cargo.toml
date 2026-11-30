@@ -24,6 +24,9 @@ serde_json.workspace = true
 # The risk label for a command the ask bar offers (ADR-0025), made here, in
 # the trusted shell, never taken from the orchestrator.
 wx-cmd-risk = { path = "../cmd-risk" }
+# The desktop's Open with and Rename (desktop_menu.rs, m4-pi-issues R2.67):
+# Files' app lookup and name checks, so both work the same way.
+wx-files = { path = "../wx-files" }
 rustix.workspace = true
 # Photo thumbnails on the desktop (thumbs.rs): decoders only, no encoders
 # beyond what the formats bring, held to size and memory limits.

@@ -1,7 +1,9 @@
 //! The desktop's right-click menus (direction A, approved 2026-11-28) and
-//! what their rows do. v0 shows only rows that work: the rest of the
-//! approved menus (paste, sort, rename, share, wallpaper…) come with the
-//! pieces they need.
+//! what their rows do. A file or folder has Open with, Cut, Copy, Duplicate
+//! and Rename, and the background has Paste (m4-pi-issues R2.67); share,
+//! sort and wallpaper come with the pieces they need. Rows that need the
+//! desktop's state (the clipboard, the grid, the rename field) are done in
+//! desktop.rs; [`act`] does the rest.
 //!
 //! Moving to the Trash follows the freedesktop Trash spec and is undone from
 //! the toast, so nothing asks first.
@@ -49,8 +51,15 @@ fn separator() -> MenuItem {
 }
 
 /// The rows for what was clicked. Rows that ask an agent come first and are
-/// marked `ai` only for their styling, never labelled.
-pub fn items(ui: &DesktopWindow, target: &Target) -> Vec<MenuItem> {
+/// marked `ai` only for their styling, never labelled. `can_paste`: the
+/// clipboard holds files. `with`: the apps that open the clicked file, for
+/// Open with (`with:N` is the Nth).
+pub fn items(
+    ui: &DesktopWindow,
+    target: &Target,
+    can_paste: bool,
+    with: &[wx_files::apps::App],
+) -> Vec<MenuItem> {
     let icons = ui.global::<crate::Icons>();
     let ask = |id: &str, label: &str, icon| MenuItem {
         ai: true,
@@ -65,6 +74,11 @@ pub fn items(ui: &DesktopWindow, target: &Target) -> Vec<MenuItem> {
             ask("tidy", "Tidy up the desktop", icons.get_magic_wand()),
             row("edit", "Edit desktop", icons.get_pencil_simple()),
             separator(),
+            MenuItem {
+                shortcut: "Ctrl+V".into(),
+                disabled: !can_paste,
+                ..row("paste", "Paste", icons.get_clipboard_text())
+            },
             MenuItem {
                 kind: MenuKind::Submenu,
                 children: ModelRc::new(VecModel::from(vec![
@@ -88,6 +102,17 @@ pub fn items(ui: &DesktopWindow, target: &Target) -> Vec<MenuItem> {
         ],
         Target::App(_) => vec![row("open", "Open", icons.get_arrow_square_out())],
         Target::Path(p) => {
+            let mut leaves: Vec<MenuLeaf> = with
+                .iter()
+                .enumerate()
+                .map(|(n, a)| leaf(&format!("with:{n}"), &a.name, icons.get_app_window()))
+                .collect();
+            if leaves.is_empty() {
+                leaves.push(MenuLeaf {
+                    disabled: true,
+                    ..leaf("with:none", "No other apps yet", icons.get_app_window())
+                });
+            }
             let mut v = vec![
                 ask(
                     "ask.file",
@@ -100,7 +125,26 @@ pub fn items(ui: &DesktopWindow, target: &Target) -> Vec<MenuItem> {
                     shortcut: "Enter".into(),
                     ..row("open", "Open", icons.get_arrow_square_out())
                 },
+                MenuItem {
+                    kind: MenuKind::Submenu,
+                    children: ModelRc::new(VecModel::from(leaves)),
+                    ..row("with", "Open with", icons.get_app_window())
+                },
                 row("terminal", "Open in Terminal", icons.get_terminal_window()),
+                separator(),
+                MenuItem {
+                    shortcut: "Ctrl+X".into(),
+                    ..row("cut", "Cut", icons.get_scissors())
+                },
+                MenuItem {
+                    shortcut: "Ctrl+C".into(),
+                    ..row("copy", "Copy", icons.get_copy())
+                },
+                row("duplicate", "Duplicate", icons.get_copy()),
+                MenuItem {
+                    shortcut: "F2".into(),
+                    ..row("rename", "Rename", icons.get_pencil_simple())
+                },
                 separator(),
                 MenuItem {
                     shortcut: "Delete".into(),

@@ -423,23 +423,25 @@ pub fn run() -> crate::Result<()> {
     });
 
     // Right-click: the menu for what's under the pointer.
-    let target = Rc::new(std::cell::RefCell::new(menu::Target::Desktop));
+    let ctx: Rc<std::cell::RefCell<MenuCtx>> = Rc::default();
     ui.on_menu_requested({
-        let (ui, st, target) = (ui.as_weak(), st.clone(), target.clone());
+        let (ui, st, ctx) = (ui.as_weak(), st.clone(), ctx.clone());
         move |i, x, y| {
             let Some(u) = ui.upgrade() else { return };
-            let t = if i < 0 {
-                menu::Target::Desktop
-            } else {
-                match st.borrow().opens.get(i as usize) {
-                    Some(Open::App(cmd)) => menu::Target::App(cmd),
-                    Some(Open::Folder(p) | Open::File(p)) => menu::Target::Path(p.clone()),
-                    _ => menu::Target::Widget,
-                }
-            };
+            let t = target_of(&st.borrow(), i);
             u.set_selected(i);
-            let rows = menu::items(&u, &t);
-            *target.borrow_mut() = t;
+            let with = match &t {
+                menu::Target::Path(p) => open_with_apps(p),
+                _ => Vec::new(),
+            };
+            let can_paste = data::clipboard_kind() == Some(Kind::Files);
+            let rows = menu::items(&u, &t, can_paste, &with);
+            *ctx.borrow_mut() = MenuCtx {
+                target: t,
+                tile: i,
+                at: (x, y),
+                with,
+            };
             if !rows.is_empty() {
                 u.set_menu(ModelRc::new(VecModel::from(rows)));
                 u.invoke_show_menu(x, y);
@@ -472,24 +474,46 @@ pub fn run() -> crate::Result<()> {
     });
     let trashed: Rc<std::cell::RefCell<Option<Undo>>> = Rc::default();
     ui.on_menu_activated({
-        let (ui, st, target, trashed) = (ui.as_weak(), st.clone(), target.clone(), trashed.clone());
+        let (ui, st, ctx, trashed) = (ui.as_weak(), st.clone(), ctx.clone(), trashed.clone());
         move |id| {
-            if id == "edit" {
-                if let Some(u) = ui.upgrade() {
-                    u.invoke_edit();
-                }
+            let Some(u) = ui.upgrade() else { return };
+            let c = ctx.borrow().clone();
+            act(&u, &st, &trashed, &id, &c);
+        }
+    });
+    // Keys on the selected tile, the same as its menu's rows (R2.67).
+    ui.on_key_action({
+        let (ui, st, trashed) = (ui.as_weak(), st.clone(), trashed.clone());
+        move |id| {
+            let Some(u) = ui.upgrade() else { return };
+            let i = u.get_selected();
+            let target = target_of(&st.borrow(), i);
+            let on_tile = matches!(target, menu::Target::Path(_) | menu::Target::App(_));
+            // Paste goes on the desktop; the rest need a tile.
+            if id != "paste" && !on_tile {
                 return;
             }
-            let desk = st.borrow().desk.clone();
-            let t = target.borrow().clone();
-            if let Some(gone) = menu::act(&id, &t, &desk) {
-                if let Some(u) = ui.upgrade() {
-                    u.set_toast_text(format!("Moved {} to the Trash", gone.name()).into());
-                    u.set_toast_action("Undo".into());
-                    u.invoke_show_toast();
-                    u.set_selected(-1);
-                }
-                *trashed.borrow_mut() = Some(Undo::Trash(gone));
+            if matches!(target, menu::Target::App(_)) && id != "open" {
+                return;
+            }
+            let c = MenuCtx {
+                target,
+                tile: i,
+                at: (-1.0, -1.0),
+                with: Vec::new(),
+            };
+            act(&u, &st, &trashed, &id, &c);
+        }
+    });
+    // Rename: the field under the icon was accepted.
+    ui.on_rename_done({
+        let (ui, st) = (ui.as_weak(), st.clone());
+        move |i, name| {
+            let Some(u) = ui.upgrade() else { return };
+            u.set_renaming(-1);
+            let target = target_of(&st.borrow(), i);
+            if let menu::Target::Path(p) = target {
+                rename(&u, &st, &p, &name);
             }
             refresh(&st);
         }
@@ -777,6 +801,173 @@ fn drag_paths(s: &State, ui: &DesktopWindow, i: usize) -> Vec<PathBuf> {
     out
 }
 
+/// What a menu or a key acts on: the target, its tile (-1 for the desktop),
+/// where the menu opened (negative for a key) and Open with's apps.
+#[derive(Clone)]
+struct MenuCtx {
+    target: menu::Target,
+    tile: i32,
+    at: (f32, f32),
+    with: Vec<wx_files::apps::App>,
+}
+
+impl Default for MenuCtx {
+    fn default() -> Self {
+        MenuCtx {
+            target: menu::Target::Desktop,
+            tile: -1,
+            at: (-1.0, -1.0),
+            with: Vec::new(),
+        }
+    }
+}
+
+/// What tile `i` is, for its menu (-1: the desktop itself).
+fn target_of(s: &State, i: i32) -> menu::Target {
+    if i < 0 {
+        return menu::Target::Desktop;
+    }
+    match s.opens.get(i as usize) {
+        Some(Open::App(cmd)) => menu::Target::App(cmd),
+        Some(Open::Folder(p) | Open::File(p)) => menu::Target::Path(p.clone()),
+        _ => menu::Target::Widget,
+    }
+}
+
+/// The apps Open with offers for `p`, as Files offers them (a folder's
+/// list leaves out Files, which Open already is).
+fn open_with_apps(p: &Path) -> Vec<wx_files::apps::App> {
+    use wx_files::apps;
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let dir = p.is_dir();
+    let mut with = apps::apps_for(&apps::Dirs::from_env(), apps::mime(&name, dir));
+    with.retain(|a| a.id != "org.wixzel.Files.desktop" || !dir);
+    with.truncate(12);
+    with
+}
+
+/// A toast with no Undo.
+fn say(u: &DesktopWindow, text: &str) {
+    u.set_toast_text(text.into());
+    u.set_toast_action("".into());
+    u.invoke_show_toast();
+}
+
+/// Do a menu row, or the key for it, on what `c` names.
+fn act(
+    u: &DesktopWindow,
+    st: &Shared,
+    undo: &Rc<std::cell::RefCell<Option<Undo>>>,
+    id: &str,
+    c: &MenuCtx,
+) {
+    let path = match &c.target {
+        menu::Target::Path(p) => Some(p.clone()),
+        _ => None,
+    };
+    match id {
+        "edit" => {
+            u.invoke_edit();
+            return;
+        }
+        // The tile and the other picked ones, as Files puts them on the
+        // clipboard; a cut is moved when it's pasted.
+        "copy" | "cut" => {
+            if c.tile >= 0 {
+                let paths = drag_paths(&st.borrow(), u, c.tile as usize);
+                if !paths.is_empty() {
+                    data::copy(Payload::Files {
+                        paths,
+                        cut: id == "cut",
+                    });
+                }
+            }
+            return;
+        }
+        // Files from any app: at the cell the menu opened on, or the first
+        // free one for Ctrl+V.
+        "paste" => {
+            if let Some(Payload::Files { paths, cut }) = data::paste() {
+                let start = if c.at.0 >= 0.0 {
+                    desk_drop::drop_cell(c.at.0, c.at.1, grid(u), u.get_cols(), u.get_rows())
+                } else {
+                    Cell { col: 0, row: 0 }
+                };
+                put(u, st, paths, start, !cut);
+            }
+            return;
+        }
+        // A copy named "… 2", in the next free cell after the original.
+        "duplicate" => {
+            if let Some(p) = path {
+                let t = st.borrow().tiles.row_data(c.tile.max(0) as usize);
+                let start = t.map_or(Cell { col: 0, row: 0 }, |t| Cell {
+                    col: t.col,
+                    row: t.row,
+                });
+                put(u, st, vec![p], start, true);
+            }
+            return;
+        }
+        "rename" => {
+            if path.is_some() {
+                u.set_renaming(c.tile);
+            }
+            return;
+        }
+        _ => {}
+    }
+    if let (Some(n), Some(p)) = (id.strip_prefix("with:"), &path) {
+        if let Some(app) = n.parse::<usize>().ok().and_then(|n| c.with.get(n))
+            && let Err(e) = wx_files::apps::open_with(app, p)
+        {
+            say(u, &format!("{} didn't start: {e}", app.name));
+        }
+        return;
+    }
+    let desk = st.borrow().desk.clone();
+    if let Some(gone) = menu::act(id, &c.target, &desk) {
+        u.set_toast_text(format!("Moved {} to the Trash", gone.name()).into());
+        u.set_toast_action("Undo".into());
+        u.invoke_show_toast();
+        u.set_selected(-1);
+        *undo.borrow_mut() = Some(Undo::Trash(gone));
+    }
+    refresh(st);
+}
+
+/// Rename `p` to `name` (Files' rules: no taken name, no `/`), keeping its
+/// place on the grid.
+fn rename(u: &DesktopWindow, st: &Shared, p: &Path, name: &str) {
+    let old = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name == old {
+        return;
+    }
+    match wx_files::ops::rename(p, name) {
+        Ok(_) => {
+            let mut s = st.borrow_mut();
+            let mut l = load_layout(&s.layout);
+            keep_cell(&mut l, &old, name);
+            save_layout(&s.layout, &l);
+            s.dirty = true;
+        }
+        Err(e) => say(u, &e.to_string()),
+    }
+}
+
+/// A renamed file keeps its cell.
+fn keep_cell(l: &mut Layout, old: &str, new: &str) {
+    if let Some(c) = l.cells.remove(&format!("file:{old}")) {
+        l.cells.insert(format!("file:{new}"), c);
+    }
+}
+
 /// The grid's corner and cell size, for the drop and band maths.
 fn grid(ui: &DesktopWindow) -> (f32, f32, f32, f32) {
     (
@@ -954,14 +1145,20 @@ fn dnd(ui: &DesktopWindow, st: &Shared, undo: &Rc<std::cell::RefCell<Option<Undo
 }
 
 /// Files dropped at (`x`, `y`): they land from the cell under the pointer.
-/// Tiles of ~/Desktop coming back just move to there; anything else is
-/// moved or copied in off the UI thread, and `landed` places it.
 fn take_drop(ui: &DesktopWindow, st: &Shared, paths: Vec<PathBuf>, x: f32, y: f32) {
+    let start = desk_drop::drop_cell(x, y, grid(ui), ui.get_cols(), ui.get_rows());
+    put(ui, st, paths, start, false);
+}
+
+/// Put `paths` on the desktop from cell `start`. Tiles of ~/Desktop coming
+/// back just move there, unless `copy` (Paste after Copy, Duplicate), when
+/// they're copied under a new name; anything else is moved or copied in off
+/// the UI thread, and `landed` places it.
+fn put(ui: &DesktopWindow, st: &Shared, paths: Vec<PathBuf>, start: Cell, copy: bool) {
     let mut s = st.borrow_mut();
     let (cols, rows) = (ui.get_cols(), ui.get_rows());
-    let start = desk_drop::drop_cell(x, y, grid(ui), cols, rows);
     let desk = s.desk.clone();
-    let ours = |p: &PathBuf| p.parent().is_some_and(|d| d == desk);
+    let ours = |p: &PathBuf| !copy && p.parent().is_some_and(|d| d == desk);
     // The dropped tiles' own cells are free for them.
     let own: HashSet<String> = paths
         .iter()
@@ -1001,7 +1198,7 @@ fn take_drop(ui: &DesktopWindow, st: &Shared, paths: Vec<PathBuf>, x: f32, y: f3
             let done: Vec<Result<Landed, String>> = from_elsewhere
                 .iter()
                 .map(|p| {
-                    desk_drop::land(p, &desk, false).map_err(|e| {
+                    desk_drop::land(p, &desk, copy).map_err(|e| {
                         let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
                         format!("{}: {e}", name.unwrap_or_default())
                     })
@@ -1113,7 +1310,8 @@ fn refresh(st: &Rc<std::cell::RefCell<State>>) {
 
     let (cols, rows) = (ui.get_cols(), ui.get_rows());
     // Not while something is held or resized: the tiles are under the pointer.
-    if cols <= 0 || rows <= 0 || ui.get_moving() >= 0 || s.resizing {
+    // Nor while a name is being typed: the field would be rebuilt.
+    if cols <= 0 || rows <= 0 || ui.get_moving() >= 0 || s.resizing || ui.get_renaming() >= 0 {
         return;
     }
     let files = desktop_files(&s.desk);
@@ -1523,6 +1721,20 @@ fn agents_from(v: &Value) -> Agents {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_renamed_file_keeps_its_cell() {
+        let mut l = Layout::default();
+        l.cells.insert("file:a.txt".into(), Cell { col: 3, row: 2 });
+        l.cells.insert("file:b.txt".into(), Cell { col: 0, row: 0 });
+        keep_cell(&mut l, "a.txt", "notes.txt");
+        assert_eq!(
+            l.cells.get("file:notes.txt"),
+            Some(&Cell { col: 3, row: 2 })
+        );
+        assert!(!l.cells.contains_key("file:a.txt"));
+        assert_eq!(l.cells.get("file:b.txt"), Some(&Cell { col: 0, row: 0 }));
+    }
 
     fn item(id: &str, w: i32, h: i32) -> Item {
         Item {

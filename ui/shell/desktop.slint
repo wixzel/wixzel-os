@@ -71,6 +71,10 @@ export component DeskIcon inherits Rectangle {
     in property <Tile> item;
     in property <bool> selected;
     in property <length> tile: 56px;
+    // Rename (m4-pi-issues R2.67): the name becomes a field, as in Files.
+    in property <bool> renaming;
+    callback rename-done(string);
+    callback rename-cancelled();
     width: 92px;
     height: 116px;
     Rectangle {
@@ -113,7 +117,36 @@ export component DeskIcon inherits Rectangle {
             image-fit: cover;
         }
     }
-    Rectangle {
+    if root.renaming: Rectangle {
+        y: root.tile + 20px;
+        width: root.width - 4px;
+        height: 28px;
+        border-radius: Radius.sm;
+        background: Theme.surface;
+        border-width: 2px;
+        border-color: Theme.accent-edge;
+        field := TextInput {
+            x: 6px;
+            width: parent.width - 12px;
+            text: root.item.name;
+            font-family: Type.sans;
+            font-size: Type.caption.size;
+            font-weight: 600;
+            color: Theme.fg;
+            selection-background-color: Theme.accent-subtle;
+            selection-foreground-color: Theme.fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            single-line: true;
+            init => { self.focus(); self.select-all(); }
+            accepted => { root.rename-done(self.text); }
+            key-pressed(e) => {
+                if e.text == Key.Escape { root.rename-cancelled(); return accept; }
+                reject
+            }
+        }
+    }
+    if !root.renaming: Rectangle {
         y: root.tile + 20px;
         width: min(root.width - 4px, name.preferred-width + 14px);
         height: name.height + 4px;
@@ -387,6 +420,9 @@ export component DesktopSurface inherits Rectangle {
     in-out property <int> resizing: -1;
     // The note being typed in, or -1.
     in-out property <int> note-tile: -1;
+    // The tile whose name is being typed; -1 when none.
+    in-out property <int> renaming: -1;
+    callback rename-done(int, string);
     callback clicked(int);
     callback opened(int);
     callback background-clicked();
@@ -418,6 +454,7 @@ export component DesktopSurface inherits Rectangle {
         root.grab-y = gy;
         root.selected = -1;
         root.note-tile = -1;
+        root.renaming = -1;
         root.hold-at(i, x, y);
     }
     // The pointer moved while holding tile `i`: the cell under it, and whether it's free.
@@ -488,6 +525,7 @@ export component DesktopSurface inherits Rectangle {
                 root.resizing = -1;
             } else {
                 root.note-tile = -1;
+                root.renaming = -1;
                 root.background-clicked();
             }
         }
@@ -591,10 +629,16 @@ export component DesktopSurface inherits Rectangle {
             drop-shadow-blur: lifted ? Elevation.lg-blur * 2 : Elevation.md-blur;
             note-edited(text) => { root.note-edited(text); }
         }
-        if t.kind != "widget": DeskIcon { item: t; selected: i == root.selected || (i < root.picked.length && root.picked[i]); }
+        if t.kind != "widget": DeskIcon {
+            item: t;
+            selected: i == root.selected || (i < root.picked.length && root.picked[i]);
+            renaming: i == root.renaming;
+            rename-done(text) => { root.rename-done(i, text); }
+            rename-cancelled => { root.renaming = -1; }
+        }
         TouchArea {
-            // While typing in the note, clicks go to the text.
-            enabled: i != root.note-tile;
+            // While typing in the note or a name, clicks go to the text.
+            enabled: i != root.note-tile && i != root.renaming;
             property <bool> dragging;
             property <bool> ctrl;
             property <length> px;
@@ -634,6 +678,7 @@ export component DesktopSurface inherits Rectangle {
                     root.note-tile = i;
                 } else {
                     root.note-tile = -1;
+                    root.renaming = -1;
                     root.clicked(i);
                 }
             }
@@ -800,6 +845,11 @@ export component DesktopWindow inherits Window {
     callback resize-done(int);
     callback removed(int);
     callback note-edited(string);
+    // Rename and the keys for the selected tile (R2.67): "open", "trash",
+    // "rename", "copy", "cut", "paste".
+    in-out property <int> renaming <=> surface.renaming;
+    callback rename-done(int, string);
+    callback key-action(string);
     // The widget picker: what it offers, a click, and a drag out of it (the
     // host adds a tile for the widget being dragged and says its index).
     in property <[PickerItem]> picker-items;
@@ -815,11 +865,20 @@ export component DesktopWindow inherits Window {
     preferred-width: 1600px;
     preferred-height: 828px;
 
-    // Esc leaves the picker, then edit mode.
+    // Esc leaves the picker, then edit mode. Otherwise the keys the menu
+    // shows: Enter, Delete, F2 and Ctrl+C, X and V.
     keys := FocusScope {
         width: 0;
         height: 0;
         key-pressed(e) => {
+            if surface.mode == 0 && surface.renaming < 0 {
+                if e.text == Key.Return { root.key-action("open"); return accept; }
+                if e.text == Key.Delete { root.key-action("trash"); return accept; }
+                if e.text == Key.F2 { root.key-action("rename"); return accept; }
+                if e.modifiers.control && (e.text == "c" || e.text == "C") { root.key-action("copy"); return accept; }
+                if e.modifiers.control && (e.text == "x" || e.text == "X") { root.key-action("cut"); return accept; }
+                if e.modifiers.control && (e.text == "v" || e.text == "V") { root.key-action("paste"); return accept; }
+            }
             if e.text == Key.Escape && surface.mode == 3 {
                 surface.mode = 2;
                 return accept;
@@ -840,9 +899,20 @@ export component DesktopWindow inherits Window {
         height: root.height;
         tiles: root.tiles;
         data: root.data;
-        clicked(i) => { root.clicked(i); }
+        // A click gives the keys here, for Enter, Delete and the rest.
+        clicked(i) => {
+            keys.focus();
+            root.clicked(i);
+        }
         opened(i) => { root.opened(i); }
-        background-clicked => { root.background-clicked(); }
+        background-clicked => {
+            keys.focus();
+            root.background-clicked();
+        }
+        rename-done(i, text) => {
+            keys.focus();
+            root.rename-done(i, text);
+        }
         menu-requested(i, x, y) => { root.menu-requested(i, x, y); }
         drag-out(i) => { root.drag-out(i); }
         held-still(i) => { root.held-still(i); }

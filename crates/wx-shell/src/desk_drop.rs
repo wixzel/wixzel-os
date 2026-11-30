@@ -385,6 +385,30 @@ mod tests {
     }
 
     #[test]
+    fn duplicating_on_the_desktop_copies_under_a_new_name() {
+        // Duplicate, and Paste after Copy (m4-pi-issues R2.67).
+        let d = tmp("dup");
+        let desk = d.join("Desktop");
+        std::fs::create_dir_all(desk.join("Plans")).unwrap();
+        std::fs::write(desk.join("Plans/a.md"), "a").unwrap();
+        std::fs::write(desk.join("notes.txt"), "n").unwrap();
+        let f = land(&desk.join("notes.txt"), &desk, true).unwrap();
+        assert_eq!(f.to, desk.join("notes 2.txt"));
+        assert_eq!(
+            std::fs::read_to_string(desk.join("notes.txt")).unwrap(),
+            "n"
+        );
+        let p = land(&desk.join("Plans"), &desk, true).unwrap();
+        assert_eq!(p.to, desk.join("Plans 2"));
+        assert_eq!(
+            std::fs::read_to_string(desk.join("Plans 2/a.md")).unwrap(),
+            "a"
+        );
+        assert!(desk.join("Plans/a.md").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn undo_never_overwrites_what_came_back() {
         let d = tmp("undo");
         std::fs::write(d.join("a.txt"), "1").unwrap();
