@@ -15,9 +15,15 @@ RUN set -eux; \
     # image-builder runs these from inside the image: squashfs, the ISO,
     # its checksum, GRUB's own image (and podman, already in it).
     dnf install -y --setopt=install_weak_deps=False dracut-live squashfs-tools xorriso isomd5sum $cd $pc python3; \
-    # shim and GRUB where the ISO's EFI folder is copied from.
-    mkdir -p /boot/efi; \
-    cp -a /usr/lib/bootupd/updates/EFI /boot/efi/; \
+    # shim and GRUB where the ISO's EFI folder is copied from: bootupd's
+    # copy (AlmaLinux), or Fedora's /usr/lib/efi/PACKAGE/VERSION/EFI.
+    mkdir -p /boot/efi/EFI; \
+    if [ -d /usr/lib/bootupd/updates/EFI ]; then cp -a /usr/lib/bootupd/updates/EFI/. /boot/efi/EFI/; \
+    else for d in /usr/lib/efi/*/*/EFI; do if [ -d "$d" ]; then cp -a "$d"/. /boot/efi/EFI/; fi; done; fi; \
+    find /boot/efi/EFI -type f; \
+    if [ -z "$(find /boot/efi/EFI -iname 'shim*.efi')" ]; then \
+      echo "no shim found; shim files in the image:"; find /usr /boot -iname 'shim*.efi'; exit 1; \
+    fi; \
     # An initramfs that finds the squashfs on the stick (root=live:...).
     kver=$(ls /usr/lib/modules); \
     DRACUT_NO_XATTR=1 dracut --force --no-hostonly --zstd --reproducible \
