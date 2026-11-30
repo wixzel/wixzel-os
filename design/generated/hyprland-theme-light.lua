@@ -56,6 +56,8 @@ if hl.plugin and hl.plugin.hyprbars then
         tile_close_cmd = [[hyprctl dispatch 'hl.dsp.window.close()']],
         tile_maximise_cmd = [[hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized" })']],
         tile_minimise_cmd = [[hyprctl dispatch 'hl.dsp.window.move({ workspace = "special:minimized", follow = false })']],
+        menu_cmd = [[wx-shell window-menu]],
+        snap_cmd = [[wx-shell snap]],
         col = {
             text = "rgba(121826ff)",
             text_inactive = "rgba(6b758cff)",

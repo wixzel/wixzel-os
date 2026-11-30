@@ -68,6 +68,15 @@ pub(crate) fn half(a: Rect, side: Side) -> Rect {
     }
 }
 
+/// Whether a window at `now` is maximised: Wixzel's maximise (Hyprland
+/// patch hyprland-xdg-states.patch) is a resize to the free area less the
+/// title bar, not Hyprland's fullscreen mode, so `hyprctl` reports
+/// `fullscreen: 0` and the size tells.
+pub(crate) fn fills(a: Rect, now: Rect) -> bool {
+    let near = |x: i64, y: i64| (x - y).abs() <= 4;
+    near(now.x, a.x) && near(now.y, a.y + BAR) && near(now.w, a.w) && near(now.h, a.h - BAR)
+}
+
 /// The saved places, as `address x y w h` lines.
 fn parse_saved(text: &str) -> Vec<(String, Rect)> {
     text.lines()
@@ -109,7 +118,7 @@ fn store(saved: &[(String, Rect)]) {
     let _ = std::fs::write(p, format_saved(saved));
 }
 
-fn hyprctl_json(what: &str) -> Value {
+pub(crate) fn hyprctl_json(what: &str) -> Value {
     Command::new("hyprctl")
         .args([what, "-j"])
         .output()
@@ -118,7 +127,7 @@ fn hyprctl_json(what: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn dispatch(lua: &str) {
+pub(crate) fn dispatch(lua: &str) {
     let _ = Command::new("hyprctl").args(["dispatch", lua]).status();
 }
 
@@ -158,24 +167,25 @@ pub(crate) fn run(args: &[String]) -> crate::Result<()> {
         w: win["size"][0].as_i64().unwrap_or(0),
         h: win["size"][1].as_i64().unwrap_or(0),
     };
+    let monitors = hyprctl_json("monitors");
+    let id = win["monitor"].as_i64();
+    let Some(a) = monitors
+        .as_array()
+        .and_then(|ms| ms.iter().find(|m| m["id"].as_i64() == id))
+        .and_then(area)
+    else {
+        return Ok(());
+    };
+    let maxed = full == 0 && fills(a, now);
     let mut saved = load();
     let was = saved.iter().position(|(a, _)| *a == address);
     match how {
         "left" | "right" => {
-            let monitors = hyprctl_json("monitors");
-            let id = win["monitor"].as_i64();
-            let Some(a) = monitors
-                .as_array()
-                .and_then(|ms| ms.iter().find(|m| m["id"].as_i64() == id))
-                .and_then(area)
-            else {
-                return Ok(());
-            };
             if full != 0 {
                 dispatch(&unfullscreen(full));
             }
             // Keep where it was before its first snap, so ↓ can go back.
-            if was.is_none() && full == 0 && now.w > 0 && now.h > 0 {
+            if was.is_none() && full == 0 && !maxed && now.w > 0 && now.h > 0 {
                 saved.push((address.clone(), now));
                 store(&saved);
             }
@@ -188,10 +198,14 @@ pub(crate) fn run(args: &[String]) -> crate::Result<()> {
                 dispatch(&cmd);
             }
         }
-        "up" => dispatch(r#"hl.dsp.window.fullscreen({ mode = "maximized", action = "set" })"#),
+        // Wixzel's maximise toggles, so only when it isn't maximised yet.
+        "up" if full == 0 && !maxed => dispatch(MAXIMISE),
+        "up" => {}
         "down" => {
             if full != 0 {
                 dispatch(&unfullscreen(full));
+            } else if maxed {
+                dispatch(MAXIMISE); // back to the size it had
             } else if let Some(i) = was {
                 let (_, r) = saved.remove(i);
                 store(&saved);
@@ -211,6 +225,10 @@ pub(crate) fn run(args: &[String]) -> crate::Result<()> {
     }
     Ok(())
 }
+
+/// Wixzel's maximise, as the title bar's button does it: maximised mode on a
+/// floating window is the patch's toggle.
+const MAXIMISE: &str = r#"hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })"#;
 
 /// Leave maximised (1) or full screen (2).
 fn unfullscreen(full: i64) -> String {
@@ -284,6 +302,47 @@ mod tests {
         assert_eq!(r.x + r.w, a.w - GAP);
         assert_eq!(r.x - (l.x + l.w), GAP, "one gap between the halves");
         assert_eq!(l.y - BAR, GAP, "the title bar starts one gap down");
+    }
+
+    #[test]
+    fn a_maximised_window_is_known_by_its_size() {
+        let a = Rect {
+            x: 0,
+            y: 0,
+            w: 2560,
+            h: 1344,
+        };
+        assert!(fills(
+            a,
+            Rect {
+                x: 0,
+                y: 40,
+                w: 2560,
+                h: 1304
+            }
+        ));
+        assert!(
+            fills(
+                a,
+                Rect {
+                    x: 1,
+                    y: 41,
+                    w: 2558,
+                    h: 1302
+                }
+            ),
+            "a border's worth off"
+        );
+        assert!(!fills(a, half(a, Side::Left)));
+        assert!(!fills(
+            a,
+            Rect {
+                x: 0,
+                y: 40,
+                w: 2000,
+                h: 1304
+            }
+        ));
     }
 
     #[test]

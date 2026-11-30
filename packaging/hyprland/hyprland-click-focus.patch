@@ -1,0 +1,45 @@
+Wixzel's patch to Hyprland 0.57.2: a click in a window gives it the keyboard
+(m4-pi-issues.md R2.55).
+
+Upstream moves the keyboard on a click only when the click is in a different
+window from the focused one. When a layer surface took the keyboard (the
+desktop's on-demand layer, a menu) while the window stayed the focused
+window, clicking in that window did nothing: Terminal ignored keys until its
+title bar was dragged. A click in the focused window now also refocuses it
+when the keyboard is with another app, unless the pointer is over a layer
+surface. An exclusive layer (Home, the lock screen) still keeps the keyboard:
+rawWindowFocus refuses then.
+
+--- a/src/managers/input/InputManager.cpp
++++ b/src/managers/input/InputManager.cpp
+@@ -842,6 +842,21 @@
+     }
+ }
+ 
++// Wixzel: whether the keyboard is somewhere other than window w's app, such
++// as a layer surface (the desktop, a menu) that took it while w stayed the
++// focused window. A click in w then has to bring the keyboard back; upstream
++// only refocused when the click was in a different window (m4-pi-issues.md
++// R2.55: Terminal ignored keys after clicks until its title bar was dragged).
++static bool wixzelKeyboardElsewhere(PHLWINDOW w) {
++    if (!w || !w->wlSurface())
++        return false;
++    const auto SURF = w->wlSurface()->resource();
++    if (!SURF)
++        return false;
++    const auto KB = g_pSeatManager->m_state.keyboardFocus.lock();
++    return !KB || KB->client() != SURF->client();
++}
++
+ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<IPointer> mouse) {
+ 
+     // notify the keybind manager
+@@ -886,7 +901,7 @@
+                 break;
+ 
+             if ((g_pSeatManager->m_mouse.expired() || !isConstrained()) /* No constraints */
+-                && (w && Desktop::focusState()->window() != w) /* window should change */) {
++                && (w && (Desktop::focusState()->window() != w || (!m_lastFocusOnLS && wixzelKeyboardElsewhere(w)))) /* window should change, or take back the keyboard */) {
+                 // a bit hacky
+                 // if we only pressed one button, allow us to refocus. m_lCurrentlyHeldButtons.size() > 0 will stick the focus
+                 if (m_currentlyHeldButtons.size() == 1) {

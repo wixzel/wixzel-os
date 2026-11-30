@@ -805,6 +805,12 @@ macro_rules! wx_exact_icons {
         }
         if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/icons/mini/keyboard.svg"
+        ))) {
+            g.set_mini_keyboard(i);
+        }
+        if let Ok(i) = slint::Image::load_from_svg_data(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
             "/../../ui/icons/mini/lock.svg"
         ))) {
             g.set_mini_lock(i);

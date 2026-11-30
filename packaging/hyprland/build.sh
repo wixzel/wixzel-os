@@ -106,11 +106,13 @@ done
 # --- Hyprland -------------------------------------------------------------------
 # Unpacked afresh with our patches: apps' own maximise and minimise buttons
 # (hyprland-xdg-states.patch), and the Frost texture taken from the
-# wallpaper alone (hyprland-frost-wallpaper.patch, ADR-0017).
+# wallpaper alone (hyprland-frost-wallpaper.patch, ADR-0017), and a click
+# in a window taking back the keyboard (hyprland-click-focus.patch, R2.55).
 rm -rf "$WORK/src/Hyprland-$(version Hyprland)"
 src="$(unpack Hyprland "$(version Hyprland)")"
 patch -d "$src" -p1 --quiet < "$HERE/hyprland-xdg-states.patch"
 patch -d "$src" -p1 --quiet < "$HERE/hyprland-frost-wallpaper.patch"
+patch -d "$src" -p1 --quiet < "$HERE/hyprland-click-focus.patch"
 cmake_build Hyprland "$PREFIX" -DNO_HYPRPM=ON -DBUILD_HYPRTESTER=OFF
 
 # Our Lua must not be visible to the libraries Hyprland loads (see above).

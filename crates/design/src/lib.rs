@@ -453,6 +453,10 @@ fn titlebar(
         ("tile_close_cmd", format!("[[{close}]]")),
         ("tile_maximise_cmd", format!("[[{maximise}]]")),
         ("tile_minimise_cmd", format!("[[{minimise}]]")),
+        // A right-click on the bar: the window's menu (R2.64). A bar drag
+        // ending at a screen edge: a half, or maximised (R2.65).
+        ("menu_cmd", "[[wx-shell window-menu]]".into()),
+        ("snap_cmd", "[[wx-shell snap]]".into()),
         ("col:tile_icon", format!("\"{}\"", col("fg-muted")?)),
         ("col:tile_icon_hover", format!("\"{}\"", col("fg")?)),
         (
