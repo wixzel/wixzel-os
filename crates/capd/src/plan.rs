@@ -72,9 +72,12 @@ impl Test {
         ("contains", Test::Contains),
     ];
 
-    /// Whether `value` passes, ignoring case.
+    /// Whether `value` passes, ignoring case and a trailing `/` on either
+    /// side: listings show a folder as "New Folder/" (R2.61), so a model
+    /// copying that must still match the entry's name.
     fn holds(self, value: &str, text: &str) -> bool {
-        let (v, t) = (value.to_lowercase(), text.to_lowercase());
+        let fold = |s: &str| s.trim_end_matches('/').to_lowercase();
+        let (v, t) = (fold(value), fold(text));
         match self {
             Test::Equals => v == t,
             Test::EndsWith => v.ends_with(&t),
@@ -760,6 +763,17 @@ fn fill_form(
     }
 }
 
+/// A `/kind` condition in the words people use: listings say "directory",
+/// and "folder" or "dir" mean the same (R2.61). Anything else is as written.
+fn kind_word<'a>(path: &str, text: &'a str) -> &'a str {
+    let folder = ["folder", "folders", "dir", "directories"];
+    if path == "/kind" && folder.iter().any(|w| text.eq_ignore_ascii_case(w)) {
+        "directory"
+    } else {
+        text
+    }
+}
+
 /// The elements a repeated step acts on: the list in `outputs`, filtered by
 /// its conditions, refused when longer than `MAX_EACH`.
 pub fn each_items(f: &ForEach, outputs: &[Value]) -> Result<Vec<Value>, String> {
@@ -777,7 +791,7 @@ pub fn each_items(f: &ForEach, outputs: &[Value]) -> Result<Vec<Value>, String> 
             f.conditions.iter().all(|c| {
                 item.pointer(&c.path)
                     .and_then(Value::as_str)
-                    .is_some_and(|v| c.test.holds(v, &c.text))
+                    .is_some_and(|v| c.test.holds(v, kind_word(&c.path, &c.text)))
             })
         })
         .cloned()
@@ -1039,6 +1053,45 @@ mod tests {
         let e = each_items(&all, &more).unwrap_err();
         assert!(e.contains("51") && e.contains("50"), "{e}");
         assert!(each_items(&all, &[json!({ "list": "a" })]).is_err());
+    }
+
+    #[test]
+    fn a_folder_matches_with_its_slash_and_in_plain_words() {
+        // R2.61: "delete the new folder from desktop" trashed nothing.
+        let outputs = [json!({ "entries": [
+            { "name": "New Folder", "kind": "directory" },
+            { "name": "New Folder.txt", "kind": "file" },
+            { "name": "notes", "kind": "file" } ] })];
+        let names = |where_: Value| -> Vec<String> {
+            let f = one(json!({ "capability": "c", "input": {},
+                "for_each": { "$step": 0, "path": "/entries", "where": where_ } }))
+            .for_each
+            .unwrap();
+            each_items(&f, &outputs)
+                .unwrap()
+                .iter()
+                .map(|i| i["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            names(json!([{ "path": "/name", "equals": "New Folder/" }])),
+            ["New Folder"]
+        );
+        assert_eq!(
+            names(json!([{ "path": "/name", "equals": "new folder" }])),
+            ["New Folder"]
+        );
+        for word in ["folder", "Folder", "dir", "directory"] {
+            assert_eq!(
+                names(json!([{ "path": "/kind", "equals": word }])),
+                ["New Folder"],
+                "{word}"
+            );
+        }
+        // Only /kind gets the plain words; a name is still matched as written.
+        assert!(names(json!([{ "path": "/name", "equals": "directory" }])).is_empty());
+        // Still exact apart from case and the slash: no loose matches.
+        assert!(names(json!([{ "path": "/name", "equals": "New" }])).is_empty());
     }
 
     #[test]

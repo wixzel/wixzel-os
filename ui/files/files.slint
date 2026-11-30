@@ -733,6 +733,11 @@ export component FilesWindow inherits Window {
         property <bool> band-ctrl;
         property <bool> banded;
         TouchArea {
+            // At the content's top-left: left to Slint, it's centred, and in
+            // a short folder it sat above the content, so every mouse-y it
+            // gave was too large and the band drew low (R2.62).
+            x: 0;
+            y: 0;
             width: flick.width;
             height: max(flick.height, flick.content-height);
             clicked => {

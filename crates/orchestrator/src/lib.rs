@@ -824,7 +824,11 @@ pub fn describe(results: &Value, tools: &[Value]) -> String {
             Some(n) => format!(" ({n} times)"),
             None => String::new(),
         };
-        if r["ok"] == true {
+        if r["ok"] == true && r["repeats"].as_u64() == Some(0) {
+            // A repeated step whose list had nothing that matched: it
+            // didn't run at all, so it isn't "done" (R2.61).
+            lines.push(format!("Not done: {what}: nothing in the list matched"));
+        } else if r["ok"] == true {
             lines.push(format!("Done: {what}{times}"));
             if let Some(summary) = r["output"]["summary"].as_str() {
                 let all: Vec<&str> = summary.trim_end().lines().collect();
@@ -888,20 +892,23 @@ pub fn asks_for_change(request: &str) -> bool {
 
 /// Whether every step that ran only reads, going by each tool's effect
 /// class as `capd` lists it. A step whose tool isn't listed counts as a
-/// change, so this never claims "only looked" by mistake.
+/// change, so this never claims "only looked" by mistake. A repeated step
+/// that ran 0 times (nothing matched) changed nothing, whatever its tool
+/// (R2.61).
 pub fn only_read(results: &Value, tools: &[Value]) -> bool {
     let list = results["results"].as_array().cloned().unwrap_or_default();
     !list.is_empty()
         && list.iter().all(|r| {
-            tools
-                .iter()
-                .any(|t| t["id"] == r["capability"] && t["effect_class"] == "read")
+            r["repeats"].as_u64() == Some(0)
+                || tools
+                    .iter()
+                    .any(|t| t["id"] == r["capability"] && t["effect_class"] == "read")
         })
 }
 
 /// What's said first when a request asked for a change and the plan only
 /// looked, so the result isn't read as the change being made (R2.49).
-pub const ONLY_LOOKED: &str = "Nothing was changed: the plan only looked.";
+pub const ONLY_LOOKED: &str = "Nothing was changed.";
 
 #[cfg(test)]
 mod tests {
@@ -1132,6 +1139,25 @@ mod tests {
         assert!(!only_read(&wrote, &tools));
         assert!(!only_read(&unknown, &tools));
         assert!(!only_read(&json!({ "results": [] }), &tools));
+        // R2.61: a trash step that matched nothing ran 0 times.
+        let none = json!({ "results": [
+            { "capability": "fs.list_directory", "ok": true },
+            { "capability": "fs.trash", "ok": true, "repeats": 0 } ] });
+        assert!(only_read(&none, &tools));
+        let some = json!({ "results": [
+            { "capability": "fs.list_directory", "ok": true },
+            { "capability": "fs.trash", "ok": true, "repeats": 1 } ] });
+        assert!(!only_read(&some, &tools));
+        let names = [
+            json!({ "id": "fs.list_directory", "name": "List a folder" }),
+            json!({ "id": "fs.trash", "name": "Move to the Trash" }),
+        ];
+        let text = describe(&none, &names);
+        assert!(
+            text.contains("Not done: Move to the Trash: nothing in the list matched"),
+            "{text}"
+        );
+        assert!(!text.contains("0 times"), "{text}");
     }
 
     #[test]
