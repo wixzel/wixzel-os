@@ -1,0 +1,63 @@
+# 0027. Our own installer: a live USB that is Wixzel, with "Install" in the welcome setup
+
+- **Status:** Proposed. Aqeel chose the direction on 2026-11-30 ("we need the best possible, less friction for users to install and setup"; then "Our own installer" over Fedora's Anaconda). The screens are a draft (`ui/previews/installer-preview.slint`), not approved. Nothing is built.
+- **Date:** 2026-11-30
+- **Idea:** Installing should be as easy as Omarchy's: one download from os.wixzel.com, written to a USB stick, a few questions, done. It should look like Wixzel from the first screen to the desktop.
+
+## Context
+
+- **What a user can get today.** There's a Pi image for an SD card, an x86-64 disk image that runs Wixzel from a USB stick but installs nothing, and an arm64 VM disk (m4-images.md). None of them puts Wixzel on a PC's own disk.
+- **How Omarchy does it.** It ships one ISO a release, with a `.sha256` file next to it. You write it with balenaEtcher, Rufus or Caligula, boot it with Secure Boot off, and answer about five questions. It then installs onto the internal disk, encrypted by default, either on the whole disk or in free space beside another system.
+- **Fedora's installer (Anaconda)** can install a bootc image from an ISO (`anaconda-iso`). But its screens are Fedora's, which breaks §4.10 ("The UI must not look like Linux"). Hiding them with an automatic kickstart would leave a disk wiped with little warning, and no way to keep Windows.
+- **A live ISO from our own image.** osbuild's `image-builder` (bootc-image-builder's successor) has a `bootc-generic-iso` type. The ISO's root filesystem is a squashfs of a bootc container image (`/LiveOS/squashfs.img`), and it boots straight into that image as a live session. Its labels and boot entries come from `/usr/lib/bootc-image-builder/iso.yaml` in the image. AlmaLinux builds its live ISOs this way. This hasn't been tried with our image yet.
+- **The welcome setup** (`wx-welcome`, `ui/welcome/welcome.slint`) already runs before any login, full screen, in our design. It's a sequence of pages, with root changes going through `wx-welcome-helper` (sudoers).
+
+## Decision
+
+1. **One ISO per architecture,** `wixzel-os-x86-64.iso` and `wixzel-os-arm64.iso`, each with a `.sha256` file and a signature, built in CI with `image-builder --type bootc-generic-iso` from the same image the updates use. It's a hybrid ISO, so Etcher, Rufus, Ventoy, `dd` and VMs all take it. The Pi keeps its SD-card image (see 7).
+2. **The stick boots into Wixzel itself,** not a separate installer system: our boot screen, then the welcome setup. Its first page offers **Try Wixzel**, which keeps going as today in a session that is forgotten at shutdown, or **Install on this computer**.
+3. **Install asks four things, on our own pages:**
+   - **Where:** the computer's disks, by name and size. The USB stick itself isn't offered.
+   - **How:** use the whole disk (everything on it is erased), or the free space beside Windows. The free-space option appears only when there's enough (at least 32 GB).
+   - **Encrypt:** on by default. The disk is unlocked with the TPM when there is one, else with a passphrase at start.
+   - **Confirm:** one sentence that says what will be erased, with a button named for what it does ("Erase and install").
+
+   Then a progress page, and "Remove the USB stick and restart". After the restart, the welcome setup runs on the installed system as it does on the Pi: language, Wi-Fi, account, look, and the rest.
+4. **The install is `bootc install`, run by `wx-welcome-helper`** (root, behind sudoers). The welcome app only sends the choices, as fixed arguments that the helper checks: the disk by its stable `/dev/disk/by-id` name, the mode, and encryption on or off. Nothing the user types reaches a command line.
+   - Whole disk: `bootc install to-disk --block-setup tpm2-luks` (or plain, if encryption is off).
+   - Free space: the helper makes the partitions in the free space, and then runs `bootc install to-filesystem` into them.
+   - The system installed follows `ghcr.io/wixzel/wixzel-os:<channel>-<arch>` for updates.
+   - The image to install comes from the stick, so installing needs no internet: an OCI archive of the same image on the ISO, or the live root itself if bootc can install from it. Which of the two, and the ISO size that follows, is the first thing to try.
+5. **No shrinking Windows.** v1 doesn't resize NTFS or BitLocker partitions. If there's too little free space, the page says how to make room in Windows (Disk Management, "Shrink Volume") and that the BitLocker recovery key should be at hand.
+6. **Secure Boot:** the ISO boots through Fedora's shim, signed with Microsoft's third-party key (2011). The download page and the stick's first page say to turn Secure Boot off rather than change its setting, because of what happened on the Surface (m4-images.md). Signing for the 2023 certificates is a separate, later step.
+7. **The Pi:** os.wixzel.com publishes a Raspberry Pi Imager repository file (`os_list` JSON), so Imager can list Wixzel with its image, size and checksum. Imager also writes the card. Getting into Imager's own default list is Raspberry Pi's decision, and we'd ask later.
+8. **Download page:** os.wixzel.com shows one download per device, with the checksum, how to write the stick, and the Secure Boot step. The files sit on GitHub Releases of wixzel/wixzel-os until there's a better host.
+
+## Alternatives considered
+
+- **Anaconda ISO** (`anaconda-iso`): one CI job, so it would ship soonest. But it looks like Fedora (§4.10), and automating it away loses the choice of disk and Windows. Kept only as a fallback if the live ISO can't be made to work.
+- **A separate minimal installer system** (own initramfs, text or small graphical UI): it duplicates the welcome setup and can't let you try before installing.
+- **Keep the run-from-USB disk images:** no install onto the internal disk at all, and USB sticks are slow and wear out.
+
+## Attack-suite tests
+
+- The helper refuses a disk that isn't a whole disk listed by `lsblk` as not removable and not the boot medium, and it refuses a disk named any way other than by its `by-id` path. Each test tries the refused disk and expects a refusal.
+- The helper refuses an install from anything except the image on the stick, so an image reference can't be passed in.
+- `wx-welcome` can't run the helper's install except through its sudoers rule, and not at all on an installed system (no live-session marker).
+
+## Consequences
+
+- **Easier:** one download per PC, one look from the first screen, trying before installing, and the same image and update path as the containers.
+- **Harder:**
+  - Partitioning free space safely next to Windows.
+  - TPM unlock across firmware updates.
+  - The ISO's size, if it carries the image twice.
+  - A live session that forgets what it does (an overlay in RAM, so 4 GB is the minimum on the stick).
+- **To do, in order:**
+  1. Build one ISO in CI from today's image and boot it in the Mac VM and on the Surface, to find out whether it works and how big it gets.
+  2. Install to a whole disk from the live session, in the VM.
+  3. Build the installer pages and the helper, with tests first.
+  4. Free space beside Windows, on the Surface.
+  5. Encryption.
+  6. The Pi Imager file and the download page.
+- **Open:** whether bootc can install from the live root without a second copy; how `image-builder` handles our SELinux labels (see the welcome fix in m4-images.md); and arm64 PCs with UEFI beyond VMs (none to test on).
