@@ -1,35 +1,59 @@
 # Wixzel OS
 
-A Linux-based desktop operating system where you speak or type what you want, AI agents can safely act on it, and your data belongs to you, because the system, not the AI, decides what each agent may touch.
+A beautifully designed, AI-native operating system, built on Linux.
 
-**Status:** phase 4, M4 developer preview, not released yet. The Raspberry Pi 5 image boots to the Wixzel desktop and is tested on a Pi each round. `capd`, the `os-mcp` bridge, the sandbox and the voice engine work, and the attack suite runs in CI. Much is unfinished: see [the open Pi issues](docs/milestones/m4-pi-issues.md) and [what v0.1 still needs](docs/milestones/m4-release.md).
+Wixzel OS has its own desktop and apps, designed from scratch rather than borrowed from GNOME or KDE. AI agents are part of the system: each runs in a sandbox, and a broker (`capd`), not the AI, decides what it may touch.
+
+> **Developer preview, not released yet.** Expect rough edges. What works and what doesn't is below.
+
+## What works today
+
+- **The desktop on the Raspberry Pi 5.** The Pi image boots to the Wixzel desktop and is tested on a real Pi every round. It includes the welcome setup, login and lock screens, the dock, Files, Settings, light and dark themes, and window management. Open issues: [m4-pi-issues.md](docs/milestones/m4-pi-issues.md).
+- **The agent guardrails, in the VM and CI.** The broker, its MCP bridge (`os-mcp`), the sandbox and the egress filter work, and the [attack suite](attack-suite/) tries to break each guardrail on every CI run. Agents haven't been tried on the Pi yet. The Pi's kernel also has no SELinux, so the sandbox is weaker there until we build our own kernel ([m4-rpi5.md](docs/milestones/m4-rpi5.md)).
+- **Voice**, transcribed locally, in the VM.
+
+## In progress
+
+- **Other devices.** Images for x86-64 PCs and generic arm64 build on CI, but none has been booted on its hardware yet.
+- **Updates without reflashing**, signed ([ADR-0026](docs/decisions/0026-signed-updates-for-the-pi.md)).
+- **Using agents for everyday tasks** from the desktop ([m4-agents.md](docs/milestones/m4-agents.md)).
+- **What v0.1 needs before release:** [m4-release.md](docs/milestones/m4-release.md).
+
+## Try it on a Raspberry Pi 5
+
+1. Download the `wixzel-os-rpi5` artifact from a recent [CI run](https://github.com/wixzel/wixzel-os/actions/workflows/ci.yml), and check it with `sha256sum -c wixzel-os-rpi5.img.xz.sha256`.
+2. Flash `wixzel-os-rpi5.img.xz` to an SD card with Raspberry Pi Imager (Choose OS → Use custom). Skip Imager's OS customisation.
+3. Boot the Pi with a screen, keyboard and mouse. The welcome setup takes it from there.
+
+More detail is in [m4-rpi5.md](docs/milestones/m4-rpi5.md#flashing).
+
+## Docs
+
+- [Vision](docs/vision.md): what this OS is, who it's for, and why it exists
+- [Architecture](docs/architecture.md): components, trust boundaries and the build plan
+- [Threat model](docs/threat-model.md): what we defend against, and what we don't yet
+- [Decision records](docs/decisions/): the choices made, and why
+- [Roadmap](docs/roadmap.md): every phase and milestone, from the first demos to v1.0
+- [Milestones](docs/milestones/): what's being built now ([M4](docs/milestones/m4.md))
+- [Use cases](docs/use-cases.md): real problems Wixzel solves, each marked built, planned or idea
+
+## Development
+
+The system layer is Rust, and the UI is [Slint](https://slint.dev) on [Hyprland](https://hyprland.org) for now. Our own compositor comes later.
+
+- **A dev VM:** a headless Fedora VM in [Lima](https://lima-vm.io).
+  - Create it: `limactl create --name=wixzel-dev dev/lima/wixzel-dev.yaml && limactl start wixzel-dev`
+  - Run the tests from the host: `dev/vm-cargo.sh test --workspace`
+  - Try the broker: run `dev/capd-dev.sh` in the VM, then `wxctl list` in another VM shell.
+  - Use it from Claude Code: `claude mcp add wixzel -- "$PWD/dev/os-mcp-vm.sh"`
+  - See the attack demo: `dev/attack-demo.sh` in the VM.
+- **Images:** CI builds an image for every target ([ci.yml](.github/workflows/ci.yml)).
+- **How we work:** [CLAUDE.md](CLAUDE.md) has the rules. Design changes go in the docs first, and no guardrail counts as done without an attack-suite test.
 
 ## Security
 
 Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) says, not in a public issue.
 
-## Docs
-
-- [Vision](docs/vision.md): what this OS is, who it's for, why it exists
-- [Architecture](docs/architecture.md): components, trust boundaries, build plan
-- [Decision records](docs/decisions/): choices made, and why
-- [Roadmap](docs/roadmap.md): every phase and milestone, from first demos to v1.0
-- [Threat model](docs/threat-model.md): what we defend against
-- [Use cases](docs/use-cases.md): real problems Wixzel solves, each marked built, planned or idea
-- [Milestones](docs/milestones/): what we build next ([M1](docs/milestones/m1.md))
-- [Original brief](docs/original-brief.md): the starting document, kept for history
-
-## Development
-
-- **Now:** a headless Fedora VM in [Lima](https://lima-vm.io) on an M2 Mac (ARM64) for the broker, `os-mcp` and the voice prototype.
-  - Create it: `limactl create --name=wixzel-dev dev/lima/wixzel-dev.yaml && limactl start wixzel-dev`
-  - Test from the Mac: `dev/vm-cargo.sh test --workspace`
-  - Try `capd`: run `dev/capd-dev.sh` in the VM, then `wxctl list` in another VM shell
-  - Use it from Claude Code on the Mac: `claude mcp add wixzel -- "$PWD/dev/os-mcp-vm.sh"`
-  - Voice: `dev/voice-models.sh` in the VM downloads the speech models; `dev/voice-record.sh` on the Mac records your benchmark set; then `wx-voice-bench --set local/voice-set` in the VM ([notes](docs/milestones/m1-voice.md))
-- **Later:** UTM for GUI work. Real-hardware tests on a Raspberry Pi 5 (ARM64) and a Surface Laptop 2 (x86-64).
-- Images for every target are built on CI.
-
 ## Licence
 
-[Apache-2.0](LICENSE) for Wixzel OS's own code ([ADR-0008](docs/decisions/0008-licence.md)). Third-party components keep their own licences.
+Wixzel OS's own code is under [Apache-2.0](LICENSE) ([ADR-0008](docs/decisions/0008-licence.md)). The exception is the shell and apps that use Slint: Slint is used under GPLv3, so those binaries are GPLv3 ([m4-toolkit.md](docs/milestones/m4-toolkit.md)). Third-party components keep their own licences, and the wallpapers are credited in [CREDITS.md](design/wallpapers/CREDITS.md).
