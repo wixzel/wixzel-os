@@ -31,6 +31,16 @@ check "capd prints its version" /usr/bin/capd --version
 check "the welcome setup is packaged" test -x /usr/libexec/wixzel/wx-welcome-helper
 check "its sudoers rule is valid" visudo -cf /etc/sudoers.d/wixzel-welcome
 check "the welcome setup is on" systemctl is-enabled --quiet wixzel-welcome.service
+# With SELinux on, a login can only start Hyprland if its programs are
+# labelled as programs (m4-images.md). Images with a policy only (not the
+# Pi's mkosi root, which has none).
+# The policy's own list (matchpathcon needs SELinux on, and a container
+# has it off).
+fc=/etc/selinux/targeted/contexts/files/file_contexts
+if [ -f "$fc" ]; then
+  check "SELinux labels Hyprland's programs bin_t" \
+    grep -qF '/usr/lib/wixzel/hyprland/bin(/.*)?	system_u:object_r:bin_t:s0' "$fc"
+fi
 n=$(ls /usr/share/wixzel/manifests/*.json | wc -l)
 [ "$n" -ge 10 ] && ok "$n manifests installed" || no "only $n manifests"
 pinned=1

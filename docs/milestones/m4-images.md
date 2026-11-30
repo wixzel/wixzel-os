@@ -72,13 +72,24 @@ Checks that caught real bugs while building this: rpm's post-install step rewrot
 
 ### A VM image for the MacBook Air M2
 
-**Planned 2026-11-30 (Aqeel: test the images on "my Macbook Air M2"), not built or booted yet.** The Mac can't run Wixzel natively: that needs Asahi Linux's kernel and boot chain, which is outside M4. So the Mac runs the `arm64-generic` image in a VM. The headless boot above used the dev image without the desktop, built in the dev VM. This test is the full desktop image, built in CI.
+**Planned 2026-11-30 (Aqeel: test the images on "my Macbook Air M2"); built (run 46429950518) and booted on the Air the same day: it reaches the welcome setup, which needed the SELinux fix below.** The Mac can't run Wixzel natively: that needs Asahi Linux's kernel and boot chain, which is outside M4. So the Mac runs the `arm64-generic` image in a VM. The headless boot above used the dev image without the desktop, built in the dev VM. This test is the full desktop image, built in CI.
 
 - **How:** `image/usb-disk.sh` takes the image to follow for updates as a third argument. CI's `mac-vm` job (`ubuntu-24.04-arm`) builds the image, installs it onto a 14 GiB disk following `ghcr.io/wixzel/wixzel-os:dev-arm64-generic`, and converts the disk to compressed qcow2. It keeps the disk as the run's `wixzel-os-arm64-vm` artifact for 14 days.
 - **When:** only when asked for (`mac_vm` on a manual run), like `surface_usb`.
-- **On the Mac:** `dev/mac-vm.sh DISK.qcow2` boots the disk in QEMU with HVF (UEFI from QEMU's own `edk2` files), in a window with a virtio GPU, USB keyboard and tablet, 4 cores and 3 GB of memory. The Mac has 8 GB, so stop the dev VM (`limactl stop wixzel-dev`) first.
+- **On the Mac:** `dev/mac-vm.sh DISK.qcow2` boots the disk in QEMU with HVF (UEFI from QEMU's own `edk2` files), in a window with a virtio GPU, USB keyboard and tablet, 4 cores and 3 GB of memory, at the Mac's own screen resolution. The Mac has 8 GB, so stop the dev VM (`limactl stop wixzel-dev`) first, or give it less (`WX_MEM=2048`).
 - **Graphics are the open question.** Homebrew's QEMU has no 3D for the guest, so Hyprland has to use Mesa's software renderer (llvmpipe), if it starts at all. Expect it to be slow. Whether the desktop comes up, and how it feels, is the first result to record. If it doesn't come up, the next things to try are UTM (its virtio GPU has 3D through ANGLE) and the serial console (`WX_SERIAL=1`).
 - **Not proven by this:** anything about the Mac's own hardware. This is the `arm64-generic` image on a virtual machine.
+
+### Found: the welcome setup couldn't start where SELinux is on
+
+**Found 2026-11-30 in the Mac VM (run 46429950518's disk); fixed in the image, not yet booted with the fix.** On the Surface stick and in the Mac VM the welcome setup failed at once ("Failed to start wixzel-welcome.service") and the console's "Create your account" prompt came instead. It wasn't the Surface's screen.
+
+- **Cause:** our Hyprland build (`wx-hyprland`) puts its programs in `/usr/lib/wixzel/hyprland/bin/`, which Fedora's SELinux policy labels `lib_t`, as it does all of `/usr/lib`. The welcome service logs in through PAM (`PAMName=login`), so it runs in `unconfined_t`, and a domain can only be entered through a program labelled as one (`bin_t`). The journal: `Failed to execute /usr/bin/start-hyprland: Permission denied`, status 203/EXEC, and the AVC `denied { entrypoint } ... path=".../start-hyprland" tcontext=...:lib_t`. Logging in after setup starts Hyprland the same way, so it would have failed too.
+- **Why the Pi never saw it:** its images install with SELinux off (`bootc install --disable-selinux`, and the mkosi image has no policy). The x86-64 and arm64-generic disks install with SELinux enforcing.
+- **Proof:** with SELinux permissive for one boot (`enforcing=0`), the same disk's welcome setup started (Hyprland and its session running as `wx-welcome`).
+- **Fix:** a policy module, `wixzel_hyprland` (`image/rootfs/usr/share/wixzel/selinux/wixzel_hyprland.cil`), labels `/usr/lib/wixzel/hyprland/bin(/.*)?` as `bin_t`; the Containerfile installs it with `semodule`, so `bootc install` labels the files with it. Its libraries stay `lib_t`. Tried in the VM: after `semodule -i`, `matchpathcon` gives `bin_t` for the programs and still `lib_t` for `lib/`. `image/check.sh` fails an image whose policy doesn't label `start-hyprland` `bin_t`. Not proven until a disk built with it boots enforcing.
+- **Also in that boot's journal, not looked at yet:** `wixzel-firstboot-user.service` failed, with an SELinux denial of a unit start from `xdm_t`.
+- **Screen size in the VM:** QEMU's virtio GPU offers modes up to 5120 × 2160, and the welcome setup's config takes the highest mode at scale 1, so its screen came up far too big. `dev/mac-vm.sh` now asks for the Mac's own resolution (2880 × 1864 on this Air) and scales the window to fit; the welcome setup still picks the highest mode, so in the VM it was set to 2880 × 1864 at scale 2 by hand (`hyprctl eval`). A real display setting for the welcome setup is a later step.
 
 ### Open: a failed boot after a power cut
 

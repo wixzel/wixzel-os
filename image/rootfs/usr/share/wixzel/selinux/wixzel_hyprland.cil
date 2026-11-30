@@ -1,0 +1,6 @@
+; Our Hyprland build's programs are under /usr/lib, which the policy labels
+; lib_t; a login session (unconfined_t) can only start programs labelled
+; bin_t, so the welcome setup and the desktop couldn't start Hyprland
+; (docs/milestones/m4-images.md, "the welcome setup couldn't start").
+; Its libraries (/usr/lib/wixzel/hyprland/lib) stay lib_t.
+(filecon "/usr/lib/wixzel/hyprland/bin(/.*)?" any (system_u object_r bin_t ((s0) (s0))))

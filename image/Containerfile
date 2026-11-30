@@ -51,6 +51,9 @@ RUN set -eux; \
     systemctl disable avahi-daemon.service avahi-daemon.socket NetworkManager-wait-online.service 2>/dev/null || true; \
     # The desktop, as in every image.
     sh /tmp/wixzel-image/desktop-setup.sh; \
+    # Hyprland's programs labelled as programs, so a login can start
+    # them with SELinux on (m4-images.md); bootc install labels with it.
+    semodule -i /usr/share/wixzel/selinux/wixzel_hyprland.cil; \
     # Our name, not Fedora's (fedora-release still provides the dnf release).
     cp /tmp/os-release /usr/lib/os-release; \
     # When it was built, for Settings, Updates (UTC).
