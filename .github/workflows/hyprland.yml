@@ -40,6 +40,8 @@ jobs:
       - name: Build from pinned sources
         env:
           WX_HYPR_JOBS: "4"
+          # A new release for every build, so updates install it (package.sh).
+          WX_HYPR_RELEASE: ${{ github.run_number }}
         run: packaging/hyprland/build.sh "$PWD/out"
       - name: Check the package and the binary
         run: |
