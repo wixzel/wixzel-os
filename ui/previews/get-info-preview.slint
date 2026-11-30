@@ -1,0 +1,106 @@
+// Get info, proposed (m4-pi-issues R2.67): a frosted card beside the icon
+// that was right-clicked, on the desktop and in Files. Not approved yet.
+//   slint-viewer -p ui --load-data '{"scene":1,"dark":false}' ui/previews/get-info-preview.slint
+// scene: 1 a file, 2 a folder (its size is counted after the card opens).
+import { Theme, Type, Radius, Icons, IconsLarge, Label, Icon, Button, ButtonKind } from "../components/wx.slint";
+import { Wallpaper } from "../shell/wallpaper.slint";
+import { DeskIcon, Tile } from "../shell/desktop.slint";
+
+export struct InfoRow { label: string, value: string }
+
+// The card: icon, name and kind, then plain rows, then two actions.
+export component InfoCard inherits Rectangle {
+    in property <image> icon;
+    in property <string> name;
+    in property <string> kind;
+    in property <[InfoRow]> rows;
+    callback close();
+    width: 340px;
+    height: body.preferred-height;
+    border-radius: Radius.xl;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.rim;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: Theme.shadow;
+    body := VerticalLayout {
+        padding: 20px;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 14px;
+            Icon { source: root.icon; size: 48px; tint: Theme.fg; }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Label { text: root.name; spec: Type.body-md; font-weight: 600; wrap: word-wrap; }
+                Label { text: root.kind; spec: Type.caption; color: Theme.fg-muted; }
+            }
+            VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: Radius.sm;
+                    background: x-area.has-hover ? Theme.bg-muted : transparent;
+                    Icon { source: Icons.x; size: 16px; tint: Theme.fg-muted; }
+                    x-area := TouchArea { clicked => { root.close(); } }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.rim; }
+        VerticalLayout {
+            spacing: 8px;
+            for r in root.rows: HorizontalLayout {
+                spacing: 12px;
+                Label { width: 92px; text: r.label; spec: Type.caption; color: Theme.fg-subtle; }
+                Label { text: r.value; spec: Type.body-sm; wrap: word-wrap; horizontal-stretch: 1; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Show in Files"; kind: ButtonKind.secondary; icon: Icons.folder-open; }
+            Button { text: "Open"; kind: ButtonKind.primary; }
+        }
+    }
+}
+
+export component GetInfoPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    in property <int> scene: 1;
+    preferred-width: 900px;
+    preferred-height: 560px;
+    Wallpaper { width: parent.width; height: parent.height; }
+    DeskIcon {
+        x: 200px;
+        y: 150px;
+        selected: true;
+        item: {
+            kind: root.scene == 1 ? "file" : "folder",
+            name: root.scene == 1 ? "Quarterly report.pdf" : "Plans",
+            icon: root.scene == 1 ? IconsLarge.file-pdf : IconsLarge.folder,
+            own: true, col: 0, row: 0, w: 1, h: 1,
+        };
+    }
+    InfoCard {
+        x: 310px;
+        y: 110px;
+        icon: root.scene == 1 ? IconsLarge.file-pdf : IconsLarge.folder;
+        name: root.scene == 1 ? "Quarterly report.pdf" : "Plans";
+        kind: root.scene == 1 ? "PDF document · 2.4 MB" : "Folder · 14 items";
+        rows: root.scene == 1 ? [
+            { label: "Where", value: "Desktop" },
+            { label: "Size", value: "2.4 MB (2,412,544 bytes)" },
+            { label: "Modified", value: "Today, 09:41" },
+            { label: "Created", value: "28 November 2026, 18:02" },
+            { label: "Opens with", value: "Document Viewer" },
+        ] : [
+            { label: "Where", value: "Desktop" },
+            { label: "Size", value: "Counting… 1.1 GB so far" },
+            { label: "Contains", value: "14 items: 9 files, 5 folders" },
+            { label: "Modified", value: "Yesterday, 21:15" },
+            { label: "Created", value: "2 November 2026, 10:30" },
+        ];
+    }
+}
