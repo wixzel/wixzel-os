@@ -107,6 +107,6 @@ mod tests {
     fn the_filters_build_for_this_machine() {
         let f = filters().unwrap();
         assert_eq!(f.len(), 2);
-        assert!(f.iter().all(|p| !p.is_empty() && p.len() % 8 == 0));
+        assert!(f.iter().all(|p| !p.is_empty() && p.len().is_multiple_of(8)));
     }
 }
