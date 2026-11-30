@@ -302,4 +302,17 @@ if [ -d /usr/lib/bootc ]; then
   check "updates: the health check is there" test -x /etc/greenboot/check/required.d/50-wixzel.sh
   echo "info greenboot units enabled: $(systemctl list-unit-files 'greenboot*' --state=enabled --no-legend 2>/dev/null | cut -d' ' -f1 | tr '\n' ' ')"
 fi
+# The Pi 5 bootc experiment (image/rpi5/Containerfile.bootc).
+if [ "${WX_CHECK_RPI5_BOOTC:-}" = 1 ]; then
+  k=$(ls /usr/lib/modules)
+  check "rpi5 bootc: one kernel, Raspberry Pi's" sh -c "[ \$(ls /usr/lib/modules | wc -l) = 1 ] && echo '$k' | grep -q -- '-v8-16k+\$'"
+  check "rpi5 bootc: the kernel is where bootc looks" test -s "/usr/lib/modules/$k/vmlinuz"
+  check "rpi5 bootc: an initrd with ostree's prepare-root" sh -c "lsinitrd /usr/lib/modules/$k/initramfs.img | grep -q ostree-prepare-root"
+  check "rpi5 bootc: the device trees" test -s "/usr/share/raspberrypi2-kernel-wixzel/$k/boot/bcm2712-rpi-5-b.dtb"
+  check "rpi5 bootc: the boot hook" test -x /usr/bin/rpi-bootc-bootloader
+  check "rpi5 bootc: the hook runs when a deployment is finalized" test -s /usr/lib/systemd/system/ostree-finalize-staged.service.d/rpi-bootc-bootloader.conf
+  check "rpi5 bootc: a good boot is confirmed" systemctl is-enabled --quiet wixzel-boot-confirm.service
+  check "rpi5 bootc: composefs off (EROFS in the Pi's kernel unchecked)" grep -q 'enabled = no' /usr/lib/ostree/prepare-root.conf
+  check "rpi5 bootc: the Wi-Fi firmware is uncompressed" test -e /usr/lib/firmware/brcm/brcmfmac43455-sdio.bin
+fi
 exit $fail

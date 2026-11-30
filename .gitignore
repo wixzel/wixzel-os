@@ -6,3 +6,6 @@
 
 # dev/settings-run.sh screenshots
 /settings-run-*
+
+# image/rpi5/bootc-prep.sh output
+/image/rpi5/.bootc

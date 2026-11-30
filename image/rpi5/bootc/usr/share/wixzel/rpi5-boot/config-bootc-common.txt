@@ -1,0 +1,11 @@
+# Wixzel OS on the Raspberry Pi 5 (docs/milestones/m4-rpi5.md).
+# The kernel and initrd come from each bootc slot (os_prefix).
+# The display through the KMS driver (needed for any compositor).
+dtoverlay=vc4-kms-v3d
+max_framebuffers=2
+disable_overscan=1
+disable_splash=1
+# The external PCIe connector, for an NVMe drive.
+dtparam=pciex1
+# The debug UART connector: the serial console in cmdline.txt (ttyAMA10).
+enable_uart=1

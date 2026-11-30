@@ -161,6 +161,28 @@ A new CI build reaches a card that's already set up, keeping the account, files 
 
 **Known gap:** an existing account's `~/.config/hypr/hyprland.lua` is a copy of `desktop.lua`, `display.lua` and `theme.lua` made when the account was created, so desktop-config fixes don't reach it through an update. ADR-0026 item 6 proposes loading the system files instead; it waits on Aqeel's OK.
 
+## bootc experiment (ADR-0021 step 5, ADR-0026 B; written 2026-11-30, not yet built in CI or tried on the Pi)
+
+The Pi as a bootc image, on a **spare card** (it doesn't replace the image above). The CI run that builds it is opt-in: `gh workflow run ci.yml --ref BRANCH -f pi_only=true -f pi_bootc=true`.
+
+How it's made:
+
+- `image/rpi5/bootc-prep.sh` unpacks the pinned firmware release: Raspberry Pi's kernel goes to `/usr/lib/modules/KVER/vmlinuz` with its modules, and the device trees and overlays to `/usr/share/raspberrypi2-kernel-wixzel/KVER/boot/`. It also fetches `rpi-bootc-bootloader` v0.0.8, pinned by SHA-256 (BSD-2-Clause or Apache-2.0).
+- `image/rpi5/Containerfile.bootc` builds on the generic arm64 image. Fedora's kernel comes out, the files from bootc-prep.sh go in, and dracut makes an initrd with ostree. composefs is off, because the Pi kernel's EROFS support is unchecked. `ostree-finalize-staged` runs the hook at shutdown, which copies the new deployment into a FAT slot (`bootc/entries/ostree-N/`, through `os_prefix`) and writes `tryboot.txt`. `wixzel-boot-confirm.service` runs `rpi-bootc-bootloader sync` once greetd and nftables are up, which makes a good boot the default.
+- `image/rpi5/bootc-disk.sh` makes the card image. It has a FAT partition with 512-byte sectors and an ext4 root, and runs `bootc install to-filesystem --bootloader none` with `--target-imgref ghcr.io/wixzel/wixzel-os:dev-arm64-rpi5`. The first slot is written by hand, the way the hook lays out later slots.
+- CI checks the image with `image/check.sh` and `WX_CHECK_RPI5_BOOTC=1`, uploads the card image as `wixzel-os-rpi5-bootc`, and pushes and signs `dev-arm64-rpi5` when the cosign secret exists.
+
+The trial, in order. Each step is unverified until it's done on the Pi:
+
+1. Flash the artifact onto a spare card and boot it. Expect the desktop and the welcome setup, like the package image. If it doesn't boot, read the UART (`console=ttyAMA10`).
+2. `bootc status` should show the image `ghcr.io/wixzel/wixzel-os:dev-arm64-rpi5`. The registry is private, so put a token with `read:packages` in `/etc/ostree/auth.json`. If the signature policy isn't enforced for an install that came from a local image, run `bootc switch --enforce-container-sigpolicy ghcr.io/wixzel/wixzel-os:dev-arm64-rpi5` and note it.
+3. Make a file and change a setting. Run a second CI build, then `sudo bootc upgrade`, then `systemctl reboot "0 tryboot"`. Check that the new build is running, that `rpi-bootc-bootloader sync` made it the default, and that the file and setting are still there. This is the m4-release check 10 for bootc.
+4. Pull the power while an upgrade is staged. The old deployment should boot, because ostree finalizes only at a clean shutdown.
+5. Install an image that fails its health check (for example, greetd disabled). The tryboot should fail and the next normal boot should be the old slot. Check whether greenboot rolls bootc back as well.
+6. Push an unsigned image, or one signed with another key, to a test tag, and `bootc switch` to it. It must be refused.
+
+If the trial works, `rpi-bootc-bootloader` (a POSIX sh script from outside the project) gets replaced by `wx-boot` in Rust, and the Pi moves to bootc (ADR-0026 option C).
+
 ## Security note: the Pi's kernel has no SELinux or Landlock
 
 Raspberry Pi's kernel is built without SELinux and without Landlock (`# CONFIG_SECURITY_SELINUX is not set`, `# CONFIG_SECURITY_LANDLOCK is not set`; AppArmor is built in, with no LSMs enabled by default). So on this image the agent sandbox (ADR-0009) has its namespaces, seccomp and the egress filter, but **not** the `wixzel_agent` SELinux domain. That is weaker than on the VM and the Surface, and it has to be fixed before the Pi counts as a v0.1 target: either our own build of Raspberry Pi's kernel with SELinux turned on, or Fedora's kernel once it supports the Pi 5's RP1 chip (ADR-0005's open question). Until then, don't treat agent isolation on the Pi as equal to the other targets.
@@ -210,6 +232,7 @@ Then either:
 | `image/rpi5/build.sh` | RPM, firmware, mkosi |
 | `image/rpi5/check.sh`, `boot-check.sh` | The checks above |
 | `image/rpi5/bundle.sh`, `sign-bundle.sh` | The update bundle and its signature (ADR-0026) |
+| `image/rpi5/bootc-prep.sh`, `Containerfile.bootc`, `bootc-disk.sh`, `bootc/` | The bootc experiment (above; ADR-0021 step 5) |
 
 Fourth boot (2026-11-28). The image from CI run 46107568611 still had no
 title bars: ci.yml pinned wx-hyprland run 46028777150, from before hyprbars,

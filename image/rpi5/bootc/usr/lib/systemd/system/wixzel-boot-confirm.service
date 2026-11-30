@@ -1,0 +1,15 @@
+# The Pi 5 bootc experiment: once the system is up (login screen and
+# firewall), make the deployment that booted the firmware's default. A
+# tryboot that never gets here falls back to the old default.
+[Unit]
+Description=Make this boot the default (Pi 5 bootc experiment)
+ConditionPathExists=/run/ostree-booted
+After=greetd.service nftables.service
+Requires=greetd.service nftables.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rpi-bootc-bootloader sync
+
+[Install]
+WantedBy=multi-user.target

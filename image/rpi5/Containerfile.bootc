@@ -1,0 +1,38 @@
+# The Raspberry Pi 5 as a bootc image: the experiment in ADR-0021 step 5,
+# not the shipped image. The generic arm64 image (image/Containerfile,
+# built first as localhost/wixzel-os:ci), with Fedora's kernel swapped for
+# Raspberry Pi's (image/rpi5/bootc-prep.sh lays it out in image/rpi5/.bootc/tree),
+# an initrd with ostree's prepare-root, and rpi-bootc-bootloader, which
+# copies each deployment's boot files into a slot on the FAT partition
+# (os_prefix) for the Pi's firmware. image/rpi5/bootc-disk.sh makes the
+# card image. docs/milestones/m4-rpi5.md, "bootc experiment".
+FROM localhost/wixzel-os:ci
+# Fedora's kernel out: the Pi's firmware can only boot Raspberry Pi's.
+RUN set -eux; \
+    for p in $(rpm -qa 'kernel*' --qf '%{NAME}\n' | grep -v -e '^kernel-headers$' -e '^kernel-tools'); do rpm -e --nodeps --noscripts "$p"; done; \
+    rm -rf /usr/lib/modules/*
+COPY image/rpi5/.bootc/tree/ /
+COPY image/rpi5/bootc/usr/ /usr/
+COPY image/rpi5/bootc/etc/ /etc/
+COPY image/rpi5/rootfs/usr/lib/firmware/ /usr/lib/firmware/
+COPY image/rpi5/rootfs/usr/lib/udev/ /usr/lib/udev/
+COPY image/rpi5/rootfs/usr/libexec/wixzel/edid-fallback /usr/libexec/wixzel/edid-fallback
+COPY image/rpi5/rootfs/usr/lib/systemd/system/wixzel-edid-fallback.service /usr/lib/systemd/system/
+RUN set -eux; \
+    kver=$(ls /usr/lib/modules); \
+    test "$(echo "$kver" | wc -l)" = 1; \
+    dnf install -y --setopt=install_weak_deps=False jq brcmfmac-firmware; \
+    depmod -a "$kver"; \
+    # The initrd ostree needs (prepare-root), for Raspberry Pi's kernel.
+    dracut --no-hostonly --force --kver "$kver" --add ostree "/usr/lib/modules/$kver/initramfs.img"; \
+    # Raspberry Pi's kernel can't read compressed firmware (m4-rpi5.md).
+    cd /usr/lib/firmware; \
+    find . -type f -name '*.xz' -exec xz -d {} +; \
+    find . -type l -name '*.xz' | while IFS= read -r l; do t=$(readlink "$l"); ln -sf "${t%.xz}" "${l%.xz}"; rm -f "$l"; done; \
+    b=brcm/brcmfmac43455-sdio.raspberrypi; \
+    [ -e "$b,5-model-b.txt" ] || ln -s "${b#brcm/},4-model-b.txt" "$b,5-model-b.txt"; \
+    cd /; \
+    systemctl enable wixzel-edid-fallback.service wixzel-boot-confirm.service; \
+    dnf clean all; \
+    rm -rf /var/cache/* /var/log/* /var/lib/dnf /run/dnf
+RUN bootc container lint
