@@ -579,5 +579,5 @@ fn every_shipped_capability_loads() {
     let b = common::broker(json!([]));
     let mut loaded = b.loaded.clone();
     loaded.sort();
-    assert_eq!(loaded.len(), 20, "{loaded:?}");
+    assert_eq!(loaded.len(), 21, "{loaded:?}");
 }
