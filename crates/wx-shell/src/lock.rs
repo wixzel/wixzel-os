@@ -403,6 +403,12 @@ mod tests {
             claim(&p).is_none(),
             "a second is refused while the first runs"
         );
+        // The first ending, as its process exiting does. Unlock, not just
+        // drop: other tests spawn processes, and a child forked from this
+        // test binary holds a copy of the descriptor until it execs, which
+        // keeps the flock until then (it was flaky in CI). An unlock frees
+        // it whoever holds a copy.
+        rustix::fs::flock(&first, rustix::fs::FlockOperation::Unlock).unwrap();
         drop(first);
         assert!(claim(&p).is_some(), "free again once the first ends");
     }
