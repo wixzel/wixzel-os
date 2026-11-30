@@ -75,3 +75,16 @@ CI's `installer-iso` job (only when asked for, with `installer_iso` on a manual 
 - **The ISO:** `image-builder build --bootc-ref localhost/wixzel-os:live --bootc-installer-payload-ref localhost/wixzel-os:ci bootc-generic-iso`, run from `ghcr.io/osbuild/image-builder-cli` with root's container storage. The payload is the plain image, kept on the ISO for an offline install.
 - **SELinux stays enforcing** in the live session, with the label fix from m4-images.md. AlmaLinux boots theirs with `enforcing=0`; if ours fails there, that's the first thing to look at.
 - **Not built yet:** the Try or Install pages, the helper, a live-session marker, and forgetting what the live session wrote. Today the live session is the plain image, and it runs the welcome setup as a first boot does.
+
+## Try it first (planned 2026-11-30)
+
+Aqeel: "omarchy has a try option too", then "yes" to planning one, Mac first. Omarchy's download page offers "Try it first" without installing anything: a native Mac app, a guided setup on Windows, and a session streamed to a browser tab. We plan the same, in this order.
+
+1. **Mac (Apple Silicon), first.** A small Mac app, "Wixzel OS", runs the arm64 image in a VM and opens it in a window. It downloads the disk on its first start and keeps it, so what you do is kept between runs. The window's size becomes the screen, and the clipboard is shared with macOS.
+   - **Today we have only the parts:** the `mac-vm` CI disk and `dev/mac-vm.sh` on Homebrew's QEMU. That has no 3D for the guest, so Hyprland draws in software and is slow. Using it means Terminal and a GitHub login.
+   - **The first thing to try:** run the same disk under `krunkit` (libkrun), whose virtio-gpu gives a Linux guest Vulkan through Venus and MoltenVK. If it works with our Hyprland, the app is a thin wrapper around it. If it doesn't, Apple's Virtualization framework is the fallback, with a virtio GPU but no 3D for Linux guests. Nothing of this has been tried yet.
+   - Tested on Aqeel's MacBook Air M2.
+2. **Windows (x86-64), second.** A guided setup that makes a Hyper-V VM (or one under QEMU with Windows' hypervisor) from the x86-64 disk. GPU acceleration for a Linux guest on Windows is the open question. Tested on the Surface Laptop 2.
+3. **Web, later or never.** Every visitor would get a cloud VM, paid for per visitor, running AI agents for anonymous strangers. That's a cost, a security and an abuse question first. Not planned until those have answers.
+
+os.wixzel.com shows a "Try it first" row above the installer downloads, with only the options that work. Until the Mac app works, it shows none.
