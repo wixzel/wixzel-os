@@ -16,6 +16,15 @@ What exists today (researched 2026-11-29; sources below; **nothing tried on our 
 - **`rpi-bootc-bootloader`** (kfox1111, third party) does this for `bootc` images: it copies each deployment's kernel, initrd and device trees to the FAT partition and uses tryboot. Its own notes say FAT writes aren't atomic. We haven't tested it.
 - `ostree-prepare-root` runs in an initramfs, so the Pi image needs an initrd, which it doesn't have today.
 
+**Found 2026-11-30 (read, not tried):** `oci-native/archlinux-rpi` boots a bootc image (ostree backend) on a Pi 5 with the Pi's own firmware, with no U-Boot or UEFI, as this ADR plans. What it does:
+- The kernel goes in `/usr/lib/modules/VER/vmlinuz`, and `dracut --no-hostonly` builds an initrd beside it with the `ostree` module.
+- composefs is off (`prepare-root.conf`): whether Raspberry Pi's kernel has EROFS isn't known.
+- The disk is made with `bootc install to-filesystem --bootloader none` onto partitions made in advance: a FAT boot partition, an xfs `/boot`, and an xfs root.
+- `rpi-bootc-bootloader` runs from `ostree-finalize-staged.service`. It copies each deployment's files to `bootc/entries/ostree-N/` on the FAT partition and sets `os_prefix`.
+- **A power cut during an update loses only the staged update**, because ostree finalizes it during a clean shutdown. The Pi comes back on the old system.
+
+`gnathoi/juniper` (Apache-2.0) runs a bootc image on the Pi 5 too. It tries each update once with tryboot and keeps it only if a health check passes; it has tested microSD only. Both projects show the plan can work; neither is proof on our image.
+
 ## Decision
 The Pi 5 image becomes a `bootc` image from the same Containerfile family as the others, keeping **Raspberry Pi's firmware, kernel and device trees**. Nothing in the boot chain changes, so the display stack stays the one that works today.
 

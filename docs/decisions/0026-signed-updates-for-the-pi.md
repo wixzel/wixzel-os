@@ -109,3 +109,17 @@ So option A is for the Pi only, since `/usr` on a `bootc` device is read-only an
   - `dnf5 install --offline` and `dnf5 downgrade --offline` with local RPMs on Fedora 44
   - running `desktop-setup.sh` from `%posttrans`
   - GitHub's asset redirect, followed by `wx-update-fetch`
+
+## How the other devices are built (B, 2026-11-30; Aqeel: "skip A, start B now")
+Written, not yet built in CI or run on any device:
+- **CI publishes.** CI's `image` job pushes each image to `ghcr.io/wixzel/wixzel-os` with two tags: `dev-ARCH` (what installed systems follow) and `ARCH-RUN_NUMBER`. It signs each by digest with cosign, using the `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` secrets, made by `dev/cosign-key.sh`. The signature isn't sent to the public transparency log, because the repository is private. Without the secret, nothing is pushed.
+- **The images refuse unsigned updates.** `image/bootc/` holds the signature rules: `policy.json` requires a signature from the key at `/usr/share/wixzel/update/cosign.pub` for anything under `ghcr.io/wixzel`, and `registries.d` reads the signatures that cosign attaches.
+- **Background downloads, applied on restart.** `wixzel-bootc-stage.timer` runs `bootc upgrade` without `--apply`, every 6 hours. Fedora's `bootc-fetch-apply-updates.timer` is masked, because it restarts the computer by itself.
+- **A health check rolls back a bad image.** greenboot is installed with `/etc/greenboot/check/required.d/50-wixzel.sh`: the firewall, the login screen, and `capd`.
+- **`wx update` on a bootc system** drives `bootc`: `upgrade --check`, `upgrade`, `rollback` and `status`, each with sudo.
+
+Not known until it runs:
+- **Does `bootc upgrade` enforce the signature policy on its own?** Or does the system need `bootc switch --enforce-container-sigpolicy ghcr.io/wixzel/wixzel-os:dev-ARCH` once (community reports conflict)? An image installed from a local build follows no registry until it's switched like this anyway.
+- **Pull authentication.** While the repository is private, pulling needs a token on the device, assumed to go in `/etc/ostree/auth.json` (unverified). GHCR needs a classic token with `read:packages`.
+- **Rollback with greenboot.** Whether greenboot 0.16 (`greenboot-rs`) rolls back a bootc system, and which of its units have to be enabled. `image/check.sh` prints what's enabled.
+- **Publishing.** Whether the Actions token may create the package in the `wixzel` organization.

@@ -1,0 +1,15 @@
+{
+    "default": [{ "type": "insecureAcceptAnything" }],
+    "transports": {
+        "docker": {
+            "ghcr.io/wixzel": [
+                {
+                    "type": "sigstoreSigned",
+                    "keyPath": "/usr/share/wixzel/update/cosign.pub",
+                    "signedIdentity": { "type": "matchRepository" }
+                }
+            ]
+        },
+        "docker-daemon": { "": [{ "type": "insecureAcceptAnything" }] }
+    }
+}

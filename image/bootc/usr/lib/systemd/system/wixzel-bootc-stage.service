@@ -1,0 +1,12 @@
+# Downloads a newer system image and stages it for the next restart
+# (ADR-0026; architecture §4.13: nothing changes while the user works).
+# The image must carry our cosign signature (/etc/containers/policy.json).
+[Unit]
+Description=Download a Wixzel OS update for the next restart
+ConditionPathExists=/run/ostree-booted
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bootc upgrade --quiet

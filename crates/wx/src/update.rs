@@ -1,9 +1,15 @@
-//! `wx update`: system updates on the Pi while its image is package-based
-//! (ADR-0026, option A). Checking runs `wixzel-update-fetch.service`
-//! (polkit lets an administrator start it), which downloads a newer bundle
-//! as its own user; installing hands the bundle to `sudo wx-sys update
-//! stage`, which checks the signature and every file again, as root, and
-//! installs on the next restart.
+//! `wx update`: system updates.
+//!
+//! On a bootc system (x86-64, arm64-generic; ADR-0026, "the other devices")
+//! it drives `bootc`, whose images must carry our cosign signature
+//! (/etc/containers/policy.json).
+//!
+//! On the Pi, while its image is package-based (ADR-0026, option A),
+//! checking runs `wixzel-update-fetch.service` (polkit lets an administrator
+//! start it), which downloads a newer bundle as its own user; installing
+//! hands the bundle to `sudo wx-sys update stage`, which checks the
+//! signature and every file again, as root, and installs on the next
+//! restart.
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -24,6 +30,9 @@ const FETCHED: &str = "/var/lib/wixzel-update";
 const TOKEN: &str = "/etc/wixzel/update-token";
 
 pub fn cli(args: &[String]) -> Result<i32> {
+    if Path::new("/run/ostree-booted").exists() {
+        return bootc(args);
+    }
     let yes = args.iter().any(|a| a == "--yes");
     let rest: Vec<&str> = args
         .iter()
@@ -206,4 +215,63 @@ fn status() -> Result<i32> {
         println!("This system has no update keys, so it refuses every update.");
     }
     Ok(0)
+}
+
+/// Runs a command with the terminal attached; its exit code.
+fn attached(program: &str, args: &[&str]) -> Result<i32> {
+    let status = Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|e| format!("{program}: {e}"))?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// `wx update` on a bootc system: bootc checks the signature, stages the
+/// new image for the next restart, and keeps the previous one.
+fn bootc(args: &[String]) -> Result<i32> {
+    let yes = args.iter().any(|a| a == "--yes");
+    let rest: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--yes")
+        .collect();
+    match rest.as_slice() {
+        [] | ["check"] => attached("sudo", &["bootc", "upgrade", "--check"]),
+        ["install"] => {
+            if !ask("Download and install the update (as root, with sudo)?", yes)? {
+                return Ok(0);
+            }
+            let code = attached("sudo", &["bootc", "upgrade"])?;
+            if code != 0 {
+                return Ok(code);
+            }
+            println!("It installs when the system restarts.");
+            restart_bootc()
+        }
+        ["back"] => {
+            if !ask(
+                "Go back to the previous system image (as root, with sudo)?",
+                yes,
+            )? {
+                return Ok(0);
+            }
+            let code = attached("sudo", &["bootc", "rollback"])?;
+            if code != 0 {
+                return Ok(code);
+            }
+            restart_bootc()
+        }
+        ["restart"] => attached("systemctl", &["reboot"]),
+        ["status"] => attached("sudo", &["bootc", "status"]),
+        _ => Err("usage: wx update [check] | install | back | restart | status".into()),
+    }
+}
+
+fn restart_bootc() -> Result<i32> {
+    if ask("Restart now?", false).unwrap_or(false) {
+        attached("systemctl", &["reboot"])
+    } else {
+        println!("It takes effect the next time you restart.");
+        Ok(0)
+    }
 }

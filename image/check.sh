@@ -290,5 +290,16 @@ fi
 # bootc images carry their kernel arguments; the Pi's are in cmdline.txt.
 if [ -d /usr/lib/bootc ]; then
   check "quiet boot arguments" grep -q quiet /usr/lib/bootc/kargs.d/10-wixzel.toml
+  # Updates (ADR-0026): signed images only from our registry, staged in
+  # the background, applied on the user's restart, health-checked.
+  check "updates: ghcr.io/wixzel needs a cosign signature" grep -q sigstoreSigned /etc/containers/policy.json
+  check "updates: signatures are read as attachments" grep -q 'use-sigstore-attachments: true' /etc/containers/registries.d/wixzel.yaml
+  if [ -s /usr/share/wixzel/update/cosign.pub ]; then ok "updates: the cosign key"; else
+    echo "WARN updates: no cosign key, so this image can't take any update from ghcr.io/wixzel (dev/cosign-key.sh)"; fi
+  check "updates: Fedora's auto-restarting update timer is off" sh -c '[ "$(systemctl is-enabled bootc-fetch-apply-updates.timer 2>/dev/null)" = masked ]'
+  check "updates: the background download is on" systemctl is-enabled --quiet wixzel-bootc-stage.timer
+  check "updates: greenboot is installed" rpm -q greenboot
+  check "updates: the health check is there" test -x /etc/greenboot/check/required.d/50-wixzel.sh
+  echo "info greenboot units enabled: $(systemctl list-unit-files 'greenboot*' --state=enabled --no-legend 2>/dev/null | cut -d' ' -f1 | tr '\n' ' ')"
 fi
 exit $fail

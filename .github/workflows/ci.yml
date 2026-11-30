@@ -73,6 +73,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # write: the image is pushed to ghcr.io/wixzel/wixzel-os (ADR-0026).
+      packages: write
     steps:
       - uses: actions/checkout@v5
       # The compositor for this architecture, from the same pinned
@@ -95,6 +97,31 @@ jobs:
         run: podman run --rm -v "$PWD/image/check.sh:/check.sh:ro" localhost/wixzel-os:ci /check.sh
       - name: Image size
         run: podman image ls localhost/wixzel-os
+      # Updates (ADR-0026): the image goes to ghcr.io/wixzel/wixzel-os as
+      # dev-ARCH (what installed systems follow) and ARCH-RUN_NUMBER, signed
+      # with cosign by digest. The signature isn't uploaded to the public
+      # transparency log (the repository is private); the images check it
+      # against the key they carry. Without the COSIGN_PRIVATE_KEY secret
+      # nothing is pushed.
+      - uses: sigstore/cosign-installer@v3
+      - name: Publish and sign
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$COSIGN_PRIVATE_KEY" ]; then
+            echo "No COSIGN_PRIVATE_KEY secret: the image isn't published."
+            exit 0
+          fi
+          repo=ghcr.io/wixzel/wixzel-os
+          echo "$GH_TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GH_TOKEN" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
+          podman push --digestfile /tmp/digest localhost/wixzel-os:ci "$repo:dev-${{ matrix.arch }}"
+          podman push localhost/wixzel-os:ci "$repo:${{ matrix.arch }}-${{ github.run_number }}"
+          digest=$(cat /tmp/digest)
+          cosign sign --yes --tlog-upload=false --key env://COSIGN_PRIVATE_KEY "$repo@$digest"
+          echo "published $repo:dev-${{ matrix.arch }} at $digest, signed"
 
   # The Raspberry Pi 5 SD-card image (docs/milestones/m4-rpi5.md): mkosi on
   # Fedora 44 arm64, checked without the Pi, uploaded as an artifact.

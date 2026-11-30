@@ -57,4 +57,18 @@ RUN set -eux; \
     echo "BUILD_ID=$(date -u +%Y-%m-%d.%H%M)" >> /usr/lib/os-release; \
     dnf clean all; \
     rm -rf /tmp/rpms /tmp/extra-rpms /tmp/wixzel-image /tmp/os-release /var/cache/* /var/log/* /var/lib/dnf /run/dnf
+# Updates (ADR-0026, "the other devices"): images from ghcr.io/wixzel must
+# carry our cosign signature; a new image downloads in the background and
+# applies on the user's next restart (never Fedora's timer, which restarts
+# by itself); greenboot rolls back an image that fails its health check.
+# image/bootc/README.md.
+COPY image/bootc/etc/ /etc/
+COPY image/bootc/usr/ /usr/
+RUN set -eux; \
+    dnf install -y --setopt=install_weak_deps=False greenboot greenboot-default-health-checks; \
+    systemctl disable bootc-fetch-apply-updates.timer 2>/dev/null || true; \
+    systemctl mask bootc-fetch-apply-updates.timer; \
+    systemctl enable wixzel-bootc-stage.timer; \
+    dnf clean all; \
+    rm -rf /var/cache/* /var/log/* /var/lib/dnf /run/dnf
 RUN bootc container lint

@@ -1,0 +1,5 @@
+# Wixzel OS images carry their cosign signatures as OCI attachments
+# (ADR-0026); policy.json requires them for ghcr.io/wixzel.
+docker:
+  ghcr.io/wixzel:
+    use-sigstore-attachments: true

@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for Wixzel OS updates now and then
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
