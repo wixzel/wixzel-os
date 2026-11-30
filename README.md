@@ -4,7 +4,76 @@ A beautifully designed, AI-native operating system, built on Linux.
 
 Wixzel OS has its own desktop and apps, designed from scratch rather than borrowed from GNOME or KDE. AI agents are part of the system: each runs in a sandbox, and a broker (`capd`), not the AI, decides what it may touch.
 
-> **Developer preview, not released yet.** Expect rough edges. What works and what doesn't is below.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/desktop.jpg">
+  <img src="docs/screenshots/light/desktop.jpg" alt="The Wixzel OS desktop with the Store and Files open">
+</picture>
+
+> **Developer preview.** The first preview, [v0.1.0-preview.1](https://github.com/wixzel/wixzel-os/releases/tag/v0.1.0-preview.1), is out for the Raspberry Pi 5. Expect rough edges. What works and what doesn't is below.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/home.jpg">
+  <img src="docs/screenshots/light/home.jpg" alt="Home, with every app, agents and Make something">
+</picture>
+
+<p align="center">Home</p>
+    </td>
+    <td width="50%">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/ask.jpg">
+  <img src="docs/screenshots/light/ask.jpg" alt="The Ask bar open over the desktop">
+</picture>
+
+<p align="center">Ask</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/store.jpg">
+  <img src="docs/screenshots/light/store.jpg" alt="The Store's Discover page">
+</picture>
+
+<p align="center">Store</p>
+    </td>
+    <td width="50%">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/files.jpg">
+  <img src="docs/screenshots/light/files.jpg" alt="Files with Settings open on Appearance">
+</picture>
+
+<p align="center">Files and Settings</p>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%">
+
+<img src="design/directions/final/frost-light-approval.jpg" alt="A system panel asking to allow an agent to delete three files, once">
+
+<p align="center">The system asks before an agent deletes, sends or shares</p>
+    </td>
+    <td width="50%">
+
+<img src="design/directions/final/frost-light-agents.jpg" alt="Settings showing three agents, their permissions and today's activity">
+
+<p align="center">Settings: what each agent can touch</p>
+    </td>
+  </tr>
+</table>
+
+The screens are Wixzel OS designs based on the developer preview, the same ones as on [os.wixzel.com](https://os.wixzel.com). They follow your GitHub theme: light or dark. The agent panels show the approved design; agents haven't been tried on the Pi yet.
 
 ## What works today
 
@@ -21,7 +90,7 @@ Wixzel OS has its own desktop and apps, designed from scratch rather than borrow
 
 ## Try it on a Raspberry Pi 5
 
-1. Download `wixzel-os-rpi5-VERSION.img.xz` and its `.sha256` from [Releases](https://github.com/wixzel/wixzel-os/releases) (the versions, such as `v0.1.0-preview.1`, not the `arm64-rpi5-dev-N` update bundles), and check it with `sha256sum -c`. There's no version yet; until the first one, the image is the `wixzel-os-rpi5` artifact of a recent [CI run](https://github.com/wixzel/wixzel-os/actions/workflows/ci.yml), which needs a GitHub login to download.
+1. Download `wixzel-os-rpi5-VERSION.img.xz` and its `.sha256` from [Releases](https://github.com/wixzel/wixzel-os/releases) (the versions, such as `v0.1.0-preview.1`, not the `arm64-rpi5-dev-N` update bundles), and check it with `sha256sum -c`.
 2. Flash the image to an SD card with Raspberry Pi Imager (Choose OS → Use custom). Skip Imager's OS customisation.
 3. Boot the Pi with a screen, keyboard and mouse. The welcome setup takes it from there.
 
