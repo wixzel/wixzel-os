@@ -361,8 +361,8 @@ thread_local! {
     /// A layer surface's new layer and keyboard mode, applied on the next
     /// turn of [`run`]'s loop.
     static LAYER_ASK: Cell<Option<(Layer, KeyboardInteractivity)>> = const { Cell::new(None) };
-    /// A layer surface's new input region: the top this many pixels, or
-    /// the whole surface for 0.
+    /// A layer surface's new input region: the top this many pixels, the
+    /// whole surface for 0, or none of it for [`NO_INPUT`].
     static INPUT_ASK: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
@@ -371,6 +371,15 @@ thread_local! {
 /// as a thin strip at the top edge and takes the whole bar once shown.
 pub fn set_input_top(px: u32) {
     INPUT_ASK.with(|a| a.set(Some(px)));
+}
+
+/// [`set_input_top`]'s mark for an empty region.
+const NO_INPUT: u32 = u32::MAX;
+
+/// Take no clicks at all, from the next turn of [`run`]'s loop: the snap
+/// preview covers the screen while a window is dragged under it.
+pub fn set_no_input() {
+    INPUT_ASK.with(|a| a.set(Some(NO_INPUT)));
 }
 
 /// Move a layer surface to another layer and keyboard mode while it runs:
@@ -751,7 +760,9 @@ fn serve(
                         .and_then(|c| Region::new(c).ok())
                 })
                 .flatten();
-            if let Some(r) = &region {
+            if let Some(r) = &region
+                && px != NO_INPUT
+            {
                 // Wider than any screen: the surface stretches along the top.
                 r.add(0, 0, 1 << 16, px as i32);
             }

@@ -1,0 +1,32 @@
+// Where a window dragged to a screen edge will go (m4-pi-issues R2.65):
+// `wx-shell snap preview left|right|up` draws this on a see-through surface
+// over the screen that takes no clicks, while the drag waits at the edge.
+// A frosted plate with the rim edge, the size of the half or the whole free
+// area (title bar included), grows in from the edge it's on.
+import { Theme, Radius, Motion } from "../components/wx.slint";
+
+export component SnapPreview inherits Window {
+    in-out property <bool> dark <=> Theme.dark;
+    // The place, from the surface's top left corner.
+    in property <length> to-x;
+    in property <length> to-y;
+    in property <length> to-w;
+    in property <length> to-h;
+    in property <bool> shown;
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    background: transparent;
+
+    Rectangle {
+        x: root.to-x + (root.shown ? 0 : root.to-w * 0.03);
+        y: root.to-y + (root.shown ? 0 : root.to-h * 0.03);
+        width: root.to-w * (root.shown ? 1 : 0.94);
+        height: root.to-h * (root.shown ? 1 : 0.94);
+        opacity: root.shown ? 1 : 0;
+        border-radius: Radius.xl;
+        background: Theme.panel.with-alpha(0.55);
+        border-width: 2px;
+        border-color: Theme.rim;
+        animate x, y, width, height, opacity { duration: Motion.base; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    }
+}

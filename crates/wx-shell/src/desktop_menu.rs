@@ -1,9 +1,9 @@
 //! The desktop's right-click menus (direction A, approved 2026-11-28) and
 //! what their rows do. A file or folder has Open with, Cut, Copy, Duplicate
-//! and Rename, and the background has Paste (m4-pi-issues R2.67); share,
-//! sort and wallpaper come with the pieces they need. Rows that need the
-//! desktop's state (the clipboard, the grid, the rename field) are done in
-//! desktop.rs; [`act`] does the rest.
+//! and Rename, a folder also Paste into folder, and the background Paste
+//! (m4-pi-issues R2.67); share, sort and wallpaper come with the pieces
+//! they need. Rows that need the desktop's state (the clipboard, the grid,
+//! the rename field) are done in desktop.rs; [`act`] does the rest.
 //!
 //! Moving to the Trash follows the freedesktop Trash spec and is undone from
 //! the toast, so nothing asks first.
@@ -140,6 +140,10 @@ pub fn items(
                     shortcut: "Ctrl+C".into(),
                     ..row("copy", "Copy", icons.get_copy())
                 },
+                MenuItem {
+                    disabled: !can_paste,
+                    ..row("paste", "Paste into folder", icons.get_clipboard_text())
+                },
                 row("duplicate", "Duplicate", icons.get_copy()),
                 MenuItem {
                     shortcut: "F2".into(),
@@ -155,6 +159,8 @@ pub fn items(
             if p.is_dir() {
                 // Folders aren't summarised; ask about them instead.
                 v.remove(1);
+            } else {
+                v.retain(|r| r.id != "paste");
             }
             v
         }

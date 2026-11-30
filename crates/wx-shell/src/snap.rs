@@ -7,6 +7,10 @@
 //! Wixzel's windows float (desktop.lua), so a half is just a position and a
 //! size. What a window was before it snapped is kept in
 //! `$XDG_RUNTIME_DIR/wixzel/snap`, one line per window.
+//!
+//! While a dragged title bar waits at an edge, `wx-shell snap preview
+//! left|right|up` shows where the window will go, and `preview none` takes
+//! it away ([`preview`]).
 
 use std::process::Command;
 
@@ -149,6 +153,9 @@ fn place(address: &str, r: Rect) -> [String; 2] {
 
 pub(crate) fn run(args: &[String]) -> crate::Result<()> {
     let how = args.first().map(String::as_str).unwrap_or("");
+    if how == "preview" {
+        return preview(args.get(1).map(String::as_str).unwrap_or("none"));
+    }
     let win = hyprctl_json("activewindow");
     let Some(address) = win["address"].as_str().map(str::to_owned) else {
         return Ok(()); // no window in front: nothing to snap
@@ -223,6 +230,156 @@ pub(crate) fn run(args: &[String]) -> crate::Result<()> {
             return Err(format!("snap: unknown {other:?}; use left, right, up or down").into());
         }
     }
+    Ok(())
+}
+
+/// Where the preview for `side` goes on a monitor whose free area is `a`,
+/// from the monitor's top left corner (`mx`, `my`): the window's half with
+/// its title bar, or the whole free area for maximise.
+pub(crate) fn preview_rect(a: Rect, mx: i64, my: i64, side: &str) -> Option<Rect> {
+    let r = match side {
+        "left" | "right" => {
+            let h = half(
+                a,
+                if side == "left" {
+                    Side::Left
+                } else {
+                    Side::Right
+                },
+            );
+            Rect {
+                y: h.y - BAR,
+                h: h.h + BAR,
+                ..h
+            }
+        }
+        "up" => a,
+        _ => return None,
+    };
+    Some(Rect {
+        x: r.x - mx,
+        y: r.y - my,
+        ..r
+    })
+}
+
+fn preview_path() -> std::path::PathBuf {
+    saved_path().with_file_name("snap-preview")
+}
+
+/// When this process started, in clock ticks since boot (/proc/self/stat
+/// field 22): the order hyprbars started the previews in, which the order
+/// they get to write their file may not keep.
+fn started() -> u64 {
+    std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|s| {
+            let rest = s.rsplit_once(')')?.1.to_owned();
+            rest.split_whitespace().nth(19)?.parse().ok()
+        })
+        .unwrap_or(0)
+}
+
+/// Whose preview the file names: `"PID TICKS"`, or `"none TICKS"`.
+fn parse_owner(text: &str) -> Option<(String, u64)> {
+    let mut p = text.split_whitespace();
+    let who = p.next()?.to_owned();
+    Some((who, p.next()?.parse().ok()?))
+}
+
+/// `wx-shell snap preview SIDE`: a see-through surface over the screen that
+/// takes no clicks, with a plate where the window will go (m4-pi-issues
+/// R2.65). Only the newest preview stays: each writes its pid to
+/// `$XDG_RUNTIME_DIR/wixzel/snap-preview`, and goes once someone else has.
+/// `none` only writes the file. A preview left behind goes after 30 s.
+fn preview(side: &str) -> crate::Result<()> {
+    let path = preview_path();
+    let me = started();
+    // A later start already wrote the file: this one is out of date.
+    if let Some((_, t)) = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| parse_owner(&t))
+        && t > me
+    {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let who = if side == "none" {
+        "none".to_owned()
+    } else {
+        std::process::id().to_string()
+    };
+    let mine = format!("{who} {me}\n");
+    std::fs::write(&path, &mine)?;
+    if side == "none" {
+        return Ok(());
+    }
+
+    let monitors = hyprctl_json("monitors");
+    let Some((m, a)) = monitors
+        .as_array()
+        .and_then(|ms| ms.iter().find(|m| m["focused"].as_bool() == Some(true)))
+        .and_then(|m| Some((m, area(m)?)))
+    else {
+        return Ok(());
+    };
+    let (mx, my) = (m["x"].as_i64().unwrap_or(0), m["y"].as_i64().unwrap_or(0));
+    let Some(r) = preview_rect(a, mx, my, side) else {
+        return Err(format!("snap preview: unknown {side:?}; use left, right, up or none").into());
+    };
+
+    use slint::{ComponentHandle, Timer, TimerMode};
+    use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
+    use std::time::{Duration, Instant};
+
+    let win = crate::layer::install()?;
+    let ui = crate::SnapPreview::new()?;
+    ui.set_dark(crate::dark());
+    ui.set_to_x(r.x as f32);
+    ui.set_to_y(r.y as f32);
+    ui.set_to_w(r.w as f32);
+    ui.set_to_h(r.h as f32);
+    // Shown a frame after the surface is up, so the plate grows in.
+    let grow = Timer::default();
+    {
+        let w = ui.as_weak();
+        grow.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(16),
+            move || {
+                if let Some(u) = w.upgrade() {
+                    u.set_shown(true);
+                }
+            },
+        );
+    }
+    let watch = Timer::default();
+    let since = Instant::now();
+    watch.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+        let still = std::fs::read_to_string(&path).is_ok_and(|t| t == mine);
+        if !still || since.elapsed() > Duration::from_secs(30) {
+            crate::layer::quit();
+        }
+    });
+    crate::layer::set_no_input();
+    ui.show()?;
+    crate::layer::run(
+        win,
+        crate::layer::Placement {
+            namespace: "wx-snap-preview",
+            layer: Layer::Top,
+            anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+            width: 0,
+            height: 0,
+            // The whole monitor, the dock's reserve too, so the plate's
+            // place is from the monitor's corner.
+            exclusive_zone: -1,
+            keyboard: KeyboardInteractivity::None,
+            input_height: 0,
+        },
+    )?;
     Ok(())
 }
 
@@ -369,6 +526,40 @@ mod tests {
         ];
         assert_eq!(parse_saved(&format_saved(&s)), s);
         assert!(parse_saved("0xc 1 2 0 5\nbroken\n0xd 1 2 x 4\n").is_empty());
+    }
+
+    #[test]
+    fn the_preview_covers_the_half_and_its_title_bar() {
+        let a = Rect {
+            x: 1920,
+            y: 0,
+            w: 2560,
+            h: 1344,
+        };
+        let l = preview_rect(a, 1920, 0, "left").unwrap();
+        let h = half(a, Side::Left);
+        assert_eq!(l.x, h.x - 1920, "from the monitor's corner");
+        assert_eq!((l.y, l.h), (GAP, h.h + BAR));
+        let r = preview_rect(a, 1920, 0, "right").unwrap();
+        assert_eq!(r.x + r.w, a.w - GAP);
+        assert_eq!(
+            preview_rect(a, 1920, 0, "up"),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 2560,
+                h: 1344
+            })
+        );
+        assert_eq!(preview_rect(a, 1920, 0, "down"), None);
+    }
+
+    #[test]
+    fn the_preview_file_names_its_owner_and_start() {
+        assert_eq!(parse_owner("412 9001\n"), Some(("412".into(), 9001)));
+        assert_eq!(parse_owner("none 7"), Some(("none".into(), 7)));
+        assert_eq!(parse_owner("412"), None);
+        assert_eq!(parse_owner(""), None);
     }
 
     #[test]

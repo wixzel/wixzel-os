@@ -311,7 +311,58 @@ struct State {
 
 /// A drop's files being put on the desktop: each one's outcome, once
 /// they're all done, and the cells they were dropped for.
-type Landing = (Receiver<Vec<Result<Landed, String>>>, Vec<Cell>);
+type Landing = (Receiver<Vec<Result<Landed, String>>>, Vec<Cell>, Dest);
+
+/// Where files landed, for the toast: "the Desktop" and "on the Desktop",
+/// or a folder's name and "in" it.
+#[derive(Clone)]
+struct Dest {
+    to: String,
+    on: String,
+}
+
+impl Dest {
+    fn desktop() -> Dest {
+        Dest {
+            to: "the Desktop".into(),
+            on: "on the Desktop".into(),
+        }
+    }
+
+    fn folder(dir: &Path) -> Dest {
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Dest {
+            on: format!("in {name}"),
+            to: name,
+        }
+    }
+}
+
+/// Move or copy `paths` into `dir` on a worker thread (see
+/// [`desk_drop::land`]); the answer comes back on the receiver.
+fn land_all(
+    paths: Vec<PathBuf>,
+    dir: PathBuf,
+    copy: bool,
+) -> Receiver<Vec<Result<Landed, String>>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let done: Vec<Result<Landed, String>> = paths
+            .iter()
+            .map(|p| {
+                desk_drop::land(p, &dir, copy).map_err(|e| {
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                    format!("{}: {e}", name.unwrap_or_default())
+                })
+            })
+            .collect();
+        let _ = tx.send(done);
+    });
+    rx
+}
 
 /// What the toast's Undo puts back.
 enum Undo {
@@ -487,7 +538,12 @@ pub fn run() -> crate::Result<()> {
         move |id| {
             let Some(u) = ui.upgrade() else { return };
             let i = u.get_selected();
-            let target = target_of(&st.borrow(), i);
+            // Ctrl+V pastes on the desktop, whatever is selected.
+            let target = if id == "paste" {
+                menu::Target::Desktop
+            } else {
+                target_of(&st.borrow(), i)
+            };
             let on_tile = matches!(target, menu::Target::Path(_) | menu::Target::App(_));
             // Paste goes on the desktop; the rest need a tile.
             if id != "paste" && !on_tile {
@@ -890,14 +946,29 @@ fn act(
         // Files from any app: at the cell the menu opened on, or the first
         // free one for Ctrl+V.
         "paste" => {
-            if let Some(Payload::Files { paths, cut }) = data::paste() {
-                let start = if c.at.0 >= 0.0 {
-                    desk_drop::drop_cell(c.at.0, c.at.1, grid(u), u.get_cols(), u.get_rows())
-                } else {
-                    Cell { col: 0, row: 0 }
-                };
-                put(u, st, paths, start, !cut);
+            let Some(Payload::Files { paths, cut }) = data::paste() else {
+                return;
+            };
+            // On a folder: into it, with nothing placed on the grid.
+            if let Some(dir) = path.filter(|p| p.is_dir()) {
+                let paths: Vec<PathBuf> = paths
+                    .into_iter()
+                    .filter(|p| !(cut && p.parent() == Some(dir.as_path())))
+                    .collect();
+                if !paths.is_empty() {
+                    let rx = land_all(paths, dir.clone(), !cut);
+                    st.borrow_mut()
+                        .landing
+                        .push((rx, Vec::new(), Dest::folder(&dir)));
+                }
+                return;
             }
+            let start = if c.at.0 >= 0.0 {
+                desk_drop::drop_cell(c.at.0, c.at.1, grid(u), u.get_cols(), u.get_rows())
+            } else {
+                Cell { col: 0, row: 0 }
+            };
+            put(u, st, paths, start, !cut);
             return;
         }
         // A copy named "… 2", in the next free cell after the original.
@@ -1193,20 +1264,8 @@ fn put(ui: &DesktopWindow, st: &Shared, paths: Vec<PathBuf>, start: Cell, copy: 
     save_layout(&s.layout, &l);
     s.dirty = true;
     if !from_elsewhere.is_empty() {
-        let (tx, rx) = channel();
-        std::thread::spawn(move || {
-            let done: Vec<Result<Landed, String>> = from_elsewhere
-                .iter()
-                .map(|p| {
-                    desk_drop::land(p, &desk, copy).map_err(|e| {
-                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
-                        format!("{}: {e}", name.unwrap_or_default())
-                    })
-                })
-                .collect();
-            let _ = tx.send(done);
-        });
-        s.landing.push((rx, their_cells));
+        let rx = land_all(from_elsewhere, desk, copy);
+        s.landing.push((rx, their_cells, Dest::desktop()));
     }
     drop(s);
     refresh(st);
@@ -1217,7 +1276,7 @@ fn put(ui: &DesktopWindow, st: &Shared, paths: Vec<PathBuf>, start: Cell, copy: 
 fn landed(ui: &DesktopWindow, st: &Shared, undo: &Rc<std::cell::RefCell<Option<Undo>>>) {
     let mut s = st.borrow_mut();
     let mut answer = None;
-    for (k, (rx, _)) in s.landing.iter().enumerate() {
+    for (k, (rx, _, _)) in s.landing.iter().enumerate() {
         match rx.try_recv() {
             Ok(done) => answer = Some((k, done)),
             // Its thread ended without an answer.
@@ -1227,10 +1286,14 @@ fn landed(ui: &DesktopWindow, st: &Shared, undo: &Rc<std::cell::RefCell<Option<U
         break;
     }
     let Some((k, done)) = answer else { return };
-    let (_, cells) = s.landing.remove(k);
+    let (_, cells, into) = s.landing.remove(k);
     let mut l = load_layout(&s.layout);
     let mut ok = Vec::new();
     let mut failed = Vec::new();
+    // A folder's files have no cells: they're not on the grid.
+    let cells = cells
+        .into_iter()
+        .chain(std::iter::repeat(Cell { col: -1, row: -1 }));
     for (r, c) in done.into_iter().zip(cells) {
         match r {
             Ok(landed) => {
@@ -1248,15 +1311,15 @@ fn landed(ui: &DesktopWindow, st: &Shared, undo: &Rc<std::cell::RefCell<Option<U
     refresh(st);
     let text = match (&failed[..], &ok[..]) {
         ([e, ..], _) => format!("Couldn't put {e}"),
-        ([], [one]) if one.moved => format!("Moved {} to the Desktop", one.name()),
-        ([], [one]) => format!("Copied {} to the Desktop", one.name()),
+        ([], [one]) if one.moved => format!("Moved {} to {}", one.name(), into.to),
+        ([], [one]) => format!("Copied {} to {}", one.name(), into.to),
         ([], all) if all.iter().all(|x| x.moved) => {
-            format!("Moved {} items to the Desktop", all.len())
+            format!("Moved {} items to {}", all.len(), into.to)
         }
         ([], all) if all.iter().all(|x| !x.moved) => {
-            format!("Copied {} items to the Desktop", all.len())
+            format!("Copied {} items to {}", all.len(), into.to)
         }
-        ([], all) => format!("Put {} items on the Desktop", all.len()),
+        ([], all) => format!("Put {} items {}", all.len(), into.on),
     };
     if !ok.is_empty() || !failed.is_empty() {
         ui.set_toast_text(text.into());

@@ -26,7 +26,9 @@ design: ui/shell/window-frame.slint, direction E).
 - A bar drag that ends with the pointer at a screen's left or right edge
   runs snap_cmd with left or right, at the top edge with up (`wx-shell
   snap`: halves and maximise; R2.65). An edge shared with another screen
-  doesn't snap. No preview is drawn yet.
+  doesn't snap. While the drag is at such an edge, snap_cmd runs with
+  preview and the side, and with preview none when it leaves the edge or
+  the drag ends: the shell shows where the window would go.
 - A click on the bar also takes the keyboard back when the window is the
   focused one but the keyboard is with another app, such as a layer
   surface (R2.55; Hyprland's own click path: hyprland-click-focus.patch).
@@ -156,7 +158,7 @@ design: ui/shell/window-frame.slint, direction E).
  CHyprBar::CHyprBar(PHLWINDOW pWindow) : IHyprWindowDecoration(pWindow) {
      m_pWindow = pWindow;
  
-@@ -133,7 +237,95 @@
+@@ -133,9 +237,119 @@
          return;
      }
  
@@ -167,8 +169,8 @@ design: ui/shell/window-frame.slint, direction E).
 +    }
 +
      handleDownEvent(info, std::nullopt);
-+}
-+
+ }
+ 
 +// Wixzel: whether the keyboard is with another app than this window's, such
 +// as a layer surface (the desktop, a menu) that took it while the window
 +// stayed the focused one. A click on the bar brings it back (R2.55).
@@ -206,15 +208,11 @@ design: ui/shell/window-frame.slint, direction E).
 +    Config::Supplementary::executor()->spawn(std::format("{} 0x{:x} {} {}", CMD, (uintptr_t)PWINDOW.get(), (int)AT.x, (int)AT.y));
 +}
 +
-+// Wixzel: a bar drag that ends with the pointer at the left or right edge of
-+// a screen fills that half, at the top edge maximises (snap_cmd, which is
-+// `wx-shell snap`). An edge shared with another screen doesn't snap: the
-+// pointer crosses it to move the window there.
-+void CHyprBar::wixzelSnapAtEdge() {
-+    const auto CMD = g_pGlobalState->config.snapCmd->value();
-+    if (CMD.empty())
-+        return;
-+
++// Wixzel: which screen edge the pointer is at during a bar drag: "left" or
++// "right" (that half), "up" (maximise), or nullptr. An edge shared with
++// another screen doesn't count: the pointer crosses it to move the window
++// there.
++const char* CHyprBar::wixzelEdgeAt() {
 +    const auto P      = g_pInputManager->getMouseCoordsInternal();
 +    auto       inside = [](const PHLMONITOR& m, const Vector2D& q) {
 +        return q.x >= m->m_position.x && q.x < m->m_position.x + m->m_size.x && q.y >= m->m_position.y && q.y < m->m_position.y + m->m_size.y;
@@ -225,7 +223,7 @@ design: ui/shell/window-frame.slint, direction E).
 +            AT = m;
 +    }
 +    if (!AT)
-+        return;
++        return nullptr;
 +    auto another = [&](const Vector2D& q) {
 +        for (auto& m : State::monitorState()->monitors()) {
 +            if (m && m != AT && inside(m, q))
@@ -237,22 +235,50 @@ design: ui/shell/window-frame.slint, direction E).
 +    constexpr double EDGE = 3;
 +    const auto       POS  = AT->m_position;
 +    const auto       SIZE = AT->m_size;
-+    const char*      SIDE = nullptr;
 +    if (P.x < POS.x + EDGE && !another({POS.x - 1, P.y}))
-+        SIDE = "left";
-+    else if (P.x >= POS.x + SIZE.x - EDGE && !another({POS.x + SIZE.x + 1, P.y}))
-+        SIDE = "right";
-+    else if (P.y < POS.y + EDGE && !another({P.x, POS.y - 1}))
-+        SIDE = "up";
++        return "left";
++    if (P.x >= POS.x + SIZE.x - EDGE && !another({POS.x + SIZE.x + 1, P.y}))
++        return "right";
++    if (P.y < POS.y + EDGE && !another({P.x, POS.y - 1}))
++        return "up";
++    return nullptr;
++}
++
++// Wixzel: while a bar drag is at a screen edge, the shell shows where the
++// window would go (`snap_cmd preview SIDE`, R2.65); leaving the edge, or
++// letting go, takes it away (`preview none`). Only when the edge changes.
++void CHyprBar::wixzelPreviewAtEdge(bool dragging) {
++    const auto CMD = g_pGlobalState->config.snapCmd->value();
++    if (CMD.empty())
++        return;
++    const char*       EDGE = dragging ? wixzelEdgeAt() : nullptr;
++    const std::string NOW  = EDGE ? EDGE : "";
++    if (NOW == m_snapPreview)
++        return;
++    m_snapPreview = NOW;
++    Config::Supplementary::executor()->spawn(std::format("{} preview {}", CMD, NOW.empty() ? "none" : NOW));
++}
++
++// Wixzel: a bar drag that ends with the pointer at the left or right edge of
++// a screen fills that half, at the top edge maximises (snap_cmd, which is
++// `wx-shell snap`).
++void CHyprBar::wixzelSnapAtEdge() {
++    wixzelPreviewAtEdge(false);
++    const auto CMD = g_pGlobalState->config.snapCmd->value();
++    if (CMD.empty())
++        return;
++    const char* SIDE = wixzelEdgeAt();
 +    if (!SIDE)
 +        return;
 +
 +    LOG(Log::DEBUG, "[hyprbars] Wixzel: drag ended at the {} edge", SIDE);
 +    Config::Supplementary::executor()->spawn(std::format("{} {}", CMD, SIDE));
- }
- 
++}
++
  void CHyprBar::onTouchDown(Event::SCallbackInfo& info, ITouch::SDownEvent e) {
-@@ -152,6 +344,15 @@
+     // Don't do anything if you're already grabbed a window with another finger
+     if (!inputIsValid() || e.touchID != 0)
+@@ -152,6 +366,15 @@
  }
  
  void CHyprBar::onMouseMove(Vector2D coords) {
@@ -268,7 +294,18 @@ design: ui/shell/window-frame.slint, direction E).
      // ensure proper redraws of button icons on hover when using hardware cursors
      if (g_pGlobalState->config.iconOnHover->value())
          damageOnButtonHover();
-@@ -238,7 +439,7 @@
+@@ -168,6 +391,10 @@
+         }
+     }
+ 
++    // Wixzel: show where a drag to a screen edge would put the window.
++    if (m_bDraggingThis && !m_bTouchEv)
++        wixzelPreviewAtEdge(true);
++
+     if (!m_bDragPending || m_bTouchEv || !validMapped(m_pWindow) || m_touchId != 0)
+         return;
+ 
+@@ -238,7 +465,7 @@
      if (PWINDOW->hasPopupAt(COORDS + assignedBoxGlobal().pos()))
          return;
  
@@ -277,16 +314,18 @@ design: ui/shell/window-frame.slint, direction E).
          Desktop::focusState()->fullWindowFocus(PWINDOW, Desktop::FOCUS_REASON_CLICK);
  
      if (PWINDOW->isFloating())
-@@ -276,6 +477,8 @@
+@@ -276,6 +503,10 @@
              (void)Config::Actions::floatWindow(Config::Actions::eTogglableAction::TOGGLE_ACTION_DISABLE);
  
          LOG(Log::DEBUG, "[hyprbars] Dragging ended on {:x}", (uintptr_t)m_pWindow.lock().get());
 +        if (!m_bTouchEv)
 +            wixzelSnapAtEdge();
++        else
++            wixzelPreviewAtEdge(false);
      }
  
      m_bDragPending = false;
-@@ -290,7 +493,37 @@
+@@ -290,7 +521,37 @@
      return;
  }
  
@@ -324,7 +363,7 @@ design: ui/shell/window-frame.slint, direction E).
      //check if on a button
      float offset = barPadding;
  
-@@ -334,7 +567,8 @@
+@@ -334,7 +595,8 @@
          return;
      }
  
@@ -334,13 +373,10 @@ design: ui/shell/window-frame.slint, direction E).
      m_pTextTex             = g_pHyprRenderer->renderText(m_szLastTitle, COLOR, scaledSize, false, FONT, maxWidth, WEIGHT.m_value);
  }
  
-@@ -390,6 +624,82 @@
-         g_pHyprOpenGL->renderRect(ctx, buttonBox, color, {.round = sc<int>(std::round(scaledButtonSize / 2.0)), .roundingPower = 2.F});
+@@ -393,6 +655,82 @@
+     }
+ }
  
-         offset += scaledButtonsPad + scaledButtonSize;
-+    }
-+}
-+
 +// Wixzel tile buttons: the fills. A tile fills (hover_bg_color) only under the
 +// pointer; the tile at the bar's edge follows the bar's rounded corner.
 +void CHyprBar::renderTiles(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a) {
@@ -414,10 +450,13 @@ design: ui/shell/window-frame.slint, direction E).
 +        CBox pos = {X + (W - tex->m_size.x) / 2.0, barBox->y + (barBox->h - tex->m_size.y) / 2.0, tex->m_size.x, tex->m_size.y};
 +        pos.round();
 +        g_pHyprOpenGL->renderTexture(ctx, tex, pos, {.a = a});
-     }
- }
- 
-@@ -485,11 +795,14 @@
++    }
++}
++
+ void CHyprBar::renderBarButtonsText(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a) {
+     if (g_pGlobalState->config.buttonsOnHover->value() && !m_bBarHovered)
+         return;
+@@ -485,11 +823,14 @@
      const auto  ENABLEBLUR        = g_pGlobalState->config.barBlur->value();
      const auto  INACTIVECOLOR     = g_pGlobalState->config.inactiveButtonColor->value();
  
@@ -433,7 +472,7 @@ design: ui/shell/window-frame.slint, direction E).
          }
      }
  
-@@ -608,12 +921,21 @@
+@@ -608,12 +949,21 @@
          g_pHyprOpenGL->renderTexture(ctx, m_pTextTex, titleBox, {.a = a});
      }
  
@@ -457,7 +496,7 @@ design: ui/shell/window-frame.slint, direction E).
  
      m_bWindowSizeChanged = false;
      m_bTitleColorChanged = false;
-@@ -691,6 +1013,8 @@
+@@ -691,6 +1041,8 @@
  
      if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pGlobalState->nobarRuleIdx))
          m_hidden = truthy(PWINDOW->m_ruleApplicator->m_otherProps.props.at(g_pGlobalState->nobarRuleIdx)->effect);
@@ -468,21 +507,26 @@ design: ui/shell/window-frame.slint, direction E).
      if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pGlobalState->titleColorRuleIdx))
 --- a/hyprbars/barDeco.hpp
 +++ b/hyprbars/barDeco.hpp
-@@ -96,6 +96,10 @@
+@@ -96,6 +96,14 @@
      void handleDownEvent(Event::SCallbackInfo& info, std::optional<ITouch::SDownEvent> touchEvent);
      void handleUpEvent(Event::SCallbackInfo& info);
      void handleMovement();
 +    // Wixzel: the window's menu on a right-click (R2.64), and snapping when
-+    // a drag ends at a screen edge (R2.65).
++    // a drag ends at a screen edge (R2.65),
 +    void wixzelMenu(Event::SCallbackInfo& info);
 +    void wixzelSnapAtEdge();
++    // and the preview of where it would go, while the drag is at an edge
++    const char* wixzelEdgeAt();
++    void        wixzelPreviewAtEdge(bool dragging);
++    std::string m_snapPreview;
      bool doButtonPress(Config::INTEGER barPadding, Config::INTEGER barButtonPadding, Config::INTEGER barHeight, Vector2D COORDS, bool BUTTONSRIGHT);
  
      CBox assignedBoxGlobal();
-@@ -116,6 +120,15 @@
+@@ -115,6 +123,15 @@
+     bool                m_bDragPending   = false;
      bool                m_bCancelledDown = false;
      int                 m_touchId        = 0;
- 
++
 +    // tile buttons: the one under the pointer (-1: none), and the rounding of
 +    // the bar's corners, which the edge tile follows
 +    int   m_iHoveredTile   = -1;
@@ -491,10 +535,9 @@ design: ui/shell/window-frame.slint, direction E).
 +    int   tileAt(const Vector2D& coords);
 +    void  renderTiles(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a);
 +    void  renderTileIcons(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a);
-+
+ 
      // store hover state for buttons as a bitfield
      unsigned int m_iButtonHoverState = 0;
- 
 --- a/hyprbars/globals.hpp
 +++ b/hyprbars/globals.hpp
 @@ -21,6 +21,16 @@
