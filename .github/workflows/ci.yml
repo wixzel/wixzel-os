@@ -29,6 +29,10 @@ on:
         description: "Also an arm64 VM disk to run the desktop in QEMU on the MacBook Air M2 (m4-images.md)"
         type: boolean
         default: false
+      installer_iso:
+        description: "Also the installer ISOs, x86-64 and arm64, to try the live USB (ADR-0027 step 1)"
+        type: boolean
+        default: false
 
 # Read-only unless a job asks for more (the image jobs publish packages and
 # releases). Pull requests, forks' too, get no secrets either way.
@@ -231,6 +235,77 @@ jobs:
           path: |
             /mnt/wxout/wixzel-os-arm64-vm.qcow2
             /mnt/wxout/wixzel-os-arm64-vm.qcow2.sha256
+          retention-days: 14
+          compression-level: 0
+
+  # The installer ISOs (ADR-0027, step 1): the image as a live USB with the
+  # image inside it to install, built by osbuild's image-builder
+  # (bootc-generic-iso, as AlmaLinux builds theirs). Only when asked for
+  # (installer_iso): the first runs are to find out whether it boots.
+  installer-iso:
+    if: github.event_name == 'workflow_dispatch' && inputs.installer_iso
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86-64, runner: ubuntu-24.04, rpms: wx-hyprland-x86_64 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, rpms: wx-hyprland-aarch64 }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.rpms }}
+          path: image/extra-rpms
+          run-id: 46417035562
+          github-token: ${{ github.token }}
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h / /mnt
+      # Root's podman throughout: image-builder reads both images from
+      # root's storage.
+      - name: Build the image
+        run: sudo podman build -f image/Containerfile -t localhost/wixzel-os:ci .
+      - name: Check the image
+        run: sudo podman run --rm -v "$PWD/image/check.sh:/check.sh:ro" localhost/wixzel-os:ci /check.sh
+      - name: Build the live layer
+        run: sudo podman build -f image/live/Containerfile --build-arg BASE=localhost/wixzel-os:ci -t localhost/wixzel-os:live .
+      # Ubuntu's AppArmor stops osbuild's bubblewrap from making the
+      # namespaces it needs (AlmaLinux's ISO action works around the same).
+      - name: Let bubblewrap make namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: ISO
+        run: |
+          sudo mkdir -p /mnt/wxout
+          sudo podman run --rm --privileged --pull=newer \
+            --security-opt label=type:unconfined_t \
+            -v /mnt/wxout:/output \
+            -v /var/lib/containers/storage:/var/lib/containers/storage \
+            ghcr.io/osbuild/image-builder-cli:latest \
+            build --progress verbose --output-dir /output --with-buildlog \
+            --bootc-ref localhost/wixzel-os:live \
+            --bootc-installer-payload-ref localhost/wixzel-os:ci \
+            --bootc-default-fs xfs \
+            bootc-generic-iso
+          iso=$(sudo find /mnt/wxout -name '*.iso' | head -1)
+          [ -n "$iso" ] || { sudo find /mnt/wxout; exit 1; }
+          sudo mv "$iso" /mnt/wxout/wixzel-os-${{ matrix.arch }}.iso
+          cd /mnt/wxout
+          sudo sh -c 'sha256sum wixzel-os-${{ matrix.arch }}.iso > wixzel-os-${{ matrix.arch }}.iso.sha256'
+          ls -l /mnt/wxout
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wixzel-os-${{ matrix.arch }}-iso
+          path: |
+            /mnt/wxout/wixzel-os-${{ matrix.arch }}.iso
+            /mnt/wxout/wixzel-os-${{ matrix.arch }}.iso.sha256
+            /mnt/wxout/**/*.log
+          if-no-files-found: warn
           retention-days: 14
           compression-level: 0
 

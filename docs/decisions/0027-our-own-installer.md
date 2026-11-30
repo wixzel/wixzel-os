@@ -1,6 +1,6 @@
 # 0027. Our own installer: a live USB that is Wixzel, with "Install" in the welcome setup
 
-- **Status:** Proposed. Aqeel chose the direction on 2026-11-30 ("we need the best possible, less friction for users to install and setup"; then "Our own installer" over Fedora's Anaconda). The screens are a draft (`ui/previews/installer-preview.slint`), not approved. Nothing is built.
+- **Status:** Accepted (Aqeel, 2026-11-30: "Approved, start", after "Wixzel OS" replaced "Wixzel" in the screens). He chose the direction the same day ("we need the best possible, less friction for users to install and setup"; then "Our own installer" over Fedora's Anaconda). The screens are in `ui/previews/installer-preview.slint`. Nothing is built yet: step 1 below (a test ISO in CI) comes first.
 - **Date:** 2026-11-30
 - **Idea:** Installing should be as easy as Omarchy's: one download from os.wixzel.com, written to a USB stick, a few questions, done. It should look like Wixzel from the first screen to the desktop.
 
@@ -61,3 +61,17 @@
   5. Encryption.
   6. The Pi Imager file and the download page.
 - **Open:** whether bootc can install from the live root without a second copy; how `image-builder` handles our SELinux labels (see the welcome fix in m4-images.md); and arm64 PCs with UEFI beyond VMs (none to test on).
+
+## Step 1, the test ISO (2026-11-30)
+
+CI's `installer-iso` job (only when asked for, with `installer_iso` on a manual run) builds `wixzel-os-x86-64.iso` and `wixzel-os-arm64.iso`. It follows AlmaLinux's ISO build (atomic-ci's `build-iso` action), as osbuild documents it. Nothing of it has run yet.
+
+- **The live layer** (`image/live/Containerfile`) is our image plus what a live boot needs:
+  - `dracut-live`, and an initramfs rebuilt with `dmsquash-live`, so it finds the squashfs on the stick by the ISO's label;
+  - the CD-boot GRUB, and shim and GRUB copied from bootupd's files into `/boot/efi`;
+  - the ISO tools image-builder runs from inside the image: squashfs-tools, xorriso, isomd5sum and python3.
+
+  `bootloader-update.service` is masked, so the stick doesn't touch the PC's boot list. The menu and label come from `image/live/iso.yaml`. This layer is only the live session; what gets installed is the plain image.
+- **The ISO:** `image-builder build --bootc-ref localhost/wixzel-os:live --bootc-installer-payload-ref localhost/wixzel-os:ci bootc-generic-iso`, run from `ghcr.io/osbuild/image-builder-cli` with root's container storage. The payload is the plain image, kept on the ISO for an offline install.
+- **SELinux stays enforcing** in the live session, with the label fix from m4-images.md. AlmaLinux boots theirs with `enforcing=0`; if ours fails there, that's the first thing to look at.
+- **Not built yet:** the Try or Install pages, the helper, a live-session marker, and forgetting what the live session wrote. Today the live session is the plain image, and it runs the welcome setup as a first boot does.
