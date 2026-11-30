@@ -25,6 +25,10 @@ on:
         description: "Also an x86-64 disk image to boot the Surface Laptop 2 from a USB stick (m4-images.md)"
         type: boolean
         default: false
+      mac_vm:
+        description: "Also an arm64 VM disk to run the desktop in QEMU on the MacBook Air M2 (m4-images.md)"
+        type: boolean
+        default: false
 
 # Read-only unless a job asks for more (the image jobs publish packages and
 # releases). Pull requests, forks' too, get no secrets either way.
@@ -181,6 +185,52 @@ jobs:
           path: |
             /mnt/wxout/wixzel-os-x86-64-usb.img.xz
             /mnt/wxout/wixzel-os-x86-64-usb.img.xz.sha256
+          retention-days: 14
+          compression-level: 0
+
+  # A VM disk for the MacBook Air M2 (m4-images.md, "A VM image for the
+  # MacBook Air M2"): the arm64-generic image installed with bootc onto a
+  # disk, as compressed qcow2 for QEMU on the Mac (dev/mac-vm.sh). Only when
+  # asked for (mac_vm); works with pi_only too.
+  mac-vm:
+    if: github.event_name == 'workflow_dispatch' && inputs.mac_vm
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: wx-hyprland-aarch64
+          path: image/extra-rpms
+          run-id: 46417035562
+          github-token: ${{ github.token }}
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h / /mnt
+      - name: Install qemu-img
+        run: sudo apt-get update && sudo apt-get install -y qemu-utils
+      - name: Build the image
+        run: sudo podman build -f image/Containerfile -t localhost/wixzel-os:ci .
+      - name: Check the image
+        run: sudo podman run --rm -v "$PWD/image/check.sh:/check.sh:ro" localhost/wixzel-os:ci /check.sh
+      - name: VM disk
+        run: |
+          sudo mkdir -p /mnt/wxout
+          sudo image/usb-disk.sh localhost/wixzel-os:ci /mnt/wxout/wixzel-os-arm64-vm.raw ghcr.io/wixzel/wixzel-os:dev-arm64-generic
+          cd /mnt/wxout
+          sudo qemu-img convert -c -O qcow2 wixzel-os-arm64-vm.raw wixzel-os-arm64-vm.qcow2
+          sudo rm wixzel-os-arm64-vm.raw
+          sudo sh -c 'sha256sum wixzel-os-arm64-vm.qcow2 > wixzel-os-arm64-vm.qcow2.sha256'
+          ls -l /mnt/wxout
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wixzel-os-arm64-vm
+          path: |
+            /mnt/wxout/wixzel-os-arm64-vm.qcow2
+            /mnt/wxout/wixzel-os-arm64-vm.qcow2.sha256
           retention-days: 14
           compression-level: 0
 

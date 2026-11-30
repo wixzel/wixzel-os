@@ -68,6 +68,16 @@ Checks that caught real bugs while building this: rpm's post-install step rewrot
 - **Power cuts:** the open bug below (first-boot writes lost on XFS) applies, so the first boots end with a proper shut down, not a held power button.
 - **Not proven by this:** the root filesystem stays 14 GiB on a bigger stick; installing onto the Surface's own disk is a later step.
 
+### A VM image for the MacBook Air M2
+
+**Planned 2026-11-30 (Aqeel: test the images on "my Macbook Air M2"), not built or booted yet.** The Mac can't run Wixzel natively: that needs Asahi Linux's kernel and boot chain, which is outside M4. So the Mac runs the `arm64-generic` image in a VM. The headless boot above used the dev image without the desktop, built in the dev VM. This test is the full desktop image, built in CI.
+
+- **How:** `image/usb-disk.sh` takes the image to follow for updates as a third argument. CI's `mac-vm` job (`ubuntu-24.04-arm`) builds the image, installs it onto a 14 GiB disk following `ghcr.io/wixzel/wixzel-os:dev-arm64-generic`, and converts the disk to compressed qcow2. It keeps the disk as the run's `wixzel-os-arm64-vm` artifact for 14 days.
+- **When:** only when asked for (`mac_vm` on a manual run), like `surface_usb`.
+- **On the Mac:** `dev/mac-vm.sh DISK.qcow2` boots the disk in QEMU with HVF (UEFI from QEMU's own `edk2` files), in a window with a virtio GPU, USB keyboard and tablet, 4 cores and 3 GB of memory. The Mac has 8 GB, so stop the dev VM (`limactl stop wixzel-dev`) first.
+- **Graphics are the open question.** Homebrew's QEMU has no 3D for the guest, so Hyprland has to use Mesa's software renderer (llvmpipe), if it starts at all. Expect it to be slow. Whether the desktop comes up, and how it feels, is the first result to record. If it doesn't come up, the next things to try are UTM (its virtio GPU has 3D through ANGLE) and the serial console (`WX_SERIAL=1`).
+- **Not proven by this:** anything about the Mac's own hardware. This is the `arm64-generic` image on a virtual machine.
+
 ### Open: a failed boot after a power cut
 
 **Reproduced, not fixed.** If the power goes (QEMU killed, no shutdown) shortly after the first boot, the next boot has `systemd-resolved`, `systemd-oomd` and `avahi-daemon` failing and no SSH, though the login prompt appears. Seen twice in four tries; the other two times everything passed. Fine every time:
@@ -92,7 +102,8 @@ Checks that caught real bugs while building this: rpm's post-install step rewrot
 | `image/rootfs/` | nftables, zram, journald, kernel arguments |
 | `image/os-release`, `image/policy.json`, `image/wixzel-capd.service` | Our name, the default-deny policy, `capd`'s user unit |
 | `image/check.sh` | Checks a built image without booting it |
-| `image/usb-disk.sh` | The `x86-64` image as a disk to boot a PC from a USB stick |
+| `image/usb-disk.sh` | An image as a disk: a USB stick for a PC (`x86-64`), or the Mac VM (`arm64-generic`) |
+| `dev/mac-vm.sh` | Boots the Mac VM disk in QEMU, in a window |
 | `image/dev/` | The dev variant (SSH, persistent journal) |
 | `dev/image-build.sh`, `dev/image-disk.sh`, `dev/image-boot.sh` | Build in the VM, install to a disk, boot and smoke-test |
 | `crates/voice/tests/data/names/` | The stored names test set and its `SHA256SUMS` |
