@@ -4,3 +4,7 @@
 enable systemd-repart.service
 # A monitor that sends no EDID gets Wixzel's fallback one (m4-pi-issues.md §2c).
 enable wixzel-edid-fallback.service
+# System updates (ADR-0026): look for one now and then (only with a download
+# token), and keep the one that installed after its restart.
+enable wixzel-update-fetch.timer
+enable wixzel-update-settle.service

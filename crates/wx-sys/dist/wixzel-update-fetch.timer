@@ -1,0 +1,12 @@
+# Looks for updates in the background (architecture §4.13); installing
+# always waits for the user.
+[Unit]
+Description=Look for Wixzel OS updates now and then
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

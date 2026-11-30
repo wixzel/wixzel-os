@@ -1,0 +1,15 @@
+# After the restart that installed an update (ADR-0026): keeps that bundle
+# as the installed one and the one before to go back to, or records that
+# the install didn't happen.
+[Unit]
+Description=Keep the Wixzel OS update that just installed
+ConditionPathExists=/var/lib/wixzel/update/staged
+After=local-fs.target
+Before=greetd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wx-sys update settle
+
+[Install]
+WantedBy=multi-user.target

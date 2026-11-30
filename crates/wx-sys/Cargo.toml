@@ -1,6 +1,6 @@
 [package]
 name = "wx-sys"
-description = "Wixzel OS system changes an agent asked for and the user approved, run under sudo"
+description = "Wixzel OS system changes an agent asked for and the user approved, and system updates, run under sudo"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,14 @@ workspace = true
 name = "wx-sys"
 path = "src/main.rs"
 
+# Downloads update bundles as the unprivileged wx-update user (ADR-0026).
+[[bin]]
+name = "wx-update-fetch"
+path = "src/bin/wx-update-fetch.rs"
+
 [dependencies]
+ring = "0.17"
 rustix.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+ureq = "2.12"

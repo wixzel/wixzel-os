@@ -105,8 +105,13 @@ jobs:
       image: fedora:44
       options: --privileged
     permissions:
-      contents: read
+      # write: the signed update bundle is published as a pre-release
+      # (ADR-0026); everything else only reads.
+      contents: write
       actions: read
+    env:
+      # The packages' Release and the build number updates compare.
+      WX_BUILD: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v5
       # The compositor: the wx-hyprland RPM from the hyprland workflow
@@ -123,7 +128,7 @@ jobs:
         run: |
           # mkosi with what it recommends (distribution-gpg-keys among them).
           dnf install -y mkosi distribution-gpg-keys systemd-container systemd-udev mtools createrepo_c \
-            dosfstools e2fsprogs util-linux xz
+            dosfstools e2fsprogs util-linux xz openssl gh
           dnf install -y --setopt=install_weak_deps=False curl git gcc gcc-c++ bzip2 rpm-build systemd-rpm-macros libxkbcommon-devel fontconfig-devel wayland-devel
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -139,12 +144,37 @@ jobs:
           xz -T0 -6 wixzel-os-rpi5.img
           sha256sum wixzel-os-rpi5.img.xz > wixzel-os-rpi5.img.xz.sha256
           ls -l wixzel-os-rpi5.img.xz && cat wixzel-os-rpi5.img.xz.sha256
+      # The update bundle (ADR-0026): the same packages as the image, a
+      # manifest, and its signature. Published as a pre-release tagged
+      # arm64-rpi5-dev-RUN_NUMBER, where the Pi looks for updates. Without
+      # the WX_UPDATE_KEY secret nothing is signed or published.
+      - name: Update bundle
+        env:
+          WX_EXTRA_RPMS: /tmp/extra-rpms
+          WX_UPDATE_KEY: ${{ secrets.WX_UPDATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image/rpi5/bundle.sh /wxout
+          if [ -z "$WX_UPDATE_KEY" ]; then
+            echo "No WX_UPDATE_KEY secret: the bundle isn't signed or published."
+            exit 0
+          fi
+          umask 077
+          printf '%s\n' "$WX_UPDATE_KEY" > /tmp/update-key.pem
+          image/rpi5/sign-bundle.sh /wxout/bundle /tmp/update-key.pem
+          rm -f /tmp/update-key.pem
+          tag="arm64-rpi5-dev-$WX_BUILD"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+            --title "Pi update $WX_BUILD ($GITHUB_REF_NAME)" \
+            --notes "Update bundle for the Raspberry Pi 5 image, build $WX_BUILD, from $GITHUB_REF_NAME at $GITHUB_SHA. Install with wx update (ADR-0026)." \
+            /wxout/bundle/*
       - uses: actions/upload-artifact@v4
         with:
           name: wixzel-os-rpi5
           path: |
             /wxout/wixzel-os-rpi5.img.xz
             /wxout/wixzel-os-rpi5.img.xz.sha256
+            /wxout/bundle
           retention-days: 14
           compression-level: 0
 

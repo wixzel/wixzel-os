@@ -6,6 +6,8 @@
 # wayland-devel.
 # Usage: image/build-rpm.sh OUT   (the RPM lands in OUT/rpms, binaries in OUT/bin)
 # $JOBS limits parallel compile jobs (empty: cargo decides).
+# $WX_BUILD: the build number (CI's run number; 0 locally), the packages'
+# Release and the number system updates compare (ADR-0026).
 set -eu
 src=$(cd "$(dirname "$0")/.." && pwd)
 out=$1
@@ -23,6 +25,7 @@ find "$target/release" -maxdepth 1 -type f -perm -u+x -exec cp {} "$out/bin/" \;
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 rpmbuild -bb image/wixzel-os.spec \
   --define "_topdir $out/rpmbuild" --define "wx_version $version" \
-  --define "wx_bin $out/bin" --define "wx_src $src"
+  --define "wx_bin $out/bin" --define "wx_src $src" \
+  --define "wx_build ${WX_BUILD:-0}"
 cp "$out"/rpmbuild/RPMS/*/*.rpm "$out/rpms/"
 ls -l "$out/rpms"

@@ -102,5 +102,23 @@ done
 for c in clear reset awk which tar nano less sudo wixzel-selftest; do
   [ -x "$r/usr/bin/$c" ] && ok "command $c" || no "command $c is missing"
 done
+# System updates (ADR-0026): what this system is, the build number updates
+# compare, the keys, and the units (the rest is checked in the root by
+# image/check.sh).
+u=$r/usr/share/wixzel/update
+[ "$(cat "$u/target" 2>/dev/null)" = arm64-rpi5 ] && ok "updates: target arm64-rpi5" || no "updates: no arm64-rpi5 target"
+b=$(cat "$u/build" 2>/dev/null)
+case $b in
+  ''|*[!0-9]*) no "updates: no build number" ;;
+  0) if [ -n "${GITHUB_RUN_NUMBER:-}" ]; then no "updates: build 0 in CI (WX_BUILD not passed)"; else ok "updates: build 0 (a local build)"; fi ;;
+  *) ok "updates: build $b" ;;
+esac
+n=$(ls "$u"/keys/*.pub 2>/dev/null | wc -l)
+[ "$n" -gt 0 ] && ok "updates: $n signing key(s)" || echo "WARN updates: no signing key, so this image refuses every update (image/update-keys)"
+[ -x "$r/usr/bin/wx-update-fetch" ] && ok "updates: the downloader" || no "updates: no wx-update-fetch"
+[ -e "$r/etc/systemd/system/timers.target.wants/wixzel-update-fetch.timer" ] \
+  && [ -e "$r/etc/systemd/system/multi-user.target.wants/wixzel-update-settle.service" ] \
+  && ok "updates: the timer and the settle step are on" || no "updates: the update units aren't enabled"
+[ -f "$r/usr/share/wixzel/image-files/desktop-setup.sh" ] && ok "updates: the image files are packaged" || no "updates: no image-files"
 
 exit $fail

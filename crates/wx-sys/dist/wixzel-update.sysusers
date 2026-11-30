@@ -1,0 +1,2 @@
+# The user that downloads updates (wixzel-update-fetch.service).
+u wx-update - "Wixzel OS update downloads" /var/lib/wixzel-update /usr/sbin/nologin

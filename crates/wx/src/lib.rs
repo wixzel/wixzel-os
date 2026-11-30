@@ -17,6 +17,7 @@ mod models;
 pub mod session;
 mod sign_in;
 mod theme;
+mod update;
 mod usage;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -65,6 +66,10 @@ commands:
   session list [--json] | show NAME | close NAME | open NAME [-- COMMAND...]
         agent sessions that keep running when their window closes, and
         whether each is working, waiting on you or done (wx session)
+  update [check] | install [--from DIR] | back | restart | status
+        system updates (the Pi, ADR-0026): look for a newer signed build,
+        install it on the next restart (checked again as root, with sudo),
+        or go back to the one before
   get list [--json] | install ID
         Home's Get more: assistant apps and models for this device, from
         /usr/share/wixzel/get-more.json; a model's file is checked by hash
@@ -154,6 +159,7 @@ pub fn cli_main() -> ExitCode {
         Some("reset") => reset(&args[1..]),
         Some("trust") => trust_cmd(&args[1..], true),
         Some("untrust") => trust_cmd(&args[1..], false),
+        Some("update") => update::cli(&args[1..]),
         // Inside the sandbox: the egress relay in front of the agent.
         Some("relay") => match args.get(1..) {
             Some([socket, dash, command @ ..]) if dash == "--" => {
@@ -1938,7 +1944,10 @@ fn sys_undo(id: &str) -> Result<i32> {
 
 /// Runs `sudo wx-sys ARGS`: the outer error is wx's own, the inner one
 /// wx-sys's. `WX_SUDO` (tests) replaces `sudo`; `WX_SYS` names wx-sys.
-fn sys_command(args: &[&str], stdin: Option<&str>) -> Result<std::result::Result<Value, String>> {
+pub(crate) fn sys_command(
+    args: &[&str],
+    stdin: Option<&str>,
+) -> Result<std::result::Result<Value, String>> {
     let sudo: Vec<String> = std::env::var("WX_SUDO")
         .map(|s| s.split_whitespace().map(str::to_owned).collect())
         .unwrap_or_else(|_| vec!["sudo".to_owned()]);

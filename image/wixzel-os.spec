@@ -1,6 +1,8 @@
 # Wixzel OS services as one RPM, from binaries already built by cargo
 # (image/Containerfile). Defines: wx_version, wx_bin (the binaries), wx_src
-# (the repository, for manifests and units).
+# (the repository, for manifests and units), and wx_build (CI's run number,
+# 0 for a local build): the Release, so each CI build's packages upgrade the
+# last ones (system updates, ADR-0026).
 %global debug_package %{nil}
 # No post-install rewriting (stripping, build-id fixes): the manifests pin
 # each provider's SHA-256 as installed, and cargo already stripped them.
@@ -9,10 +11,11 @@
 # derived from them (it runs on Fedora as is; check.sh runs it).
 %global __requires_exclude_from ^%{_libexecdir}/wixzel/llama/.*$
 %global __provides_exclude_from ^%{_libexecdir}/wixzel/llama/.*$
+%{!?wx_build:%global wx_build 0}
 
 Name:           wixzel-os
 Version:        %{wx_version}
-Release:        1%{?dist}
+Release:        %{wx_build}%{?dist}
 Summary:        Wixzel OS system layer: capability broker, sandbox, MCP bridge, model and voice services
 License:        Apache-2.0
 URL:            https://github.com/wixzel/wixzel-os
@@ -25,12 +28,31 @@ the AI model service and the voice engine; wx-shell, the desktop, with its
 icon and pointer themes, wallpapers and generated themes; wx-welcome, the
 first-boot welcome setup, with its root helper (turned on per image, by preset);
 wx-settings, Settings; wx-files, the Files app, the default for folders;
-wx-store, the Store (apps from Flathub).
+wx-store, the Store (apps from Flathub). Also the image's own files
+(image/rootfs) and the system update tools (ADR-0026), so an update carries
+them too.
+
+%package rpi5
+Summary:        Wixzel OS on the Raspberry Pi 5: its own files and its updates
+Requires:       %{name} = %{version}-%{release}
+
+%description rpi5
+What only the Raspberry Pi 5 image has (image/rpi5/rootfs, except fstab):
+the EDID fallback, the root partition's first-boot grow and its presets;
+and the update target, arm64-rpi5, which turns system updates on.
+
+%package -n wixzel-desktop
+Summary:        The packages the Wixzel OS desktop needs
+Requires:       %(sed 's/#.*//' %{wx_src}/image/desktop-packages.txt | tr -s ' \n' ' ')
+
+%description -n wixzel-desktop
+Every package in image/desktop-packages.txt, so a system update brings in
+the ones a later build adds.
 
 %install
 # Every program in one folder: wx finds wx-orchestrator, wx-sys and os-mcp
 # beside itself.
-for b in capd wxctl os-mcp wx wx-sys wx-sandbox wx-orchestrator wx-model wx-voice wx-shell wx-welcome wx-settings wx-files wx-store; do
+for b in capd wxctl os-mcp wx wx-sys wx-update-fetch wx-sandbox wx-orchestrator wx-model wx-voice wx-shell wx-welcome wx-settings wx-files wx-store; do
   install -Dm755 %{wx_bin}/$b %{buildroot}%{_bindir}/$b
 done
 mkdir -p %{buildroot}%{_libexecdir}/wixzel/providers %{buildroot}%{_datadir}/wixzel/manifests
@@ -104,8 +126,87 @@ mkdir -p %{buildroot}%{_datadir}/wixzel/profiles
 install -Dm644 %{wx_src}/crates/wx/get-more.json %{buildroot}%{_datadir}/wixzel/get-more.json
 cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 
-%files
+# The image's own files (image/rootfs), so updates carry fixes to them.
+# Three are owned by Fedora's packages (greetd, nftables,
+# zram-generator-defaults): ours wait in image-files and are put in place
+# by %%posttrans and the triggers below. bootc's kernel arguments only
+# matter in the bootc images, which copy image/rootfs themselves.
+cp -a %{wx_src}/image/rootfs/. %{buildroot}/
+rm -rf %{buildroot}/usr/lib/bootc
+ifiles=%{buildroot}%{_datadir}/wixzel/image-files
+for f in etc/greetd/config.toml etc/sysconfig/nftables.conf usr/lib/systemd/zram-generator.conf; do
+  install -Dm644 %{buildroot}/$f $ifiles/$f
+  rm -f %{buildroot}/$f
+done
+install -Dm755 %{wx_src}/image/desktop-setup.sh $ifiles/desktop-setup.sh
+# The rootfs files no glob below covers, for %%files (/etc ones as %%config).
+(cd %{wx_src}/image/rootfs && find . \( -type f -o -type l \) | sed 's|^\.||') \
+  | grep -v -e '^/usr/bin/' -e '^/usr/libexec/wixzel/' -e '^/usr/share/wixzel/' -e '^/usr/lib/bootc/' \
+      -e '^/etc/greetd/config.toml$' -e '^/etc/sysconfig/nftables.conf$' -e '^/usr/lib/systemd/zram-generator.conf$' \
+  | sed 's|^/etc/|%%config /etc/|' > %{_builddir}/wixzel-rootfs.list
+# The Pi's own files; fstab stays the image's (it names the root partition).
+cp -a %{wx_src}/image/rpi5/rootfs/. %{buildroot}/
+rm -f %{buildroot}/etc/fstab
+# System updates (ADR-0026): what this system is, where updates come from,
+# the keys their manifests may be signed with, the download service and
+# its user, and the boot step that keeps what got installed.
+u=%{buildroot}%{_datadir}/wixzel/update
+install -Dm644 %{wx_src}/image/update/source $u/source
+install -Dm644 %{wx_src}/image/update/channel $u/channel
+echo %{wx_build} > $u/build
+echo arm64-rpi5 > $u/target
+mkdir -p $u/keys
+for k in %{wx_src}/image/update-keys/*.pub; do
+  if [ -e "$k" ]; then install -m644 "$k" $u/keys/; fi
+done
+d=%{wx_src}/crates/wx-sys/dist
+install -Dm644 $d/wixzel-update-fetch.service %{buildroot}%{_unitdir}/wixzel-update-fetch.service
+install -Dm644 $d/wixzel-update-fetch.timer %{buildroot}%{_unitdir}/wixzel-update-fetch.timer
+install -Dm644 $d/wixzel-update-settle.service %{buildroot}%{_unitdir}/wixzel-update-settle.service
+install -Dm644 $d/wixzel-update.sysusers %{buildroot}%{_sysusersdir}/wixzel-update.conf
+install -Dm644 $d/50-wixzel-update.rules %{buildroot}%{_datadir}/polkit-1/rules.d/50-wixzel-update.rules
+# os-release (fedora-release owns /usr/lib/os-release): ours, with the
+# build's date, put in place by %%posttrans.
+install -Dm644 %{wx_src}/image/os-release $ifiles/os-release
+echo "BUILD_ID=$(date -u +%%Y-%%m-%%d.%%H%%M)" >> $ifiles/os-release
+
+%post
+systemd-sysusers wixzel-update.conf >/dev/null 2>&1 || :
+
+%posttrans
+# The image's files other packages own, our os-release, and the desktop's
+# shared setup (idempotent; the image builds run it again themselves).
+i=%{_datadir}/wixzel/image-files
+for f in etc/greetd/config.toml etc/sysconfig/nftables.conf usr/lib/systemd/zram-generator.conf; do
+  [ -d "$(dirname /$f)" ] && install -m644 $i/$f /$f || :
+done
+install -m644 $i/os-release /usr/lib/os-release || :
+sh $i/desktop-setup.sh >/dev/null 2>&1 || echo "wixzel-os: the desktop setup didn't finish" >&2
+
+%triggerin -- greetd
+[ -d /etc/greetd ] && install -m644 %{_datadir}/wixzel/image-files/etc/greetd/config.toml /etc/greetd/config.toml || :
+
+%triggerin -- nftables
+install -m644 %{_datadir}/wixzel/image-files/etc/sysconfig/nftables.conf /etc/sysconfig/nftables.conf || :
+
+%triggerin -- zram-generator-defaults
+install -m644 %{_datadir}/wixzel/image-files/usr/lib/systemd/zram-generator.conf /usr/lib/systemd/zram-generator.conf || :
+
+%triggerin -- fedora-release-common
+install -m644 %{_datadir}/wixzel/image-files/os-release /usr/lib/os-release || :
+
+%posttrans rpi5
+systemctl enable wixzel-update-settle.service wixzel-update-fetch.timer >/dev/null 2>&1 || :
+
+%files -f %{_builddir}/wixzel-rootfs.list
 %{_licensedir}/%{name}
+%exclude %{_libexecdir}/wixzel/edid-fallback
+%exclude %{_datadir}/wixzel/update/target
+%{_unitdir}/wixzel-update-fetch.service
+%{_unitdir}/wixzel-update-fetch.timer
+%{_unitdir}/wixzel-update-settle.service
+%{_sysusersdir}/wixzel-update.conf
+%{_datadir}/polkit-1/rules.d/50-wixzel-update.rules
 %{_bindir}/*
 %{_libexecdir}/wixzel
 %{_datadir}/wixzel
@@ -128,3 +229,14 @@ cp -r %{wx_src}/profiles/. %{buildroot}%{_datadir}/wixzel/profiles/
 %{_datadir}/fonts/wixzel
 %{_datadir}/applications/org.wixzel.Files.desktop
 %config(noreplace) %{_sysconfdir}/xdg/mimeapps.list
+
+%files rpi5
+%{_libexecdir}/wixzel/edid-fallback
+%{_datadir}/wixzel/update/target
+/usr/lib/firmware/edid/wixzel-fallback.bin
+/usr/lib/repart.d/10-root.conf
+/usr/lib/systemd/system-preset/20-wixzel-rpi5.preset
+/usr/lib/systemd/system/wixzel-edid-fallback.service
+/usr/lib/udev/rules.d/70-wixzel-edid-fallback.rules
+
+%files -n wixzel-desktop

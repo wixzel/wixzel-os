@@ -6,6 +6,8 @@
 //!
 //! - `wx-sys apply`: reads `{"capability", "input"}` on stdin, prints the result.
 //! - `wx-sys undo ID`: puts back what change `ID` replaced.
+//! - `wx-sys update ...`: system updates the user asked for ([`update`],
+//!   ADR-0026); never an agent's request.
 //!
 //! Tests use [`cli_with_root`], where a folder stands in for `/` and commands
 //! are written to its `commands.log` instead of run. The `wx-sys` binary
@@ -18,6 +20,8 @@ use std::process::{Command, ExitCode, Stdio};
 
 use rustix::fs::{Mode, OFlags};
 use serde_json::{Value, json};
+
+pub mod update;
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -231,7 +235,7 @@ pub fn apply(change: &Change, root: &Path) -> Result<Value> {
 }
 
 /// Runs a fixed program with a clean environment, or (tests) logs it.
-fn command(root: &Path, program: &str, args: &[&str]) -> Result<()> {
+pub(crate) fn command(root: &Path, program: &str, args: &[&str]) -> Result<()> {
     if root != Path::new("/") {
         let line = format!("{program} {}\n", args.join(" "));
         let log = root.join("commands.log");
@@ -370,7 +374,8 @@ pub fn cli_with_root(root: &Path) -> ExitCode {
                 })
         }
         [cmd, id] if cmd == "undo" => undo(id, root),
-        _ => Err("usage: wx-sys apply < REQUEST | wx-sys undo ID".into()),
+        [cmd, rest @ ..] if cmd == "update" => update::cli(rest, root),
+        _ => Err("usage: wx-sys apply < REQUEST | wx-sys undo ID | wx-sys update ...".into()),
     };
     match result {
         Ok(v) => {

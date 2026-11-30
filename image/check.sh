@@ -275,6 +275,18 @@ done
 # Signing in to an agent's new account opens its page here (M4).
 [ -x "$r/usr/libexec/wixzel/private-browser" ] \
   && ok "browser: the private window for agents' sign-ins" || no "browser: no /usr/libexec/wixzel/private-browser"
+# The Pi's system updates (ADR-0026): Fedora's dnf5 must be able to record
+# an install for the next restart, which is how an update installs; and the
+# packages must own the image's files, so an update can change them.
+if [ -f /usr/share/wixzel/update/target ]; then
+  check "updates: dnf5 can install offline" sh -c 'dnf5 install --help | grep -q -- --offline'
+  check "updates: dnf5 can downgrade offline" sh -c 'dnf5 downgrade --help | grep -q -- --offline'
+  check "updates: dnf5 has the offline command" dnf5 offline --help
+  check "updates: wx-sys reads this system" sh -c '/usr/bin/wx-sys update status | grep -q arm64-rpi5'
+  check "updates: the packages own the image files" rpm -qf /usr/share/wixzel/hypr/desktop.lua /etc/nftables/wixzel.nft /usr/libexec/wixzel/edid-fallback
+  check "updates: the desktop's packages are one package" rpm -q wixzel-desktop wixzel-os-rpi5
+  check "updates: the download user exists" getent passwd wx-update
+fi
 # bootc images carry their kernel arguments; the Pi's are in cmdline.txt.
 if [ -d /usr/lib/bootc ]; then
   check "quiet boot arguments" grep -q quiet /usr/lib/bootc/kargs.d/10-wixzel.toml

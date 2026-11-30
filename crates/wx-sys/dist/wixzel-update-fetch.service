@@ -1,0 +1,39 @@
+# Looks for a newer Wixzel OS update and downloads it (ADR-0026), as the
+# wx-update user, with nothing but its own folder and the network. What it
+# downloads is checked again, as root, by `wx-sys update stage`. Needs a
+# read-only token while the repository is private; without one it doesn't
+# run (`wx update install --from DIR` still works).
+[Unit]
+Description=Look for a Wixzel OS update
+ConditionPathExists=/etc/wixzel/update-token
+ConditionPathExists=/usr/share/wixzel/update/target
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=wx-update
+Group=wx-update
+LoadCredential=token:/etc/wixzel/update-token
+StateDirectory=wixzel-update
+StateDirectoryMode=0755
+ExecStart=/usr/bin/wx-update-fetch
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
