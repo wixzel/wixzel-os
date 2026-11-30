@@ -1,0 +1,12 @@
+# Puts back the build kept from before the last update, on the next restart
+# (ADR-0026): `wx-sys update back`. Started by Settings › Updates (polkit:
+# an administrator at the device). Output in /run/wixzel-update.
+[Unit]
+Description=Go back to the previous Wixzel OS build on the next restart
+ConditionPathExists=/usr/share/wixzel/update/target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wx-sys update back
+StandardOutput=truncate:/run/wixzel-update/back.out
+StandardError=truncate:/run/wixzel-update/back.err

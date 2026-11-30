@@ -306,6 +306,211 @@ pub fn built_line(os_release: &str, file_time: Option<i64>, offset: i64) -> Opti
     Some(format!("Built {d} {} {y}", MONTHS[(m - 1) as usize]))
 }
 
+// ---------------------------------------------------------------- updates
+
+/// What the Updates page is doing itself, between reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateStep {
+    #[default]
+    Idle,
+    Checking,
+    /// Installing, or getting the kept build ready to go back to.
+    Preparing,
+}
+
+/// What failed, for the problem card's title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateFailed {
+    Check,
+    Install,
+}
+
+/// What the top card's button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateAction {
+    #[default]
+    None,
+    Check,
+    Install,
+    Restart,
+}
+
+/// The top card and the Go back row, as the approved wording
+/// (docs/milestones/m4-rpi5.md, "Settings › Updates"; Aqeel approved it 2026-11-30).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UpdateView {
+    /// 0 up to date, 1 busy, 2 ready to install, 3 waiting for a restart,
+    /// 4 a problem, 5 this system has no updates here (the version only).
+    pub tone: i32,
+    pub title: String,
+    pub subtitle: String,
+    pub button: String,
+    pub action: UpdateAction,
+    /// "Return to build 129", when a build is kept and nothing is staged.
+    pub back: Option<String>,
+}
+
+fn build_of(v: &Value) -> Option<u64> {
+    v.get("build").and_then(Value::as_u64)
+}
+
+/// "2026-11-30.0845" → "30 Nov".
+fn short_date(built: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let m: usize = built.get(5..7)?.parse().ok()?;
+    let d: u32 = built.get(8..10)?.parse().ok()?;
+    Some(format!("{d} {}", MONTHS.get(m.checked_sub(1)?)?))
+}
+
+fn ago(secs: i64) -> String {
+    let n = |v: i64, one: &str, many: &str| {
+        if v == 1 {
+            format!("1 {one} ago")
+        } else {
+            format!("{v} {many} ago")
+        }
+    };
+    match secs.max(0) {
+        s if s < 60 => "just now".to_owned(),
+        s if s < 3600 => n(s / 60, "minute", "minutes"),
+        s if s < 86_400 => n(s / 3600, "hour", "hours"),
+        s => n(s / 86_400, "day", "days"),
+    }
+}
+
+/// What Updates shows, from `wx update status --json`, what the page is
+/// doing, what last failed (with its reason), and the time now.
+pub fn update_view(
+    status: &Value,
+    step: UpdateStep,
+    failed: Option<(UpdateFailed, &str)>,
+    now: i64,
+) -> UpdateView {
+    if status["mode"] != "packages" {
+        return UpdateView {
+            tone: 5,
+            ..UpdateView::default()
+        };
+    }
+    let build = build_of(status).unwrap_or(0);
+    let staged = build_of(&status["staged"]);
+    let back = match (build_of(&status["previous"]), staged) {
+        (Some(p), None) if step == UpdateStep::Idle => Some(format!("Return to build {p}")),
+        _ => None,
+    };
+    let busy = |title: &str| UpdateView {
+        tone: 1,
+        title: title.to_owned(),
+        ..UpdateView::default()
+    };
+    match step {
+        UpdateStep::Checking => return busy("Checking for updates…"),
+        UpdateStep::Preparing => return busy("Getting the update ready…"),
+        UpdateStep::Idle => {}
+    }
+    let problem = |what: UpdateFailed, why: &str| UpdateView {
+        tone: 4,
+        title: match what {
+            UpdateFailed::Check => "Couldn't check for updates",
+            UpdateFailed::Install => "The update couldn't be installed",
+        }
+        .to_owned(),
+        subtitle: why.to_owned(),
+        button: "Try again".to_owned(),
+        action: UpdateAction::Check,
+        back: back.clone(),
+    };
+    if let Some((what, why)) = failed {
+        return problem(what, why);
+    }
+    if let Some(s) = staged {
+        let title = if s < build {
+            format!("Build {s} comes back when you restart")
+        } else {
+            format!("Build {s} installs when you restart")
+        };
+        return UpdateView {
+            tone: 3,
+            title,
+            subtitle: "It takes a few minutes. Your files and settings stay.".to_owned(),
+            button: "Restart now".to_owned(),
+            action: UpdateAction::Restart,
+            back: None,
+        };
+    }
+    if let Some(e) = status["last_error"].as_str() {
+        return problem(UpdateFailed::Install, e);
+    }
+    let found = &status["found"];
+    match (found["state"].as_str(), build_of(found)) {
+        (Some("ready"), Some(b)) if b > build => {
+            let mut sub: Vec<String> = Vec::new();
+            if let Some(d) = found["built"].as_str().and_then(short_date) {
+                sub.push(format!("Built {d}"));
+            }
+            if let Some(n) = found["notes"].as_str().filter(|n| !n.trim().is_empty()) {
+                sub.push(n.trim().to_owned());
+            }
+            return UpdateView {
+                tone: 2,
+                title: format!("Build {b} is ready to install"),
+                subtitle: sub.join(" · "),
+                button: "Install".to_owned(),
+                action: UpdateAction::Install,
+                back,
+            };
+        }
+        (Some("error"), _) => {
+            return problem(
+                UpdateFailed::Check,
+                found["error"]
+                    .as_str()
+                    .unwrap_or("The download didn't work."),
+            );
+        }
+        _ => {}
+    }
+    let checked = status["checked"]
+        .as_i64()
+        .map(|t| format!(" · checked {}", ago(now - t)))
+        .unwrap_or_default();
+    UpdateView {
+        tone: 0,
+        title: "Wixzel OS is up to date".to_owned(),
+        subtitle: format!("Build {build}{checked}"),
+        button: "Check now".to_owned(),
+        action: UpdateAction::Check,
+        back,
+    }
+}
+
+/// What an update service printed when it failed (wx-sys's "wx-sys: …"
+/// line), as a sentence for the problem card.
+pub fn service_error(stderr: &str) -> String {
+    let line = stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let line = line.strip_prefix("wx-sys: ").unwrap_or(line);
+    if line.is_empty() {
+        return "Something went wrong. `wx update status` in Terminal says more.".to_owned();
+    }
+    let mut chars = line.chars().take(200);
+    let mut out: String = chars
+        .next()
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default();
+    out.extend(chars);
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +754,179 @@ mod tests {
         );
         assert_eq!(built_line("BUILD_ID=2026-13-01\n", None, 0), None);
         assert_eq!(built_line("", None, 0), None);
+    }
+
+    fn st(extra: serde_json::Value) -> serde_json::Value {
+        let mut v = serde_json::json!({
+            "mode": "packages", "target": "arm64-rpi5", "channel": "dev", "build": 131,
+            "keys": 1, "installed": null, "staged": null, "previous": null,
+            "last_error": null, "found": null, "checked": null,
+        });
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    }
+
+    #[test]
+    fn updates_up_to_date_says_when_it_last_checked() {
+        let now = 1_800_000_000;
+        let v = update_view(
+            &st(
+                serde_json::json!({ "checked": now - 600, "found": { "state": "up-to-date", "build": 131 } }),
+            ),
+            UpdateStep::Idle,
+            None,
+            now,
+        );
+        assert_eq!(v.tone, 0);
+        assert_eq!(v.title, "Wixzel OS is up to date");
+        assert_eq!(v.subtitle, "Build 131 · checked 10 minutes ago");
+        assert_eq!(
+            (v.button.as_str(), v.action),
+            ("Check now", UpdateAction::Check)
+        );
+        assert_eq!(v.back, None);
+        let never = update_view(&st(serde_json::json!({})), UpdateStep::Idle, None, now);
+        assert_eq!(never.subtitle, "Build 131");
+        assert_eq!(ago(30), "just now");
+        assert_eq!(ago(3600), "1 hour ago");
+        assert_eq!(ago(3 * 86_400), "3 days ago");
+    }
+
+    #[test]
+    fn updates_a_newer_build_is_offered_an_older_one_is_not() {
+        let found = serde_json::json!({ "state": "ready", "build": 132, "built": "2026-11-30.0845", "notes": "Settings › Updates" });
+        let v = update_view(
+            &st(serde_json::json!({ "found": found })),
+            UpdateStep::Idle,
+            None,
+            0,
+        );
+        assert_eq!(v.tone, 2);
+        assert_eq!(v.title, "Build 132 is ready to install");
+        assert_eq!(v.subtitle, "Built 30 Nov · Settings › Updates");
+        assert_eq!(
+            (v.button.as_str(), v.action),
+            ("Install", UpdateAction::Install)
+        );
+        // Already on it (the download is from before the restart).
+        let v = update_view(
+            &st(serde_json::json!({ "build": 132, "found": { "state": "ready", "build": 132 } })),
+            UpdateStep::Idle,
+            None,
+            0,
+        );
+        assert_eq!(v.tone, 0);
+    }
+
+    #[test]
+    fn updates_staged_waits_for_a_restart_and_hides_go_back() {
+        let v = update_view(
+            &st(serde_json::json!({ "staged": { "build": 132 }, "previous": { "build": 129 } })),
+            UpdateStep::Idle,
+            None,
+            0,
+        );
+        assert_eq!(v.tone, 3);
+        assert_eq!(v.title, "Build 132 installs when you restart");
+        assert_eq!(
+            v.subtitle,
+            "It takes a few minutes. Your files and settings stay."
+        );
+        assert_eq!(
+            (v.button.as_str(), v.action),
+            ("Restart now", UpdateAction::Restart)
+        );
+        assert_eq!(v.back, None);
+        let back = update_view(
+            &st(serde_json::json!({ "staged": { "build": 129 } })),
+            UpdateStep::Idle,
+            None,
+            0,
+        );
+        assert_eq!(back.title, "Build 129 comes back when you restart");
+    }
+
+    #[test]
+    fn updates_go_back_is_offered_when_a_build_is_kept() {
+        let v = update_view(
+            &st(serde_json::json!({ "previous": { "build": 129 } })),
+            UpdateStep::Idle,
+            None,
+            0,
+        );
+        assert_eq!(v.back.as_deref(), Some("Return to build 129"));
+        let busy = update_view(
+            &st(serde_json::json!({ "previous": { "build": 129 } })),
+            UpdateStep::Preparing,
+            None,
+            0,
+        );
+        assert_eq!(
+            (busy.tone, busy.title.as_str(), busy.back),
+            (1, "Getting the update ready…", None)
+        );
+        let checking = update_view(&st(serde_json::json!({})), UpdateStep::Checking, None, 0);
+        assert_eq!(
+            (checking.title.as_str(), checking.action),
+            ("Checking for updates…", UpdateAction::None)
+        );
+    }
+
+    #[test]
+    fn updates_problems_say_why_and_offer_try_again() {
+        let v = update_view(
+            &st(serde_json::json!({})),
+            UpdateStep::Idle,
+            Some((UpdateFailed::Install, "It isn't signed by Wixzel.")),
+            0,
+        );
+        assert_eq!(v.tone, 4);
+        assert_eq!(v.title, "The update couldn't be installed");
+        assert_eq!(v.subtitle, "It isn't signed by Wixzel.");
+        assert_eq!(
+            (v.button.as_str(), v.action),
+            ("Try again", UpdateAction::Check)
+        );
+        let v = update_view(
+            &st(serde_json::json!({ "found": { "state": "error", "error": "network down" } })),
+            UpdateStep::Idle,
+            None,
+            0,
+        );
+        assert_eq!(
+            (v.title.as_str(), v.subtitle.as_str()),
+            ("Couldn't check for updates", "network down")
+        );
+        let v = update_view(
+            &st(serde_json::json!({ "last_error": "build 132 didn't install" })),
+            UpdateStep::Idle,
+            None,
+            0,
+        );
+        assert_eq!(v.title, "The update couldn't be installed");
+        assert_eq!(
+            service_error("wx-sys: the bundle's signature isn't from a trusted key\n"),
+            "The bundle's signature isn't from a trusted key."
+        );
+        assert!(service_error("").contains("wx update status"));
+    }
+
+    #[test]
+    fn updates_other_systems_show_the_version_only() {
+        for mode in ["bootc", "none"] {
+            let v = update_view(
+                &serde_json::json!({ "mode": mode }),
+                UpdateStep::Idle,
+                None,
+                0,
+            );
+            assert_eq!((v.tone, v.action), (5, UpdateAction::None));
+        }
+        assert_eq!(
+            update_view(&serde_json::Value::Null, UpdateStep::Idle, None, 0).tone,
+            5
+        );
     }
 }

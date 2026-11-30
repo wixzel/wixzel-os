@@ -221,10 +221,72 @@ fn an_agent_has_no_way_to_ask_for_an_update() {
         for e in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
             let text = std::fs::read_to_string(e.path()).unwrap();
             assert!(
-                !text.contains("update stage") && !text.contains("wx-update"),
+                !text.contains("update stage")
+                    && !text.contains("wx-update")
+                    && !text.contains("wixzel-update"),
                 "{}",
                 e.path().display()
             );
         }
+    }
+}
+
+#[test]
+fn settings_buttons_reach_only_the_update_services() {
+    // Settings › Updates starts four units without a password (no polkit
+    // agent on the desktop). The rule must name only those, only the
+    // "start" verb, and only for an administrator in the active local
+    // session: not any unit, not stop/restart/enable, not agents (capd's
+    // user service runs outside the session).
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let rules =
+        std::fs::read_to_string(root.join("crates/wx-sys/dist/50-wixzel-update.rules")).unwrap();
+    let code: String = rules
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let units: Vec<&str> = code
+        .split('"')
+        .filter(|s| s.ends_with(".service") || s.ends_with(".timer") || s.ends_with(".target"))
+        .collect();
+    assert_eq!(
+        units,
+        [
+            "wixzel-update-fetch.service",
+            "wixzel-update-install.service",
+            "wixzel-update-back.service",
+            "wixzel-update-restart.service",
+        ],
+        "{code}"
+    );
+    for need in [
+        "action.id == \"org.freedesktop.systemd1.manage-units\"",
+        "action.lookup(\"verb\") == \"start\"",
+        "subject.isInGroup(\"wheel\")",
+        "subject.local",
+        "subject.active",
+    ] {
+        assert!(code.contains(need), "missing {need}: {code}");
+    }
+    assert_eq!(code.matches("polkit.Result.YES").count(), 1, "{code}");
+    assert!(
+        !code.contains("AUTH_ADMIN") && !code.contains("indexOf(action.id"),
+        "{code}"
+    );
+    // Each unit runs exactly one fixed wx-sys command, on fixed paths.
+    let dist = root.join("crates/wx-sys/dist");
+    for (unit, exec) in [
+        (
+            "install",
+            "ExecStart=/usr/bin/wx-sys update stage /var/lib/wixzel-update/bundle",
+        ),
+        ("back", "ExecStart=/usr/bin/wx-sys update back"),
+        ("restart", "ExecStart=/usr/bin/wx-sys update restart"),
+    ] {
+        let text =
+            std::fs::read_to_string(dist.join(format!("wixzel-update-{unit}.service"))).unwrap();
+        let execs: Vec<&str> = text.lines().filter(|l| l.starts_with("Exec")).collect();
+        assert_eq!(execs, [exec], "{unit}");
     }
 }

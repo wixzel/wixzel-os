@@ -163,6 +163,11 @@ d=%{wx_src}/crates/wx-sys/dist
 install -Dm644 $d/wixzel-update-fetch.service %{buildroot}%{_unitdir}/wixzel-update-fetch.service
 install -Dm644 $d/wixzel-update-fetch.timer %{buildroot}%{_unitdir}/wixzel-update-fetch.timer
 install -Dm644 $d/wixzel-update-settle.service %{buildroot}%{_unitdir}/wixzel-update-settle.service
+# What Settings › Updates starts (polkit rule below).
+for u in install back restart; do
+  install -Dm644 $d/wixzel-update-$u.service %{buildroot}%{_unitdir}/wixzel-update-$u.service
+done
+install -Dm644 $d/wixzel-update.tmpfiles %{buildroot}%{_tmpfilesdir}/wixzel-update.conf
 install -Dm644 $d/wixzel-update.sysusers %{buildroot}%{_sysusersdir}/wixzel-update.conf
 install -Dm644 $d/50-wixzel-update.rules %{buildroot}%{_datadir}/polkit-1/rules.d/50-wixzel-update.rules
 # os-release (fedora-release owns /usr/lib/os-release): ours, with the
@@ -172,6 +177,7 @@ echo "BUILD_ID=$(date -u +%%Y-%%m-%%d.%%H%%M)" >> $ifiles/os-release
 
 %post
 systemd-sysusers wixzel-update.conf >/dev/null 2>&1 || :
+systemd-tmpfiles --create wixzel-update.conf >/dev/null 2>&1 || :
 
 %posttrans
 # The image's files other packages own, our os-release, and the desktop's
@@ -205,6 +211,10 @@ systemctl enable wixzel-update-settle.service wixzel-update-fetch.timer >/dev/nu
 %{_unitdir}/wixzel-update-fetch.service
 %{_unitdir}/wixzel-update-fetch.timer
 %{_unitdir}/wixzel-update-settle.service
+%{_unitdir}/wixzel-update-install.service
+%{_unitdir}/wixzel-update-back.service
+%{_unitdir}/wixzel-update-restart.service
+%{_tmpfilesdir}/wixzel-update.conf
 %{_sysusersdir}/wixzel-update.conf
 %{_datadir}/polkit-1/rules.d/50-wixzel-update.rules
 %{_bindir}/*

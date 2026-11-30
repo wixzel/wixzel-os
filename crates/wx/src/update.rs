@@ -9,13 +9,13 @@
 //! start it), which downloads a newer bundle as its own user; installing
 //! hands the bundle to `sudo wx-sys update stage`, which checks the
 //! signature and every file again, as root, and installs on the next
-//! restart.
+//! restart. `wx update status --json` is what Settings › Updates shows.
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{Result, sys_command};
 
@@ -23,13 +23,16 @@ const USAGE: &str = "usage: wx update [check]
        wx update install [--from DIR] [--yes]
        wx update back [--yes]
        wx update restart
-       wx update status";
+       wx update status [--json]";
 
 /// Where wixzel-update-fetch.service keeps what it found.
 const FETCHED: &str = "/var/lib/wixzel-update";
-const TOKEN: &str = "/etc/wixzel/update-token";
 
 pub fn cli(args: &[String]) -> Result<i32> {
+    if args.len() == 2 && args[0] == "status" && args[1] == "--json" {
+        println!("{}", status_json());
+        return Ok(0);
+    }
     if Path::new("/run/ostree-booted").exists() {
         return bootc(args);
     }
@@ -67,14 +70,10 @@ fn ask(question: &str, yes: bool) -> Result<bool> {
 }
 
 fn check() -> Result<i32> {
-    if !Path::new(TOKEN).exists() {
-        println!(
-            "This system has no download token, so it can't look for updates on its own yet \
-             (the repository is private). Put a read-only token in {TOKEN}, or get a bundle \
-             another way and run `wx update install --from DIR`."
-        );
-        return Ok(1);
-    }
+    println!(
+        "Checking for updates (a new build is downloaded before it's offered, which can take a few minutes)…"
+    );
+    let _ = std::io::stdout().flush();
     let ok = Command::new("systemctl")
         .args(["start", "wixzel-update-fetch.service"])
         .stdin(Stdio::null())
@@ -215,6 +214,33 @@ fn status() -> Result<i32> {
         println!("This system has no update keys, so it refuses every update.");
     }
     Ok(0)
+}
+
+/// What this system's updates look like, for Settings › Updates: `mode`
+/// is "packages" (the Pi, option A), "bootc", or "none" (no updates here,
+/// with `error` saying why); for "packages", wx-sys's status plus `found`
+/// (what the last check found: wixzel-update-fetch's latest.json) and
+/// `checked` (when, in seconds since 1970).
+pub fn status_json() -> Value {
+    if Path::new("/run/ostree-booted").exists() {
+        return json!({ "mode": "bootc" });
+    }
+    let mut st = match wx_sys::update::status(Path::new("/")) {
+        Ok(st) => st,
+        Err(e) => return json!({ "mode": "none", "error": e }),
+    };
+    let latest = Path::new(FETCHED).join("latest.json");
+    st["mode"] = json!("packages");
+    st["found"] = std::fs::read(&latest)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null);
+    st["checked"] = std::fs::metadata(&latest)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(Value::Null, |d| json!(d.as_secs()));
+    st
 }
 
 /// Runs a command with the terminal attached; its exit code.

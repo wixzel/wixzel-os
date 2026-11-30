@@ -131,7 +131,9 @@ Also installed: the Wixzel pointer and icon themes (`/usr/share/icons/Wixzel`, `
 
 Not done yet: the dark theme at login, switching theme live, the boot screen, and memory on the Pi with the shell running (budget ≤ 400 MB; on the VM's debug build the dock is 20 MB, the desktop 38 MB and Home 38 MB while open).
 
-## System updates (ADR-0026, option A; written 2026-11-30, not yet built in CI or tried on the Pi)
+## System updates (ADR-0026, option A; written 2026-11-30, worked on the Pi 2026-11-30)
+
+**On the Pi, 2026-11-30:** a card flashed with build 129 found build 131 on GitHub with no token (an empty `/etc/wixzel/update-token`; the repository is public), downloaded it, installed it with `wx update install` and a restart, and came back as build 131. The 11 attack tests in `attack-suite/tests/updates.rs` pass in CI (run 131). Not yet confirmed on that card: that a file and a changed setting were kept, and `wx update back`.
 
 A new CI build reaches a card that's already set up, keeping the account, files and settings, without reflashing. It's the interim path until the Pi image is bootc ([ADR-0021](../decisions/0021-bootc-on-the-pi.md)).
 
@@ -142,7 +144,7 @@ A new CI build reaches a card that's already set up, keeping the account, files 
   Not carried: the kernel, firmware, `config.txt`, `cmdline.txt`, `fstab` and partitions. Changing those still needs a reflash.
 - **How it's checked:** CI signs the bundle's `manifest.json` with an Ed25519 key (the `WX_UPDATE_KEY` secret). The image trusts the public keys in `image/update-keys`. `sudo wx-sys update stage` refuses all of these: a bad signature, another target or channel, a build that isn't newer, a file that isn't a plain `.rpm` name, a size or hash that doesn't match. It copies each file into `/var/lib/wixzel/update/staged` as it hashes it, and `dnf5` installs that copy. `attack-suite/tests/updates.rs` tries each way in.
 - **When it installs:** on the next restart, through `dnf5`'s offline transaction (`system-update.target`), then one more restart. `wixzel-update-settle.service` then keeps the installed bundle, and the previous one for `wx update back`.
-- **Where it comes from:** a pre-release tagged `arm64-rpi5-dev-RUN_NUMBER` on the repository, made by the `rpi5` job. The same bundle is in the job's artifact, in `bundle/`. The Pi looks every 6 hours, or on `wx update check`, but only once `/etc/wixzel/update-token` holds a read-only token, since the repository is private.
+- **Where it comes from:** a pre-release tagged `arm64-rpi5-dev-RUN_NUMBER` on the repository, made by the `rpi5` job. The same bundle is in the job's artifact, in `bundle/`. The Pi looks 10 minutes after starting and every 6 hours, or on `wx update check` / Check now. The releases are public, so no token is needed (from build 132; builds 129–131 need the file `/etc/wixzel/update-token` to exist, and an empty one works). A private fork can put a read-only token in `/etc/credstore/wixzel-update-token`.
 - **Commands:**
   - `wx update check`
   - `wx update install [--from DIR]`
@@ -150,14 +152,31 @@ A new CI build reaches a card that's already set up, keeping the account, files 
   - `wx update restart`
   - `wx update status`
 
-  Settings' Updates page isn't wired yet.
+  `wx update status --json` is what Settings shows.
+
+### Settings › Updates (build 132; wording approved by Aqeel 2026-11-30, not yet tried on the Pi)
+
+The top card, one at a time (`update_view` in `crates/wx-settings/src/system.rs`):
+
+| State | Title | Below it | Button |
+|---|---|---|---|
+| Up to date | Wixzel OS is up to date | Build 131 · checked 10 minutes ago | Check now |
+| Checking | Checking for updates… | | |
+| Ready | Build 132 is ready to install | Built 30 Nov · the build's note | Install |
+| Getting ready | Getting the update ready… | | |
+| Waiting | Build 132 installs when you restart (or "Build 129 comes back…") | It takes a few minutes. Your files and settings stay. | Restart now |
+| Problem | Couldn't check for updates / The update couldn't be installed | the reason | Try again |
+
+Below it, the approved "Go back" group, only when a build is kept: "Return to build 129", "The version before this one, kept in case you need it. Your files stay.", Go back. The schedule, early-updates and metered rows stay greyed out (soon). On a system without these updates (bootc, a VM) the page shows the version and build date, as before.
+
+The buttons start system services: `wixzel-update-fetch` (Check now), `wixzel-update-install` (`wx-sys update stage` on the downloaded bundle), `wixzel-update-back` and `wixzel-update-restart`. There's no polkit agent on the desktop, so there's no password prompt. Instead, `50-wixzel-update.rules` lets an administrator in the active local session start only these four units, with nothing else allowed. That's safe enough because each can only install a build signed with our key, or the kept previous one, checked as root. Agents and providers run under capd's user service, outside the session, so the rule doesn't match them. An attack test pins the rule to these four units and the `start` verb. A failed service leaves its message in `/run/wixzel-update/NAME.err`, which the page shows.
 
 **Setting it up once:**
 1. **The key.** Run `dev/update-key.sh NAME ~/wixzel-update-key.pem` on the Mac, commit `image/update-keys/NAME.pub`, and put the private key in the secret with `gh secret set WX_UPDATE_KEY --repo wixzel/wixzel-os < ~/wixzel-update-key.pem`. Keep an offline copy.
 2. **The first update reaches the card by hand**, with no reflash and no setup redone, because the card's image has no updater yet. Download the `wixzel-os-rpi5` artifact on the Mac (`gh run download RUN -n wixzel-os-rpi5`), copy its `bundle` folder to a USB stick, and on the Pi run `sudo dnf install /run/media/$USER/STICK/bundle/*.rpm`, then restart. From then on, `wx update` does it.
-3. **Optional: the token**, so the Pi finds updates by itself. Create a fine-grained token for `wixzel/wixzel-os` only, with Contents: read. Then on the Pi: `sudo install -d -m700 /etc/wixzel && sudo sh -c 'cat > /etc/wixzel/update-token' && sudo chmod 600 /etc/wixzel/update-token` (paste the token, then Ctrl+D).
+3. **Builds 129–131 only:** `sudo mkdir -p /etc/wixzel && sudo touch /etc/wixzel/update-token`, so their updater runs (it needs the file, not a token). From build 132 nothing is needed.
 
-**Not known until it runs:** whether `dnf5 install --offline` and `dnf5 downgrade --offline` with local files work on Fedora 44 as expected (`image/check.sh` checks the options exist), and whether GitHub's asset redirect works as `wx-update-fetch` expects. **Not proven by this design:** an update interrupted by a power cut (an RPM transaction isn't atomic; the console's `wx update back` is the way out).
+**Shown on the Pi:** `dnf5 install --offline` with local files, and GitHub's asset redirect. **Not yet:** `dnf5 downgrade --offline` (`wx update back`). **To improve:** every update downloads all the packages, about 150 MB, even unchanged ones (build 131's `wx-hyprland` was the same as 129's). **Not proven by this design:** an update interrupted by a power cut (an RPM transaction isn't atomic; the console's `wx update back` is the way out).
 
 **Known gap:** an existing account's `~/.config/hypr/hyprland.lua` is a copy of `desktop.lua`, `display.lua` and `theme.lua` made when the account was created, so desktop-config fixes don't reach it through an update. ADR-0026 item 6 proposes loading the system files instead; it waits on Aqeel's OK.
 

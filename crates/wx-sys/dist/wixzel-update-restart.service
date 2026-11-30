@@ -1,0 +1,12 @@
+# Restarts into the staged update (ADR-0026): `wx-sys update restart`,
+# which refuses when nothing is staged. Started by Settings › Updates
+# (polkit: an administrator at the device).
+[Unit]
+Description=Restart to install the Wixzel OS update
+ConditionPathExists=/usr/share/wixzel/update/target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wx-sys update restart
+StandardOutput=truncate:/run/wixzel-update/restart.out
+StandardError=truncate:/run/wixzel-update/restart.err

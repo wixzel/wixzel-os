@@ -9,7 +9,12 @@
 //! - Default apps: the .desktop files and mimeapps.list, read the way Files
 //!   opens things (`wx_files::apps`); a choice is written to
 //!   `~/.config/mimeapps.list`, as `xdg-mime default` would.
-//! - Updates: the version and build date from os-release.
+//! - Updates: `wx update status --json`, read off the UI thread, shown as
+//!   `sys::update_view` words it. Its buttons start the update services
+//!   (`systemctl start wixzel-update-{fetch,install,back,restart}.service`;
+//!   polkit lets an administrator at the device, ADR-0026); a service that
+//!   fails leaves why in /run/wixzel-update. Elsewhere (bootc, a VM), the
+//!   version and build date from os-release.
 
 use std::{
     cell::RefCell,
@@ -24,7 +29,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, 
 use wx_files::apps::{self, App, Dirs};
 use wx_settings::{
     agents as ag,
-    system::{self as sys, APP_KINDS, Perm},
+    system::{self as sys, APP_KINDS, Perm, UpdateAction, UpdateFailed, UpdateStep},
 };
 
 use crate::{MenuItem, MenuKind, PermGroupData, PermRowData, SettingsApp, SystemData};
@@ -39,6 +44,9 @@ type Read = (Vec<Perm>, Vec<Perm>, Vec<ag::Agent>);
 enum Msg {
     Perms(Result<Read, String>),
     Changed(Result<(), String>),
+    UpdStatus(serde_json::Value),
+    /// An update service finished: what it was for, and why it failed.
+    UpdDone(UpdateFailed, Result<(), String>),
 }
 
 #[derive(Default)]
@@ -51,6 +59,12 @@ struct State {
     current: [Option<String>; 4],
     /// The row whose list is open.
     picking: usize,
+    /// Updates: what `wx update status --json` said, what the page is
+    /// doing, and what last failed.
+    upd_status: serde_json::Value,
+    upd_step: UpdateStep,
+    upd_failed: Option<(UpdateFailed, String)>,
+    upd_action: UpdateAction,
 }
 
 #[derive(Clone)]
@@ -249,6 +263,18 @@ impl Ctx {
                 d.set_perms_ready(true);
                 self.render_perms(&ui);
             }
+            Msg::UpdStatus(v) => {
+                self.state.borrow_mut().upd_status = v;
+                self.render_updates(&ui);
+            }
+            Msg::UpdDone(what, r) => {
+                {
+                    let mut s = self.state.borrow_mut();
+                    s.upd_step = UpdateStep::Idle;
+                    s.upd_failed = r.err().filter(|e| !e.is_empty()).map(|e| (what, e));
+                }
+                self.read_updates();
+            }
             Msg::Changed(r) => {
                 if let Err(e) = r {
                     eprintln!("wx-settings: permissions: {e}");
@@ -351,7 +377,108 @@ impl Ctx {
             .map(|d| d.as_secs() as i64);
         let built = sys::built_line(&text, time, self.offset).unwrap_or_default();
         ui.global::<SystemData>().set_built(built.into());
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let v = wx(&["update", "status", "--json"])
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(serde_json::Value::Null);
+            let _ = tx.send(Msg::UpdStatus(v));
+        });
     }
+
+    fn render_updates(&self, ui: &SettingsApp) {
+        let mut s = self.state.borrow_mut();
+        let failed = s.upd_failed.as_ref().map(|(w, e)| (*w, e.as_str()));
+        let v = sys::update_view(&s.upd_status, s.upd_step, failed, now());
+        s.upd_action = v.action;
+        let d = ui.global::<SystemData>();
+        d.set_upd_tone(v.tone);
+        d.set_upd_title(v.title.into());
+        d.set_upd_subtitle(v.subtitle.into());
+        d.set_upd_button(v.button.into());
+        d.set_upd_back(v.back.unwrap_or_default().into());
+    }
+
+    /// Starts one of the update services, off the UI thread; `step` shows
+    /// meanwhile, and the page is read again when it's done.
+    fn run_update(&self, unit: &'static str, what: UpdateFailed, step: UpdateStep) {
+        {
+            let mut s = self.state.borrow_mut();
+            s.upd_step = step;
+            s.upd_failed = None;
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            self.render_updates(&ui);
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::UpdDone(what, start_unit(unit, false)));
+        });
+    }
+
+    fn update_clicked(&self) {
+        let action = self.state.borrow().upd_action;
+        match action {
+            UpdateAction::Check => self.run_update(
+                "wixzel-update-fetch.service",
+                UpdateFailed::Check,
+                UpdateStep::Checking,
+            ),
+            UpdateAction::Install => self.run_update(
+                "wixzel-update-install.service",
+                UpdateFailed::Install,
+                UpdateStep::Preparing,
+            ),
+            UpdateAction::Restart => {
+                // The service restarts the device; nothing to wait for
+                // unless it couldn't start.
+                if let Err(e) = start_unit("wixzel-update-restart.service", true) {
+                    self.state.borrow_mut().upd_failed = Some((UpdateFailed::Install, e));
+                    if let Some(ui) = self.ui.upgrade() {
+                        self.render_updates(&ui);
+                    }
+                }
+            }
+            UpdateAction::None => {}
+        }
+    }
+}
+
+/// `systemctl start UNIT` (without waiting, for the restart). On failure,
+/// why: what the service left in /run/wixzel-update, else systemctl's own
+/// message (polkit refusing, say).
+fn start_unit(unit: &str, no_block: bool) -> Result<(), String> {
+    let mut args = vec!["start"];
+    if no_block {
+        args.push("--no-block");
+    }
+    args.push(unit);
+    let out = Command::new("systemctl")
+        .args(&args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Couldn't run systemctl ({e})."))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let name = unit
+        .trim_start_matches("wixzel-update-")
+        .trim_end_matches(".service");
+    let left =
+        std::fs::read_to_string(format!("/run/wixzel-update/{name}.err")).unwrap_or_default();
+    let said = String::from_utf8_lossy(&out.stderr);
+    if left.trim().is_empty() && said.contains("control process exited") {
+        // The service ran and failed, and said why where the page reads it
+        // (the check: in its latest.json): no second message.
+        return Err(String::new());
+    }
+    let why = if left.trim().is_empty() {
+        said.into_owned()
+    } else {
+        left
+    };
+    Err(sys::service_error(&why))
 }
 
 fn wire(ui: &SettingsApp, ctx: &Ctx) {
@@ -379,6 +506,20 @@ fn wire(ui: &SettingsApp, ctx: &Ctx) {
     {
         let ctx = ctx.clone();
         d.on_picked(move |id| ctx.picked(&id));
+    }
+    {
+        let ctx = ctx.clone();
+        d.on_upd_clicked(move || ctx.update_clicked());
+    }
+    {
+        let ctx = ctx.clone();
+        d.on_upd_go_back(move || {
+            ctx.run_update(
+                "wixzel-update-back.service",
+                UpdateFailed::Install,
+                UpdateStep::Preparing,
+            )
+        });
     }
     ctx.read_updates();
 }

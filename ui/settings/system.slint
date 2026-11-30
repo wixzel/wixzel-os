@@ -32,6 +32,17 @@ export global SystemData {
     callback picked(string);
     // Updates: "Built 28 Nov 2026", or "".
     in property <string> built;
+    // The top card (crates/wx-settings/src/system.rs, update_view): tone 0
+    // up to date, 1 busy, 2 ready, 3 waiting for a restart, 4 a problem,
+    // 5 no updates here (the version and build date only).
+    in property <int> upd-tone: 5;
+    in property <string> upd-title;
+    in property <string> upd-subtitle;
+    in property <string> upd-button;
+    // "Return to build 129", or "" when no build is kept.
+    in property <string> upd-back;
+    callback upd-clicked();
+    callback upd-go-back();
 
     public pure function icon-for(kind: int) -> image {
         kind == 0 ? Icons.folder : kind == 1 ? Icons.globe : kind == 3 ? Icons.user : Icons.app-window
@@ -121,7 +132,8 @@ export component UpdatesPage inherits VerticalLayout {
     in property <string> version;
     spacing: 22px;
     Heading { title: "Updates"; }
-    Rectangle {
+    // No updates here (or not this way): the version and when it was built.
+    if SystemData.upd-tone == 5: Rectangle {
         height: 96px;
         border-radius: Radius.lg;
         background: Theme.card;
@@ -137,9 +149,62 @@ export component UpdatesPage inherits VerticalLayout {
             }
         }
     }
+    // The approved card: up to date, checking, ready, restart, or a problem.
+    if SystemData.upd-tone != 5: Rectangle {
+        height: 96px;
+        border-radius: Radius.lg;
+        background: Theme.card;
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 16px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 44px; height: 44px; border-radius: 22px;
+                    background: SystemData.upd-tone == 0 ? Theme.success-subtle
+                        : SystemData.upd-tone == 4 ? Theme.warning-subtle
+                        : SystemData.upd-tone == 1 ? Theme.bg-muted : Theme.accent-subtle;
+                    Icon {
+                        source: SystemData.upd-tone == 0 ? Icons.check-bold
+                            : SystemData.upd-tone == 1 ? Icons.arrows-clockwise
+                            : SystemData.upd-tone == 2 ? Icons.download-simple
+                            : SystemData.upd-tone == 3 ? Icons.arrow-clockwise : Icons.warning;
+                        size: 20px;
+                        tint: SystemData.upd-tone == 0 ? Theme.success-ink
+                            : SystemData.upd-tone == 4 ? Theme.warning-ink
+                            : SystemData.upd-tone == 1 ? Theme.fg-muted : Theme.accent-ink;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: SystemData.upd-title; spec: Type.heading-sm; }
+                if SystemData.upd-subtitle != "": Label { text: SystemData.upd-subtitle; spec: Type.body-sm; color: Theme.fg-muted; overflow: elide; }
+            }
+            if SystemData.upd-button != "": VerticalLayout {
+                alignment: center;
+                Button {
+                    text: SystemData.upd-button;
+                    kind: SystemData.upd-tone == 2 || SystemData.upd-tone == 3 ? ButtonKind.primary : ButtonKind.secondary;
+                    clicked => { SystemData.upd-clicked(); }
+                }
+            }
+        }
+    }
     Group {
         soon: true;
         Row { soon: true; title: "Install updates"; subtitle: "They download in the background and install when you restart"; Segmented { options: ["Tonight", "When I restart"]; selected: -1; enabled: false; } }
         Row { title: "Get updates early"; subtitle: "Beta versions, a week before everyone"; last: true; Switch { checked: false; enabled: false; } }
+    }
+    if SystemData.upd-back != "": Group {
+        title: "Go back";
+        Row {
+            icon: Icons.arrow-counter-clockwise;
+            title: SystemData.upd-back;
+            subtitle: "The version before this one, kept in case you need it. Your files stay.";
+            last: true;
+            Button { text: "Go back"; kind: ButtonKind.secondary; size: Control.sm; clicked => { SystemData.upd-go-back(); } }
+        }
     }
 }

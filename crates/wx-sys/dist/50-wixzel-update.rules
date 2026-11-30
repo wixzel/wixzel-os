@@ -1,9 +1,19 @@
-// Wixzel OS (ADR-0026): an administrator at the device may check for
-// updates (start the download service) without a password. Installing one
-// still needs sudo.
+// Wixzel OS (ADR-0026): an administrator at the device (in wheel, in the
+// active local session) may check for updates, install the one that was
+// downloaded, go back to the kept build, and restart into it, from
+// Settings, without a password: each only ever installs a build signed
+// with our key, checked again as root by wx-sys. Nothing else is allowed:
+// no other unit, no other verb. Agents and providers run outside the
+// session (capd's user service), so they aren't "local and active" here.
+var wixzelUpdateUnits = [
+    "wixzel-update-fetch.service",
+    "wixzel-update-install.service",
+    "wixzel-update-back.service",
+    "wixzel-update-restart.service",
+];
 polkit.addRule(function(action, subject) {
     if (action.id == "org.freedesktop.systemd1.manage-units" &&
-        action.lookup("unit") == "wixzel-update-fetch.service" &&
+        wixzelUpdateUnits.indexOf(action.lookup("unit")) >= 0 &&
         action.lookup("verb") == "start" &&
         subject.isInGroup("wheel") && subject.local && subject.active) {
         return polkit.Result.YES;

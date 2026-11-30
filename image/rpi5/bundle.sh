@@ -23,8 +23,12 @@ rel=$(rpm -qp --qf '%{RELEASE}' "$b"/wixzel-os-[0-9]*.rpm)
 case $rel in "$build".*|"$build") ;; *) echo "bundle: wixzel-os is release $rel, not build $build" >&2; exit 1 ;; esac
 esc() { tr -d '\000-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 version=$(rpm -qp --qf '%{VERSION}' "$b"/wixzel-os-[0-9]*.rpm)
-commit=$(git -C "$src" -c safe.directory='*' rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+# CI's checkout (in the Fedora container, before git is installed) has no
+# .git, so fall back to what GitHub Actions says.
+commit=$(git -C "$src" -c safe.directory='*' rev-parse --short=12 HEAD 2>/dev/null) \
+  || commit=$(printf '%s' "${GITHUB_SHA:-unknown}" | cut -c1-12)
 notes=$(git -C "$src" -c safe.directory='*' log -1 --format=%s 2>/dev/null | esc)
+[ -n "$notes" ] || notes=$(printf 'Build %s from %s' "$build" "${GITHUB_REF_NAME:-a local build}" | esc)
 {
   printf '{\n  "format": 1,\n  "target": "arm64-rpi5",\n  "channel": "%s",\n  "build": %s,\n' "$channel" "$build"
   printf '  "version": "%s",\n  "commit": "%s",\n  "built": "%s",\n  "notes": "%s",\n  "files": [' \

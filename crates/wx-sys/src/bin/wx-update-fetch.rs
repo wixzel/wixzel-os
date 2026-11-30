@@ -7,8 +7,9 @@
 //!
 //! Source: `/usr/share/wixzel/update/source`, `github OWNER/REPO`. Releases
 //! are tagged `TARGET-CHANNEL-BUILD` and carry the bundle's files as
-//! assets. While the repository is private, a read-only token comes from
-//! systemd (`$CREDENTIALS_DIRECTORY/token`); it's never logged or saved.
+//! assets. The releases are public, so no token is needed; a private fork
+//! can give a read-only one through systemd (`ImportCredential=`, from
+//! `/etc/credstore/wixzel-update-token`). It's never logged or saved.
 //!
 //! Writes `latest.json` (what it found) and, for a newer build, the bundle
 //! in `bundle/`, in `$STATE_DIRECTORY` (or the folder given).
@@ -51,7 +52,7 @@ fn main() -> ExitCode {
 
 fn token() -> Option<String> {
     let dir = std::env::var_os("CREDENTIALS_DIRECTORY")?;
-    let t = std::fs::read_to_string(Path::new(&dir).join("token")).ok()?;
+    let t = std::fs::read_to_string(Path::new(&dir).join("wixzel-update-token")).ok()?;
     let t = t.trim().to_owned();
     // A token is one printable word; anything else isn't sent.
     (!t.is_empty() && t.len() < 512 && t.chars().all(|c| c.is_ascii_graphic())).then_some(t)

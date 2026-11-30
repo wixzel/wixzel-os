@@ -1,0 +1,14 @@
+# Installs the update wixzel-update-fetch.service downloaded, on the next
+# restart (ADR-0026): `wx-sys update stage` checks its signature and every
+# file again, as root, and copies it where only root can write. Started by
+# Settings › Updates (polkit: an administrator at the device). What it
+# printed goes to /run/wixzel-update for Settings to show.
+[Unit]
+Description=Install the downloaded Wixzel OS update on the next restart
+ConditionPathExists=/usr/share/wixzel/update/target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wx-sys update stage /var/lib/wixzel-update/bundle
+StandardOutput=truncate:/run/wixzel-update/install.out
+StandardError=truncate:/run/wixzel-update/install.err
