@@ -92,6 +92,22 @@ pub fn processor(cpuinfo: &str) -> String {
     }
 }
 
+/// Whether a process's command line (`/proc/PID/cmdline`) is the dock
+/// (`wx-shell`) or the desktop (`wx-shell desktop`), the two the session
+/// starts again when they end (desktop.lua). Settings ends them when the
+/// main display changes, so they come back on it.
+pub fn shell_part(cmdline: &[u8]) -> bool {
+    let mut args = cmdline.split(|b| *b == 0).filter(|a| !a.is_empty());
+    let Some(exe) = args.next() else {
+        return false;
+    };
+    (exe == b"wx-shell" || exe.ends_with(b"/wx-shell"))
+        && matches!(
+            (args.next(), args.next()),
+            (None, None) | (Some(b"desktop"), None)
+        )
+}
+
 /// Whether a path exists (for checks that are only true on the device).
 pub fn exists(p: &str) -> bool {
     Path::new(p).exists()
@@ -394,6 +410,106 @@ mod tests {
         let junk =
             "HDMI-A-1 2560x1440@60\n$(rm) 1x1@60 1\nDP-1 big 1\nDP-1 1x1@60 9\nDP-2 800x600@60 1\n";
         assert_eq!(parse_saved(junk).len(), 1);
+    }
+
+    /// A laptop with a monitor beside it, extended; and the same mirrored
+    /// (Hyprland says "none" when it isn't mirroring).
+    const TWO: &str = r#"[{"name":"eDP-1","make":"Sharp Corporation","model":"0x14A8","width":2256,"height":1504,
+        "x":0,"y":0,"scale":1.5,"mirrorOf":"none","availableModes":["2256x1504@60.00Hz"]},
+        {"name":"HDMI-A-1","make":"Dell Inc.","model":"DELL U2723QE","width":2560,"height":1440,
+        "x":1504,"y":0,"scale":1.0,"mirrorOf":"none","availableModes":["2560x1440@59.95Hz"]}]"#;
+
+    #[test]
+    fn reads_more_than_one_display() {
+        let ms = parse_monitors(TWO);
+        assert_eq!(ms.len(), 2);
+        assert!(ms[0].built_in() && !ms[1].built_in());
+        assert_eq!(ms[0].label(), "Built-in display");
+        assert_eq!(ms[1].label(), "Dell Inc. DELL U2723QE");
+        assert_eq!((ms[0].at, ms[1].at), ((0, 0), (1504, 0)));
+        assert_eq!(ms[0].mirror_of, None);
+        let mirrored =
+            parse_monitors(&TWO.replacen(r#""mirrorOf":"none""#, r#""mirrorOf":"HDMI-A-1""#, 1));
+        assert_eq!(mirrored[0].mirror_of.as_deref(), Some("HDMI-A-1"));
+    }
+
+    #[test]
+    fn the_main_display_is_saved_then_top_left_then_first() {
+        let ms = parse_monitors(TWO);
+        let none = Layout::default();
+        assert_eq!(main_display(&none, &ms).unwrap().name, "eDP-1");
+        let dell = Layout {
+            main: Some("HDMI-A-1".into()),
+            mirror: false,
+        };
+        assert_eq!(main_display(&dell, &ms).unwrap().name, "HDMI-A-1");
+        // Saved but unplugged: the one at the top left.
+        let gone = Layout {
+            main: Some("DP-3".into()),
+            mirror: false,
+        };
+        assert_eq!(main_display(&gone, &ms).unwrap().name, "eDP-1");
+        // Nothing at the top left: the first.
+        let mut moved = ms.clone();
+        moved[0].at = (10, 0);
+        assert_eq!(main_display(&none, &moved).unwrap().name, "eDP-1");
+        assert!(main_display(&none, &[]).is_none());
+    }
+
+    #[test]
+    fn the_layout_is_saved_beside_the_monitors() {
+        let ms = parse_monitors(TWO);
+        let l = Layout {
+            main: Some("HDMI-A-1".into()),
+            mirror: true,
+        };
+        // Every connected monitor gets a line, at what it runs now.
+        let t = with_layout("", &l, &ms);
+        assert_eq!(parse_layout(&t), l);
+        let saved = parse_saved(&t);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].output, "eDP-1");
+        assert_eq!(saved[0].mode.spec(), "2256x1504@60");
+        assert_eq!(saved[0].scale, 1.5);
+        assert!(t.contains("main HDMI-A-1\nmirror on\n"));
+        // A saved line stays as it was.
+        let kept = with_layout("DP-1 1920x1080@144 1\n", &l, &ms);
+        assert_eq!(parse_saved(&kept)[0].output, "DP-1");
+        assert_eq!(parse_saved(&kept).len(), 3);
+        // A resolution change keeps the layout.
+        let a = Saved {
+            output: "eDP-1".into(),
+            mode: Mode {
+                w: 1920,
+                h: 1280,
+                hz: 60,
+            },
+            scale: 1.25,
+        };
+        let t2 = with_saved(&t, &a);
+        assert_eq!(parse_layout(&t2), l);
+        assert_eq!(parse_saved(&t2).len(), 2);
+        // Old files have no layout: one display, extended, no main saved.
+        assert_eq!(
+            parse_layout("HDMI-A-1 2560x1440@60 1.25\n"),
+            Layout::default()
+        );
+        // Junk isn't a main display.
+        assert_eq!(parse_layout("main $(rm)\nmain a b\n").main, None);
+        assert!(!parse_layout("mirror yes\n").mirror);
+    }
+
+    #[test]
+    fn ends_only_the_dock_and_the_desktop() {
+        assert!(shell_part(b"wx-shell\0"));
+        assert!(shell_part(b"/usr/bin/wx-shell\0desktop\0"));
+        assert!(!shell_part(b"/usr/bin/wx-shell\0home\0"));
+        assert!(!shell_part(b"wx-shell\0desktop\0x\0"));
+        assert!(!shell_part(b"/usr/bin/not-wx-shell\0"));
+        assert!(!shell_part(
+            b"sh\0-c\0while hyprctl version; do wx-shell; done\0"
+        ));
+        assert!(!shell_part(b""));
     }
 
     #[test]

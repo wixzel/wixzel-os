@@ -25,6 +25,10 @@ pub struct Monitor {
     pub reserved: [u32; 4],
     /// Turned a quarter or three quarters (width and height swap).
     pub sideways: bool,
+    /// Its top left corner in the layout, in logical pixels.
+    pub at: (i32, i32),
+    /// The display it shows the same picture as, when mirrored.
+    pub mirror_of: Option<String>,
 }
 
 /// A size and refresh rate. `hz` is rounded to whole hertz, as the list
@@ -101,6 +105,16 @@ pub fn parse_monitors(json: &str) -> Vec<Monitor> {
                     [r(0), r(1), r(2), r(3)]
                 },
                 sideways: m["transform"].as_u64().unwrap_or(0) % 2 == 1,
+                at: (
+                    m["x"].as_i64().unwrap_or(0) as i32,
+                    m["y"].as_i64().unwrap_or(0) as i32,
+                ),
+                // Hyprland says "none" when it isn't mirroring.
+                mirror_of: m["mirrorOf"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != "none")
+                    .map(str::to_owned),
             })
             .filter(|m| !m.name.is_empty())
         })
@@ -150,8 +164,20 @@ impl Monitor {
         self.make == FALLBACK_EDID.0 && self.model == FALLBACK_EDID.1
     }
 
-    /// What to call it: its make and model, or its connector.
+    /// A laptop's own screen (`eDP-1`, `LVDS-1`, `DSI-1`), whose make and
+    /// model are a panel maker's code ("Sharp Corporation 0x14A8").
+    pub fn built_in(&self) -> bool {
+        ["eDP-", "LVDS-", "DSI-"]
+            .iter()
+            .any(|p| self.name.starts_with(p))
+    }
+
+    /// What to call it: "Built-in display", its make and model, or
+    /// "Monitor".
     pub fn label(&self) -> String {
+        if self.built_in() {
+            return "Built-in display".to_owned();
+        }
         if self.fallback_edid() {
             return "Monitor".to_owned();
         }
@@ -379,15 +405,88 @@ pub fn parse_saved(text: &str) -> Vec<Saved> {
         .collect()
 }
 
-/// The file's text with `s` set for its output, keeping the others.
+/// The file's text with `s` set for its output, keeping the others and the
+/// layout.
 pub fn with_saved(text: &str, s: &Saved) -> String {
-    let mut out = String::from(
-        "# Written by Settings (Display). One monitor per line:\n# connector  mode  scale\n",
-    );
-    for o in parse_saved(text).iter().filter(|o| o.output != s.output) {
-        out.push_str(&line(o));
+    let mut saved: Vec<Saved> = parse_saved(text)
+        .into_iter()
+        .filter(|o| o.output != s.output)
+        .collect();
+    saved.push(s.clone());
+    render(&parse_layout(text), &saved)
+}
+
+/// How more than one display is used (m4-settings.md, "More than one
+/// display"): the main one, where the dock, the desktop, the ask bar and
+/// Home are, and whether the others show the same picture.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    pub main: Option<String>,
+    pub mirror: bool,
+}
+
+/// The `main CONNECTOR` and `mirror on|off` lines; anything else is left
+/// to [`parse_saved`].
+pub fn parse_layout(text: &str) -> Layout {
+    let mut l = Layout::default();
+    for line in text.lines() {
+        let mut f = line.split_whitespace();
+        match (f.next(), f.next(), f.next()) {
+            (Some("main"), Some(o), None) if is_output_name(o) => l.main = Some(o.to_owned()),
+            (Some("mirror"), Some(v), None) => l.mirror = v == "on",
+            _ => {}
+        }
     }
-    out.push_str(&line(s));
+    l
+}
+
+/// The file's text with `layout` set. Every monitor connected now gets a
+/// line (its saved one, or what it runs now), so the desktop config can
+/// place it beside the main one or mirror it.
+pub fn with_layout(text: &str, layout: &Layout, monitors: &[Monitor]) -> String {
+    let mut saved = parse_saved(text);
+    for m in monitors {
+        if !saved.iter().any(|s| s.output == m.name) {
+            saved.push(Saved {
+                output: m.name.clone(),
+                mode: m.mode,
+                scale: if m.scale > 0.0 { m.scale } else { 1.0 },
+            });
+        }
+    }
+    render(layout, &saved)
+}
+
+/// The main display's connector: the one saved if it's connected, else the
+/// one at the layout's top left corner, else the first.
+pub fn main_display<'a>(layout: &Layout, monitors: &'a [Monitor]) -> Option<&'a Monitor> {
+    layout
+        .main
+        .as_deref()
+        .and_then(|n| monitors.iter().find(|m| m.name == n))
+        .or_else(|| {
+            monitors
+                .iter()
+                .find(|m| m.at == (0, 0) && m.mirror_of.is_none())
+        })
+        .or(monitors.first())
+}
+
+fn render(layout: &Layout, saved: &[Saved]) -> String {
+    let mut out = String::from(
+        "# Written by Settings (Display). The main display, whether the others\n# mirror it, then one monitor per line: connector  mode  scale\n",
+    );
+    if let Some(m) = &layout.main {
+        out.push_str(&format!("main {m}\n"));
+    }
+    out.push_str(if layout.mirror {
+        "mirror on\n"
+    } else {
+        "mirror off\n"
+    });
+    for s in saved {
+        out.push_str(&line(s));
+    }
     out
 }
 

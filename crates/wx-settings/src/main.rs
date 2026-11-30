@@ -40,7 +40,7 @@ use std::{
 };
 
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use wx_settings::{Mode, Monitor, SCALES, Saved, bt::AgentEvent, search};
+use wx_settings::{Layout, Mode, Monitor, SCALES, Saved, bt::AgentEvent, search};
 use wx_welcome::Wifi;
 
 slint::include_modules!();
@@ -480,6 +480,12 @@ fn about(ui: &SettingsApp) {
 #[derive(Default)]
 struct DisplayState {
     monitor: Option<Monitor>,
+    /// Every display connected, as drawn at the top (left to right).
+    all: Vec<Monitor>,
+    /// The saved main display and mirroring.
+    layout: Layout,
+    /// The display clicked, whose settings are shown.
+    chosen: Option<String>,
     /// Sizes in the list, as shown.
     sizes: Vec<(u32, u32)>,
     /// Rates for the current size.
@@ -516,8 +522,9 @@ fn hyprland() -> bool {
 fn monitors() -> Vec<Monitor> {
     let json = match std::env::var_os("WX_MONITORS_JSON") {
         Some(f) => std::fs::read_to_string(f).unwrap_or_default(),
+        // "all": a mirrored display isn't in the plain list.
         None => Command::new("hyprctl")
-            .args(["monitors", "-j"])
+            .args(["monitors", "all", "-j"])
             .stdin(Stdio::null())
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -529,26 +536,38 @@ fn monitors() -> Vec<Monitor> {
 /// Read the monitor and show it.
 fn display_refresh(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
     let mut s = state.borrow_mut();
-    // The same monitor as before, if it's still there.
+    // Every display, left to right as they're placed.
     let mut all = monitors();
-    let at = s
-        .monitor
-        .as_ref()
-        .and_then(|old| all.iter().position(|m| m.name == old.name))
+    all.sort_by_key(|m| (m.at.0, m.at.1));
+    let layout =
+        wx_settings::parse_layout(&std::fs::read_to_string(display_file()).unwrap_or_default());
+    let main = wx_settings::main_display(&layout, &all).map(|m| m.name.clone());
+    // Shown below: the main one when mirrored (the others show its
+    // picture); else the one clicked, the one shown before, or the main one.
+    let want = if layout.mirror {
+        main.clone()
+    } else {
+        s.chosen
+            .clone()
+            .or_else(|| s.monitor.as_ref().map(|m| m.name.clone()))
+            .or_else(|| main.clone())
+    };
+    let at = want
+        .and_then(|n| all.iter().position(|m| m.name == n))
         .unwrap_or(0);
+    show_screens(ui, &all, &layout, main.as_deref(), at);
+    s.layout = layout;
     if at >= all.len() {
         s.monitor = None;
+        s.all = all;
         ui.set_monitor_found(false);
         return;
     }
-    let m = all.swap_remove(at);
+    let m = all[at].clone();
+    s.all = all;
     ui.set_monitor_found(true);
-    ui.set_monitor(m.label().into());
-    let detail = match m.inches() {
-        Some(i) => format!("{i}\" · {}", m.connector()),
-        None => m.connector(),
-    };
-    ui.set_monitor_detail(detail.into());
+    ui.set_monitor(display_name(&m, &s.all).into());
+    ui.set_monitor_detail(screen_detail(&m).into());
     ui.set_monitor_note(if m.undescribed() {
         "This monitor didn't say what it can show; common sizes are listed too".into()
     } else {
@@ -617,6 +636,165 @@ fn display_refresh(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
     ui.set_scale_index(idx as i32);
     ui.set_scale_note(scale_note(SCALES[idx], m.scale).into());
     s.monitor = Some(m);
+}
+
+/// The displays drawn at the top, the Extend or Mirror choice and the main
+/// display's list (m4-settings.md, "More than one display").
+fn show_screens(
+    ui: &SettingsApp,
+    all: &[Monitor],
+    layout: &Layout,
+    main: Option<&str>,
+    chosen: usize,
+) {
+    // Drawn to scale: by their physical size when every one gave it, else
+    // by their logical pixels; 129 px tall at most and 560 px wide together.
+    let dims: Vec<(f32, f32)> = if all.iter().all(|m| m.mm.0 > 0 && m.mm.1 > 0) {
+        all.iter()
+            .map(|m| {
+                let (w, h) = (m.mm.0 as f32, m.mm.1 as f32);
+                if m.sideways { (h, w) } else { (w, h) }
+            })
+            .collect()
+    } else {
+        all.iter()
+            .map(|m| {
+                let (w, h) = m.logical();
+                (w.max(1) as f32, h.max(1) as f32)
+            })
+            .collect()
+    };
+    let tallest = dims.iter().map(|d| d.1).fold(1.0, f32::max);
+    let wide = dims.iter().map(|d| d.0).sum::<f32>().max(1.0);
+    let k = (129.0 / tallest).min(560.0 / wide);
+    let screens: Vec<DisplayScreen> = all
+        .iter()
+        .zip(&dims)
+        .enumerate()
+        .map(|(i, (m, &(w, h)))| DisplayScreen {
+            label: display_name(m, all).into(),
+            detail: screen_detail(m).into(),
+            main: Some(m.name.as_str()) == main,
+            chosen: i == chosen,
+            w: (w * k).max(90.0),
+            h: (h * k).max(56.0),
+        })
+        .collect();
+    ui.set_display_screens(ModelRc::new(VecModel::from(screens)));
+    ui.set_display_mirrored(layout.mirror);
+    let main_name = main
+        .and_then(|n| all.iter().find(|m| m.name == n))
+        .map(|m| display_name(m, all))
+        .unwrap_or_default();
+    ui.set_main_display(main_name.into());
+    ui.set_main_items(ModelRc::new(VecModel::from(
+        all.iter()
+            .enumerate()
+            .map(|(i, m)| {
+                radio(
+                    format!("main:{i}"),
+                    display_name(m, all),
+                    Some(m.name.as_str()) == main,
+                )
+            })
+            .collect::<Vec<_>>(),
+    )));
+    let group = if layout.mirror {
+        if all.len() == 2 {
+            "Both displays".to_owned()
+        } else {
+            "All displays".to_owned()
+        }
+    } else {
+        all.get(chosen)
+            .map(|m| display_name(m, all))
+            .unwrap_or_default()
+    };
+    ui.set_display_group(group.into());
+}
+
+/// Its label, with its connector when another display has the same one
+/// (two of the same monitor).
+fn display_name(m: &Monitor, all: &[Monitor]) -> String {
+    let label = m.label();
+    if all.iter().filter(|o| o.label() == label).count() > 1 {
+        format!("{label} ({})", m.connector())
+    } else {
+        label
+    }
+}
+
+/// "27\" · HDMI 1"; a laptop's own screen only by its size.
+fn screen_detail(m: &Monitor) -> String {
+    match (m.inches(), m.built_in()) {
+        (Some(i), true) => format!("{i}\""),
+        (None, true) => String::new(),
+        (Some(i), false) => format!("{i}\" · {}", m.connector()),
+        (None, false) => m.connector(),
+    }
+}
+
+/// Ends the dock and the desktop; the session starts them again
+/// (desktop.lua), on the main display.
+fn restart_shell() {
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return;
+    };
+    for e in dir.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|p| p.parse::<u32>().ok()) else {
+            continue;
+        };
+        if std::fs::read(e.path().join("cmdline")).is_ok_and(|c| wx_settings::shell_part(&c)) {
+            let _ = Command::new("kill")
+                .arg(pid.to_string())
+                .stdin(Stdio::null())
+                .status();
+        }
+    }
+}
+
+/// Save a change to how the displays are used and apply it.
+fn display_layout(
+    ui: &SettingsApp,
+    state: &Rc<RefCell<DisplayState>>,
+    change: impl FnOnce(&mut Layout),
+) {
+    let (all, saved) = {
+        let s = state.borrow();
+        (s.all.clone(), s.layout.clone())
+    };
+    let mut layout = saved.clone();
+    // The main one is saved too, so the others are placed beside it.
+    if layout.main.is_none() {
+        layout.main = wx_settings::main_display(&layout, &all).map(|m| m.name.clone());
+    }
+    change(&mut layout);
+    if layout == saved {
+        return;
+    }
+    let before = std::fs::read_to_string(display_file()).unwrap_or_default();
+    ui.set_display_error("".into());
+    if let Err(e) = write_display(&wx_settings::with_layout(&before, &layout, &all)) {
+        ui.set_display_error(format!("Couldn't change the displays: {e}").into());
+        return;
+    }
+    // The dock and the desktop start again on the new main display.
+    if hyprland() && layout.main != saved.main {
+        restart_shell();
+    }
+    state.borrow_mut().chosen = None;
+    if hyprland() {
+        // Read again once Hyprland has placed them.
+        let w = ui.as_weak();
+        let state = state.clone();
+        Timer::single_shot(CHECK_AFTER, move || {
+            if let Some(ui) = w.upgrade() {
+                display_refresh(&ui, &state);
+            }
+        });
+    } else {
+        display_refresh(ui, state);
+    }
 }
 
 fn scale_note(wanted: f64, actual: f64) -> String {
@@ -768,12 +946,41 @@ fn display_wire(ui: &SettingsApp, state: &Rc<RefCell<DisplayState>>) {
     {
         let w = ui.as_weak();
         let state = state.clone();
+        ui.on_screen_clicked(move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            let name = state
+                .borrow()
+                .all
+                .get(i.max(0) as usize)
+                .map(|m| m.name.clone());
+            state.borrow_mut().chosen = name;
+            display_refresh(&ui, &state);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let state = state.clone();
+        ui.on_display_how(move |i| {
+            let Some(ui) = w.upgrade() else { return };
+            display_layout(&ui, &state, |l| l.mirror = i == 1);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let state = state.clone();
         ui.on_menu_picked(move |id| {
             let Some(ui) = w.upgrade() else { return };
             let (kind, i) = match id.split_once(':') {
                 Some((k, i)) => (k.to_owned(), i.parse::<usize>().unwrap_or(usize::MAX)),
                 None => return,
             };
+            if kind == "main" {
+                let name = state.borrow().all.get(i).map(|m| m.name.clone());
+                if let Some(name) = name {
+                    display_layout(&ui, &state, |l| l.main = Some(name));
+                }
+                return;
+            }
             let (mode, offered, scale) = {
                 let s = state.borrow();
                 let Some(m) = &s.monitor else { return };

@@ -71,35 +71,55 @@ along with "Forget" on the connected network, where the design had
 
 ## More than one display
 
-**Proposed 2026-11-30 (Aqeel: "recognize multiple display and option to set
-primary display (so the dock and desktop all appear on that display)", and
-"the options to mirror / extend displays"). The design is a draft
-(ui/previews/displays-preview.slint), not approved; nothing is built.**
+**Proposed and approved 2026-11-30 (Aqeel: "recognize multiple display and
+option to set primary display (so the dock and desktop all appear on that
+display)", "the options to mirror / extend displays", then "Yes, build it"
+to the draft in ui/previews/displays-preview.slint). Built the same day;
+CI compiles and tests it. Nothing here has run on a machine with two
+displays yet.**
 
-Today the Display page shows only the first monitor, and the shell's
-surfaces (dock, desktop, ask bar, Home) take whichever output Hyprland
-gives them, so with two displays they can land on either.
+Before this, the Display page showed only the first monitor, and the
+shell's surfaces (dock, desktop, ask bar, Home) took whichever output
+Hyprland gave them, so with two displays they could land on either.
 
-- **Recognised:** every monitor in `hyprctl monitors -j` is drawn at the top
+- **Recognised:** every monitor in `hyprctl monitors all -j` (`all`, so a
+  mirrored one is listed too) is drawn at the top
   of the page, side by side to scale, the main one with a small dock.
   Clicking one shows its resolution, size and refresh rate below.
 - **Extend or Mirror** (only shown with two or more): Extend is one desktop
   across the displays, the others placed to the right of the main one.
   Mirror shows the main display's picture on every display (Hyprland's
   `mirror` monitor rule); the settings below then apply to the main one.
-- **Main display:** the dock, the desktop's icons and widgets, the ask bar
-  and Home go there. If it's unplugged, they move to a display that's left,
-  and back when it returns.
+- **Main display:** the dock, the desktop's icons and widgets, the ask bar,
+  Home, the status panel, the app menu and notifications go there. New
+  windows still open where the pointer is (Hyprland's choice), so the row
+  says only "The dock and the desktop are here". With nothing saved, the
+  main one is the display at 0 × 0. If it's unplugged, the dock and the
+  desktop open on a display that's left, and end when it comes back, so
+  they start again on it.
 - **Saved** in `~/.config/wixzel/display` beside the per-monitor lines:
   `main eDP-1` and `mirror on|off`. `display.lua` reads them: the main one
   at 0 × 0, the others `auto-right`, or mirroring the main one.
-- **The shell:** wx-platform binds each layer surface to the main display's
-  `wl_output` (by its name, from `wl_output` version 4) instead of leaving
-  the choice to Hyprland. A change of main display, or the main one going
-  away, makes the shell's parts start again on the new one.
-- **Tests:** reading and saving the new lines (and old files without them),
-  choosing the output (saved name, then the one at 0 × 0, then the first),
-  and the fallback when the saved one is gone.
+- **The shell:** wx-platform (`crates/wx-platform/src/main_display.rs`)
+  binds each of those layer surfaces to the main display's `wl_output`,
+  found by its name (`wl_output` version 4 or xdg-output) on a queue of its
+  own before the surface is made. desktop.lua now starts the dock and the
+  desktop in a loop that runs them again when they end, so Settings ends
+  them (by their command line, read from `/proc`) when the main display
+  changes, and they come back on the new one.
+- **Existing accounts:** `~/.config/hypr/hyprland.lua` is copied when the
+  account is made (ADR-0026 item 6), so an account made before this build
+  keeps the old display.lua and desktop.lua: the main display still takes
+  the dock and the desktop when they start, but Mirror, the placement
+  beside the main one and the restart loop only work in new accounts until
+  that gap is closed.
+- **Mirrored:** the settings below the switch are the main display's, and
+  its resolution is the one shown.
+- **Tests:** reading more than one display, saving the new lines beside the
+  per-monitor ones, choosing the main one (saved name, then the one at
+  0 × 0, then the first), reading `main` from the file (and refusing
+  anything that isn't a connector name), which surfaces go on the main
+  display, and that only the dock and the desktop are ended.
 - **Later, not in this step:** dragging displays to arrange them, a dock on
   every display, and per-display wallpapers.
 

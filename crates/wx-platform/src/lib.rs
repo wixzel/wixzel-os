@@ -24,6 +24,7 @@
 
 pub mod data;
 mod data_surface;
+mod main_display;
 pub mod uri;
 
 use std::{
@@ -560,8 +561,15 @@ pub fn run(window: Rc<MinimalSoftwareWindow>, place: Placement) -> Result<(), Bo
     let layer_shell = LayerShell::bind(&globals, &qh)?;
 
     let wl_surface = compositor.create_surface(&qh);
-    let layer =
-        layer_shell.create_layer_surface(&qh, wl_surface, place.layer, Some(place.namespace), None);
+    // The dock, the desktop, the ask bar and Home on the main display.
+    let output = main_display::output_for(&conn, &globals, place.namespace);
+    let layer = layer_shell.create_layer_surface(
+        &qh,
+        wl_surface,
+        place.layer,
+        Some(place.namespace),
+        output.as_ref(),
+    );
     layer.set_anchor(place.anchor);
     layer.set_size(place.width, place.height);
     layer.set_exclusive_zone(place.exclusive_zone);
@@ -983,6 +991,12 @@ impl OutputHandler for Surface {
         &mut self.output_state
     }
     fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        // The main display is back: end, and the session starts this again
+        // on it (main_display).
+        let name = self.output_state.info(&output).and_then(|i| i.name);
+        if main_display::awaited(name.as_deref()) {
+            QUIT.store(true, Ordering::Relaxed);
+        }
         // sctk says this for the outputs there at the start too, and for a
         // screen plugged in while locked: each gets one lock surface.
         self.cover(output, qh);

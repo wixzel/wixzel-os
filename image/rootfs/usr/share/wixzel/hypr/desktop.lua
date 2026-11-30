@@ -66,8 +66,12 @@ hl.on("hyprland.start", function()
         if img then img:close(); wall = word end
     end
     hl.exec_cmd("swaybg -m fill -i /usr/share/backgrounds/wixzel/" .. wall .. ".jpg")
-    hl.exec_cmd("wx-shell desktop")
-    hl.exec_cmd("wx-shell")
+    -- The desktop and the dock, started again if they end: they go when
+    -- their display is unplugged, and Settings ends them when the main
+    -- display changes, so they come back on the main one (m4-settings.md,
+    -- "More than one display"). The loop stops with Hyprland.
+    hl.exec_cmd([[sh -c 'while hyprctl version >/dev/null 2>&1; do wx-shell desktop; sleep 1; done']])
+    hl.exec_cmd([[sh -c 'while hyprctl version >/dev/null 2>&1; do wx-shell; sleep 1; done']])
 end)
 -- Super+Enter: a terminal. Super+Space: the ask bar. Super on its own
 -- (on release, so Super+key shortcuts still work): Wixzel Home, which a

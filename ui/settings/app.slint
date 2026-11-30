@@ -26,6 +26,9 @@ export { Icons, Frost }
 export struct WifiNet { name: string, strength: int, secure: bool, connected: bool }
 // icon: 0 Bluetooth, 1 keyboard, 2 headphones or speaker, 3 computer, 4 screen.
 export struct BtDev { name: string, detail: string, icon: int, connected: bool, busy: bool }
+// One display at the top of the Display page, drawn to scale (w, h: its
+// drawn size). main: the dock is drawn on it; chosen: its settings are below.
+export struct DisplayScreen { label: string, detail: string, main: bool, chosen: bool, w: length, h: length }
 
 // The shipped wallpapers, thumbnails only (the desktop draws the full ones).
 global Thumbs {
@@ -137,7 +140,47 @@ component WifiPage inherits VerticalLayout {
 
 // ---------- Display ----------
 
+// One display, drawn: its name, and a small dock on the main one. Approved
+// 2026-11-30 (ui/previews/displays-preview.slint).
+component ScreenArt inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    in property <bool> main;
+    in property <bool> chosen;
+    callback clicked();
+    border-radius: 8px;
+    border-width: root.chosen ? 3px : 2px;
+    border-color: root.chosen ? Theme.accent : Theme.bg-inverse.with-alpha(0.55);
+    background: Theme.bg-muted;
+    VerticalLayout {
+        alignment: center;
+        padding: 8px;
+        spacing: 2px;
+        Label { text: root.label; spec: Type.caption; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+        Label { text: root.detail; spec: Type.caption; color: Theme.fg-subtle; horizontal-alignment: center; overflow: elide; }
+    }
+    if root.main: Rectangle {
+        y: parent.height - 14px;
+        width: parent.width * 0.42;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.bg-inverse.with-alpha(0.7);
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
 component DisplayPage inherits VerticalLayout {
+    // More than one display (m4-settings.md, "More than one display").
+    in property <[DisplayScreen]> screens;
+    in property <bool> mirrored;
+    in property <string> main-label;
+    in property <string> group-title;      // "Built-in display", "Both displays"
+    callback screen-clicked(int);
+    callback how-chosen(int);
+    callback main-clicked(length, length);
+    // Follows the saved choice, also after a click that didn't take.
+    property <int> how: root.mirrored ? 1 : 0;
+    changed mirrored => { root.how = root.mirrored ? 1 : 0; }
     in property <bool> found;
     in property <string> monitor;          // "Dell U2723", or "Monitor"
     in property <string> detail;           // "27\" · HDMI 1"
@@ -156,8 +199,54 @@ component DisplayPage inherits VerticalLayout {
     callback revert();
     spacing: 22px;
     Heading { title: "Display"; }
-    // The display, drawn
-    Rectangle {
+    // The displays, side by side as they're placed (the main one first),
+    // or one picture when mirrored. Clicking one shows its settings below.
+    if root.screens.length > 1 || root.mirrored: Rectangle {
+        height: 190px;
+        border-radius: Radius.lg;
+        background: Theme.card;
+        if !root.mirrored: HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            padding-top: 26px;
+            padding-bottom: 26px;
+            for s[i] in root.screens: VerticalLayout {
+                alignment: end;
+                ScreenArt {
+                    width: s.w;
+                    height: s.h;
+                    label: s.label;
+                    detail: s.detail;
+                    main: s.main;
+                    chosen: s.chosen;
+                    clicked => { root.screen-clicked(i); }
+                }
+            }
+        }
+        if root.mirrored: ScreenArt {
+            width: 300px;
+            height: 150px;
+            label: root.screens.length == 2 ? root.screens[0].label + " + " + root.screens[1].label : root.screens.length > 2 ? root.screens.length + " displays" : "Mirrored displays";
+            detail: "The same picture on " + (root.screens.length == 2 ? "both" : "all");
+            main: true;
+        }
+    }
+    if root.screens.length > 1 || root.mirrored: Group {
+        Row {
+            title: "With more than one display";
+            subtitle: root.mirrored ? "Every display shows the same thing" : "One desktop across all the displays";
+            last: root.mirrored;
+            Segmented { options: ["Extend", "Mirror"]; selected <=> root.how; picked(i) => { root.how-chosen(i); } }
+        }
+        if !root.mirrored: Row {
+            title: "Main display";
+            subtitle: "The dock and the desktop are here";
+            last: true;
+            Select { value: root.main-label; clicked => { root.main-clicked(self.absolute-position.x, self.absolute-position.y); } }
+        }
+    }
+    // One display, drawn
+    if root.screens.length <= 1 && !root.mirrored: Rectangle {
         height: 150px;
         border-radius: Radius.lg;
         background: Theme.card;
@@ -177,6 +266,7 @@ component DisplayPage inherits VerticalLayout {
         }
     }
     if root.found: Group {
+        title: root.screens.length > 1 || root.mirrored ? root.group-title : "";
         Row {
             title: "Resolution";
             subtitle: root.note;
@@ -521,6 +611,13 @@ export component SettingsApp inherits Window {
     in property <string> display-error;
     in property <[MenuItem]> size-items;
     in property <[MenuItem]> rate-items;
+    in property <[DisplayScreen]> display-screens;
+    in property <bool> display-mirrored;
+    in property <string> main-display;
+    in property <string> display-group;
+    in property <[MenuItem]> main-items;
+    callback screen-clicked(int);
+    callback display-how(int);
     callback menu-picked(string);
     callback scale-chosen(int);
     callback keep-display();
@@ -591,7 +688,7 @@ export component SettingsApp inherits Window {
         running: false;
         triggered => { Search.lit = ""; self.running = false; }
     }
-    property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device, 3 the agents pages' drop-downs, 4 Sound and Voice's, 5 Default apps
+    property <int> menu-for;               // 0 resolution, 1 refresh rate, 2 a Bluetooth device, 3 the agents pages' drop-downs, 4 Sound and Voice's, 5 Default apps, 6 the main display
 
     // A drop-down on the Agents, Activity or Context page: Rust fills its
     // list (AgentsData.pick-open), then it opens under the field.
@@ -682,6 +779,13 @@ export component SettingsApp inherits Window {
                         error: root.display-error;
                         size-clicked(x, y) => { root.menu-for = 0; menu.show-at(x, y + Control.sm + 4px); }
                         rate-clicked(x, y) => { root.menu-for = 1; menu.show-at(x, y + Control.sm + 4px); }
+                        screens: root.display-screens;
+                        mirrored: root.display-mirrored;
+                        main-label: root.main-display;
+                        group-title: root.display-group;
+                        screen-clicked(i) => { root.screen-clicked(i); }
+                        how-chosen(i) => { root.display-how(i); }
+                        main-clicked(x, y) => { root.menu-for = 6; menu.show-at(x, y + Control.sm + 4px); }
                         scale-chosen(i) => { root.scale-chosen(i); }
                         keep => { root.keep-display(); }
                         revert => { root.revert-display(); }
@@ -758,7 +862,7 @@ export component SettingsApp inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        items: root.menu-for == 0 ? root.size-items : root.menu-for == 1 ? root.rate-items : root.menu-for == 2 ? root.bt-menu-items : root.menu-for == 4 ? SoundData.pick-items : root.menu-for == 5 ? SystemData.pick-items : AgentsData.pick-items;
+        items: root.menu-for == 0 ? root.size-items : root.menu-for == 1 ? root.rate-items : root.menu-for == 2 ? root.bt-menu-items : root.menu-for == 4 ? SoundData.pick-items : root.menu-for == 5 ? SystemData.pick-items : root.menu-for == 6 ? root.main-items : AgentsData.pick-items;
         activated(id) => {
             if (id == "bt-disconnect") {
                 root.bt-disconnect(root.bt-menu-device);
