@@ -19,6 +19,11 @@ on:
         type: boolean
         default: false
 
+# Read-only unless a job asks for more (the image jobs publish packages and
+# releases). Pull requests, forks' too, get no secrets either way.
+permissions:
+  contents: read
+
 jobs:
   rust:
     # Not again on a push to a branch whose pull request already runs it.

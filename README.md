@@ -2,7 +2,11 @@
 
 A Linux-based desktop operating system where you speak or type what you want, AI agents can safely act on it, and your data belongs to you, because the system, not the AI, decides what each agent may touch.
 
-**Status:** phase 1, M1 first demos. `capd` v0 and the `os-mcp` bridge work in the dev VM, and the voice engine transcribes recordings locally, and `wx-sandbox` stops the attack demo's compromised agent from leaking a test key. Private.
+**Status:** phase 4, M4 developer preview, not released yet. The Raspberry Pi 5 image boots to the Wixzel desktop and is tested on a Pi each round. `capd`, the `os-mcp` bridge, the sandbox and the voice engine work, and the attack suite runs in CI. Much is unfinished: see [the open Pi issues](docs/milestones/m4-pi-issues.md) and [what v0.1 still needs](docs/milestones/m4-release.md).
+
+## Security
+
+Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) says, not in a public issue.
 
 ## Docs
 
