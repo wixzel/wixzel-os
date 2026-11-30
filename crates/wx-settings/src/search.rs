@@ -42,6 +42,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("activity", "Activity"),
     ("context", "Context"),
     ("apps", "Default apps"),
+    ("keyboard", "Keyboard"),
     ("updates", "Updates"),
     ("about", "About"),
 ];
@@ -426,6 +427,26 @@ pub const ENTRIES: &[Entry] = &[
         "default file manager folders",
         "doc-folder",
     ),
+    p(
+        "keyboard",
+        "Keyboard",
+        "keys shortcuts hotkeys keybindings super",
+    ),
+    s(
+        "keyboard",
+        "Wixzel",
+        "home ask talk voice lock terminal power",
+    ),
+    s(
+        "keyboard",
+        "Windows",
+        "snap half maximise minimise full screen close move resize monitor",
+    ),
+    s(
+        "keyboard",
+        "Screenshots",
+        "screenshot print screen capture text",
+    ),
     p("updates", "Updates", "version upgrade software update"),
     e(
         "updates",
@@ -616,7 +637,58 @@ mod tests {
         for e in ENTRIES {
             assert!(page_index(e.page).is_some(), "{} is on no page", e.title);
         }
-        assert_eq!(PAGES.len(), 14);
+        assert_eq!(PAGES.len(), 15);
+    }
+
+    #[test]
+    fn shortcuts_finds_the_keyboard_page() {
+        assert!(titles("shortcuts").contains(&("keyboard", "Keyboard")));
+        assert!(titles("snap").contains(&("keyboard", "Windows")));
+    }
+
+    /// Every key the Keyboard page lists is bound in desktop.lua, and the
+    /// keys desktop.lua binds for R2.65 are on the page (m4-pi-issues R2.66).
+    #[test]
+    fn the_keyboard_page_lists_what_desktop_lua_binds() {
+        let page = include_str!("../../../ui/settings/keyboard.slint");
+        let lua = include_str!("../../../image/rootfs/usr/share/wixzel/hypr/desktop.lua");
+        let pairs = [
+            (r#"["Super", "Space"]"#, r#"mainMod .. " + SPACE""#),
+            (r#"["Super", "D"]"#, r#"mainMod .. " + D""#),
+            (r#"["Super", "A"]"#, r#"mainMod .. " + A""#),
+            (r#"["Super", "Esc"]"#, r#"mainMod .. " + Escape""#),
+            (r#"["Super", "L"]"#, r#"mainMod .. " + L""#),
+            (r#"["Super", "Enter"]"#, r#"mainMod .. " + Return""#),
+            (r#"["Super", "K"]"#, r#"mainMod .. " + K""#),
+            (r#"["Alt", "Tab"]"#, r#""ALT + Tab""#),
+            (r#"["Super", "←"]"#, r#"mainMod .. " + left""#),
+            (r#"["Super", "→"]"#, r#"mainMod .. " + right""#),
+            (r#"["Super", "↑"]"#, r#"mainMod .. " + up""#),
+            (r#"["Super", "↓"]"#, r#"mainMod .. " + down""#),
+            (r#"["Super", "H"]"#, r#"mainMod .. " + H""#),
+            (r#"["Super", "F"]"#, r#"mainMod .. " + F""#),
+            (r#"["Super", "W"]"#, r#"mainMod .. " + W""#),
+            (
+                r#"["Super", "Shift", "←"]"#,
+                r#"mainMod .. " + SHIFT + left""#,
+            ),
+            (
+                r#"["Super", "Shift", "→"]"#,
+                r#"mainMod .. " + SHIFT + right""#,
+            ),
+            (r#"["Print"]"#, r#""Print""#),
+            (r#"["Super", "Shift", "S"]"#, r#"mainMod .. " + SHIFT + S""#),
+            (r#"["Super", "Shift", "T"]"#, r#"mainMod .. " + SHIFT + T""#),
+        ];
+        for (keys, bind) in pairs {
+            assert!(page.contains(keys), "the Keyboard page doesn't list {keys}");
+            assert!(
+                lua.contains(bind),
+                "desktop.lua doesn't bind {bind} ({keys})"
+            );
+        }
+        // The old voice key is gone (R2.63).
+        assert!(!lua.contains(r#"mainMod .. " + V""#));
     }
 
     #[test]

@@ -1,0 +1,63 @@
+// Settings › Keyboard: every key Wixzel sets up, as a list (m4-pi-issues
+// R2.66, step 1; m4-settings.md "Keyboard, in detail"). The keys are bound
+// in image/rootfs/usr/share/wixzel/hypr/desktop.lua; a wx-settings test
+// checks each one here is bound there. Changing a key is step 2, not built.
+import { Group, Row, Keycap, Heading } from "parts.slint";
+
+export struct KeyRow { what: string, keys: [string] }
+
+component KeyGroup inherits Group {
+    in property <[KeyRow]> rows;
+    for r[i] in root.rows: Row {
+        title: r.what;
+        last: i == root.rows.length - 1;
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: end;
+            for k in r.keys: Keycap { text: k; }
+        }
+    }
+}
+
+export component KeyboardPage inherits VerticalLayout {
+    spacing: 22px;
+    Heading { title: "Keyboard"; subtitle: "The keys that work everywhere. Changing them isn't available yet."; }
+    KeyGroup {
+        title: "Wixzel";
+        rows: [
+            { what: "Wixzel Home", keys: ["Super"] },
+            { what: "Ask", keys: ["Super", "Space"] },
+            { what: "Talk", keys: ["Super", "D"] },
+            { what: "Start an agent", keys: ["Super", "A"] },
+            { what: "Lock, sleep, restart or shut down", keys: ["Super", "Esc"] },
+            { what: "Lock", keys: ["Super", "L"] },
+            { what: "Terminal", keys: ["Super", "Enter"] },
+            { what: "These keys", keys: ["Super", "K"] },
+        ];
+    }
+    KeyGroup {
+        title: "Windows";
+        rows: [
+            { what: "Switch windows", keys: ["Alt", "Tab"] },
+            { what: "Left half of the screen", keys: ["Super", "←"] },
+            { what: "Right half of the screen", keys: ["Super", "→"] },
+            { what: "Maximise", keys: ["Super", "↑"] },
+            { what: "Back to its size, or minimise", keys: ["Super", "↓"] },
+            { what: "Show or hide minimised windows", keys: ["Super", "H"] },
+            { what: "Full screen", keys: ["Super", "F"] },
+            { what: "Close", keys: ["Super", "W"] },
+            { what: "To the screen on the left", keys: ["Super", "Shift", "←"] },
+            { what: "To the screen on the right", keys: ["Super", "Shift", "→"] },
+            { what: "Move, from anywhere in the window", keys: ["Super", "Drag"] },
+            { what: "Resize, from anywhere in the window", keys: ["Super", "Right-drag"] },
+        ];
+    }
+    KeyGroup {
+        title: "Screenshots";
+        rows: [
+            { what: "The whole screen", keys: ["Print"] },
+            { what: "An area you drag out", keys: ["Super", "Shift", "S"] },
+            { what: "Copy the text in an area", keys: ["Super", "Shift", "T"] },
+        ];
+    }
+}

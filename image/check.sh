@@ -257,7 +257,15 @@ grep -q 'wx-shell lock' "$r/usr/share/wixzel/hypr/desktop.lua" 2>/dev/null \
 [ -f "$r/usr/share/wixzel/hypr/screen-text.sh" ] && grep -q 'screen-text.sh' "$r/usr/share/wixzel/hypr/desktop.lua" \
   && ok "screen text: Super+Shift+T" || no "screen text: screen-text.sh or its key is missing"
 [ -f "$r/usr/share/wixzel/hypr/voice-key.sh" ] && grep -q 'voice-key.sh' "$r/usr/share/wixzel/hypr/desktop.lua" \
-  && ok "hold-to-talk: Super+V" || no "hold-to-talk: voice-key.sh or its key is missing"
+  && ok "hold-to-talk: Super+D" || no "hold-to-talk: voice-key.sh or its key is missing"
+grep -q 'mainMod .. " + D", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/voice-key.sh")' "$r/usr/share/wixzel/hypr/desktop.lua" \
+  && grep -q 'wx-shell snap left' "$r/usr/share/wixzel/hypr/desktop.lua" \
+  && grep -q 'wx-settings keyboard' "$r/usr/share/wixzel/hypr/desktop.lua" \
+  && ok "keys: Super+D talks, Super+arrows snap, Super+K lists the keys" || no "keys: the R2.63/R2.65 binds are missing from desktop.lua"
+if [ -f "$r/etc/skel/.config/hypr/hyprland.lua" ]; then
+  grep -q 'mainMod .. " + V", hl.dsp.window.float' "$r/etc/skel/.config/hypr/hyprland.lua" \
+    && no "keys: a new account still gets Hyprland's Super+V float toggle" || ok "keys: Hyprland's clashing example keys are gone"
+fi
 [ -x "$r/usr/bin/wtype" ] \
   && ok "dictation types with wtype" || no "wtype isn't in the desktop packages"
 [ -x "$r/usr/bin/tesseract" ] && ok "screen text: tesseract" || no "screen text: no tesseract"

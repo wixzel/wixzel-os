@@ -33,6 +33,7 @@ Working end to end:
 | Voice | `~/.config/wixzel/voice/settings` | "When a text box is focused" (Type it, Do it) and "Clean up what I say", stored there; Microphone is Sound's |
 | Permissions | `wx permissions --json` and `wx permissions expired --json` (capd's `permissions.list` and `.expired`, owner only; m3-permissions.md) | Turn off: `wx permissions revoke KIND AGENT TARGET [--project DIR]`, or `wx untrust` for a folder, at once with no confirm step; Turn back on: `wx permissions restore` |
 | Default apps | The `.desktop` files and mimeapps.list, read the way Files opens things (`wx_files::apps`) | Web browser, Code editor, Music and video, Files: written to `~/.config/mimeapps.list` (and an existing `~/.config/DESKTOP-mimeapps.list`) |
+| Keyboard | Nothing: the list is written in `ui/settings/keyboard.slint` | Nothing yet (see "Keyboard, in detail") |
 | Updates | The version from os-release and when the image was built (`BUILD_ID`, which the image builds now write; else os-release's own file time) | Nothing |
 
 Bluetooth, Agents, Activity and Context are described in m4-agents.md and
@@ -101,7 +102,7 @@ so nothing here has played or recorded real sound yet.
 - **Microphone** on the Voice page is Sound's list: the voice records from
   the default microphone (arecord through PipeWire's ALSA plugin), so one
   choice serves both.
-- **Start talking**: Super+V, held or pressed once, as the row says.
+- **Start talking**: Super+D, held or pressed once, as the row says.
   `voice-key.sh` times the press: let go after 0.4 s or more, it sends; a
   quicker press keeps listening until the next press sends. Changing the
   key isn't built, so Change stays off.
@@ -161,6 +162,28 @@ It was checked by rendering the pages in slint-viewer with sample data.
   image yet (a plain mkosi image, no bootc; architecture §4.13), so
   Install updates and Get updates early stay "Not available yet", and the
   design's Check now, metered-network and Go back rows aren't shown.
+
+## Keyboard, in detail
+
+Asked for on 2026-11-30 (m4-pi-issues R2.66): "List, then editable".
+
+- **Step 1, built (not tried on the Pi):** a page after Default apps that
+  lists every key Wixzel sets up, in three groups: Wixzel (Home, Ask, Talk,
+  Start an agent, the power menu, Lock, Terminal, this page), Windows (the
+  switcher and the R2.65 window keys) and Screenshots. Super+K opens it
+  (`wx-settings keyboard`), and search finds it ("shortcuts", "snap"...).
+  The list is fixed in `ui/settings/keyboard.slint`; the keys themselves
+  are bound in `desktop.lua`. A unit test in `wx-settings` (search.rs)
+  fails if a listed key isn't bound there, or Super+V comes back.
+- **Step 2, not built:** changing a key. The plan is a file of the user's
+  own keys (`~/.config/wixzel/keys`) that `desktop.lua` reads after its
+  defaults, a "Change" button per row that records the next key pressed,
+  and a warning when it clashes. Until then the page says changing them
+  isn't available yet.
+- **Accounts made before this image** keep Hyprland's example keys in
+  `~/.config/hypr/hyprland.lua` (Super+V floats a window, Super+arrows move
+  focus), since the account copy is made once. A new image's accounts get
+  the cleaned copy (`image/desktop-setup.sh`).
 
 ## Search, in detail
 

@@ -2,7 +2,7 @@
 //!
 //!   wx-settings [page [row]]  open on a page: wifi, bluetooth, display,
 //!                        sound, appearance, voice, agents, models, permissions,
-//!                        activity, context, apps, updates, about (display by
+//!                        activity, context, apps, keyboard, updates, about (display by
 //!                        default); a row's title lights it for a moment
 //!
 //! A normal window, drawn in software on the shell's own Slint backend. It
@@ -60,6 +60,7 @@ const PAGES: &[&str] = &[
     "activity",
     "context",
     "apps",
+    "keyboard",
     "updates",
     "about",
 ];
@@ -1569,6 +1570,7 @@ fn search_art(ui: &SettingsApp, e: &search::Entry) -> slint::Image {
         "activity" => i.get_mini_activity(),
         "context" => i.get_mini_context(),
         "apps" => i.get_mini_apps(),
+        "keyboard" => i.get_mini_keyboard(),
         "updates" => i.get_mini_updates(),
         "about" => i.get_mini_info(),
         "app-web" => i.get_app_web(),

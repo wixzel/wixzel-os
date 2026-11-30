@@ -161,12 +161,28 @@ hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/sc
 -- Super+Shift+T: text in a dragged-out area to the clipboard, read on this
 -- device by Tesseract (m4-agents.md, "Also from Omarchy").
 hl.bind(mainMod .. " + SHIFT + T", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/screen-text.sh"))
--- Super+V to talk: typed into the window in front, or a request when no
+-- Super+D to talk: typed into the window in front, or a request when no
 -- window is (voice-key.sh; m4-agents.md Part 2 item 3). Held, letting go
 -- sends; pressed once, the next press sends (voice-key.sh times it).
--- The key is provisional until Aqeel picks one.
-hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/voice-key.sh"))
-hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/voice-key.sh release"), { release = true })
+-- Aqeel's pick (m4-pi-issues R2.63; Super+V was Hyprland's float toggle).
+hl.bind(mainMod .. " + D", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/voice-key.sh"))
+hl.bind(mainMod .. " + D", hl.dsp.exec_cmd("sh /usr/share/wixzel/hypr/voice-key.sh release"), { release = true })
+-- The window keys (m4-pi-issues R2.65; Settings > Keyboard lists them).
+-- Super+Left/Right: the left or right half of the screen above the dock.
+-- Super+Up: maximise. Super+Down: back to where it was, or minimise.
+hl.bind(mainMod .. " + left", hl.dsp.exec_cmd("wx-shell snap left"))
+hl.bind(mainMod .. " + right", hl.dsp.exec_cmd("wx-shell snap right"))
+hl.bind(mainMod .. " + up", hl.dsp.exec_cmd("wx-shell snap up"))
+hl.bind(mainMod .. " + down", hl.dsp.exec_cmd("wx-shell snap down"))
+-- Super+W closes the window, Super+F makes it full screen (or not).
+hl.bind(mainMod .. " + W", hl.dsp.window.close())
+hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }))
+-- Super+Shift+Left/Right: the window to the screen on that side.
+hl.bind(mainMod .. " + SHIFT + left", hl.dsp.window.move({ monitor = "l" }))
+hl.bind(mainMod .. " + SHIFT + right", hl.dsp.window.move({ monitor = "r" }))
+-- Super+K: every key, in Settings. Super+Escape: lock, sleep, restart, off.
+hl.bind(mainMod .. " + K", hl.dsp.exec_cmd("wx-settings keyboard"))
+hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd("wx-shell home --quick"))
 -- Alt+Tab and Alt+Shift+Tab: the switcher (wx-shell switch), the last used
 -- window first. While it's open these keys still come here, and the new run
 -- moves the open switcher's pick; letting go of Alt brings it forward.

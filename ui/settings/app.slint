@@ -17,6 +17,7 @@ import { AgentsPage, ModelsPage, ActivityPage, ContextPage, AgentsData, AgBlock,
 // For the host: the Agents, Activity and Context pages' data (src/pages.rs).
 export { AgentsData, AgBlock, AgLimit, AgAccount, AgInstalled, AgModel, AgCloud, ActRow, ActGroup, FactRow, FactGroup, SeeChip, SeesRow }
 import { PermissionsPage, DefaultsPage, UpdatesPage, SystemData, PermRowData, PermGroupData } from "system.slint";
+import { KeyboardPage } from "keyboard.slint";
 // For the host: the Permissions, Default apps and Updates pages' data (src/system_pages.rs).
 export { SystemData, PermRowData, PermGroupData }
 // For the host, which swaps each icon for its SVG (ui/icons/icons.rs).
@@ -703,8 +704,9 @@ export component SettingsApp inherits Window {
                             menu.show-at(x, y + Control.sm + 4px);
                         }
                     }
-                    if root.shown == 12: UpdatesPage { version: root.version; }
-                    if root.shown == 13: AboutPage {
+                    if root.shown == 12: KeyboardPage { }
+                    if root.shown == 13: UpdatesPage { version: root.version; }
+                    if root.shown == 14: AboutPage {
                         version: root.version;
                         device: root.device;
                         processor: root.processor;

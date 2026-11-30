@@ -104,13 +104,13 @@ export component VoicePage inherits VerticalLayout {
     spacing: 22px;
     Heading { title: "Voice"; subtitle: "Talk to type into any app, or say what you want done."; }
     Group {
-        // The key is desktop.lua's Super+V, held or pressed once
+        // The key is desktop.lua's Super+D, held or pressed once
         // (voice-key.sh). Changing it isn't built: Change stays off.
         Row {
             art: Icons.mini-mic;
             title: "Start talking";
             subtitle: "Press and hold, or press once to start and again to stop";
-            HorizontalLayout { spacing: 4px; Keycap { text: "Super"; } Keycap { text: "V"; } }
+            HorizontalLayout { spacing: 4px; Keycap { text: "Super"; } Keycap { text: "D"; } }
             Button { text: "Change"; kind: ButtonKind.ghost; size: Control.sm; enabled: false; }
         }
         Row {

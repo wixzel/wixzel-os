@@ -47,7 +47,17 @@ if [ -f "$ex" ]; then
   sed -e 's/^local terminal *= *"kitty"/local terminal    = "foot"/' \
       -e 's/^local fileManager *= *"dolphin"/local fileManager = "foot"/' \
       -e 's/^local menu *= *"hyprlauncher"/local menu        = "foot"/' \
-      -e 's/^-- *suppressMaximizeRule:set_enabled(false)/suppressMaximizeRule:set_enabled(false)/' "$ex" > /etc/skel/.config/hypr/hyprland.lua
+      -e 's/^-- *suppressMaximizeRule:set_enabled(false)/suppressMaximizeRule:set_enabled(false)/' "$ex" |
+    # The example's keys that clash with Wixzel's, or are for tiling and
+    # workspaces Wixzel doesn't show (m4-pi-issues R2.63, R2.65): Super+V
+    # toggled floating, which tiled windows on the voice key. Kept: Super+Q
+    # and Super+C, the mouse drag and resize, and the media keys.
+    sed -E -e '/^hl\.bind\(mainMod \.\. " \+ (M|E|V|R|P|J|S|SHIFT \+ S|left|right|up|down|mouse_down|mouse_up)",/d' \
+           -e '/^for i = 1, 10 do$/,/^end$/d' > /etc/skel/.config/hypr/hyprland.lua
+  if grep -nE '^hl\.bind\(mainMod \.\. " \+ (V|S|left|SHIFT \+ S)",|^for i = 1, 10' /etc/skel/.config/hypr/hyprland.lua; then
+    echo "desktop-setup: the example's clashing keys are still there" >&2; exit 1
+  fi
+  grep -q 'mouse:272' /etc/skel/.config/hypr/hyprland.lua
   # The example ignores every app's maximise request (suppress_event =
   # "maximize" for all windows); its own commented-out line turns that off,
   # so an app's maximise button works (m4-pi-issues R2.28).

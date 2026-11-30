@@ -31,7 +31,7 @@ use crate::{MenuItem, MenuKind, PermGroupData, PermRowData, SettingsApp, SystemD
 
 pub const PERMISSIONS_PAGE: i32 = 8;
 pub const DEFAULTS_PAGE: i32 = 11;
-pub const UPDATES_PAGE: i32 = 12;
+pub const UPDATES_PAGE: i32 = 13;
 
 /// What Permissions shows: what agents may do, what lapsed, their names.
 type Read = (Vec<Perm>, Vec<Perm>, Vec<ag::Agent>);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Talk with Super+V (docs/milestones/m4-agents.md, Part 2 item 3; Settings
+# Talk with Super+D (docs/milestones/m4-agents.md, Part 2 item 3; Settings
 # → Voice, m4-settings.md "Sound and Voice, in detail"), bound in
 # desktop.lua:
 #   voice-key.sh           the key went down: listen (or, while a voice is

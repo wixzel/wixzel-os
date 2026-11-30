@@ -46,6 +46,7 @@ mod desktop;
 mod desktop_menu;
 mod dock_dnd;
 mod home;
+mod snap;
 // The settings index Settings' own search uses (std only).
 #[path = "../../wx-settings/src/search.rs"]
 #[allow(dead_code)] // Settings uses all of it; Home only finds and opens
@@ -109,8 +110,9 @@ fn run() -> Result<()> {
         Some("theme") => theme::cli(&args[1..]),
         Some("unpinned") => dock_dnd::unpinned(&args[1..]),
         Some("app-menu") => app_menu::run(&args[1..]),
+        Some("snap") => snap::run(&args[1..]),
         Some(other) => Err(format!(
-            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, login, pick-agent, status, switch, voice or theme"
+            "unknown mode {other:?}; use no argument for the dock, ask, agents, desktop, home, lock, login, pick-agent, snap, status, switch, voice or theme"
         )
         .into()),
     }
