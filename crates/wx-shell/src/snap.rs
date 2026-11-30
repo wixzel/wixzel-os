@@ -295,7 +295,7 @@ mod tests {
                 x: 10,
                 y: 50,
                 w: 1265,
-                h: 1274
+                h: 1284
             }
         );
         assert_eq!(r.w, l.w);

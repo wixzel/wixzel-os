@@ -19,6 +19,7 @@ fn exe(name: &str) -> &'static str {
         "os-system-info" => env!("CARGO_BIN_EXE_os-system-info"),
         "git-push" => env!("CARGO_BIN_EXE_git-push"),
         "fs-delete" => env!("CARGO_BIN_EXE_fs-delete"),
+        "fs-trash" => env!("CARGO_BIN_EXE_fs-trash"),
         "fs-replace-text-file" => env!("CARGO_BIN_EXE_fs-replace-text-file"),
         "reader-extract" => env!("CARGO_BIN_EXE_reader-extract"),
         "settings" => env!("CARGO_BIN_EXE_settings"),

@@ -246,6 +246,17 @@ fn slint(t: &Value) -> Result<String, String> {
     for (k, v) in entries(obj(t, "desktop")?) {
         let x = v.as_f64().ok_or_else(|| format!("tokens: desktop.{k}"))?;
         writeln!(s, "    in-out property <length> {k}: {}px;", fmt_num(x)).unwrap();
+        if k == "bar-margin" {
+            // Derived from the bar's tokens (m4-pi-issues R2.41).
+            s.push_str(
+                "    // Where every popover the dock opens ends, from the screen's bottom\n\
+                 \x20   // (Home, its quick menu, Agents, quick settings, the calendar, app\n\
+                 \x20   // menus): one bar margin above the Frost bar, as the bar is one margin\n\
+                 \x20   // above the screen's edge (Aqeel, 2026-11-29). It's also the bar's\n\
+                 \x20   // reserve, where windows stop.\n\
+                 \x20   out property <length> popover-bottom: bar-height + bar-margin * 2;\n",
+            );
+        }
     }
     writeln!(s, "}}").unwrap();
     Ok(s)
