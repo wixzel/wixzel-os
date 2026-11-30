@@ -4,9 +4,12 @@ name: CI
 # three, m4-pi-issues.md R2.18); pull requests only run the Rust job, so they
 # stay light (a push to m4-desktop, PR #2, gets both runs: Rust from the PR,
 # images from the push). workflow_dispatch builds everything on any branch.
+# A version tag (vX.Y.Z, vX.Y.Z-preview.N) builds everything too and publishes
+# a release (the release job; m4-release.md, "Releases and tags").
 on:
   push:
     branches: [main, m4-desktop]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -27,7 +30,7 @@ permissions:
 jobs:
   rust:
     # Not again on a push to a branch whose pull request already runs it.
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # Privileged so bubblewrap can create namespaces: the end-to-end tests and
     # the attack suite run real providers in real sandboxes. The tests' temp
@@ -302,3 +305,56 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q systemd-container
           cd /tmp/rpi5 && sha256sum -c wixzel-os-rpi5.img.xz.sha256 && xz -d wixzel-os-rpi5.img.xz
           sudo "$GITHUB_WORKSPACE/image/rpi5/boot-check.sh" /tmp/rpi5/wixzel-os-rpi5.img
+
+  # A version's release (docs/milestones/m4-release.md, "Releases and
+  # tags"): on a tag vX.Y.Z or vX.Y.Z-preview.N, once the Pi image passed its
+  # checks and booted in the container check, the image and the update bundle
+  # go on a GitHub Release named after the tag. Previews are pre-releases; a
+  # plain version is marked Latest.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [rust, rpi5, rpi5-boot]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: wixzel-os-rpi5
+          path: /tmp/rpi5
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          case $TAG in
+            v[0-9]*.[0-9]*.[0-9]*-preview.[0-9]*) kind=--prerelease ;;
+            v[0-9]*.[0-9]*.[0-9]*) kind=--latest ;;
+            *) echo "Not a version tag: $TAG (vX.Y.Z or vX.Y.Z-preview.N)"; exit 1 ;;
+          esac
+          cd /tmp/rpi5
+          sha256sum -c wixzel-os-rpi5.img.xz.sha256
+          img="wixzel-os-rpi5-$TAG.img.xz"
+          mv wixzel-os-rpi5.img.xz "$img"
+          sha256sum "$img" > "$img.sha256"
+          notes="$GITHUB_WORKSPACE/docs/releases/$TAG.md"
+          if [ ! -f "$notes" ]; then
+            notes=/tmp/notes.md
+            {
+              echo "Wixzel OS $TAG for the Raspberry Pi 5, built from $GITHUB_SHA."
+              echo
+              echo "A developer preview: expect rough edges. What works and what doesn't is in the [README](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md), and the known issues are in [m4-pi-issues.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/milestones/m4-pi-issues.md)."
+              echo
+              echo "## Install"
+              echo
+              echo "1. Download \`$img\` and check it: \`sha256sum -c $img.sha256\`."
+              echo "2. Flash it to an SD card with Raspberry Pi Imager (Choose OS, then Use custom). Skip Imager's OS customisation."
+              echo "3. Boot the Pi with a screen, keyboard and mouse. The welcome setup takes it from there."
+              echo
+              echo "The other files are the update bundle for a Pi that's already set up (\`wx update\`, ADR-0026)."
+            } > "$notes"
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag $kind \
+            --title "Wixzel OS $TAG" --notes-file "$notes" \
+            "$img" "$img.sha256" bundle/*

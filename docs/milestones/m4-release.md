@@ -39,11 +39,24 @@ Whichever is chosen, a check: flash release N, publish N+1, and the card updates
 
 ## C. What the release needs besides the image
 
-- **Release page:** the image, its SHA-256, the date, and the steps (flash with Raspberry Pi Imager, insert, power on).
+- **Release page:** the image, its SHA-256, the date, and the steps (flash with Raspberry Pi Imager, insert, power on). How releases are made is under "Releases and tags", below.
 - **What works and what doesn't:** a plain list of known issues, kept current. Security claims say what the attack suite proves and what's only designed (vision's "honest claims"): for example, Hyprland can't make the approval panel unfakeable (m4.md, §4.6); that's M5's.
 - **Licences:** the image ships GPL software (Linux, Hyprland, Slint under GPLv3 for the shell binaries, [m4-toolkit.md](m4-toolkit.md)). The source for every shipped binary is offered (the public repo, plus the pinned upstream sources), licence notices are in About > Legal, and Slint's attribution is shown there. Making the repo public is Aqeel's call (roadmap Phase 4); the GPLv3 route needs it public when the image ships.
 - **Bug reports:** GitHub Issues on the public repo, linked from About.
 - **Trademarks:** nothing in the image or on the page uses Fedora's or Raspberry Pi's marks beyond saying what it runs on.
+
+### Releases and tags
+
+Agreed with Aqeel, 2026-11-30. Built in `ci.yml`'s `release` job, which hasn't run yet.
+
+- **A version is a git tag** `vMAJOR.MINOR.PATCH`, with `-preview.N` for previews: `v0.1.0-preview.1`, then `v0.1.0`. Aqeel pushes the tag; nothing else makes one.
+- **A tag push builds everything** (`ci.yml`, as a push to main does). Once the Pi image passes its checks and boots in the container check (`rpi5`, `rpi5-boot`), the `release` job publishes a GitHub Release named after the tag with:
+  - the card image as `wixzel-os-rpi5-TAG.img.xz`, with its `.sha256`;
+  - the update bundle (`manifest.json`, its signature and the packages), the same as the dev build's;
+  - notes from `docs/releases/TAG.md` if that file exists at the tag, otherwise standard notes: how to flash, and links to what works and the known issues.
+- **Previews are marked pre-release.** A version without a suffix is marked Latest, so the repository's front page shows it.
+- **Dev builds don't change.** Every image run still publishes its bundle as the pre-release `arm64-rpi5-dev-N`, which `wx update` follows. Following versions instead of dev builds is a change to the updater (ADR-0026's system-updates work), not part of this.
+- **Not yet:** the version isn't written into the image (`/etc/os-release` still has the build number only), and the generic x86-64 and arm64 images aren't attached (they're bootc images, published to GHCR).
 
 ### Before the repository goes public
 

@@ -1,10 +1,12 @@
 # Builds wx-hyprland, Hyprland from pinned, hash-checked sources, as an RPM for
 # each architecture (docs/milestones/m4-toolkit.md). Heavy, so it runs only
-# when the packaging changes, or by hand.
+# when the packaging changes, or by hand. Branch pushes only: a tag push
+# ignores path filters, and a release uses the pinned run (ci.yml).
 name: wx-hyprland
 
 on:
   push:
+    branches: ["**"]
     paths:
       - "packaging/hyprland/**"
       - ".github/workflows/hyprland.yml"

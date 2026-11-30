@@ -21,8 +21,8 @@ Wixzel OS has its own desktop and apps, designed from scratch rather than borrow
 
 ## Try it on a Raspberry Pi 5
 
-1. Download the `wixzel-os-rpi5` artifact from a recent [CI run](https://github.com/wixzel/wixzel-os/actions/workflows/ci.yml), and check it with `sha256sum -c wixzel-os-rpi5.img.xz.sha256`.
-2. Flash `wixzel-os-rpi5.img.xz` to an SD card with Raspberry Pi Imager (Choose OS → Use custom). Skip Imager's OS customisation.
+1. Download `wixzel-os-rpi5-VERSION.img.xz` and its `.sha256` from [Releases](https://github.com/wixzel/wixzel-os/releases) (the versions, such as `v0.1.0-preview.1`, not the `arm64-rpi5-dev-N` update bundles), and check it with `sha256sum -c`. There's no version yet; until the first one, the image is the `wixzel-os-rpi5` artifact of a recent [CI run](https://github.com/wixzel/wixzel-os/actions/workflows/ci.yml), which needs a GitHub login to download.
+2. Flash the image to an SD card with Raspberry Pi Imager (Choose OS → Use custom). Skip Imager's OS customisation.
 3. Boot the Pi with a screen, keyboard and mouse. The welcome setup takes it from there.
 
 More detail is in [m4-rpi5.md](docs/milestones/m4-rpi5.md#flashing).
