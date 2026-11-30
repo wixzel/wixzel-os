@@ -368,7 +368,11 @@ fn lex(command: &str, depth: usize) -> Result<Lexed, String> {
             }
         }
     }
-    end_word!();
+    // The last word, if the text ended inside one (no `end_word!`: nothing
+    // reads `in_word` after this).
+    if in_word {
+        tokens.push(Token::Word(word));
+    }
     Ok(Lexed { tokens, inner })
 }
 
