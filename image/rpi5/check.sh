@@ -116,8 +116,8 @@ esac
 n=$(ls "$u"/keys/*.pub 2>/dev/null | wc -l)
 [ "$n" -gt 0 ] && ok "updates: $n signing key(s)" || echo "WARN updates: no signing key, so this image refuses every update (image/update-keys)"
 [ -x "$r/usr/bin/wx-update-fetch" ] && ok "updates: the downloader" || no "updates: no wx-update-fetch"
-[ -e "$r/etc/systemd/system/timers.target.wants/wixzel-update-fetch.timer" ] \
-  && [ -e "$r/etc/systemd/system/multi-user.target.wants/wixzel-update-settle.service" ] \
+[ -L "$r/etc/systemd/system/timers.target.wants/wixzel-update-fetch.timer" ] \
+  && [ -L "$r/etc/systemd/system/multi-user.target.wants/wixzel-update-settle.service" ] \
   && ok "updates: the timer and the settle step are on" || no "updates: the update units aren't enabled"
 [ -f "$r/usr/share/wixzel/image-files/desktop-setup.sh" ] && ok "updates: the image files are packaged" || no "updates: no image-files"
 
