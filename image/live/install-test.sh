@@ -160,7 +160,8 @@ else
 fi
 
 # 2. The install, as the welcome setup runs it.
-if ! check "Wixzel OS installs ($mode)" "echo '$input' | $helper install" 1800; then
+if sh_run "echo '$input' | $helper install" 1800; then echo "ok: Wixzel OS installs ($mode)"; else
+  echo "FAILED: Wixzel OS installs ($mode)" >&2
   sh_run "tail -60 /run/wixzel-install.log" 30 || true
   shot live-failed
   halt

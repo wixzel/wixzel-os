@@ -13,6 +13,12 @@ pub const MNT: &str = "/run/wixzel-install/root";
 pub const KEY_FILE: &str = "/run/wixzel-install/key";
 /// The unlocked system part.
 pub const MAPPER: &str = "wixzel-root";
+/// bootc unpacks each layer of the image into the host's /var/tmp, which on
+/// the stick is in RAM and too small for the largest one. While it runs,
+/// /var/tmp is this folder on the new root filesystem: bootc's check that
+/// the root is empty skips lost+found, and the folder goes afterwards.
+pub const SCRATCH: &str = "/run/wixzel-install/root/lost+found/wixzel-tmp";
+pub const HOST_TMP: &str = "/var/tmp";
 pub const BOOT_MIB: u64 = 1024;
 pub const ESP_MIB: u64 = 512;
 pub const LINUX_DATA: &str = "0fc63daf-8483-4772-8e79-3d69d8477de4";
@@ -114,9 +120,6 @@ fn by_partuuid(u: &str) -> String {
 pub fn plan(disk: &Disk, mode: Mode, lock: Lock, ids: &Ids) -> Result<Vec<Step>, String> {
     if mode == Mode::Beside && !disk.beside() {
         return Err("There isn't room beside Windows on this disk.".into());
-    }
-    if mode == Mode::Whole && lock != Lock::Passphrase {
-        return Ok(vec![to_disk(disk, lock)]);
     }
     let mut steps = Vec::new();
     let esp = match mode {
@@ -239,6 +242,8 @@ pub fn plan(disk: &Disk, mode: Mode, lock: Lock, ids: &Ids) -> Result<Vec<Step>,
         run("mount", &[&by_partuuid(&ids.boot), &boot]),
         run("mkdir", &["-p", &efi]),
         run("mount", &[&by_partuuid(&esp), &efi]),
+        run("mkdir", &["-p", SCRATCH]),
+        run("mount", &["--bind", SCRATCH, HOST_TMP]),
     ]);
     steps.push(Step {
         says: if lock == Lock::Off {
@@ -280,9 +285,15 @@ pub fn plan(disk: &Disk, mode: Mode, lock: Lock, ids: &Ids) -> Result<Vec<Step>,
         }],
     });
 
-    let mut finish = Vec::new();
+    // bootc leaves the root read-only when it's done.
+    let mut finish = vec![
+        run("umount", &[HOST_TMP]),
+        run("mount", &["-o", "remount,rw", MNT]),
+        run("rm", &["-rf", &format!("{MNT}/lost+found")]),
+    ];
     if mode == Mode::Beside {
         let fs_uuid = &disk.esp.as_ref().ok_or("no EFI partition")?.fs_uuid;
+        finish.push(run("mount", &["-o", "remount,rw", &boot]));
         finish.push(Op::Write {
             path: format!("{MNT}/boot/grub2/custom.cfg"),
             text: windows_entry(fs_uuid),
@@ -298,37 +309,6 @@ pub fn plan(disk: &Disk, mode: Mode, lock: Lock, ids: &Ids) -> Result<Vec<Step>,
         ops: finish,
     });
     Ok(steps)
-}
-
-/// Whole disk, unlocked or with the TPM: bootc does it all.
-fn to_disk(disk: &Disk, lock: Lock) -> Step {
-    let mut args: Vec<String> = [
-        "install",
-        "to-disk",
-        "--wipe",
-        "--filesystem",
-        "xfs",
-        "--source-imgref",
-        SOURCE,
-        "--target-imgref",
-        target(),
-    ]
-    .iter()
-    .map(|a| (*a).to_owned())
-    .collect();
-    if lock == Lock::Tpm {
-        args.extend(["--block-setup".into(), "tpm2-luks".into()]);
-    }
-    args.push(disk.path.clone());
-    Step {
-        says: "Copying Wixzel OS to the disk",
-        weight: 100,
-        ops: vec![Op::Run {
-            program: "bootc",
-            args,
-            input: Input::None,
-        }],
-    }
 }
 
 /// GRUB's "Windows" entry, and a menu that waits for a choice
@@ -392,17 +372,39 @@ mod tests {
     }
 
     #[test]
-    fn whole_disk_is_bootc_to_disk_from_the_stick() {
-        let l = lines(&plan(&vm(), Mode::Whole, Lock::Off, &ids()).unwrap());
-        assert_eq!(
-            l,
-            [format!(
-                "bootc install to-disk --wipe --filesystem xfs --source-imgref {SOURCE} --target-imgref {} /dev/vda",
+    fn whole_disk_makes_its_own_parts_then_bootc_to_filesystem_from_the_stick() {
+        for lock in [Lock::Off, Lock::Tpm, Lock::Passphrase] {
+            let l = lines(&plan(&vm(), Mode::Whole, lock, &ids()).unwrap());
+            assert_eq!(l[0], "wipefs --all /dev/vda", "{lock:?}");
+            assert!(!l.iter().any(|x| x.contains("to-disk")), "{l:?}");
+            let bootc = l.iter().position(|x| x.starts_with("bootc ")).unwrap();
+            assert!(l[bootc].starts_with(&format!(
+                "bootc install to-filesystem --source-imgref {SOURCE} --target-imgref {}",
                 target()
-            )]
-        );
-        let l = lines(&plan(&vm(), Mode::Whole, Lock::Tpm, &ids()).unwrap());
-        assert!(l[0].ends_with("--block-setup tpm2-luks /dev/vda"), "{l:?}");
+            )));
+        }
+    }
+
+    #[test]
+    fn bootc_unpacks_on_the_new_disk_not_in_the_sticks_ram() {
+        let beside = disks(&machine(vec![windows_disk(120)])).remove(0);
+        for (d, mode) in [(vm(), Mode::Whole), (beside, Mode::Beside)] {
+            let l = lines(&plan(&d, mode, Lock::Off, &ids()).unwrap());
+            let at = |s: &str| {
+                l.iter()
+                    .position(|x| x == s)
+                    .unwrap_or_else(|| panic!("{s} not in {l:?}"))
+            };
+            let bind = at(&format!("mount --bind {SCRATCH} {HOST_TMP}"));
+            let bootc = l.iter().position(|x| x.starts_with("bootc ")).unwrap();
+            assert!(at(&format!("mount /dev/disk/by-partuuid/{} {MNT}", ids().root)) < bind);
+            assert!(bind < bootc);
+            assert!(SCRATCH.starts_with(&format!("{MNT}/lost+found/")));
+            // Afterwards: /var/tmp is the stick's again, and the folder goes.
+            let un = at(&format!("umount {HOST_TMP}"));
+            let rm = at(&format!("rm -rf {MNT}/lost+found"));
+            assert!(bootc < un && un < rm && rm < at(&format!("umount --recursive {MNT}")));
+        }
     }
 
     #[test]
@@ -443,11 +445,16 @@ mod tests {
             format!("mount /dev/disk/by-partuuid/{} {MNT}/boot", i.boot),
             format!("mkdir -p {MNT}/boot/efi"),
             format!("mount /dev/disk/by-partuuid/{} {MNT}/boot/efi", i.esp),
+            format!("mkdir -p {SCRATCH}"),
+            format!("mount --bind {SCRATCH} {HOST_TMP}"),
             format!(
                 "bootc install to-filesystem --source-imgref {SOURCE} --target-imgref {} --karg luks.uuid={} {MNT}",
                 target(),
                 i.luks
             ),
+            format!("umount {HOST_TMP}"),
+            format!("mount -o remount,rw {MNT}"),
+            format!("rm -rf {MNT}/lost+found"),
             format!("umount --recursive {MNT}"),
             "cryptsetup close wixzel-root".into(),
         ];
@@ -502,7 +509,16 @@ mod tests {
             .collect();
         assert_eq!(starts, [free.start_mib, free.start_mib + BOOT_MIB]);
         assert!(table.contains(&format!("size={}MiB", free.size_mib - BOOT_MIB)));
-        let Op::Write { text, .. } = steps.last().unwrap().ops.first().unwrap() else {
+        let finish = &steps.last().unwrap().ops;
+        let w = finish
+            .iter()
+            .position(|o| matches!(o, Op::Write { .. }))
+            .unwrap();
+        // bootc leaves /boot read-only.
+        assert!(
+            matches!(&finish[w - 1], Op::Run { program: "mount", args, .. } if args.join(" ") == format!("-o remount,rw {MNT}/boot"))
+        );
+        let Op::Write { text, .. } = &finish[w] else {
             panic!()
         };
         assert!(text.contains("search --no-floppy --fs-uuid --set=root 1A2B-3C4D"));

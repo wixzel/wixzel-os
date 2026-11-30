@@ -382,11 +382,18 @@ fn clean_up(env: &Env, lock: Lock) {
         passphrase: String::new(),
         key: String::new(),
     };
-    let mut ops = vec![Op::Run {
-        program: "umount",
-        args: vec!["--recursive".into(), MNT.into()],
-        input: Input::None,
-    }];
+    let mut ops = vec![
+        Op::Run {
+            program: "umount",
+            args: vec![crate::plan::HOST_TMP.into()],
+            input: Input::None,
+        },
+        Op::Run {
+            program: "umount",
+            args: vec!["--recursive".into(), MNT.into()],
+            input: Input::None,
+        },
+    ];
     if lock != Lock::Off {
         ops.push(Op::Run {
             program: "cryptsetup",
@@ -548,14 +555,15 @@ mod tests {
         assert_eq!(r["installed"], true);
         assert_eq!(r["target"], plan::target());
         let first: Value = serde_json::from_str(progress.lines().next().unwrap()).unwrap();
-        assert_eq!(first["says"], "Copying Wixzel OS to the disk");
+        assert_eq!(first["says"], "Preparing the disk");
         assert_eq!(first["progress"], 0.0);
         let log = ran(&env);
         assert!(
             log.contains(&format!(
-                "bootc install to-disk --wipe --filesystem xfs --source-imgref {} --target-imgref {} /dev/vda",
+                "bootc install to-filesystem --source-imgref {} --target-imgref {} {}",
                 plan::SOURCE,
-                plan::target()
+                plan::target(),
+                plan::MNT
             )),
             "{log}"
         );
@@ -585,7 +593,7 @@ mod tests {
             json!({ "disk": disk, "mode": "whole", "encrypt": true }),
         )
         .unwrap();
-        assert!(ran(&with).contains("--block-setup tpm2-luks /dev/vda"));
+        assert!(ran(&with).contains("systemd-cryptenroll --wipe-slot=all --tpm2-device=auto"));
         // With a TPM, no passphrase; without one, a passphrase is needed.
         let e = go(
             &vm("lock-tpm2", true),
