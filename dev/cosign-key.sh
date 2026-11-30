@@ -16,6 +16,7 @@ command -v cosign >/dev/null || { echo "needs cosign: brew install cosign" >&2; 
 [ -e "$dir/cosign.key" ] && { echo "$dir/cosign.key exists; not overwriting it" >&2; exit 1; }
 mkdir -p "$dir"
 (cd "$dir" && umask 077 && cosign generate-key-pair)
+mkdir -p "$here/image/bootc/usr/share/wixzel/update"
 install -m644 "$dir/cosign.pub" "$here/image/bootc/usr/share/wixzel/update/cosign.pub"
 rm -f "$dir/cosign.pub"
 echo "public key: image/bootc/usr/share/wixzel/update/cosign.pub"
