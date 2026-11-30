@@ -28,7 +28,9 @@ design: ui/shell/window-frame.slint, direction E).
   snap`: halves and maximise; R2.65). An edge shared with another screen
   doesn't snap. While the drag is at such an edge, snap_cmd runs with
   preview and the side, and with preview none when it leaves the edge or
-  the drag ends: the shell shows where the window would go.
+  the drag ends: the shell shows where the window would go. Apps that draw
+  their own header and ask Hyprland to move the window (Files, Settings)
+  get the same, from Hyprland's drag events.
 - A click on the bar also takes the keyboard back when the window is the
   focused one but the keyboard is with another app, such as a layer
   surface (R2.55; Hyprland's own click path: hyprland-click-focus.patch).
@@ -158,7 +160,7 @@ design: ui/shell/window-frame.slint, direction E).
  CHyprBar::CHyprBar(PHLWINDOW pWindow) : IHyprWindowDecoration(pWindow) {
      m_pWindow = pWindow;
  
-@@ -133,9 +237,119 @@
+@@ -133,9 +237,121 @@
          return;
      }
  
@@ -212,7 +214,7 @@ design: ui/shell/window-frame.slint, direction E).
 +// "right" (that half), "up" (maximise), or nullptr. An edge shared with
 +// another screen doesn't count: the pointer crosses it to move the window
 +// there.
-+const char* CHyprBar::wixzelEdgeAt() {
++const char* wixzelEdgeAt() {
 +    const auto P      = g_pInputManager->getMouseCoordsInternal();
 +    auto       inside = [](const PHLMONITOR& m, const Vector2D& q) {
 +        return q.x >= m->m_position.x && q.x < m->m_position.x + m->m_size.x && q.y >= m->m_position.y && q.y < m->m_position.y + m->m_size.y;
@@ -247,22 +249,24 @@ design: ui/shell/window-frame.slint, direction E).
 +// Wixzel: while a bar drag is at a screen edge, the shell shows where the
 +// window would go (`snap_cmd preview SIDE`, R2.65); leaving the edge, or
 +// letting go, takes it away (`preview none`). Only when the edge changes.
-+void CHyprBar::wixzelPreviewAtEdge(bool dragging) {
++void wixzelPreviewAtEdge(bool dragging) {
 +    const auto CMD = g_pGlobalState->config.snapCmd->value();
 +    if (CMD.empty())
 +        return;
 +    const char*       EDGE = dragging ? wixzelEdgeAt() : nullptr;
 +    const std::string NOW  = EDGE ? EDGE : "";
-+    if (NOW == m_snapPreview)
++    // One drag at a time, so one place to remember the edge.
++    static std::string shown;
++    if (NOW == shown)
 +        return;
-+    m_snapPreview = NOW;
++    shown = NOW;
 +    Config::Supplementary::executor()->spawn(std::format("{} preview {}", CMD, NOW.empty() ? "none" : NOW));
 +}
 +
 +// Wixzel: a bar drag that ends with the pointer at the left or right edge of
 +// a screen fills that half, at the top edge maximises (snap_cmd, which is
 +// `wx-shell snap`).
-+void CHyprBar::wixzelSnapAtEdge() {
++void wixzelSnapAtEdge() {
 +    wixzelPreviewAtEdge(false);
 +    const auto CMD = g_pGlobalState->config.snapCmd->value();
 +    if (CMD.empty())
@@ -278,7 +282,7 @@ design: ui/shell/window-frame.slint, direction E).
  void CHyprBar::onTouchDown(Event::SCallbackInfo& info, ITouch::SDownEvent e) {
      // Don't do anything if you're already grabbed a window with another finger
      if (!inputIsValid() || e.touchID != 0)
-@@ -152,6 +366,15 @@
+@@ -152,6 +368,15 @@
  }
  
  void CHyprBar::onMouseMove(Vector2D coords) {
@@ -294,7 +298,7 @@ design: ui/shell/window-frame.slint, direction E).
      // ensure proper redraws of button icons on hover when using hardware cursors
      if (g_pGlobalState->config.iconOnHover->value())
          damageOnButtonHover();
-@@ -168,6 +391,10 @@
+@@ -168,6 +393,10 @@
          }
      }
  
@@ -305,7 +309,7 @@ design: ui/shell/window-frame.slint, direction E).
      if (!m_bDragPending || m_bTouchEv || !validMapped(m_pWindow) || m_touchId != 0)
          return;
  
-@@ -238,7 +465,7 @@
+@@ -238,7 +467,7 @@
      if (PWINDOW->hasPopupAt(COORDS + assignedBoxGlobal().pos()))
          return;
  
@@ -314,7 +318,7 @@ design: ui/shell/window-frame.slint, direction E).
          Desktop::focusState()->fullWindowFocus(PWINDOW, Desktop::FOCUS_REASON_CLICK);
  
      if (PWINDOW->isFloating())
-@@ -276,6 +503,10 @@
+@@ -276,6 +505,10 @@
              (void)Config::Actions::floatWindow(Config::Actions::eTogglableAction::TOGGLE_ACTION_DISABLE);
  
          LOG(Log::DEBUG, "[hyprbars] Dragging ended on {:x}", (uintptr_t)m_pWindow.lock().get());
@@ -325,7 +329,7 @@ design: ui/shell/window-frame.slint, direction E).
      }
  
      m_bDragPending = false;
-@@ -290,7 +521,37 @@
+@@ -290,7 +523,37 @@
      return;
  }
  
@@ -363,7 +367,7 @@ design: ui/shell/window-frame.slint, direction E).
      //check if on a button
      float offset = barPadding;
  
-@@ -334,7 +595,8 @@
+@@ -334,7 +597,8 @@
          return;
      }
  
@@ -373,7 +377,7 @@ design: ui/shell/window-frame.slint, direction E).
      m_pTextTex             = g_pHyprRenderer->renderText(m_szLastTitle, COLOR, scaledSize, false, FONT, maxWidth, WEIGHT.m_value);
  }
  
-@@ -393,6 +655,82 @@
+@@ -393,6 +657,82 @@
      }
  }
  
@@ -456,7 +460,7 @@ design: ui/shell/window-frame.slint, direction E).
  void CHyprBar::renderBarButtonsText(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a) {
      if (g_pGlobalState->config.buttonsOnHover->value() && !m_bBarHovered)
          return;
-@@ -485,11 +823,14 @@
+@@ -485,11 +825,14 @@
      const auto  ENABLEBLUR        = g_pGlobalState->config.barBlur->value();
      const auto  INACTIVECOLOR     = g_pGlobalState->config.inactiveButtonColor->value();
  
@@ -472,7 +476,7 @@ design: ui/shell/window-frame.slint, direction E).
          }
      }
  
-@@ -608,12 +949,21 @@
+@@ -608,12 +951,21 @@
          g_pHyprOpenGL->renderTexture(ctx, m_pTextTex, titleBox, {.a = a});
      }
  
@@ -496,7 +500,7 @@ design: ui/shell/window-frame.slint, direction E).
  
      m_bWindowSizeChanged = false;
      m_bTitleColorChanged = false;
-@@ -691,6 +1041,8 @@
+@@ -691,6 +1043,8 @@
  
      if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pGlobalState->nobarRuleIdx))
          m_hidden = truthy(PWINDOW->m_ruleApplicator->m_otherProps.props.at(g_pGlobalState->nobarRuleIdx)->effect);
@@ -507,26 +511,20 @@ design: ui/shell/window-frame.slint, direction E).
      if (PWINDOW->m_ruleApplicator->m_otherProps.props.contains(g_pGlobalState->titleColorRuleIdx))
 --- a/hyprbars/barDeco.hpp
 +++ b/hyprbars/barDeco.hpp
-@@ -96,6 +96,14 @@
+@@ -96,6 +96,9 @@
      void handleDownEvent(Event::SCallbackInfo& info, std::optional<ITouch::SDownEvent> touchEvent);
      void handleUpEvent(Event::SCallbackInfo& info);
      void handleMovement();
 +    // Wixzel: the window's menu on a right-click (R2.64), and snapping when
 +    // a drag ends at a screen edge (R2.65),
 +    void wixzelMenu(Event::SCallbackInfo& info);
-+    void wixzelSnapAtEdge();
-+    // and the preview of where it would go, while the drag is at an edge
-+    const char* wixzelEdgeAt();
-+    void        wixzelPreviewAtEdge(bool dragging);
-+    std::string m_snapPreview;
      bool doButtonPress(Config::INTEGER barPadding, Config::INTEGER barButtonPadding, Config::INTEGER barHeight, Vector2D COORDS, bool BUTTONSRIGHT);
  
      CBox assignedBoxGlobal();
-@@ -115,6 +123,15 @@
-     bool                m_bDragPending   = false;
+@@ -116,6 +119,15 @@
      bool                m_bCancelledDown = false;
      int                 m_touchId        = 0;
-+
+ 
 +    // tile buttons: the one under the pointer (-1: none), and the rounding of
 +    // the bar's corners, which the edge tile follows
 +    int   m_iHoveredTile   = -1;
@@ -535,9 +533,21 @@ design: ui/shell/window-frame.slint, direction E).
 +    int   tileAt(const Vector2D& coords);
 +    void  renderTiles(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a);
 +    void  renderTileIcons(Render::CRenderContext& ctx, CBox* barBox, const float scale, const float a);
- 
++
      // store hover state for buttons as a bitfield
      unsigned int m_iButtonHoverState = 0;
+ 
+@@ -126,3 +138,10 @@
+ 
+     friend class CBarPassElement;
+ };
++
++// Wixzel: snapping a dragged window to a screen edge, with a preview while
++// it waits there (R2.65). For bar drags (CHyprBar) and for drags an app
++// starts from its own header (main.cpp), which hyprbars has no bar for.
++const char* wixzelEdgeAt();
++void        wixzelPreviewAtEdge(bool dragging);
++void        wixzelSnapAtEdge();
 --- a/hyprbars/globals.hpp
 +++ b/hyprbars/globals.hpp
 @@ -21,6 +21,16 @@
@@ -579,7 +589,7 @@ design: ui/shell/window-frame.slint, direction E).
  };
 --- a/hyprbars/main.cpp
 +++ b/hyprbars/main.cpp
-@@ -11,8 +11,10 @@
+@@ -11,19 +11,29 @@
  #include <hyprland/src/render/Renderer.hpp>
  #include <hyprland/src/event/EventBus.hpp>
  #include <hyprland/src/desktop/rule/windowRule/WindowRuleEffectContainer.hpp>
@@ -588,9 +598,11 @@ design: ui/shell/window-frame.slint, direction E).
  #include <hyprland/src/config/lua/types/LuaConfigColor.hpp>
 +#endif
  #include <hyprland/src/state/MonitorState.hpp>
++#include <hyprland/src/layout/LayoutManager.hpp>
++#include <hyprland/src/layout/supplementary/DragController.hpp>
  
  #include <algorithm>
-@@ -20,10 +22,16 @@
+ 
  #include "barDeco.hpp"
  #include "globals.hpp"
  
@@ -607,7 +619,7 @@ design: ui/shell/window-frame.slint, direction E).
  
  // Do NOT change this function.
  APICALL EXPORT std::string PLUGIN_API_VERSION() {
-@@ -38,7 +46,10 @@
+@@ -38,7 +48,10 @@
          auto bar = Hyprutils::Memory::makeShared<CHyprBar>(window);
          g_pGlobalState->bars.emplace_back(bar);
          bar->m_self = bar;
@@ -618,7 +630,7 @@ design: ui/shell/window-frame.slint, direction E).
      }
  }
  
-@@ -46,7 +57,46 @@
+@@ -46,7 +59,46 @@
      g_pGlobalState->buttons.clear();
  }
  
@@ -665,7 +677,7 @@ design: ui/shell/window-frame.slint, direction E).
      for (auto& b : g_pGlobalState->bars) {
          if (!b)
              continue;
-@@ -65,6 +115,7 @@
+@@ -65,6 +117,7 @@
      window->updateWindowData();
  }
  
@@ -673,7 +685,7 @@ design: ui/shell/window-frame.slint, direction E).
  int newLuaButton(lua_State* L) {
      if (!lua_istable(L, 1))
          return Config::Lua::Bindings::Internal::configError(L, "add_button: expected a table { bg_color, fg_color, size, icon, action }");
-@@ -152,6 +203,7 @@
+@@ -152,6 +205,7 @@
      (*BARIT)->setTitle(lua_isnoneornil(L, 2) ? std::nullopt : std::optional<std::string>{luaL_checkstring(L, 2)});
      return 0;
  }
@@ -681,7 +693,7 @@ design: ui/shell/window-frame.slint, direction E).
  
  APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
      PHANDLE = handle;
-@@ -197,6 +249,25 @@
+@@ -197,6 +251,25 @@
          "plugin:hyprbars:buttons_on_hover", "Whether the buttons are only drawn while the cursor is over the bar", false);
      g_pGlobalState->config.onDoubleClick       = makeShared<Config::Values::CStringValue>("plugin:hyprbars:on_double_click", "Action to execute on double click of the bar", "");
  
@@ -707,7 +719,7 @@ design: ui/shell/window-frame.slint, direction E).
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.barColor);
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.textColor);
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.inactiveButtonColor);
-@@ -216,9 +287,19 @@
+@@ -216,12 +289,41 @@
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.iconOnHover);
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.buttonsOnHover);
      HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.onDoubleClick);
@@ -727,3 +739,25 @@ design: ui/shell/window-frame.slint, direction E).
  
      static auto P4 = Event::bus()->m_events.config.preReload.listen([&] { onPreConfigReload(); });
      static auto P5 = Event::bus()->m_events.config.reloaded.listen([&] { onConfigReloaded(); });
++
++    // Wixzel: apps that draw their own header (Wixzel's own, ADR-0016) move
++    // their window by asking Hyprland (xdg_toplevel.move), which hyprbars
++    // never sees. Those drags hold the pointer exclusively, unlike bar and
++    // Super+drags, so they get the same edge preview and snap here (R2.65).
++    static bool appDrag = false;
++    static auto P6      = g_layoutManager->dragController()->m_events.motion.listen([] {
++        const auto& DRAG = g_layoutManager->dragController();
++        if (DRAG->mode() != MBIND_MOVE || !DRAG->exclusiveDeviceGrab())
++            return;
++        appDrag = true;
++        wixzelPreviewAtEdge(true);
++    });
++    static auto P7      = g_layoutManager->dragController()->m_events.ended.listen([] {
++        if (!appDrag)
++            return;
++        appDrag = false;
++        wixzelSnapAtEdge();
++    });
+ 
+     // add deco to existing windows
+     for (auto& w : Desktop::windowState()->windows()) {
