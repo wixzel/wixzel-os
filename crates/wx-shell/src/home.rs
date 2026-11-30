@@ -150,6 +150,8 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
                     own,
                     name: a.name.as_str().into(),
                     ink: a.ink(),
+                    // The blue "installed lately" dot isn't wired yet.
+                    fresh: false,
                 }
             };
             let agent = pin.borrow().as_ref().map(|name| HomeApp {
@@ -157,6 +159,7 @@ fn show(quick: bool, mark_x: Option<f32>, listen: bool) -> crate::Result<()> {
                 own: false,
                 name: name.as_str().into(),
                 ink: true,
+                fresh: false,
             });
             // The default agent, first when there is one, doesn't move.
             ui.set_pinned_fixed(i32::from(agent.is_some()));

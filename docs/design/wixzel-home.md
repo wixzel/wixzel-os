@@ -6,14 +6,13 @@ Status: **designed, preview only.** It runs in `slint-viewer` with fake data. No
 
 ## What's in it
 
-From top to bottom:
+From top to bottom. The one-drawer layout (R2.35, 2026-11-30) replaced the Pinned row, the "All apps" button and For you:
 
 1. **The ask field.** It has the Wixzel mark, a mic button and a Super hint, and it takes focus as soon as Home opens. One field covers everything: typing searches apps, files and settings, and anything else goes to AI.
-2. **Pinned apps** (eight), and **All apps**, which swaps the lower half for an A–Z grid inside Home. Esc or the back arrow returns.
-3. **For you**: continue in Claude Code, recent files, and finished tasks with **Undo**.
-4. **Agents at work**: one row per agent showing what it's doing now and its progress. Each row has **Stop**; **Review** replaces it when an agent is waiting for you, and **Undo** when it's done. **Timeline** opens the activity timeline.
-5. **Make something**: **New app** and **New widget** (ADR-0015).
-6. **Footer**: your avatar and name for your account, then Settings, Lock and Power.
+2. **Recent** (one row of up to eight): apps installed lately, with a blue dot, then the ones opened most and last. Pins live in the dock, not here. **Not wired yet:** wx-shell doesn't fill this row, so it's hidden.
+3. **All apps**, every app A to Z on the same eight-column grid, right in Home: no button to reach it. It grows to four rows, then scrolls. **Get more** beside it (only when there's something to get) swaps the lower half for assistant apps and models; Esc or the back arrow returns.
+4. **Agents at work** and **Make something**, side by side. Each agent row shows what it's doing now and its progress, with **Stop**; **Review** replaces it when an agent is waiting for you, and **Undo** when it's done. **Timeline** opens the activity timeline. Make has **New app** and **New widget** (ADR-0015).
+5. **Footer**: your avatar and name for your account, then Settings, Lock and Power.
 
 There are no "AI" labels and no sparkle icons anywhere in Home (Aqeel, 2026-11-28). Ask and Make rows stand apart by their ink tiles and plain verbs, and apps an agent made look like any other app.
 
@@ -22,10 +21,10 @@ There are no "AI" labels and no sparkle icons anywhere in Home (Aqeel, 2026-11-2
 | State | What shows |
 |---|---|
 | Agents at work | The full panel above |
-| Empty | "Nothing to pick up yet" with three things to try, and "No agents running"; never blank boxes |
+| Empty | "No agents running. Ask for something and one starts."; never blank boxes |
 | Typing | One mixed list grouped as Apps, Files, Settings, then, with no header, "Ask: …" and "Make a … widget" in ink tiles. Those two rows are always last, so typing an app's name and pressing Enter opens it at once. ↑/↓ choose, and Enter does what the selected row says |
 | Voice listening | The field turns ink-dark with the live words and a waveform, the mic goes red, and three spoken examples show below. Let go of the button or pause to send; Esc cancels |
-| All apps | The grid, inside Home |
+| Get more | Assistant apps and models, inside Home |
 | Quick menu | Right-click: Settings · Lock · Sleep, Restart, Shut down |
 
 ## Interactions
@@ -37,7 +36,7 @@ There are no "AI" labels and no sparkle icons anywhere in Home (Aqeel, 2026-11-2
 | Right-click it | The quick menu |
 | Super | Toggles Home |
 | Super+Space | The small ask bar only (`wx-shell ask`, unchanged) |
-| Esc | Clears the text first, then leaves All apps, then closes |
+| Esc | Clears the text first, then leaves Get more, then closes |
 | Click outside | Closes |
 
 ## Motion
