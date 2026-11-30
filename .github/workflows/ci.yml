@@ -431,7 +431,9 @@ jobs:
       # The update bundle (ADR-0026): the same packages as the image, a
       # manifest, and its signature. Published as a pre-release tagged
       # arm64-rpi5-dev-RUN_NUMBER, where the Pi looks for updates. Without
-      # the WX_UPDATE_KEY secret nothing is signed or published.
+      # the WX_UPDATE_KEY secret nothing is signed or published. Only main
+      # and version tags publish: the Pi takes the highest number from any
+      # branch, so a branch run would reach every Pi (m4-release.md).
       - name: Update bundle
         env:
           WX_EXTRA_RPMS: /tmp/extra-rpms
@@ -447,6 +449,11 @@ jobs:
           printf '%s\n' "$WX_UPDATE_KEY" > /tmp/update-key.pem
           image/rpi5/sign-bundle.sh /wxout/bundle /tmp/update-key.pem
           rm -f /tmp/update-key.pem
+          case $GITHUB_REF in
+            refs/heads/main|refs/tags/v*) ;;
+            *) echo "Not main or a version tag ($GITHUB_REF): the bundle is signed but not published."
+               exit 0 ;;
+          esac
           tag="arm64-rpi5-dev-$WX_BUILD"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
             --title "Pi update $WX_BUILD ($GITHUB_REF_NAME)" \
