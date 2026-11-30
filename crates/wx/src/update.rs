@@ -144,6 +144,12 @@ fn install(dir: &str, yes: bool) -> Result<i32> {
     }
     let dir = std::fs::canonicalize(dir).map_err(|e| format!("{dir}: {e}"))?;
     let dir = dir.to_str().ok_or("the folder's name isn't text")?;
+    println!(
+        "Checking the signature and every file, then preparing the install. \
+         This takes a few minutes on the Pi (dnf reads Fedora's package lists); \
+         nothing is changed until you restart…"
+    );
+    let _ = std::io::stdout().flush();
     match sys_command(&["update", "stage", dir], None)? {
         Ok(result) => staged(result),
         Err(e) => {
