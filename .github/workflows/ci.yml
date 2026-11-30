@@ -95,7 +95,7 @@ jobs:
         with:
           name: wx-hyprland-${{ matrix.hyprland }}
           path: image/extra-rpms
-          run-id: 46398114252
+          run-id: 46405749900
           github-token: ${{ github.token }}
       # The image no longer fits beside the runner's preinstalled SDKs
       # (x86-64 ran out of disk committing the desktop layer).
@@ -153,7 +153,7 @@ jobs:
         with:
           name: wx-hyprland-aarch64
           path: image/extra-rpms
-          run-id: 46398114252
+          run-id: 46405749900
           github-token: ${{ github.token }}
       - name: Free disk space
         run: |
@@ -232,7 +232,7 @@ jobs:
         with:
           name: wx-hyprland-aarch64
           path: /tmp/extra-rpms
-          run-id: 46398114252
+          run-id: 46405749900
           github-token: ${{ github.token }}
       - name: Install tools
         run: |
