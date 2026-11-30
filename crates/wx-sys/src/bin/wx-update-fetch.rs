@@ -148,7 +148,13 @@ fn asset_url<'a>(assets: &'a [Value], name: &str) -> Result<&'a str> {
         .ok_or_else(|| format!("the release has no {name}"))
 }
 
-fn download(http: &Http, url: &str, dir: &Path, e: &Entry) -> Result<()> {
+fn download(
+    http: &Http,
+    url: &str,
+    dir: &Path,
+    e: &Entry,
+    progress: &mut update::Progress,
+) -> Result<()> {
     let mut from = http.get(url, "application/octet-stream")?.take(e.size + 1);
     let path = dir.join(&e.name);
     let mut to = std::fs::File::create(&path).map_err(|err| err.to_string())?;
@@ -165,6 +171,7 @@ fn download(http: &Http, url: &str, dir: &Path, e: &Entry) -> Result<()> {
         hash.update(&buf[..n]);
         to.write_all(&buf[..n]).map_err(|err| err.to_string())?;
         size += n as u64;
+        progress.add(n as u64);
     }
     if size != e.size || update::hex(&hash.finalize()) != e.sha256 {
         return Err(format!("{} didn't match the signed manifest", e.name));
@@ -174,6 +181,8 @@ fn download(http: &Http, url: &str, dir: &Path, e: &Entry) -> Result<()> {
 
 fn run(root: &Path, out: &Path) -> Result<Value> {
     let dev = update::read_device(root)?;
+    let mut progress = update::Progress::new(out);
+    progress.step("Looking for a newer build…");
     let repo = repo(root)?;
     let http = Http {
         agent: ureq::AgentBuilder::new()
@@ -210,8 +219,10 @@ fn run(root: &Path, out: &Path) -> Result<Value> {
     let new = out.join("bundle.new");
     let _ = std::fs::remove_dir_all(&new);
     std::fs::create_dir_all(&new).map_err(|e| e.to_string())?;
+    let total = m.files.iter().map(|f| f.size).sum();
+    progress.bytes(&format!("Downloading build {build}"), total);
     for e in &m.files {
-        download(&http, asset_url(&assets, &e.name)?, &new, e)?;
+        download(&http, asset_url(&assets, &e.name)?, &new, e, &mut progress)?;
     }
     std::fs::write(new.join("manifest.json"), &manifest).map_err(|e| e.to_string())?;
     std::fs::write(new.join("manifest.json.sig"), &sig).map_err(|e| e.to_string())?;

@@ -154,7 +154,7 @@ A new CI build reaches a card that's already set up, keeping the account, files 
 
   `wx update status --json` is what Settings shows.
 
-### Settings › Updates (build 132; wording approved by Aqeel 2026-11-30, not yet tried on the Pi)
+### Settings › Updates (build 132; wording approved by Aqeel 2026-11-30; on the Pi, 131 → 132 kept Wi-Fi and Chromium data and the page offered 133)
 
 The top card, one at a time (`update_view` in `crates/wx-settings/src/system.rs`):
 
@@ -166,6 +166,8 @@ The top card, one at a time (`update_view` in `crates/wx-settings/src/system.rs`
 | Getting ready | Getting the update ready… | | |
 | Waiting | Build 132 installs when you restart (or "Build 129 comes back…") | It takes a few minutes. Your files and settings stay. | Restart now |
 | Problem | Couldn't check for updates / The update couldn't be installed | the reason | Try again |
+
+While it checks or gets an update ready (build 134 on), the card shows a spinner, what's happening now and, while bytes move, a bar. `wx-update-fetch` and `wx-sys update stage` write `progress` (`FRACTION<TAB>TEXT`, -1 when unknown) in their state folders: "Downloading build 133 (63 of 150 MB)", "Checking and copying the update (…)", then "Preparing the install…" with no bar, because dnf5 doesn't say how far it is. The file goes when they finish.
 
 Below it, the approved "Go back" group, only when a build is kept: "Return to build 129", "The version before this one, kept in case you need it. Your files stay.", Go back. The schedule, early-updates and metered rows stay greyed out (soon). On a system without these updates (bootc, a VM) the page shows the version and build date, as before.
 

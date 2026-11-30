@@ -380,6 +380,19 @@ fn ago(secs: i64) -> String {
     }
 }
 
+/// A running check's or install's `progress` file (`FRACTION\tTEXT`, from
+/// wx-sys): the share done (`None` while unknown) and what it's doing.
+pub fn parse_progress(text: &str) -> Option<(Option<f32>, String)> {
+    let (f, what) = text.lines().next()?.split_once('\t')?;
+    let f: f32 = f.trim().parse().ok()?;
+    let what = what.trim();
+    if what.is_empty() {
+        return None;
+    }
+    let share = (0.0..=1.0).contains(&f).then_some(f);
+    Some((share, what.chars().take(120).collect()))
+}
+
 /// What Updates shows, from `wx update status --json`, what the page is
 /// doing, what last failed (with its reason), and the time now.
 pub fn update_view(
@@ -514,6 +527,21 @@ pub fn service_error(stderr: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_reads_the_share_and_what_it_is_doing() {
+        assert_eq!(
+            parse_progress("0.42\tDownloading build 133 (63 of 150 MB)\n"),
+            Some((Some(0.42), "Downloading build 133 (63 of 150 MB)".into()))
+        );
+        assert_eq!(
+            parse_progress("-1\tPreparing the install…"),
+            Some((None, "Preparing the install…".into()))
+        );
+        assert_eq!(parse_progress(""), None);
+        assert_eq!(parse_progress("half\tx"), None);
+        assert_eq!(parse_progress("0.5\t"), None);
+    }
 
     const LIST: &str = r#"{"by":"agent","permissions":[
         {"kind":"grant","agent":"claude","target":"fs.read","where":null,"allowed":true,"source":"policy","last_used":1795000000,"expires":null},

@@ -18,7 +18,7 @@
 
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustix::fs::{Mode, OFlags};
 use serde_json::{Value, json};
@@ -305,7 +305,12 @@ fn read_small(dir: &std::os::fd::OwnedFd, name: &str) -> Result<Vec<u8>> {
 
 /// Copies `e` from `src` to `dst`, hashing what's written; the copy is
 /// refused (and removed) unless its size and hash are the manifest's.
-fn copy_checked(src: &std::os::fd::OwnedFd, dst: &Path, e: &Entry) -> Result<()> {
+fn copy_checked(
+    src: &std::os::fd::OwnedFd,
+    dst: &Path,
+    e: &Entry,
+    progress: &mut Progress,
+) -> Result<()> {
     let mut from = open_file(src, &e.name)?.take(e.size + 1);
     let path = dst.join(&e.name);
     let mut to = std::fs::OpenOptions::new()
@@ -327,6 +332,7 @@ fn copy_checked(src: &std::os::fd::OwnedFd, dst: &Path, e: &Entry) -> Result<()>
         to.write_all(&buf[..n])
             .map_err(|err| format!("{}: {err}", path.display()))?;
         size += n as u64;
+        progress.add(n as u64);
     }
     to.sync_all().map_err(|err| err.to_string())?;
     if size != e.size || hex(&hash.finalize()) != e.sha256 {
@@ -339,6 +345,79 @@ fn copy_checked(src: &std::os::fd::OwnedFd, dst: &Path, e: &Entry) -> Result<()>
     Ok(())
 }
 
+/// What a running check or install is doing, for Settings › Updates: the
+/// file `progress` in its state folder holds `FRACTION\tTEXT` (FRACTION
+/// is -1 while the share done is unknown). Best effort: a failed write
+/// changes nothing, and the file goes when this is dropped.
+pub struct Progress {
+    path: PathBuf,
+    label: String,
+    total: u64,
+    done: u64,
+    shown: i64,
+}
+
+impl Progress {
+    pub fn new(dir: &Path) -> Progress {
+        Progress {
+            path: dir.join("progress"),
+            label: String::new(),
+            total: 0,
+            done: 0,
+            shown: -1,
+        }
+    }
+
+    /// A step whose share done isn't known.
+    pub fn step(&mut self, text: &str) {
+        self.total = 0;
+        self.write(-1.0, text);
+    }
+
+    /// A step of `total` bytes; `add` counts them.
+    pub fn bytes(&mut self, label: &str, total: u64) {
+        self.label = label.to_owned();
+        self.total = total.max(1);
+        self.done = 0;
+        self.shown = -1;
+        self.add(0);
+    }
+
+    pub fn add(&mut self, n: u64) {
+        if self.total == 0 {
+            return;
+        }
+        self.done += n;
+        let pct = (self.done.min(self.total) * 100 / self.total) as i64;
+        if pct == self.shown {
+            return;
+        }
+        self.shown = pct;
+        const MB: u64 = 1 << 20;
+        let text = format!(
+            "{} ({} of {} MB)",
+            self.label,
+            self.done / MB,
+            self.total.div_ceil(MB)
+        );
+        self.write(pct as f64 / 100.0, &text);
+    }
+
+    fn write(&self, fraction: f64, text: &str) {
+        let tmp = self.path.with_extension("new");
+        if std::fs::write(&tmp, format!("{fraction}\t{text}\n")).is_ok() {
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644));
+            let _ = std::fs::rename(&tmp, &self.path);
+        }
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// Copies the bundle's files, checked, and its signed manifest into `new`.
 fn fill(
     src: &std::os::fd::OwnedFd,
@@ -346,9 +425,12 @@ fn fill(
     m: &Manifest,
     manifest: &[u8],
     sig: &[u8],
+    progress: &mut Progress,
 ) -> Result<()> {
+    let total = m.files.iter().map(|f| f.size).sum();
+    progress.bytes("Checking and copying the update", total);
     for e in &m.files {
-        copy_checked(src, new, e)?;
+        copy_checked(src, new, e, progress)?;
     }
     std::fs::write(new.join("manifest.json"), manifest).map_err(|e| e.to_string())?;
     std::fs::write(new.join("manifest.json.sig"), sig).map_err(|e| e.to_string())
@@ -379,6 +461,8 @@ pub enum Direction {
 /// Checks the bundle in `src` and stages it for the next restart.
 pub fn stage(src: &Path, root: &Path, direction: Direction) -> Result<Value> {
     let dev = read_device(root)?;
+    let mut progress = Progress::new(&state_dir(root)?);
+    progress.step("Checking the update's signature…");
     let src_fd = open_dir(src)?;
     let manifest = read_small(&src_fd, "manifest.json")?;
     let sig = read_small(&src_fd, "manifest.json.sig")?;
@@ -401,7 +485,7 @@ pub fn stage(src: &Path, root: &Path, direction: Direction) -> Result<Value> {
     std::fs::create_dir(&new).map_err(|e| format!("{}: {e}", new.display()))?;
     std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))
         .map_err(|e| e.to_string())?;
-    if let Err(e) = fill(&src_fd, &new, &m, &manifest, &sig) {
+    if let Err(e) = fill(&src_fd, &new, &m, &manifest, &sig, &mut progress) {
         let _ = std::fs::remove_dir_all(&new);
         return Err(e);
     }
@@ -432,6 +516,8 @@ pub fn stage(src: &Path, root: &Path, direction: Direction) -> Result<Value> {
     } else {
         "install"
     };
+    progress
+        .step("Preparing the install. This takes a few minutes: dnf reads Fedora's package lists…");
     let mut args = vec![verb, "-y", "--offline", "--"];
     args.extend(paths.iter().map(String::as_str));
     if let Err(e) = command(root, "/usr/bin/dnf5", &args) {
@@ -610,6 +696,27 @@ pub mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
+
+    #[test]
+    fn progress_says_how_far_and_goes_when_done() {
+        let dir = temp("progress");
+        let file = dir.join("progress");
+        {
+            let mut p = Progress::new(&dir);
+            p.step("Checking the update's signature…");
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                "-1\tChecking the update's signature…\n"
+            );
+            p.bytes("Downloading build 133", 4 << 20);
+            p.add(1 << 20);
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                "0.25\tDownloading build 133 (1 of 4 MB)\n"
+            );
+        }
+        assert!(!file.exists());
+    }
 
     fn temp(label: &str) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!("wx-update-{label}-{}", std::process::id()));

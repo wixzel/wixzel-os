@@ -5,6 +5,7 @@
 // os-release. No confirm steps: Turn off acts at once.
 import {
     Theme, Type, Radius, Control, Icons, Label, Icon, Button, ButtonKind, Switch, MenuItem,
+    Spinner, ProgressBar,
 } from "../components/wx.slint";
 import { Group, Row, Select, Segmented, Heading } from "parts.slint";
 
@@ -41,6 +42,8 @@ export global SystemData {
     in property <string> upd-button;
     // "Return to build 129", or "" when no build is kept.
     in property <string> upd-back;
+    // While busy: the share done, 0 to 1 (below 0: not known, no bar).
+    in property <float> upd-progress: -1;
     callback upd-clicked();
     callback upd-go-back();
 
@@ -151,7 +154,7 @@ export component UpdatesPage inherits VerticalLayout {
     }
     // The approved card: up to date, checking, ready, restart, or a problem.
     if SystemData.upd-tone != 5: Rectangle {
-        height: 96px;
+        min-height: 96px;
         border-radius: Radius.lg;
         background: Theme.card;
         HorizontalLayout {
@@ -164,7 +167,13 @@ export component UpdatesPage inherits VerticalLayout {
                     background: SystemData.upd-tone == 0 ? Theme.success-subtle
                         : SystemData.upd-tone == 4 ? Theme.warning-subtle
                         : SystemData.upd-tone == 1 ? Theme.bg-muted : Theme.accent-subtle;
-                    Icon {
+                    if SystemData.upd-tone == 1: Spinner {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 22px;
+                        tint: Theme.accent;
+                    }
+                    if SystemData.upd-tone != 1: Icon {
                         source: SystemData.upd-tone == 0 ? Icons.check-bold
                             : SystemData.upd-tone == 1 ? Icons.arrows-clockwise
                             : SystemData.upd-tone == 2 ? Icons.download-simple
@@ -181,6 +190,10 @@ export component UpdatesPage inherits VerticalLayout {
                 horizontal-stretch: 1;
                 Label { text: SystemData.upd-title; spec: Type.heading-sm; }
                 if SystemData.upd-subtitle != "": Label { text: SystemData.upd-subtitle; spec: Type.body-sm; color: Theme.fg-muted; overflow: elide; }
+                if SystemData.upd-tone == 1 && SystemData.upd-progress >= 0: VerticalLayout {
+                    padding-top: 8px;
+                    ProgressBar { value: SystemData.upd-progress; }
+                }
             }
             if SystemData.upd-button != "": VerticalLayout {
                 alignment: center;

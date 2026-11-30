@@ -65,6 +65,10 @@ struct State {
     upd_step: UpdateStep,
     upd_failed: Option<(UpdateFailed, String)>,
     upd_action: UpdateAction,
+    /// While a check or install runs: when it started, and what its
+    /// progress file last said.
+    upd_since: Option<std::time::SystemTime>,
+    upd_progress: Option<(Option<f32>, String)>,
 }
 
 #[derive(Clone)]
@@ -104,6 +108,7 @@ impl SystemPages {
                 while let Ok(msg) = rx.try_recv() {
                     ctx.answer(msg);
                 }
+                ctx.read_progress();
             });
         }
         SystemPages { ctx, _poll: poll }
@@ -271,6 +276,8 @@ impl Ctx {
                 {
                     let mut s = self.state.borrow_mut();
                     s.upd_step = UpdateStep::Idle;
+                    s.upd_since = None;
+                    s.upd_progress = None;
                     s.upd_failed = r.err().filter(|e| !e.is_empty()).map(|e| (what, e));
                 }
                 self.read_updates();
@@ -398,6 +405,43 @@ impl Ctx {
         d.set_upd_subtitle(v.subtitle.into());
         d.set_upd_button(v.button.into());
         d.set_upd_back(v.back.unwrap_or_default().into());
+        let busy = v.tone == 1;
+        let (share, what) = match (&s.upd_progress, busy) {
+            (Some((share, what)), true) => (share.unwrap_or(-1.0), what.as_str()),
+            _ => (-1.0, ""),
+        };
+        if !what.is_empty() {
+            d.set_upd_subtitle(what.into());
+        }
+        d.set_upd_progress(share);
+    }
+
+    /// While a check or install runs, what its progress file says now
+    /// (only a file written since it started: an old one is stale).
+    fn read_progress(&self) {
+        let file = match self.state.borrow().upd_step {
+            UpdateStep::Idle => return,
+            UpdateStep::Checking => PROGRESS_CHECK,
+            UpdateStep::Preparing => PROGRESS_INSTALL,
+        };
+        let since = self.state.borrow().upd_since;
+        let fresh = std::fs::metadata(file)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| since.is_none_or(|s| t + Duration::from_secs(2) >= s));
+        let now = if fresh {
+            std::fs::read_to_string(file)
+                .ok()
+                .and_then(|t| sys::parse_progress(&t))
+        } else {
+            None
+        };
+        if now.is_none() || self.state.borrow().upd_progress == now {
+            return;
+        }
+        self.state.borrow_mut().upd_progress = now;
+        if let Some(ui) = self.ui.upgrade() {
+            self.render_updates(&ui);
+        }
     }
 
     /// Starts one of the update services, off the UI thread; `step` shows
@@ -407,6 +451,8 @@ impl Ctx {
             let mut s = self.state.borrow_mut();
             s.upd_step = step;
             s.upd_failed = None;
+            s.upd_since = Some(std::time::SystemTime::now());
+            s.upd_progress = None;
         }
         if let Some(ui) = self.ui.upgrade() {
             self.render_updates(&ui);
@@ -448,6 +494,10 @@ impl Ctx {
 /// `systemctl start UNIT` (without waiting, for the restart). On failure,
 /// why: what the service left in /run/wixzel-update, else systemctl's own
 /// message (polkit refusing, say).
+/// Where wx-update-fetch and `wx-sys update stage` say how far they are.
+const PROGRESS_CHECK: &str = "/var/lib/wixzel-update/progress";
+const PROGRESS_INSTALL: &str = "/var/lib/wixzel/update/progress";
+
 fn start_unit(unit: &str, no_block: bool) -> Result<(), String> {
     let mut args = vec!["start"];
     if no_block {
