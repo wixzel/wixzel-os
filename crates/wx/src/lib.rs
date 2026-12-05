@@ -715,6 +715,12 @@ fn run(args: &[String]) -> Result<i32> {
                         "type": "stdio", "command": INSIDE_OS_MCP, "args": [] } } });
                     std::fs::write(&file, mcp.to_string())
                         .map_err(|e| format!("{}: {e}", file.display()))?;
+                    // It's in Wixzel's own folder, which agents can't read;
+                    // this one file is for the agent.
+                    if config.exec_label.is_some() {
+                        wx_sandbox::set_label(&file, "user_home_t")
+                            .map_err(|e| format!("can't label {}: {e}", file.display()))?;
+                    }
                     config.binds.push((file, INSIDE_MCP_CONFIG.into()));
                     with_mcp_args(&command, &profile.command, args)
                 }
