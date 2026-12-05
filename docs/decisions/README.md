@@ -32,6 +32,7 @@ Each record captures one important decision: its context, the choice made and it
 | [0024](0024-deletes-go-to-the-trash.md) | Agents' and the ask bar's deletes go to the Trash (`fs.trash`) | Accepted |
 | [0025](0025-the-ask-bar-offers-a-shown-command.md) | When no tool fits, the ask bar offers a command it shows first | Accepted |
 | [0027](0027-our-own-installer.md) | Our own installer: a live USB that is Wixzel, with "Install" in the welcome setup | Accepted |
+| [0028](0028-sandboxed-agents-ask-for-tools.md) | Sandboxed agents see the tools they may ask for, and ask at first use | Accepted |
 
 ## Template
 

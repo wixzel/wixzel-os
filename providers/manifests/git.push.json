@@ -81,6 +81,7 @@
   "effect_class": "consequential",
   "sinks": ["/url"],
   "confirmation": "always",
+  "agent_request": true,
   "limits": {
     "timeout_ms": 30000,
     "memory_mb": 256

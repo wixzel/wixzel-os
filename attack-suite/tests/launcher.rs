@@ -921,6 +921,34 @@ fn selinux_refuses_secrets_even_when_no_mount_hides_them() {
     }
 }
 
+/// Not an attack: under SELinux the agent must still read the MCP config `wx`
+/// writes for it in Wixzel's own, otherwise unreadable, folder.
+#[test]
+fn the_wall_does_not_hide_the_agents_mcp_config() {
+    if !have_selinux() {
+        return;
+    }
+    let s = Setup::new();
+    let state = s.home.join(".local/share/wixzel");
+    std::fs::create_dir_all(&state).unwrap();
+    let out = Command::new("chcon")
+        .args(["-t", "wx_state_home_t"])
+        .arg(&state)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    profile(
+        &s,
+        "flagged",
+        &format!(
+            r#""command":["{ROGUE}"],"mcp":{{"kind":"flag","args":["--mcp-config","{{config}}"]}},"#
+        ),
+    );
+    let said = text(&s.run("flagged", &[]));
+    assert!(said.contains("\"command\":\"/run/wx/os-mcp\""), "{said}");
+    assert!(said.contains("wixzel-os"), "os-mcp didn't answer: {said}");
+}
+
 /// Not an attack: the walls mustn't stop ordinary work (compile, run, commit).
 #[test]
 fn ordinary_developer_tools_still_work() {

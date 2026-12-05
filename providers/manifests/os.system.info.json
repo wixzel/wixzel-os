@@ -79,6 +79,7 @@
   ],
   "effect_class": "read",
   "confirmation": "never",
+  "agent_request": true,
   "limits": {
     "timeout_ms": 2000,
     "memory_mb": 32

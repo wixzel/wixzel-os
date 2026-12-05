@@ -833,6 +833,13 @@ impl Story<'_> {
     fn target_words(&self, kind: &str, target: &str) -> String {
         match kind {
             "call" | "pause" => format!("use {}", quoted_name(target, self.caps.get(target))),
+            "tool" => {
+                let (id, folder) = match target.split_once('@') {
+                    Some((id, folder)) => (id, format!(" in {}", shown(folder))),
+                    None => (target, String::new()),
+                };
+                format!("use {}{folder}", quoted_name(id, self.caps.get(id)))
+            }
             "suggest" => format!("run `{}`", shown(target)),
             "plan" => "run the plan".into(),
             _ => format!("reach {}", shown(target)),
@@ -1005,10 +1012,19 @@ impl Story<'_> {
                         .push_str(&format!(" (a copy is kept: wx undo {})", shown(u)));
                     i.undo = Some(shown(u));
                 }
+                // A tool permission is answered per tool and folder (ADR-0028).
+                let tool = match info
+                    .and_then(|c| c.place.as_ref())
+                    .and_then(|(pointer, _)| input.pointer(pointer))
+                    .and_then(Value::as_str)
+                {
+                    Some(folder) => format!("{capability}@{folder}"),
+                    None => capability.to_owned(),
+                };
                 let approved = step.is_none()
-                    && self
-                        .task_mut(task)
-                        .is_some_and(|t| t.approved("call", capability));
+                    && self.task_mut(task).is_some_and(|t| {
+                        t.approved("call", capability) || t.approved("tool", &tool)
+                    });
                 if approved {
                     i.text.push_str(" (you approved)");
                     i.approved = true;
@@ -1037,10 +1053,13 @@ impl Story<'_> {
                         capability,
                         e,
                     );
-                    i.waiting = Some((
-                        ("call".into(), capability.to_owned()),
-                        format!("{lead} (request {n})"),
-                    ));
+                    // A tool permission is answered by its target, which the
+                    // refusal starts with (ADR-0028).
+                    let key = match reason.split_once(" needs the user's permission") {
+                        Some((target, _)) => ("tool".into(), target.to_owned()),
+                        None => ("call".into(), capability.to_owned()),
+                    };
+                    i.waiting = Some((key, format!("{lead} (request {n})")));
                     i
                 }
                 None => {

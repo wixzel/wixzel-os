@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Status:** v0.2 of this roadmap, 2026-11-27 (evening). M1–M3 were built in one day, so the estimates below are revised from that; v0.1 of this file, written the same morning, estimated about three months for them. Each phase ends in a milestone that ships something real, which people can see. Detailed specs live in [milestones/](milestones/); each spec is written when the previous milestone is done ([M4](milestones/m4.md) is written).
+> **Status:** v0.3 of this roadmap, 2026-12-04: phases 4.1–4.4 now come before M5, following the [vision](vision.md#your-own-ai-environment) (Aqeel's call). v0.2 was 2026-11-27 (evening): M1–M3 were built in one day, so the estimates below are revised from that; v0.1 of this file, written the same morning, estimated about three months for them. Each phase ends in a milestone that ships something real, which people can see. Detailed specs live in [milestones/](milestones/); each spec is written when the previous milestone is done ([M4](milestones/m4.md) is written).
 
 **How time is estimated:** Claude writes the code; Aqeel steers, reviews and tests for about 10–15 hours a week. The bottlenecks are decisions, real-hardware testing, integration debugging and security verification, not typing.
 
@@ -21,6 +21,10 @@ So the new estimates split each phase into its **code** part, which now takes da
 | 2 | M2 Safe agents | | 3–5 weeks | **built in hours**, 2026-11-27 | |
 | 3 | M3 Context and permissions | | 3–4 weeks | **built in hours**, 2026-11-27 | day 1 |
 | 4 | M4 Developer preview | **v0.1** | 5–8 weeks | 2–5 weeks: code in days, the rest set by hardware bring-up | ~1 month |
+| 4.1 | M4.1 Control | v0.1 update | | not estimated | |
+| 4.2 | M4.2 Make it yours | v0.1 update | | not estimated | |
+| 4.3 | M4.3 Routines | v0.1 update | | not estimated | |
+| 4.4 | M4.4 Share | v0.1 update | | not estimated | |
 | 5 | M5 Its own face | **v0.2** | 2–3 months | 3–6 weeks: compositor work needs real GPUs and the Pi | ~2 months |
 | 6 | M6 Daily driver | **v1.0** | 2–3 months | 1–2 months, at least one of them the "daily OS for a month" check | ~3–4 months |
 | 7 | Beyond v1.0 | v1.x | ongoing | ongoing | |
@@ -123,10 +127,65 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 - Default services trimmed as in §4.18 (no firewalld, tuned, PackageKit)
 - Browser choice: Chromium, Firefox or Zen, with the default picked by the Pi 5 benchmark
 
+**Make the sandbox's tools work** (added 2026-12-04, from reading the code):
+- A sandboxed agent can ask for and receive OS tools ([m4-grants.md](milestones/m4-grants.md), [ADR-0028](decisions/0028-sandboxed-agents-ask-for-tools.md); built, answered with `wx allow` until the panel exists).
+- The approval panel (listed above) answers those requests on screen. No request ever times out into a yes.
+- The agent guide stops promising tools that don't exist (opening apps, notifications, clipboard), or they get built.
+
 **Done when:** v0.1 boots on all three targets; the Pi 5 budgets hold (idle ≤ 400 MB, 60 fps at 1080p, boot ≤ 20 s from SD); Aqeel uses it for a full working day on the Surface.
 **Decisions due:** accept ADR-0005 (base) after the bootc and Pi boot validation. (ADR-0006 accepted early: Slint.)
 **Release:** v0.1 developer preview. The repo goes public around here, if Aqeel decides so. The checks an image must pass first, and what the release needs besides it, are in [m4-release.md](milestones/m4-release.md) (proposed 2026-11-29).
 **Content:** the first-boot walkthrough video; "Wixzel OS on a Raspberry Pi 5".
+
+## Phases 4.1–4.4: your own AI environment
+
+These come before the compositor (Aqeel, 2026-12-04). Each gets a spec in [milestones/](milestones/) when the one before is done. They keep [ADR-0022](decisions/0022-agents-run-with-the-users-rights.md): an agent's sandbox is the user's choice and starts off, so every limit below applies to sandboxed agents and Wixzel's own AI.
+
+**The cost of this order:** the desktop stays on Hyprland longer, and the approval panel stays best-effort until M5 (architecture §4.6).
+
+### Phase 4.1: M4.1 Control
+
+**Goal:** you can choose to restrict any agent, and see what that does.
+
+- A sandbox people can leave on: git over SSH, `gh` sign-in, localhost and Docker work inside it (what ADR-0022 names as in the way)
+- One screen: each agent, whether it's sandboxed, what it may reach, with revoke and expiry
+- Activity log that shows what was blocked, in plain words
+- Secrets inside a shared project (such as `.env`) hidden or flagged
+- Spending and loop limits set on screen
+- New attack tests: approval-token reuse, approval flooding, disabling monitoring, poisoned agent memory or config, DNS egress, agent-written files that later run with more authority
+
+**Done when:** every permission of a sandboxed agent can be seen and revoked on screen, and anyone can rerun the attack demo.
+
+### Phase 4.2: M4.2 Make it yours
+
+**Goal:** users shape their AI environment by choosing and by asking.
+
+- Agent-made apps and widgets ([ADR-0019](decisions/0019-agent-made-apps-and-widgets.md)), moved up from M6
+- Adding a third-party MCP server without writing manifests by hand
+- An Ask bar that observes and replans, asks a question back and uses context
+- Skills: save a plan that worked and run it again
+- A "no AI" choice at first boot
+
+**Done when:** someone asks for an app, approves its access and uses it; the app can reach nothing else.
+
+### Phase 4.3: M4.3 Routines
+
+**Goal:** it works without being asked each time.
+
+- Tasks started by a schedule or an event, each with its own grants, spending cap and log; routines are always governed
+- A tasks view: running, scheduled, needs you, done
+- An ADR and a threat-model update first: nobody is watching an unattended task
+
+**Done when:** a morning routine runs unattended, stops at its limits, and leaves anything consequential waiting for you.
+
+### Phase 4.4: M4.4 Share
+
+**Goal:** setups travel.
+
+- Export agents, tools, skills, routines and look to one file, with no secrets
+- Importing it requests every permission again; imported content is untrusted
+
+**Done when:** a second machine gets the same setup and inherits no access, shown by an attack test with a hostile setup file.
 
 ## Phase 5: M5 Its own face → v0.2
 
@@ -147,7 +206,7 @@ The scope grew during design (Store, AI-built apps, natural-language terminal, P
 
 **Goal:** Aqeel uses Wixzel OS every day, and others can too.
 
-- **AI-built apps** (§4.17): the Wixzel app runtime and manifest, "make me an app", Claude Desktop integration and its installed apps, a compatibility page
+- **AI-built apps** (§4.17), beyond what M4.2 delivers: Claude Desktop integration and its installed apps, a compatibility page
 - **Wixzel Store v1:** AI apps, MCP servers, providers, trust labels, permission re-prompts on update
 - **Updates v1:** release channels, plain-language changelogs, firmware updates with approval
 - **Own apps:** Screenshot and recording, polished Files, image viewer
@@ -170,7 +229,8 @@ In rough priority order, revisited after v1.0:
 - **Dynamic software engine:** generated task environments (architecture §8)
 - Wake word, if it can be made acceptable
 - Notes, Calculator and other small apps
-- Phones and tablets, if v1.0 users ask for them
+- Phones and tablets, if v1.0 users ask for them, including approving and following agents from a phone
+- Computer use for agents, and agents delegating to agents; both need threat-model work first
 - A capability-based kernel of our own, as a long-term research track
 
 ## Risks to the schedule

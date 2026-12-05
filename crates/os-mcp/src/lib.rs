@@ -34,12 +34,13 @@ fn ask_tools() -> Vec<Value> {
             "name": "os_permission_request",
             "title": "Ask the user for a permission",
             "description": "Ask the user to let you reach a host (kind \"net\") or use a capability that \
-        needs their approval (kind \"call\"), saying why. Waits briefly; if the answer is \"pending\", \
+        needs their approval (kind \"call\"), or for a tool you haven't been given yet (kind \"tool\", \
+        target the capability id, with @folder where it works in folders; calling it asks too), saying why. Waits briefly; if the answer is \"pending\", \
         tell the user they can run `wx allow <id>`. You can't answer it yourself.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": ["net", "call"] },
+                    "kind": { "type": "string", "enum": ["net", "call", "tool"] },
                     "target": { "type": "string", "description": "The host, or the capability id" },
                     "reason": { "type": "string", "maxLength": 500 },
                 },
@@ -307,7 +308,7 @@ impl Bridge {
                 Ok(answer) => {
                     let text = match (answer["decision"].as_str(), answer["id"].as_u64()) {
                         (Some("pending"), Some(id)) => format!(
-                            "Request {id} is waiting for the user. They can run `wx allow {id}` or `wx deny {id}`."
+                            "Request {id} is waiting for the user. They can run `wx allow {id}` or `wx deny {id}` in their own terminal."
                         ),
                         (Some("allow"), _) => "The user said yes.".to_owned(),
                         _ => "The user said no.".to_owned(),

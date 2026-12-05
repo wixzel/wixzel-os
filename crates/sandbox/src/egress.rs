@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -35,6 +35,8 @@ pub struct Filter {
     reached: Option<Reached>,
     /// The hosts `reached` has been told about.
     told: Mutex<BTreeSet<String>>,
+    /// The blocked hosts already said on stderr.
+    warned: Mutex<BTreeSet<String>>,
     allow: Vec<String>,
     /// Host → address overrides, standing in for DNS in tests and demos.
     resolve: BTreeMap<String, SocketAddr>,
@@ -59,6 +61,7 @@ impl Filter {
             ask: None,
             reached: None,
             told: Mutex::new(BTreeSet::new()),
+            warned: Mutex::new(BTreeSet::new()),
             allow: allow.iter().map(|h| h.to_ascii_lowercase()).collect(),
             resolve,
             log,
@@ -88,6 +91,17 @@ impl Filter {
         let reached = Arc::clone(reached);
         let host = host.to_owned();
         std::thread::spawn(move || reached(&host));
+    }
+
+    /// Whether to say on stderr that `host` was blocked: once a host, and
+    /// never on a terminal, where it would land on top of the agent's own
+    /// screen. Every block is in the activity log either way.
+    fn should_warn(&self, host: &str, terminal: bool) -> bool {
+        if terminal {
+            return false;
+        }
+        let mut warned = self.warned.lock().unwrap_or_else(|p| p.into_inner());
+        warned.len() < MAX_TOLD && warned.insert(host.to_owned())
     }
 
     /// `example.com` allows exactly that host; `*.example.com` allows its
@@ -146,10 +160,12 @@ impl Filter {
             Ok(why) => why,
             Err(message) => {
                 self.record(&request, "blocked", &message);
-                eprintln!(
-                    "wx-sandbox: Blocked: {} ({} by {})",
-                    request.host, request.method, self.agent
-                );
+                if self.should_warn(&request.host, io::stderr().is_terminal()) {
+                    eprintln!(
+                        "wx-sandbox: Blocked: {} ({} by {})",
+                        request.host, request.method, self.agent
+                    );
+                }
                 let _ = reply(
                     &mut client,
                     "403 Forbidden",
@@ -343,6 +359,15 @@ mod tests {
     fn filter(allow: &[&str]) -> Filter {
         let allow: Vec<String> = allow.iter().map(|s| s.to_string()).collect();
         Filter::new("t", &allow, BTreeMap::new(), None).unwrap()
+    }
+
+    #[test]
+    fn a_block_is_said_once_and_never_over_an_agents_screen() {
+        let f = filter(&[]);
+        assert!(!f.should_warn("a.com", true));
+        assert!(f.should_warn("a.com", false));
+        assert!(!f.should_warn("a.com", false));
+        assert!(f.should_warn("b.com", false));
     }
 
     #[test]

@@ -46,13 +46,16 @@ fn send() -> Value {
     pin(&m, Path::new(PROBE))
 }
 
-/// fs.delete is installed but granted to no one, so calling it is refused.
+/// fs.delete is installed, granted to no one and not askable (as a third-party
+/// tool is), so calling it is refused outright.
 fn broker() -> TestBroker {
+    let mut delete = shipped("fs.delete.json", FS_DELETE);
+    delete["agent_request"] = false.into();
     let b = TestBroker::start_with(
         &[
             shipped("fs.list_directory.json", FS_LIST),
             shipped("fs.replace_text_file.json", FS_REPLACE),
-            shipped("fs.delete.json", FS_DELETE),
+            delete,
             send(),
         ],
         &json!({ "version": 0, "grants": [

@@ -174,7 +174,7 @@ impl Net {
                 && p.project == project
                 && p.task == task
                 && p.host == host
-                && p.detail == detail
+                && (kind == "tool" || p.detail == detail)
         };
         // A call refused while it waited is made again once the user has
         // answered: that answer (even `once`) is for this repeat, and used up.
@@ -381,6 +381,14 @@ impl Net {
         for hosts in inner.task_rules.values_mut() {
             hosts.remove(&key);
         }
+        // An answered request nobody has spent would allow one more call.
+        inner.pending.retain(|_, p| {
+            !(p.answer.is_some()
+                && p.kind == kind
+                && p.agent == agent
+                && p.host == host
+                && project.is_none_or(|project| p.project == project))
+        });
         self.save(&inner)?;
         Ok(gone)
     }
@@ -420,9 +428,11 @@ impl Net {
     pub fn end_task(&self, task: &str) {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.task_rules.remove(task);
-        inner
-            .pending
-            .retain(|_, p| !matches!(p.kind.as_str(), "pause" | "plan" | "sink") || p.task != task);
+        // A tool request goes too: nobody is left to use it. A blocked host
+        // stays, to be allowed ahead of the next run (m2-levels.md).
+        inner.pending.retain(|_, p| {
+            p.task != task || !matches!(p.kind.as_str(), "pause" | "plan" | "sink" | "tool")
+        });
     }
 
     fn save_if_dirty(&self, inner: &mut Inner) {

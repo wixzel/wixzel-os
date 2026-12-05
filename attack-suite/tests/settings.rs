@@ -349,7 +349,9 @@ fn a_grant_for_one_area_reaches_no_other() {
         .iter()
         .filter_map(|c| c["id"].as_str())
         .collect();
-    assert_eq!(ids, ["settings.sound.set"]);
+    // The other areas are listed so an agent can ask for them (ADR-0028);
+    // listing them gives no reach.
+    assert!(ids.contains(&"settings.wifi.set"), "{ids:?}");
     for (capability, input) in [
         ("settings.read", json!({ "area": "all" })),
         ("settings.wifi.set", json!({ "wifi_on": false })),
