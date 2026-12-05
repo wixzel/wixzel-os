@@ -53,7 +53,7 @@ It turned up, and these are fixed:
 - Under the SELinux module it couldn't read its MCP config, so it didn't start.
 - It suggested `! wx allow N`, which can't work from the sandbox (`capd` refuses `net.allow` on an agent's socket). The guide and the refusal now say "in their own terminal".
 - Blocked-site lines covered its screen. They're now said once per site, and not on a terminal; the activity log still has every one.
-- Requests of ended sessions piled up. They now go with the session, except a suggested command or a change the user applies themself. So a request can't be answered after its agent has exited.
+- Requests of ended sessions piled up. A tool request now goes with its session, so it can't be answered after the agent has exited. Blocked-website requests still stay, as before ([m2-levels.md](m2-levels.md)), and still pile up.
 - `wx requests` showed a tool's id, not its name.
 
 `wx doctor` was added after it: what this computer has and lacks for agents. It only reads.

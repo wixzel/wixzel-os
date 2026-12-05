@@ -428,10 +428,10 @@ impl Net {
     pub fn end_task(&self, task: &str) {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.task_rules.remove(task);
-        // Nobody is left to use an answer. A suggested command or a change
-        // the user carries out themself is still theirs to run.
+        // A tool request goes too: nobody is left to use it. A blocked host
+        // stays, to be allowed ahead of the next run (m2-levels.md).
         inner.pending.retain(|_, p| {
-            p.task != task || p.kind == "suggest" || p.detail["applied_by"] == "user"
+            p.task != task || !matches!(p.kind.as_str(), "pause" | "plan" | "sink" | "tool")
         });
     }
 
