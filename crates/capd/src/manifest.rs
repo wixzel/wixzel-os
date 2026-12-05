@@ -176,6 +176,10 @@ pub struct Manifest {
     pub sinks: Vec<String>,
     #[serde(default)]
     pub applied_by: AppliedBy,
+    /// Whether a sandboxed agent without a grant sees this tool and may ask
+    /// the user for it (ADR-0028). Off unless the manifest says so.
+    #[serde(default)]
+    pub agent_request: bool,
     #[serde(default)]
     pub protocol: Protocol,
     /// For `mcp`: the tool's name on the server.
@@ -363,6 +367,9 @@ pub fn check(m: &Manifest) -> Result<(), String> {
     check_sinks(m)?;
     if !matches!(m.confirmation.as_str(), "never" | "always") {
         return Err("confirmation must be `never` or `always`".into());
+    }
+    if m.agent_request && m.protocol == Protocol::Mcp {
+        return Err("a third-party MCP tool can't be askable by agents yet".into());
     }
     if m.effect_class > MAX_APPROVED_CLASS {
         return Err(format!(

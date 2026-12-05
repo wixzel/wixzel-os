@@ -17,8 +17,8 @@ use crate::context;
 use crate::guard::{After, Guard, Limits};
 use crate::identity::{self, Subject};
 use crate::manifest::{
-    AppliedBy, EffectClass, MAX_V0_CLASS, Protocol, Registry, ResourceKind, TRASH_DIR,
-    TRASH_HANDLE, Trust, class_name,
+    AppliedBy, EffectClass, MAX_V0_CLASS, Manifest, Protocol, Registry, Resource, ResourceKind,
+    TRASH_DIR, TRASH_HANDLE, Trust, class_name,
 };
 use crate::net::{self, Net, Scope, Verdict};
 use crate::plan::{self, Plan};
@@ -655,20 +655,89 @@ impl Broker {
                 c.manifest.confirmation == "always" && c.manifest.applied_by == AppliedBy::Capd
             }),
             "context" => context::CATEGORIES.contains(&target.as_str()),
+            "tool" => self.askable_target(&target),
             _ => false,
         };
         if !ok {
             return Err(rpc::Error::new(
                 rpc::INVALID_PARAMS,
-                "kind is net (target a host), call (target a capability that needs approval) \
-                 or context (target a category)",
+                "kind is net (target a host), call (target a capability that needs approval), \
+                 context (target a category) or tool (target a tool you may ask for, \
+                 with @folder where it works in folders)",
             ));
         }
         let mut detail = json!({ "reason": reason });
         if let Some(by) = self.tainted_by(who) {
             detail["tainted_by"] = by.into();
         }
+        // A tool's answer is spent by the call, so asking ahead never waits:
+        // an answer to "once" would be used up here.
+        if kind == "tool" {
+            let params = json!({ "wait_ms": 0 });
+            return self.ask_user(who, kind, &agent, &project, &target, detail, &params);
+        }
         self.ask_user(who, kind, &agent, &project, &target, detail, params)
+    }
+
+    /// Whether `target` is `CAPABILITY` or `CAPABILITY@FOLDER` for a tool
+    /// that agents may ask for, and that doesn't ask at every call anyway.
+    fn askable_target(&self, target: &str) -> bool {
+        let (id, folder) = match target.split_once('@') {
+            Some((id, folder)) => (id, Some(folder)),
+            None => (target, None),
+        };
+        let Some(m) = self.registry.capabilities.get(id).map(|c| &c.manifest) else {
+            return false;
+        };
+        let mut folders = m.resources.iter().filter(|r| named_folder(r));
+        let folder_ok = match (folders.next(), folder) {
+            (None, None) => true,
+            (Some(r), Some(f)) => r.locations.contains_key(f),
+            _ => false,
+        };
+        m.agent_request && m.confirmation == "never" && folder_ok
+    }
+
+    /// Whether `who` is a sandboxed agent that may ask for `m` (ADR-0028).
+    fn may_ask(&self, who: &Subject, m: &Manifest) -> bool {
+        m.agent_request && self.agent_task(who).is_some()
+    }
+
+    /// An askable tool the policy doesn't grant: the user's remembered
+    /// answer for this tool and folder, or a request for one.
+    fn tool_permission(
+        &self,
+        who: &Subject,
+        m: &Manifest,
+        input: &Value,
+    ) -> Result<(), rpc::Error> {
+        let (agent, project) = self.agent_task(who).ok_or_else(|| not_permitted(&m.id))?;
+        let target = tool_target(m, input);
+        let verdict = self.net.decide(
+            "tool",
+            &agent,
+            &project,
+            &who.task,
+            &target,
+            json!({ "input": input }),
+            now(),
+            self.confirm_wait,
+        );
+        match verdict {
+            Verdict::Allow(_) => Ok(()),
+            Verdict::Deny => Err(rpc::Error::new(
+                rpc::NOT_PERMITTED,
+                format!("the user said no to {target}"),
+            )),
+            Verdict::Pending(id) => Err(rpc::Error::with_data(
+                rpc::NOT_PERMITTED,
+                format!(
+                    "{target} needs the user's permission; they can run `wx allow {id}`, \
+                     then call again"
+                ),
+                json!({ "request": id }),
+            )),
+        }
     }
 
     /// `os.command.suggest`: an agent suggests a command for the user to run
@@ -778,6 +847,22 @@ impl Broker {
             }
             (false, _, None) => (scope, None),
         };
+        let destroys = self.net.pending(id).is_some_and(|(kind, target)| {
+            let id = target.split('@').next().unwrap_or("");
+            kind == "tool"
+                && self.registry.capabilities.get(id).is_some_and(|c| {
+                    c.manifest
+                        .resources
+                        .iter()
+                        .any(|r| r.destroys.is_some() || r.kind == ResourceKind::Trash)
+                })
+        });
+        if destroys && allowed && scope == Scope::Always {
+            return Err(rpc::Error::new(
+                rpc::INVALID_PARAMS,
+                "a tool that changes or removes files can be allowed for a project at most",
+            ));
+        }
         let (kind, agent, project, host) = self
             .net
             .answer(id, allowed, scope, now(), result)
@@ -909,7 +994,9 @@ impl Broker {
             .registry
             .capabilities
             .values()
-            .filter(|c| self.policy.may_discover(who, &c.manifest.id, now))
+            .filter(|c| {
+                self.policy.may_discover(who, &c.manifest.id, now) || self.may_ask(who, &c.manifest)
+            })
             .map(|c| {
                 let m = &c.manifest;
                 json!({
@@ -1505,7 +1592,9 @@ impl Broker {
             .registry
             .capabilities
             .get(capability)
-            .filter(|_| self.policy.may_discover(who, capability, now))
+            .filter(|c| {
+                self.policy.may_discover(who, capability, now) || self.may_ask(who, &c.manifest)
+            })
             .ok_or_else(|| not_permitted(capability))?;
         let m = &cap.manifest;
 
@@ -1514,10 +1603,17 @@ impl Broker {
             .map_err(|e| rpc::Error::new(rpc::INVALID_PARAMS, e))?;
 
         record.outcome = "denied";
-        if let Decision::Deny(reason) = self.policy.decide(who, capability, input, now) {
-            return Err(rpc::Error::new(rpc::NOT_PERMITTED, reason));
+        // A grant in the policy decides, limits and all. Without one, an
+        // askable tool goes to the user: here, or at its own confirmation
+        // for a tool that asks at every call.
+        if self.policy.may_discover(who, capability, now) {
+            if let Decision::Deny(reason) = self.policy.decide(who, capability, input, now) {
+                return Err(rpc::Error::new(rpc::NOT_PERMITTED, reason));
+            }
+            self.used_grant(&who.id, capability, now);
+        } else if m.confirmation != "always" {
+            self.tool_permission(who, m, input)?;
         }
-        self.used_grant(&who.id, capability, now);
         // A sink request the user answered stands in for the confirmation
         // (it's stricter: never remembered), so a call isn't asked about twice.
         let asked = who.is_agent()
@@ -2320,18 +2416,18 @@ impl Broker {
                 .map_err(internal)?;
                 n
             }
-            ("permissions.revoke", "net" | "call" | "context" | "ask") => self
+            ("permissions.revoke", "net" | "call" | "context" | "ask" | "tool") => self
                 .net
                 .revoke(kind, agent, target, place)
                 .map_err(internal)?,
-            ("permissions.restore", "net" | "call" | "context" | "ask") => self
+            ("permissions.restore", "net" | "call" | "context" | "ask" | "tool") => self
                 .net
                 .restore(kind, agent, target, place, now())
                 .map_err(internal)?,
             _ => {
                 return Err(rpc::Error::new(
                     rpc::INVALID_PARAMS,
-                    "kind is grant (revoke only), net, call or context; projects change with `wx untrust`",
+                    "kind is grant (revoke only), net, call, context or tool; projects change with `wx untrust`",
                 ));
             }
         };
@@ -2389,6 +2485,23 @@ fn names_protected(text: &str) -> bool {
                 && !after.is_some_and(|c| c.is_ascii_alphanumeric())
         })
     })
+}
+
+/// A directory resource whose folder the input names, such as `documents`.
+fn named_folder(r: &Resource) -> bool {
+    r.kind == ResourceKind::Directory && !r.from_input.is_empty() && !r.locations.is_empty()
+}
+
+/// What a tool permission is for: the tool, and the folder a call names.
+fn tool_target(m: &Manifest, input: &Value) -> String {
+    let mut target = m.id.clone();
+    for r in m.resources.iter().filter(|r| named_folder(r)) {
+        if let Some(folder) = input.pointer(&r.from_input).and_then(Value::as_str) {
+            target.push('@');
+            target.push_str(folder);
+        }
+    }
+    target
 }
 
 fn load_usage(file: &Path) -> BTreeMap<(String, String), u64> {

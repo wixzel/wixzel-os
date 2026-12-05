@@ -71,6 +71,7 @@
   ],
   "effect_class": "local_write",
   "confirmation": "never",
+  "agent_request": true,
   "limits": {
     "timeout_ms": 5000,
     "memory_mb": 32

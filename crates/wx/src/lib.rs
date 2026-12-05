@@ -1187,6 +1187,10 @@ fn requests(args: &[String]) -> Result<i32> {
                 shown(q["detail"]["why"].as_str().unwrap_or(""))
             ),
             "suggest" => format!("suggests you run: {target}"),
+            "tool" => match target.split_once('@') {
+                Some((tool, folder)) => format!("wants to use {tool} in your {folder} folder"),
+                None => format!("wants to use {target}"),
+            },
             _ => format!("wants {target}"),
         };
         println!(
@@ -2284,7 +2288,7 @@ fn permissions(args: &[String]) -> Result<i32> {
             ("project", _) => "works in",
             ("context", true) => "may read",
             ("net", true) => "may reach",
-            ("call", true) => "may call",
+            ("call" | "tool", true) => "may call",
             (_, true) => "may",
             (_, false) => "may not use",
         };

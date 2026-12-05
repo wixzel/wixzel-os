@@ -174,7 +174,7 @@ impl Net {
                 && p.project == project
                 && p.task == task
                 && p.host == host
-                && p.detail == detail
+                && (kind == "tool" || p.detail == detail)
         };
         // A call refused while it waited is made again once the user has
         // answered: that answer (even `once`) is for this repeat, and used up.
@@ -381,6 +381,14 @@ impl Net {
         for hosts in inner.task_rules.values_mut() {
             hosts.remove(&key);
         }
+        // An answered request nobody has spent would allow one more call.
+        inner.pending.retain(|_, p| {
+            !(p.answer.is_some()
+                && p.kind == kind
+                && p.agent == agent
+                && p.host == host
+                && project.is_none_or(|project| p.project == project))
+        });
         self.save(&inner)?;
         Ok(gone)
     }

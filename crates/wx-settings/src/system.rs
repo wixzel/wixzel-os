@@ -109,6 +109,8 @@ pub fn perm_title(p: &Perm, home: &str) -> String {
             s.push_str(&c.chars().skip(1).collect::<String>());
             s
         }
+        // A tool for one folder (ADR-0028): "fs.list_directory in documents".
+        None if p.kind == "tool" => p.target.replace('@', " in "),
         None => p.target.clone(),
     }
 }
