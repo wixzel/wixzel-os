@@ -686,6 +686,7 @@ The full phase-by-phase plan, with milestones, done-when criteria and estimates,
 | 2 | M2 Safe agents | Sandboxed agents, full `os-mcp`, MCP gateway, AI model service, orchestrator v0 | built 2026-11-27 |
 | 3 | M3 Context and permissions | Context store, provenance end to end, permissions engine, voice v1 engine | built 2026-11-27 |
 | 4 | M4 Developer preview | **v0.1:** Wixzel shell on Hyprland, bootable images for VM, Surface and Pi 5 | 2–5 weeks, set by hardware |
+| 4.1–4.4 | M4.1–M4.4 Your own AI environment | Control, make it yours, routines, share; updates to v0.1 | not estimated |
 | 5 | M5 Its own face | **v0.2:** own Smithay compositor, boot, login, portals; passes the screenshot test | 3–6 weeks |
 | 6 | M6 Daily driver | **v1.0:** AI-built apps, Store v1, updates v1, own apps, hardening | 1–2 months |
 | 7 | Beyond v1.0 | Asahi, hardware adapters, Wixzel browser, dynamic software | ongoing |

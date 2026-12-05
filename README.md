@@ -4,7 +4,7 @@
 </p>
 
 <p align="center">
-  <strong>A beautifully designed, AI-native operating system.</strong><br>
+  <strong>Wixzel OS lets you set up your own AI environment, with security enforced by the system.</strong><br>
   Its own desktop and apps, with AI agents built into the system.
 </p>
 
@@ -30,7 +30,7 @@
 - **Ask for anything.** Press <kbd>Super</kbd> <kbd>Space</kbd> and type, or just talk. Ask a question, or hand it the job.
 - **Voice that stays on your machine.** Hold a key and speak in any app. Speech is transcribed locally, and rambling becomes clean sentences.
 - **The AI asks, the system decides.** A broker, `capd`, gives each task only what it needs, and asks you before anything is deleted, sent or shared. The rules live in the system, not in the AI's prompt.
-- **Works with your agents.** Claude Code and other agents connect through `os-mcp`, the system's MCP server, under the same rules as everything else.
+- **Works with your agents.** Claude Code and other agents run as you by default. Turn on an agent's sandbox and it connects through `os-mcp`, the system's MCP server, under the system's rules.
 - **Open source**, built on Linux and written in Rust.
 
 ## Screenshots

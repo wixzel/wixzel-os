@@ -1,12 +1,14 @@
 # Vision
 
-> **Status:** v0.2, 2026-11-30. Rewritten for the public repository. v0.1 (2026-11-27) is in the git history. The thesis and the principles are unchanged.
+> **Status:** v0.3, 2026-12-04: new one-sentence vision, "Your own AI environment", and an update to what exists elsewhere. v0.2 (2026-11-30) was rewritten for the public repository. v0.1 (2026-11-27) is in the git history. The thesis and the principles are unchanged.
 >
 > This is where Wixzel OS is going, not what it does today. What works now is in the [README](../README.md) and the [roadmap](roadmap.md).
 
 ## In one sentence
 
-A beautifully designed, AI-native operating system, built on Linux.
+Wixzel OS lets you set up your own AI environment, with security enforced by the system.
+
+How far the enforcement reaches today is your choice: Wixzel's own AI is always governed, and each coding agent's sandbox is a switch that starts off ([ADR-0022](decisions/0022-agents-run-with-the-users-rights.md)).
 
 ## What that means
 
@@ -32,7 +34,9 @@ An OS also needs a reason for other people to choose it. Ours is a set of proble
 
 As of late 2026, the industry has agreed on how agents *call* tools: the Model Context Protocol (MCP), Windows' built-in MCP support, Android AppFunctions and Apple App Intents. That's plumbing, and we reuse it.
 
-None of them **enforce** what an agent may do. MCP servers run with the user's full rights, and their "read-only" labels are hints the server sets about itself. An agent that can read private data, read untrusted content and send things out can be tricked into leaking that data, and nothing in the OS stops it.
+A tool protocol doesn't **enforce** what an agent may do: MCP servers run with the user's full rights, and their "read-only" labels are hints the server sets about itself. An agent that can read private data, read untrusted content and send things out can be tricked into leaking that data, and the protocol doesn't stop it.
+
+Enforcement is arriving elsewhere (checked 2026-12-04). Microsoft says its Execution Containers, which enforce file and network limits, are [generally available on Windows 11](https://blogs.windows.com/windowsexperience/2026/10/07/building-windows-for-hybrid-intelligence/); agents have to adopt them. NVIDIA OpenShell and Docker Sandboxes sandbox agents too. So sandboxing alone doesn't set us apart.
 
 Linux distributions that bundle AI tools, such as Omarchy, already make agents convenient: launchers for coding agents, usage panels, local-model installers and dictation. So preinstalled AI tools aren't what sets us apart. They start agents with the user's full rights, with no per-agent sandbox, permission profile, system MCP server, provenance-tracked context or trusted approval surface. That's where we differ.
 
@@ -45,6 +49,18 @@ Linux distributions that bundle AI tools, such as Omarchy, already make agents c
 1. **Me first.** I build the OS I want to use every day.
 2. **Then people who want a well-designed computer that AI agents can act on safely**, starting with developers and power users who already let Claude Code, Codex and similar tools work on their machines. They come for the experience, not to show off a terminal.
 3. **Not yet:** people switching from Windows or macOS, phones and tablets. They may come later, but they aren't design targets now.
+
+## Your own AI environment
+
+You choose the agents, local or cloud models, tools and MCP servers, memory, skills, routines, apps and look. You also choose how tightly the system holds each of them.
+
+- **Wixzel's own AI is always governed:** it plans, asks and can be undone.
+- **A coding agent is governed when you turn its sandbox on.** Then it starts with no access beyond its profile, asks when it needs more, and can't loosen its own limits.
+- **A coding agent with the sandbox off runs as you.** It can reach what you can, including Wixzel's own settings and policy, so nothing here limits it. The system says which agents are which.
+- **No AI at all is a valid setup.**
+- **A shared setup requests, never grants.** An environment imported from a file asks for each permission again.
+
+This is the direction, not a description of today. The [roadmap](roadmap.md) says in what order the rest comes.
 
 ## What it should feel like
 
@@ -72,6 +88,8 @@ These are goals. Some parts are built and some aren't; the [roadmap](roadmap.md)
 - **Permissions that feel free and stay in your control:** agents ask at the moment they need something, granting takes one click, and every permission is visible in one place, revocable at once, and expires when unused.
 - **AI-built apps are first-class:** apps made by an AI install like any other app, sandboxed, with their permissions in plain words.
 - **User context:** what the OS knows about you, each item with its source, sensitivity and expiry, all visible and deletable.
+- **Skills and routines:** save a task that worked and run it again, by hand, on a schedule or on an event, each with its own permissions and spending limit.
+- **Portable setups:** save your AI environment as a file and bring it to another machine, without carrying any access with it.
 - **Agent tools offered at first boot** (Claude Code, Codex, Gemini CLI, Ollama).
 - **Traditional apps keep working:** Flatpak, and Android apps through Waydroid.
 
