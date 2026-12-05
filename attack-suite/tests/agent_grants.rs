@@ -335,3 +335,16 @@ fn the_timeline_says_which_calls_the_user_approved() {
     let items = v["tasks"][0]["items"].as_array().unwrap();
     assert!(items.iter().any(|i| i["approved"] == true), "{v}");
 }
+
+#[test]
+fn a_request_goes_when_its_session_ends() {
+    let b = broker();
+    let (launcher, mut claude) = agent(&b, "claude", "/p");
+    let id = asked(call(&mut claude, "probe.set", None));
+    assert_eq!(waiting(&b)[0]["name"], "probe.set");
+    drop(claude);
+    drop(launcher);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(waiting(&b).is_empty(), "{:?}", waiting(&b));
+    answer(&b, "net.allow", id, "always").unwrap_err();
+}

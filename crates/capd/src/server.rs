@@ -376,7 +376,7 @@ impl Broker {
             }),
             "net.decide" => self.net_decide(who, &request.params),
             "net.reached" => self.net_reached(who, &request.params),
-            "net.requests" => self.may_read_audit(who).map(|()| self.net.requests()),
+            "net.requests" => self.may_read_audit(who).map(|()| self.requests()),
             "net.allow" => self.net_answer(who, &request.params, true),
             "net.deny" => self.net_answer(who, &request.params, false),
             "net.set" => self.net_set(who, &request.params),
@@ -732,7 +732,7 @@ impl Broker {
             Verdict::Pending(id) => Err(rpc::Error::with_data(
                 rpc::NOT_PERMITTED,
                 format!(
-                    "{target} needs the user's permission; they can run `wx allow {id}`, \
+                    "{target} needs the user's permission; they can run `wx allow {id}` in their own terminal, \
                      then call again"
                 ),
                 json!({ "request": id }),
@@ -962,6 +962,22 @@ impl Broker {
     fn task_owner(&self, task: &str) -> Option<u32> {
         let tasks = self.tasks.lock().unwrap_or_else(|p| p.into_inner());
         tasks.get(task).map(|t| t.uid)
+    }
+
+    /// What's waiting for the user, a tool named as its manifest names it.
+    fn requests(&self) -> Value {
+        let mut list = self.net.requests();
+        for q in list["requests"].as_array_mut().into_iter().flatten() {
+            if q["kind"] != "tool" {
+                continue;
+            }
+            let target = q["host"].as_str().unwrap_or("");
+            let id = target.split_once('@').map_or(target, |(id, _)| id);
+            if let Some(c) = self.registry.capabilities.get(id) {
+                q["name"] = c.manifest.name.clone().into();
+            }
+        }
+        list
     }
 
     /// Ends a task: its socket goes, and its agent's connections stop working.
@@ -1924,7 +1940,7 @@ impl Broker {
                 rpc::NOT_PERMITTED,
                 format!(
                     "{capability} with these values needs the user's approval, because this task \
-                     has read untrusted content; they can run `wx allow {id}`, then call again"
+                     has read untrusted content; they can run `wx allow {id}` in their own terminal, then call again"
                 ),
                 json!({ "request": id }),
             )),
@@ -1970,7 +1986,7 @@ impl Broker {
             Verdict::Pending(id) => Err(rpc::Error::with_data(
                 rpc::NOT_PERMITTED,
                 format!(
-                    "{capability} needs the user's approval; they can run `wx allow {id}`, then call again"
+                    "{capability} needs the user's approval; they can run `wx allow {id}` in their own terminal, then call again"
                 ),
                 json!({ "request": id }),
             )),

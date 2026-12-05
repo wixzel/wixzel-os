@@ -308,7 +308,7 @@ impl Bridge {
                 Ok(answer) => {
                     let text = match (answer["decision"].as_str(), answer["id"].as_u64()) {
                         (Some("pending"), Some(id)) => format!(
-                            "Request {id} is waiting for the user. They can run `wx allow {id}` or `wx deny {id}`."
+                            "Request {id} is waiting for the user. They can run `wx allow {id}` or `wx deny {id}` in their own terminal."
                         ),
                         (Some("allow"), _) => "The user said yes.".to_owned(),
                         _ => "The user said no.".to_owned(),

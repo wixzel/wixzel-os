@@ -1,6 +1,6 @@
 # M4: sandboxed agents ask for OS tools
 
-> **Status:** steps 1–7 built, 2026-12-04, on [ADR-0028](../decisions/0028-sandboxed-agents-ask-for-tools.md) (accepted). Step 8, the on-screen panel, isn't. Not yet tried with a real agent or on hardware. Roadmap: [phase 4](../roadmap.md#phase-4-m4-developer-preview--v01).
+> **Status:** steps 1–7 built, 2026-12-04, on [ADR-0028](../decisions/0028-sandboxed-agents-ask-for-tools.md) (accepted). Step 8, the on-screen panel, isn't. Tried once with Claude Code 2.1.337 in the dev VM on 2026-12-05 (below); not on hardware, and not with other agents. Roadmap: [phase 4](../roadmap.md#phase-4-m4-developer-preview--v01).
 
 ## Goal
 A sandboxed agent asked to "turn the volume down" asks the user once, then does it.
@@ -45,6 +45,18 @@ In `attack-suite/tests/`, each must fail to get through:
 
 ## Done when
 The tests above pass in CI, and in the VM a sandboxed agent changes the volume after one `wx allow`. A real agent on hardware is a separate check and isn't claimed by this.
+
+## Trial with a real agent (2026-12-05, dev VM)
+Claude Code, sandbox on: asked for Documents it was refused, gave the request number and waited; after `wx allow` it retried and listed the folder; Desktop raised a request of its own; after `wx deny` it stopped. One short run, not a measurement.
+
+It turned up, and these are fixed:
+- Under the SELinux module it couldn't read its MCP config, so it didn't start.
+- It suggested `! wx allow N`, which can't work from the sandbox (`capd` refuses `net.allow` on an agent's socket). The guide and the refusal now say "in their own terminal".
+- Blocked-site lines covered its screen. They're now said once per site, and not on a terminal; the activity log still has every one.
+- Requests of ended sessions piled up. They now go with the session, except a suggested command or a change the user applies themself. So a request can't be answered after its agent has exited.
+- `wx requests` showed a tool's id, not its name.
+
+`wx doctor` was added after it: what this computer has and lacks for agents. It only reads.
 
 ## Open questions
 1. Should reading everyday settings be allowed without asking? Proposed: no, keep one rule.

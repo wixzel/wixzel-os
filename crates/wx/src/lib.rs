@@ -11,6 +11,7 @@ mod accounts;
 mod agent;
 mod cloud;
 mod crash;
+mod doctor;
 mod get;
 mod guide;
 mod models;
@@ -81,6 +82,8 @@ commands:
         a wrapper per profile (default ~/.local/share/wixzel/bin), so typing
         `claude` runs it through `wx run`; put DIR first on PATH
   ps    the agents running now
+  doctor
+        what this computer has and lacks for agents; it changes nothing
   requests              what agents are waiting for: hosts, calls, suggestions
   allow N [--once|--task|--project|--always]
                         let request N through, for that long (default --project).
@@ -132,6 +135,7 @@ pub fn cli_main() -> ExitCode {
         Some("do") => do_cmd(&args[1..]),
         Some("voice") => voice(&args[1..]),
         Some("ps") => ps(),
+        Some("doctor") => doctor::cli(&args[1..]),
         Some("install-wrappers") => install_wrappers(&args[1..]),
         Some("agent") => agent::cli(&args[1..]),
         Some("crash") => crash::cli(&args[1..]),
@@ -1193,10 +1197,20 @@ fn requests(args: &[String]) -> Result<i32> {
                 shown(q["detail"]["why"].as_str().unwrap_or(""))
             ),
             "suggest" => format!("suggests you run: {target}"),
-            "tool" => match target.split_once('@') {
-                Some((tool, folder)) => format!("wants to use {tool} in your {folder} folder"),
-                None => format!("wants to use {target}"),
-            },
+            "tool" => {
+                let (id, folder) = match target.split_once('@') {
+                    Some((id, folder)) => (id, Some(folder)),
+                    None => (target.as_str(), None),
+                };
+                let tool = match q["name"].as_str() {
+                    Some(name) => format!("\"{}\"", shown(name)),
+                    None => id.to_owned(),
+                };
+                match folder {
+                    Some(folder) => format!("wants to use {tool} in your {folder} folder"),
+                    None => format!("wants to use {tool}"),
+                }
+            }
             _ => format!("wants {target}"),
         };
         println!(

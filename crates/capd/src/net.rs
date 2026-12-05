@@ -428,9 +428,11 @@ impl Net {
     pub fn end_task(&self, task: &str) {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.task_rules.remove(task);
-        inner
-            .pending
-            .retain(|_, p| !matches!(p.kind.as_str(), "pause" | "plan" | "sink") || p.task != task);
+        // Nobody is left to use an answer. A suggested command or a change
+        // the user carries out themself is still theirs to run.
+        inner.pending.retain(|_, p| {
+            p.task != task || p.kind == "suggest" || p.detail["applied_by"] == "user"
+        });
     }
 
     fn save_if_dirty(&self, inner: &mut Inner) {
